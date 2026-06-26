@@ -64,6 +64,7 @@ const env = {
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL: "false",
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL: "false",
+  ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL: "false",
   ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL: "false",
   ENABLE_WORKER_SNAPSHOT_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
@@ -1414,6 +1415,18 @@ function sessionRevokePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
+function sessionPolicyExceptionApprovalPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -3172,6 +3185,10 @@ function fakePostgresClient(input: {
   failProgressAnalyticsSubmissionsSelect?: boolean;
   failReviewTaskQueueSelect?: boolean;
   failServiceHealthSelect?: boolean;
+  failSessionPolicyExceptionApprovalAuditInsert?: boolean;
+  failSessionPolicyExceptionApprovalDuplicateSelect?: boolean;
+  failSessionPolicyExceptionApprovalOperationalInsert?: boolean;
+  failSessionPolicyExceptionApprovalSessionSelect?: boolean;
   failSessionRevokeAuditInsert?: boolean;
   failSessionRevokeSelect?: boolean;
   failSessionRevokeUpdate?: boolean;
@@ -3219,6 +3236,8 @@ function fakePostgresClient(input: {
   riskRegisterOperationalRows?: QueryResultRow[];
   riskRegisterTenantProfileRows?: QueryResultRow[];
   rows?: QueryResultRow[];
+  sessionPolicyExceptionApprovalDuplicateRows?: QueryResultRow[];
+  sessionPolicyExceptionApprovalSessionRows?: QueryResultRow[];
   sessionRevokeSelectRows?: QueryResultRow[];
   sessionRevokeUpdateRows?: QueryResultRow[];
   sessionRows?: QueryResultRow[];
@@ -3741,6 +3760,37 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_audit_log")
       ) {
         throw new Error("simulated student assignments audit insert failure");
+      }
+
+      if (
+        input.failSessionPolicyExceptionApprovalSessionSelect &&
+        text.includes("FROM enterprise_sessions sessions") &&
+        text.includes("sessions.external_key = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        throw new Error("simulated session policy exception session failure");
+      }
+
+      if (
+        input.failSessionPolicyExceptionApprovalDuplicateSelect &&
+        text.includes("record_type = 'session_policy_exception_approval'") &&
+        text.includes("payload->>'sessionId' = $2")
+      ) {
+        throw new Error("simulated session policy exception duplicate failure");
+      }
+
+      if (
+        input.failSessionPolicyExceptionApprovalOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records")
+      ) {
+        throw new Error("simulated session policy exception operational insert failure");
+      }
+
+      if (
+        input.failSessionPolicyExceptionApprovalAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log")
+      ) {
+        throw new Error("simulated session policy exception audit insert failure");
       }
 
       if (
@@ -4510,12 +4560,30 @@ function fakePostgresClient(input: {
       }
 
       if (
+        text.includes("FROM enterprise_operational_records records") &&
+        text.includes("record_type = 'session_policy_exception_approval'") &&
+        text.includes("payload->>'sessionId' = $2")
+      ) {
+        return {
+          rows: input.sessionPolicyExceptionApprovalDuplicateRows ?? []
+        };
+      }
+
+      if (
         text.includes("FROM enterprise_sessions sessions") &&
         text.includes("sessions.external_key = $2") &&
         text.includes("FOR UPDATE")
       ) {
         return {
-          rows: input.sessionRevokeSelectRows ?? []
+          rows: input.sessionPolicyExceptionApprovalSessionRows ??
+            input.sessionRevokeSelectRows ??
+            []
+        };
+      }
+
+      if (text.includes("INSERT INTO enterprise_operational_records")) {
+        return {
+          rows: []
         };
       }
 
@@ -15115,6 +15183,311 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "session_revoke_unavailable",
       requestId: "req_session_revoke_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker session policy exception approval disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sessions/session_security_target/policy-exception-approvals", {
+        body: JSON.stringify({
+          reviewerNote: "Allow monitored recovery."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_session_policy_exception_approval_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker session policy exception approval bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sessions/session_security_target/policy-exception-approvals", {
+        body: JSON.stringify({
+          reviewerNote: "Allow monitored recovery.",
+          secret: "should_not_cross_boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      sessionPolicyExceptionApprovalPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("creates Worker session policy exception approvals through Hyperdrive with operational evidence and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T10:00:00.000Z";
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_policy_exception_audit_hash"
+        }
+      ],
+      sessionPolicyExceptionApprovalDuplicateRows: [],
+      sessionPolicyExceptionApprovalSessionRows: [
+        workerEnterpriseSessionRow({
+          deviceTrustLevel: "untrusted",
+          id: "session_security_target",
+          ipAddress: "203.0.113.88",
+          roles: ["teacher"]
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sessions/session_security_target/policy-exception-approvals", {
+        body: JSON.stringify({
+          reviewerNote: "Allow temporary monitored recovery."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-policy-exception",
+          "X-Digentra-Request-Id": "req_session_policy_exception_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      sessionPolicyExceptionApprovalPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        approval: {
+          id: string;
+          requestedById: string;
+          riskLevel: string;
+          sessionId: string;
+          status: string;
+          tenantId: string;
+        };
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const operationalInserts = calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditInserts = calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+    const approvalInsert = operationalInserts.find((call) => call.values?.[3] === "session_policy_exception_approval");
+    const taskInsert = operationalInserts.find((call) => call.values?.[3] === "review_task");
+    const notificationInsert = operationalInserts.find((call) => call.values?.[3] === "admin_notification");
+    const approvalPayload = approvalInsert?.values?.[15] as Record<string, unknown>;
+
+    expect(response.status).toBe(201);
+    expect(body).toEqual({
+      result: {
+        approval: expect.objectContaining({
+          id: expect.stringMatching(/^session_policy_exception_[a-f0-9]{32}$/),
+          requestedById: "user_admin",
+          riskLevel: "medium",
+          sessionId: "session_security_target",
+          status: "pending",
+          tenantId: "tenant_northview"
+        })
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain("token_hash");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["owner"],
+      "security.manage"
+    ]);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_sessions sessions") && entry.includes("FOR UPDATE"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("record_type = 'session_policy_exception_approval'") && entry.includes("FOR UPDATE"))).toBe(true);
+    expect(operationalInserts).toHaveLength(3);
+    expect(approvalPayload).toMatchObject({
+      deviceName: "Managed MacBook",
+      exceptionTtlHours: 8,
+      ipAddress: "203.0.113.88",
+      mobileRecoveryRequired: true,
+      privilegedSession: true,
+      reasonCodes: ["untrusted_device"],
+      requestedById: "user_admin",
+      reviewerNote: "Allow temporary monitored recovery.",
+      riskLevel: "medium",
+      riskScore: 65,
+      sessionId: "session_security_target",
+      status: "pending",
+      tenantId: "tenant_northview",
+      userId: "user_teacher"
+    });
+    expect(approvalInsert?.values?.[1]).toBe(expectedTenantUuid);
+    expect(approvalInsert?.values?.[2]).toBe(approvalPayload.id);
+    expect(approvalInsert?.values?.[4]).toBe("pending");
+    expect(approvalInsert?.values?.[6]).toBe("medium");
+    expect(approvalInsert?.values?.[11]).toBe(approvalPayload.reviewDueAt);
+    expect(approvalInsert?.values?.[14]).toBe(now);
+    expect(approvalInsert?.values?.[16]).toBe(operationalRecordPayloadDigest(approvalPayload));
+    expect(approvalInsert?.values?.[17]).toBe("canonical-json-sha256-v1");
+    expect(taskInsert?.values?.[4]).toBe("open");
+    expect(taskInsert?.values?.[8]).toBe("session_policy_exception");
+    expect(taskInsert?.values?.[9]).toBe(approvalPayload.id);
+    expect(notificationInsert?.values?.[4]).toBe("unread");
+    expect(notificationInsert?.values?.[6]).toBe("warning");
+    expect(auditInserts.map((call) => call.values?.[5])).toEqual([
+      "review.task.created",
+      "session.policy_exception.requested"
+    ]);
+    expect(auditInserts[0]?.values?.[8]).toBeNull();
+    expect(auditInserts[0]?.values?.[9]).toBe("unit-policy-exception");
+    expect(auditInserts[1]?.values?.[11]).toBe("previous_policy_exception_audit_hash");
+    expect(auditInserts[1]?.values?.[12]).toEqual(expect.stringMatching(/^[a-f0-9]{64}$/));
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects duplicate active Worker session policy exception approvals without mutating or auditing", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionPolicyExceptionApprovalDuplicateRows: [
+        {
+          external_key: "session_policy_exception_existing",
+          payload: {
+            id: "session_policy_exception_existing",
+            sessionId: "session_security_target",
+            status: "pending"
+          }
+        }
+      ],
+      sessionPolicyExceptionApprovalSessionRows: [
+        workerEnterpriseSessionRow({
+          deviceTrustLevel: "untrusted",
+          id: "session_security_target",
+          ipAddress: "203.0.113.88"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sessions/session_security_target/policy-exception-approvals", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      sessionPolicyExceptionApprovalPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text).join("\n");
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "session_policy_exception_approval_exists",
+      success: false
+    });
+    expect(sql).not.toContain("INSERT INTO enterprise_operational_records");
+    expect(sql).not.toContain("INSERT INTO enterprise_audit_log");
+    expect(fakeClient.calls.at(-1)).toEqual({ text: "ROLLBACK", values: undefined });
+  });
+
+  it("rolls back Worker session policy exception approvals when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failSessionPolicyExceptionApprovalOperationalInsert: true,
+      sessionPolicyExceptionApprovalDuplicateRows: [],
+      sessionPolicyExceptionApprovalSessionRows: [
+        workerEnterpriseSessionRow({
+          deviceTrustLevel: "untrusted",
+          id: "session_security_target",
+          ipAddress: "203.0.113.88"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T10:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sessions/session_security_target/policy-exception-approvals", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_session_policy_exception_persist_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      sessionPolicyExceptionApprovalPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "session_policy_exception_approval_unavailable",
+      requestId: "req_session_policy_exception_persist_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
