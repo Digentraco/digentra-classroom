@@ -10689,3 +10689,28 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 344/344;
   `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
   7/7; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/session-policy-exceptions/:id/status`. The route
+  is production disabled by
+  `ENABLE_WORKER_SESSION_POLICY_EXCEPTION_STATUS_WRITE_MODEL=false`, rejects
+  unsafe tenant-data Hyperdrive cache mode, missing Hyperdrive binding, missing
+  tenant header, missing session proof, invalid path ids, and invalid/extra
+  request body fields before PostgreSQL work. The Worker transaction now sets
+  `app.tenant_id`, validates the presented token hash against the PostgreSQL
+  `enterprise_sessions` authority, requires `security.manage`, locks the
+  digest-sealed `session_policy_exception_approval` operational record
+  `FOR UPDATE`, rejects already-reviewed approvals without mutation or audit,
+  writes the reviewed approval, completed review task, and resolved admin
+  notification as digest-sealed operational records, and appends sealed
+  `review.task.completed` plus `session.policy_exception.reviewed` audit-log
+  entries before commit. Operational/audit failures roll back without leaking
+  the Hyperdrive connection string or session token material. The response is
+  intentionally narrow (`{ success, result: { approval } }`) and does not
+  return snapshot fallback data. Route inventory after this slice: Express API
+  141 total (`GET` 44, write 97); Worker/Hono declarations 60 total;
+  Express-equivalent routes moved 56 total (`GET` 44, write 12); Express
+  remaining 85 total (`GET` 0, write 85). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 349/349;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  7/7; `npm run lint` passed; and scoped `git diff --check` passed.

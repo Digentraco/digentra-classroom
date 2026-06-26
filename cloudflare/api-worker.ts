@@ -82,6 +82,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL?: string;
+  ENABLE_WORKER_SESSION_POLICY_EXCEPTION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL?: string;
   ENABLE_WORKER_SNAPSHOT_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
@@ -175,6 +176,7 @@ type ApiWorkerConfig = {
   requireHyperdrive: boolean;
   securityPolicyId: string;
   sessionPolicyExceptionApprovalWriteModelEnabled: boolean;
+  sessionPolicyExceptionStatusWriteModelEnabled: boolean;
   sessionRevokeWriteModelEnabled: boolean;
   snapshotReadModelEnabled: boolean;
   serviceHealthReadModelEnabled: boolean;
@@ -2592,6 +2594,11 @@ type SessionPolicyExceptionApproval = {
   userName: string;
 };
 
+type SessionPolicyExceptionStatusInput = {
+  reviewerNote?: string;
+  status: Exclude<SessionPolicyExceptionApprovalStatus, "pending">;
+};
+
 type WorkerOperationalRecordWrite = {
   completedAt?: string | null;
   dueAt?: string | null;
@@ -2760,6 +2767,11 @@ const approvalRequestTypes = new Set<ApprovalRequestType>([
   "resource",
   "template_version",
   "session_policy_exception"
+]);
+const sessionPolicyExceptionApprovalStatuses = new Set<SessionPolicyExceptionApprovalStatus>([
+  "pending",
+  "approved",
+  "rejected"
 ]);
 const reviewTaskStatuses = new Set<ReviewTaskStatus>([
   "open",
@@ -4671,6 +4683,16 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const sessionPolicyExceptionApprovalForStatusForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'session_policy_exception_approval'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE
+`;
 const workerOperationalRecordUpsertSql = `
 INSERT INTO enterprise_operational_records (
   id, tenant_id, external_key, record_type, status, title, severity,
@@ -5111,6 +5133,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL,
       false
     ),
+    sessionPolicyExceptionStatusWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_SESSION_POLICY_EXCEPTION_STATUS_WRITE_MODEL,
+      false
+    ),
     sessionRevokeWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL,
       false
@@ -5505,6 +5531,71 @@ async function sessionPolicyExceptionApprovalInputFromRequest(
   }
 
   return reviewerNote ? { reviewerNote } : {};
+}
+
+async function sessionPolicyExceptionStatusInputFromRequest(
+  request: Request
+): Promise<SessionPolicyExceptionStatusInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (keys.some((key) => key !== "status" && key !== "reviewerNote")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (parsed.status !== "approved" && parsed.status !== "rejected") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (parsed.reviewerNote === undefined || parsed.reviewerNote === null) {
+    return {
+      status: parsed.status
+    };
+  }
+
+  if (typeof parsed.reviewerNote !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const reviewerNote = parsed.reviewerNote.trim();
+
+  if (reviewerNote.length > 500) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    ...(reviewerNote ? { reviewerNote } : {}),
+    status: parsed.status
+  };
 }
 
 const workerPathParamPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
@@ -6685,6 +6776,159 @@ function sessionPolicyExceptionError(
   return new WorkerAuthorizationError(status, code);
 }
 
+function sessionPolicyExceptionApprovalPayloadError(): Error {
+  return new Error("invalid_session_policy_exception_approval_payload");
+}
+
+function sessionPolicyExceptionApprovalString(
+  payload: Record<string, unknown>,
+  key: keyof SessionPolicyExceptionApproval
+): string {
+  const value = nonEmptyString(payload[key]);
+
+  if (!value) {
+    throw sessionPolicyExceptionApprovalPayloadError();
+  }
+
+  return value;
+}
+
+function sessionPolicyExceptionApprovalBoolean(
+  payload: Record<string, unknown>,
+  key: keyof SessionPolicyExceptionApproval
+): boolean {
+  const value = payload[key];
+
+  if (typeof value !== "boolean") {
+    throw sessionPolicyExceptionApprovalPayloadError();
+  }
+
+  return value;
+}
+
+function sessionPolicyExceptionApprovalRiskLevel(
+  value: unknown
+): SessionPolicyExceptionRiskLevel {
+  const candidate = nonEmptyString(value);
+
+  if (candidate === "medium" || candidate === "high" || candidate === "critical") {
+    return candidate;
+  }
+
+  throw sessionPolicyExceptionApprovalPayloadError();
+}
+
+function sessionPolicyExceptionApprovalStatusValue(
+  value: unknown
+): SessionPolicyExceptionApprovalStatus {
+  const candidate = nonEmptyString(value);
+
+  if (
+    candidate &&
+    sessionPolicyExceptionApprovalStatuses.has(candidate as SessionPolicyExceptionApprovalStatus)
+  ) {
+    return candidate as SessionPolicyExceptionApprovalStatus;
+  }
+
+  throw sessionPolicyExceptionApprovalPayloadError();
+}
+
+function sessionPolicyExceptionApprovalBoundedInteger(
+  value: unknown,
+  min: number,
+  max: number
+): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < min || value > max) {
+    throw sessionPolicyExceptionApprovalPayloadError();
+  }
+
+  return value;
+}
+
+async function sessionPolicyExceptionApprovalFromOperationalRow(input: {
+  approvalId: string;
+  row: OperationalRecordDigestRow;
+  tenantExternalKey: string;
+}): Promise<SessionPolicyExceptionApproval> {
+  await assertOperationalRecordPayloadDigest(input.row);
+
+  if (input.row.record_type !== "session_policy_exception_approval" || !isRecord(input.row.payload)) {
+    throw sessionPolicyExceptionApprovalPayloadError();
+  }
+
+  const payload = input.row.payload;
+  const id = sessionPolicyExceptionApprovalString(payload, "id");
+  const tenantId = sessionPolicyExceptionApprovalString(payload, "tenantId");
+  const status = sessionPolicyExceptionApprovalStatusValue(payload.status ?? input.row.status);
+  const createdAt = isoTimestamp(payload.createdAt);
+  const reviewDueAt = isoTimestamp(payload.reviewDueAt);
+  const exceptionExpiresAt = isoTimestamp(payload.exceptionExpiresAt);
+  const reviewedAt = isoTimestamp(payload.reviewedAt);
+  const createdAtMs = timestampMs(createdAt);
+  const reviewDueAtMs = timestampMs(reviewDueAt);
+  const exceptionExpiresAtMs = timestampMs(exceptionExpiresAt);
+  const reviewedAtMs = timestampMs(reviewedAt);
+  const riskScore = sessionPolicyExceptionApprovalBoundedInteger(payload.riskScore, 0, 100);
+  const exceptionTtlHours = sessionPolicyExceptionApprovalBoundedInteger(
+    payload.exceptionTtlHours,
+    1,
+    168
+  );
+  const reasonCodes = stringArray(payload.reasonCodes);
+
+  if (
+    id !== input.approvalId ||
+    id !== input.row.external_key ||
+    tenantId !== input.tenantExternalKey ||
+    input.row.status !== status ||
+    !createdAt ||
+    !reviewDueAt ||
+    createdAtMs === undefined ||
+    reviewDueAtMs === undefined ||
+    createdAtMs > Date.now() + 300_000 ||
+    reviewDueAtMs < createdAtMs ||
+    reasonCodes.length === 0 ||
+    (status !== "pending" && (!reviewedAt || reviewedAtMs === undefined)) ||
+    (status === "approved" && (!exceptionExpiresAt || exceptionExpiresAtMs === undefined)) ||
+    (exceptionExpiresAtMs !== undefined && exceptionExpiresAtMs < createdAtMs)
+  ) {
+    throw sessionPolicyExceptionApprovalPayloadError();
+  }
+
+  return {
+    createdAt,
+    deviceName: sessionPolicyExceptionApprovalString(payload, "deviceName"),
+    ...(exceptionExpiresAt ? { exceptionExpiresAt } : {}),
+    exceptionTtlHours,
+    id,
+    ipAddress: sessionPolicyExceptionApprovalString(payload, "ipAddress"),
+    mobileRecoveryRequired: sessionPolicyExceptionApprovalBoolean(payload, "mobileRecoveryRequired"),
+    privilegedSession: sessionPolicyExceptionApprovalBoolean(payload, "privilegedSession"),
+    reasonCodes,
+    recommendedAction: sessionPolicyExceptionApprovalString(payload, "recommendedAction"),
+    requestedById: sessionPolicyExceptionApprovalString(payload, "requestedById"),
+    requestedByName: sessionPolicyExceptionApprovalString(payload, "requestedByName"),
+    reviewDueAt,
+    ...(reviewedAt ? { reviewedAt } : {}),
+    ...(nonEmptyString(payload.reviewedById)
+      ? { reviewedById: nonEmptyString(payload.reviewedById) }
+      : {}),
+    ...(nonEmptyString(payload.reviewedByName)
+      ? { reviewedByName: nonEmptyString(payload.reviewedByName) }
+      : {}),
+    ...(nonEmptyString(payload.reviewerNote)
+      ? { reviewerNote: nonEmptyString(payload.reviewerNote) }
+      : {}),
+    riskLevel: sessionPolicyExceptionApprovalRiskLevel(payload.riskLevel),
+    riskScore,
+    sessionId: sessionPolicyExceptionApprovalString(payload, "sessionId"),
+    status,
+    tenantId,
+    userId: sessionPolicyExceptionApprovalString(payload, "userId"),
+    userName: sessionPolicyExceptionApprovalString(payload, "userName")
+  };
+}
+
 async function workerOperationalRecordDatabaseId(
   recordType: string,
   externalKey: string
@@ -6857,6 +7101,115 @@ async function buildWorkerSessionPolicyExceptionApprovalArtifacts(input: {
       status: "open",
       title: String(taskPayload.title),
       severity: priority
+    }
+  };
+}
+
+function buildWorkerSessionPolicyExceptionStatusArtifacts(input: {
+  approval: SessionPolicyExceptionApproval;
+  authority: WorkerSessionAuthority;
+  now: Date;
+  reviewerNote?: string;
+  status: Exclude<SessionPolicyExceptionApprovalStatus, "pending">;
+}): {
+  approval: SessionPolicyExceptionApproval;
+  notification: WorkerOperationalRecordWrite;
+  task: WorkerOperationalRecordWrite;
+} {
+  if (input.approval.status !== "pending") {
+    throw sessionPolicyExceptionError(409, "session_policy_exception_approval_already_reviewed");
+  }
+
+  const nowIso = input.now.toISOString();
+  const nowMs = input.now.getTime();
+  const reviewerNote = input.reviewerNote?.trim() || input.approval.reviewerNote;
+  const exceptionExpiresAt =
+    input.status === "approved"
+      ? new Date(nowMs + input.approval.exceptionTtlHours * 60 * 60 * 1000).toISOString()
+      : input.approval.exceptionExpiresAt;
+  const nextApproval: SessionPolicyExceptionApproval = {
+    ...input.approval,
+    ...(exceptionExpiresAt ? { exceptionExpiresAt } : {}),
+    reviewedAt: nowIso,
+    reviewedById: input.authority.userExternalKey,
+    reviewedByName: input.authority.userName,
+    ...(reviewerNote ? { reviewerNote } : {}),
+    status: input.status
+  };
+  const taskId = `task_${input.approval.id}`;
+  const notificationId = `notification_${input.approval.id}`;
+  const priority = sessionPolicyExceptionPriority(input.approval.riskLevel);
+  const dueHours = sessionPolicyExceptionDueHours(input.approval.riskLevel);
+  const taskPayload: Record<string, unknown> = {
+    approvalId: input.approval.id,
+    approvalRequestType: "session_policy_exception",
+    assignedRole: input.approval.privilegedSession ? "owner" : "school_admin",
+    completedAt: nowIso,
+    completedById: input.authority.userExternalKey,
+    completedByName: input.authority.userName,
+    createdAt: input.approval.createdAt,
+    dueAt: input.approval.reviewDueAt,
+    escalationNote: input.approval.privilegedSession
+      ? "Privileged session anomaly requires owner review, mobile recovery, and short-lived exception expiry."
+      : input.approval.riskLevel === "critical"
+        ? "Critical session risk requires security owner approval or session revocation."
+        : "Review the device trust exception before the next access attestation.",
+    id: taskId,
+    notificationId,
+    priority,
+    slaHours: dueHours,
+    status: "completed",
+    taskType: "session_policy_exception_approval",
+    tenantId: input.approval.tenantId,
+    title: `${input.approval.privilegedSession ? "Privileged" : "Session"} policy exception review for ${input.approval.userName}`
+  };
+  const notificationPayload: Record<string, unknown> = {
+    category: "security",
+    createdAt: input.approval.createdAt,
+    entityId: taskId,
+    entityType: "review_task",
+    id: notificationId,
+    message: input.approval.privilegedSession
+      ? `${input.approval.userName} has a privileged session anomaly; require owner approval, mobile recovery, and an ${input.approval.exceptionTtlHours}-hour exception expiry review.`
+      : `${input.approval.userName} has ${input.approval.reasonCodes.join(", ")} and needs a security owner approval decision before the ${input.approval.exceptionTtlHours}-hour expiry window.`,
+    readAt: nowIso,
+    resolvedAt: nowIso,
+    severity: sessionPolicyExceptionSeverity(input.approval.riskLevel),
+    status: "resolved",
+    tenantId: input.approval.tenantId,
+    title: input.approval.privilegedSession
+      ? "Privileged session anomaly review completed"
+      : "Session policy exception review completed"
+  };
+
+  return {
+    approval: nextApproval,
+    notification: {
+      completedAt: nowIso,
+      externalKey: notificationId,
+      occurredAt: input.approval.createdAt,
+      orderIndex: 2,
+      payload: notificationPayload,
+      recordType: "admin_notification",
+      relatedEntityId: taskId,
+      relatedEntityType: "review_task",
+      severity: String(notificationPayload.severity),
+      status: "resolved",
+      title: String(notificationPayload.title)
+    },
+    task: {
+      completedAt: nowIso,
+      dueAt: input.approval.reviewDueAt,
+      externalKey: taskId,
+      occurredAt: input.approval.createdAt,
+      orderIndex: 1,
+      payload: taskPayload,
+      recordType: "review_task",
+      relatedEntityId: input.approval.id,
+      relatedEntityType: null,
+      severity: input.approval.riskLevel,
+      status: "completed",
+      title: String(taskPayload.title)
     }
   };
 }
@@ -12825,6 +13178,177 @@ async function createSessionPolicyExceptionApprovalInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "session_policy_exception_approval_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function updateSessionPolicyExceptionStatusInPostgres(input: {
+  approvalId: string;
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestId: string;
+  reviewerNote?: string;
+  status: Exclude<SessionPolicyExceptionApprovalStatus, "pending">;
+  tenantExternalKey: string;
+}): Promise<SessionPolicyExceptionApproval> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const approvalResult = await client.query(sessionPolicyExceptionApprovalForStatusForUpdateSql, [
+      tenantUuid,
+      input.approvalId
+    ]);
+    const approvalRow = approvalResult.rows[0] as OperationalRecordDigestRow | undefined;
+
+    if (!approvalRow) {
+      throw sessionPolicyExceptionError(404, "session_policy_exception_approval_not_found");
+    }
+
+    const approval = await sessionPolicyExceptionApprovalFromOperationalRow({
+      approvalId: input.approvalId,
+      row: approvalRow,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const artifacts = buildWorkerSessionPolicyExceptionStatusArtifacts({
+      approval,
+      authority,
+      now: input.now,
+      reviewerNote: input.reviewerNote,
+      status: input.status
+    });
+    const approvalPayload: Record<string, unknown> = { ...artifacts.approval };
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: {
+        completedAt: artifacts.approval.reviewedAt ?? input.now.toISOString(),
+        dueAt: artifacts.approval.reviewDueAt,
+        externalKey: artifacts.approval.id,
+        occurredAt: artifacts.approval.createdAt,
+        orderIndex: 0,
+        payload: approvalPayload,
+        recordType: "session_policy_exception_approval",
+        severity: artifacts.approval.riskLevel,
+        status: artifacts.approval.status,
+        title: artifacts.approval.id
+      },
+      tenantUuid
+    });
+    await upsertWorkerOperationalRecord({
+      client,
+      record: artifacts.task,
+      tenantUuid
+    });
+    await upsertWorkerOperationalRecord({
+      client,
+      record: artifacts.notification,
+      tenantUuid
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "review.task.completed",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: String(artifacts.task.payload.id),
+      entityType: "review_task",
+      metadata: {
+        approvalId: artifacts.approval.id,
+        approvalStatus: artifacts.approval.status,
+        completedAt: input.now.toISOString(),
+        exceptionExpiresAt: artifacts.approval.exceptionExpiresAt ?? null,
+        mobileRecoveryRequired: artifacts.approval.mobileRecoveryRequired
+      },
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "session.policy_exception.reviewed",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: artifacts.approval.sessionId,
+      entityType: "session",
+      metadata: {
+        approvalId: artifacts.approval.id,
+        exceptionExpiresAt: artifacts.approval.exceptionExpiresAt ?? null,
+        mobileRecoveryRequired: artifacts.approval.mobileRecoveryRequired,
+        privilegedSession: artifacts.approval.privilegedSession,
+        riskLevel: artifacts.approval.riskLevel,
+        riskScore: artifacts.approval.riskScore,
+        status: artifacts.approval.status
+      },
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return artifacts.approval;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "session_policy_exception_status_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "session_policy_exception_status_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -25844,6 +26368,105 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "session_policy_exception_approval_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/session-policy-exceptions/:id/status", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.sessionPolicyExceptionStatusWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_session_policy_exception_status_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const approvalId = workerPathParam(c.req.param("id"));
+      const requestBody = await sessionPolicyExceptionStatusInputFromRequest(c.req.raw);
+      const approval = await updateSessionPolicyExceptionStatusInPostgres({
+        approvalId,
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestId,
+        reviewerNote: requestBody.reviewerNote,
+        status: requestBody.status,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          approval
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "session_policy_exception_status_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "session_policy_exception_status_unavailable",
           requestId,
           success: false
         },
