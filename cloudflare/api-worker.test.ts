@@ -1547,6 +1547,47 @@ function snapshotCurriculumStandardOperationalRow(input: {
   });
 }
 
+function snapshotLmsSyncRunOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+  title?: string;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "lms_run_assignment_ela_synced";
+  const payload = input.payload ?? {
+    assignmentId: "assignment_ela_central_idea",
+    assignmentTitle: "Central Idea Assignment",
+    attempt: 1,
+    classroomId: "classroom_northview_ela_4",
+    classroomName: "ELA Grade 4",
+    completedAt: "2026-06-24T10:10:00.000Z",
+    externalUrl: "https://classroom.google.example/coursework/central-idea",
+    id: externalKey,
+    integrationId: "integration_google_classroom",
+    integrationName: "Google Classroom",
+    maxAttempts: 3,
+    queuedAt: "2026-06-24T10:00:00.000Z",
+    startedAt: "2026-06-24T10:05:00.000Z",
+    status: "synced",
+    tenantId: "tenant_northview",
+    triggeredById: "teacher_northview_001",
+    triggeredByName: "Ava Teacher"
+  };
+
+  return {
+    ...sealedAiOperationsEvidenceRow({
+      externalKey,
+      payload,
+      recordType: "lms_sync_run",
+      tamperDigest: input.tamperDigest
+    }),
+    status: input.status ?? payload.status,
+    title: input.title ?? payload.assignmentTitle,
+    updated_at: new Date("2026-06-24T10:10:00.000Z")
+  };
+}
+
 function sealedUsageOperationalRow(input: {
   externalKey: string;
   payload: Record<string, unknown>;
@@ -1661,6 +1702,7 @@ function fakePostgresClient(input: {
   failSnapshotOrganizationUnitsCoreSelect?: boolean;
   failSnapshotCompliancePoliciesOperationalSelect?: boolean;
   failSnapshotCurriculumStandardsOperationalSelect?: boolean;
+  failSnapshotLmsSyncRunsOperationalSelect?: boolean;
   failSnapshotPolicyDecisionsCoreSelect?: boolean;
   failSnapshotPolicyViolationsOperationalSelect?: boolean;
   failSnapshotRolePermissionsOperationalSelect?: boolean;
@@ -1736,6 +1778,7 @@ function fakePostgresClient(input: {
   snapshotOrganizationUnitRows?: QueryResultRow[];
   snapshotCompliancePolicyRows?: QueryResultRow[];
   snapshotCurriculumStandardRows?: QueryResultRow[];
+  snapshotLmsSyncRunRows?: QueryResultRow[];
   snapshotPolicyDecisionRows?: QueryResultRow[];
   snapshotPolicyViolationRows?: QueryResultRow[];
   snapshotRolePermissionRows?: QueryResultRow[];
@@ -2420,6 +2463,15 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotLmsSyncRunsOperationalSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = 'lms_sync_run'") &&
+        text.includes("payload_sha256")
+      ) {
+        throw new Error("simulated snapshot LMS sync runs operational failure");
+      }
+
+      if (
         input.failSnapshotRolePermissionsOperationalSelect &&
         text.includes("FROM enterprise_operational_records") &&
         text.includes("record_type = 'role_permission'") &&
@@ -2704,6 +2756,16 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotCurriculumStandardRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = 'lms_sync_run'") &&
+        text.includes("payload_sha256")
+      ) {
+        return {
+          rows: input.snapshotLmsSyncRunRows ?? []
         };
       }
 
@@ -4772,6 +4834,7 @@ describe("Cloudflare API Worker", () => {
       snapshotCurriculumStandardRows: [snapshotCurriculumStandardOperationalRow()],
       snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
       snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
       snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
@@ -4891,7 +4954,11 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[23]?.text).toContain("record_type = 'curriculum_standard'");
     expect(fakeClient.calls[23]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[23]?.values).toEqual([expectedTenantUuid]);
-    expect(fakeClient.calls[24]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[24]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[24]?.text).toContain("record_type = 'lms_sync_run'");
+    expect(fakeClient.calls[24]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[24]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[25]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -6083,6 +6150,89 @@ describe("Cloudflare API Worker", () => {
         (call) =>
           call.text.includes("FROM enterprise_operational_records") &&
           call.text.includes("record_type = 'curriculum_standard'") &&
+          call.text.includes("payload_sha256")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot LMS sync hydration when PostgreSQL payload authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
+      snapshotAnalyticsRows: [
+        sealedAnalyticsRow({
+          payload: snapshotAnalyticsPayload()
+        })
+      ],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
+      snapshotCurriculumStandardRows: [snapshotCurriculumStandardOperationalRow()],
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotLmsSyncRunRows: [
+        snapshotLmsSyncRunOperationalRow({
+          payload: {
+            assignmentId: "assignment_ela_central_idea",
+            assignmentTitle: "Central Idea Assignment",
+            attempt: 4,
+            completedAt: "2026-06-24T10:10:00.000Z",
+            id: "lms_run_assignment_ela_synced",
+            integrationId: "integration_google_classroom",
+            integrationName: "Google Classroom",
+            maxAttempts: 3,
+            queuedAt: "2026-06-24T10:00:00.000Z",
+            startedAt: "2026-06-24T10:05:00.000Z",
+            status: "synced",
+            tenantId: "tenant_northview"
+          }
+        })
+      ],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_operational_records") &&
+          call.text.includes("record_type = 'lms_sync_run'") &&
           call.text.includes("payload_sha256")
       )
     ).toBe(true);

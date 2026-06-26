@@ -25,6 +25,8 @@ import type {
   EnterpriseUser,
   IntegrationStatus,
   LmsIntegration,
+  LmsSyncRun,
+  LmsSyncRunStatus,
   LaunchOperationsPolicy,
   OrganizationUnit,
   OrganizationUnitStatus,
@@ -362,6 +364,7 @@ export type WorkerSnapshotCoreAuthority<
   integrations: LmsIntegration[];
   invitations: EnterpriseInvitation[];
   launchOperationsPolicy: LaunchOperationsPolicy;
+  lmsSyncRuns: LmsSyncRun[];
   organizationUnits: OrganizationUnit[];
   policyDecisions: PolicyDecision[];
   policyViolations: PolicyViolation[];
@@ -631,6 +634,16 @@ WHERE tenant_id = $1
   AND deleted_at IS NULL
   AND record_type = 'curriculum_standard'
 ORDER BY order_index ASC NULLS LAST, external_key ASC
+`;
+
+export const snapshotLmsSyncRunsOperationalReadModelSql = `
+SELECT external_key, status, title, record_type, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = 'lms_sync_run'
+ORDER BY order_index ASC NULLS LAST, updated_at DESC, external_key ASC
 `;
 
 export const snapshotRolePermissionsOperationalReadModelSql = `
@@ -970,6 +983,12 @@ const lmsSyncStatuses = new Set<NonNullable<Assignment["lmsSyncStatus"]>>([
   "not_synced",
   "synced",
   "failed"
+]);
+const lmsSyncRunStatuses = new Set<LmsSyncRunStatus>([
+  "queued",
+  "synced",
+  "failed",
+  "retrying"
 ]);
 const studentSubmissionStatuses = new Set<StudentSubmissionStatus>([
   "not_started",
@@ -2547,6 +2566,169 @@ export function snapshotCurriculumStandardsFromRows(input: {
   });
 }
 
+export function snapshotLmsSyncRunsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): LmsSyncRun[] {
+  return input.rows.map((row) => {
+    const lmsRow = row as WorkerSnapshotOperationalRecordRow & {
+      status?: unknown;
+      title?: unknown;
+      updated_at?: unknown;
+    };
+    const payload = requiredRecord(lmsRow.payload, "snapshot_lms_sync_run_payload");
+    const externalKey = requiredString(
+      lmsRow.external_key,
+      "snapshot_lms_sync_run_external_key"
+    );
+    const id = requiredString(payload.id, "snapshot_lms_sync_run_id");
+    const tenantId = optionalSettingString(payload.tenantId, "snapshot_lms_sync_run_tenant_id");
+
+    if (id !== externalKey) {
+      throw new Error("snapshot_lms_sync_run_external_key_authority_mismatch");
+    }
+
+    if (tenantId && tenantId !== input.tenantExternalKey) {
+      throw new Error("snapshot_lms_sync_run_tenant_authority_mismatch");
+    }
+
+    const status = requiredEnumValue(
+      payload.status,
+      lmsSyncRunStatuses,
+      "snapshot_lms_sync_run_status"
+    );
+    const rowStatus = optionalSettingEnumValue(
+      lmsRow.status,
+      lmsSyncRunStatuses,
+      "snapshot_lms_sync_run_row_status"
+    );
+
+    if (rowStatus && rowStatus !== status) {
+      throw new Error("snapshot_lms_sync_run_status_authority_mismatch");
+    }
+
+    const assignmentTitle = requiredString(
+      payload.assignmentTitle,
+      "snapshot_lms_sync_run_assignment_title"
+    );
+    const rowTitle = optionalSettingString(lmsRow.title, "snapshot_lms_sync_run_row_title");
+
+    if (rowTitle && rowTitle !== assignmentTitle) {
+      throw new Error("snapshot_lms_sync_run_title_authority_mismatch");
+    }
+
+    const attempt = requiredPositiveInteger(payload.attempt, "snapshot_lms_sync_run_attempt");
+    const maxAttempts = requiredPositiveInteger(
+      payload.maxAttempts,
+      "snapshot_lms_sync_run_max_attempts"
+    );
+
+    if (attempt > maxAttempts) {
+      throw new Error("snapshot_lms_sync_run_attempt_authority_invalid");
+    }
+
+    const queuedAt = requiredIsoTimestamp(payload.queuedAt, "snapshot_lms_sync_run_queued_at");
+    const startedAt = optionalSettingTimestamp(
+      payload.startedAt,
+      "snapshot_lms_sync_run_started_at"
+    );
+    const completedAt = optionalSettingTimestamp(
+      payload.completedAt,
+      "snapshot_lms_sync_run_completed_at"
+    );
+    const nextRetryAt = optionalSettingTimestamp(
+      payload.nextRetryAt,
+      "snapshot_lms_sync_run_next_retry_at"
+    );
+    const errorMessage = optionalSettingString(
+      payload.errorMessage,
+      "snapshot_lms_sync_run_error_message"
+    );
+    const externalUrl = optionalSettingString(
+      payload.externalUrl,
+      "snapshot_lms_sync_run_external_url"
+    );
+
+    if (externalUrl) {
+      try {
+        if (new URL(externalUrl).protocol !== "https:") {
+          throw new Error("snapshot_lms_sync_run_external_url_authority_invalid");
+        }
+      } catch {
+        throw new Error("snapshot_lms_sync_run_external_url_authority_invalid");
+      }
+    }
+
+    if (
+      (startedAt && Date.parse(startedAt) < Date.parse(queuedAt)) ||
+      (completedAt && Date.parse(completedAt) < Date.parse(startedAt ?? queuedAt)) ||
+      (nextRetryAt && Date.parse(nextRetryAt) < Date.parse(completedAt ?? startedAt ?? queuedAt))
+    ) {
+      throw new Error("snapshot_lms_sync_run_temporal_authority_invalid");
+    }
+
+    if (
+      (status === "queued" && (startedAt || completedAt || nextRetryAt || errorMessage)) ||
+      (status === "synced" && !completedAt) ||
+      (status === "failed" && !errorMessage) ||
+      (status === "retrying" && (!errorMessage || !nextRetryAt))
+    ) {
+      throw new Error("snapshot_lms_sync_run_lifecycle_authority_invalid");
+    }
+
+    const triggeredById = optionalSettingString(
+      payload.triggeredById,
+      "snapshot_lms_sync_run_triggered_by_id"
+    );
+    const triggeredByName = optionalSettingString(
+      payload.triggeredByName,
+      "snapshot_lms_sync_run_triggered_by_name"
+    );
+
+    if ((triggeredById && !triggeredByName) || (!triggeredById && triggeredByName)) {
+      throw new Error("snapshot_lms_sync_run_triggered_by_authority_invalid");
+    }
+
+    return {
+      assignmentId: requiredString(
+        payload.assignmentId,
+        "snapshot_lms_sync_run_assignment_id"
+      ),
+      assignmentTitle,
+      attempt,
+      classroomId: optionalSettingString(
+        payload.classroomId,
+        "snapshot_lms_sync_run_classroom_id"
+      ),
+      classroomName: optionalSettingString(
+        payload.classroomName,
+        "snapshot_lms_sync_run_classroom_name"
+      ),
+      completedAt,
+      errorMessage,
+      externalUrl,
+      id,
+      integrationId: requiredString(
+        payload.integrationId,
+        "snapshot_lms_sync_run_integration_id"
+      ),
+      integrationName: requiredEnumValue(
+        payload.integrationName,
+        lmsNames,
+        "snapshot_lms_sync_run_integration_name"
+      ),
+      maxAttempts,
+      nextRetryAt,
+      queuedAt,
+      startedAt,
+      status,
+      tenantId: input.tenantExternalKey,
+      triggeredById,
+      triggeredByName
+    };
+  });
+}
+
 function snapshotStableOperationalCollectionKey(
   row: WorkerSnapshotOperationalRecordRow,
   payload: Record<string, unknown>,
@@ -3486,6 +3668,9 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       snapshotCurriculumStandardsOperationalReadModelSql,
       [tenantUuid]
     );
+    const lmsSyncRunResult = await client.query(snapshotLmsSyncRunsOperationalReadModelSql, [
+      tenantUuid
+    ]);
     const tenantRow = snapshotTenantCoreRowFromQueryRow(
       tenantResult.rows[0],
       input.tenantExternalKey
@@ -3587,6 +3772,14 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       rows: curriculumStandardResult.rows,
       tenantExternalKey: input.tenantExternalKey
     });
+    await assertSnapshotOperationalRecordPayloadDigests(
+      lmsSyncRunResult.rows,
+      "lms_sync_run"
+    );
+    const lmsSyncRuns = snapshotLmsSyncRunsFromRows({
+      rows: lmsSyncRunResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
 
     await client.query("COMMIT");
     inTransaction = false;
@@ -3606,6 +3799,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       integrations,
       invitations,
       launchOperationsPolicy,
+      lmsSyncRuns,
       organizationUnits,
       policyDecisions,
       policyViolations,

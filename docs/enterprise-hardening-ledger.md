@@ -138,8 +138,15 @@ context compaction.
   validates id/external-key/tenant consistency, required code/grade/description
   fields, optional strand text, and enum-bounded subjects before assignment,
   progress, or coverage consumers can trust the snapshot.
+  The same boundary now hydrates `lmsSyncRuns` from
+  `enterprise_operational_records` where `record_type = 'lms_sync_run'`,
+  verifies canonical payload digests, validates payload id/external-key/tenant
+  consistency, row-status/title agreement, positive bounded attempts,
+  required queued timestamps, lifecycle-specific synced/failed/retrying
+  evidence, HTTPS-only external URLs, and triggered-by pair consistency before
+  LMS-readiness consumers can trust the snapshot queue.
   Verification for this slice:
-  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 297/297;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 298/298;
   `npm run typecheck`; `npm run verify:cloudflare-api-worker` passed 6/6;
   `npm run lint`; and `git diff --check`. The database completion gate was
   regenerated after the targeted
