@@ -4525,7 +4525,8 @@ function fakePostgresClient(input: {
       if (
         text.includes("FROM enterprise_operational_records") &&
         text.includes("record_type = 'approval_request'") &&
-        text.includes("payload_sha256")
+        text.includes("payload_sha256") &&
+        !text.includes("FOR UPDATE")
       ) {
         return {
           rows: input.snapshotApprovalRows ?? []

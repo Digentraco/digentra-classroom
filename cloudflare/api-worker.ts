@@ -81,6 +81,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_APPROVAL_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL?: string;
@@ -173,6 +174,7 @@ type ApiWorkerConfig = {
   riskRegisterReadModelEnabled: boolean;
   reviewTaskQueueReadModelEnabled: boolean;
   renewalEvidenceReadModelEnabled: boolean;
+  approvalStatusWriteModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
   sessionPolicyExceptionApprovalWriteModelEnabled: boolean;
@@ -255,6 +257,7 @@ type EnterpriseRole =
   | "reviewer";
 type EnterpriseSessionStatus = "active" | "revoked" | "expired";
 type EnterpriseDeviceTrustLevel = "managed" | "trusted" | "untrusted";
+type ApprovalStatus = "pending" | "approved" | "changes_requested" | "rejected";
 type SessionPolicyExceptionApprovalStatus = "pending" | "approved" | "rejected";
 type SessionPolicyExceptionRiskLevel = "medium" | "high" | "critical";
 type TemplateVisibility = "private" | "school" | "district";
@@ -2599,6 +2602,31 @@ type SessionPolicyExceptionStatusInput = {
   status: Exclude<SessionPolicyExceptionApprovalStatus, "pending">;
 };
 
+type WorkerApprovalRequest = {
+  id: string;
+  organizationUnitId?: string;
+  organizationUnitName?: string;
+  requestType: ApprovalRequestType;
+  requesterId?: string;
+  requesterName: string;
+  resource?: Record<string, unknown>;
+  resourceType: string;
+  riskFlags: string[];
+  status: ApprovalStatus;
+  subject: string;
+  submittedAt: string;
+  templateId?: string;
+  templateTitle?: string;
+  templateVersion?: number;
+  templateVersionId?: string;
+  tenantId: string;
+  title: string;
+};
+
+type ApprovalStatusInput = {
+  status: ApprovalStatus;
+};
+
 type WorkerOperationalRecordWrite = {
   completedAt?: string | null;
   dueAt?: string | null;
@@ -2767,6 +2795,12 @@ const approvalRequestTypes = new Set<ApprovalRequestType>([
   "resource",
   "template_version",
   "session_policy_exception"
+]);
+const approvalStatuses = new Set<ApprovalStatus>([
+  "pending",
+  "approved",
+  "changes_requested",
+  "rejected"
 ]);
 const sessionPolicyExceptionApprovalStatuses = new Set<SessionPolicyExceptionApprovalStatus>([
   "pending",
@@ -4693,6 +4727,46 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const approvalRequestForStatusForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'approval_request'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE
+`;
+const approvalReviewTasksForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'review_task'
+  AND records.payload->>'approvalId' = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE
+`;
+const approvalTemplateForUpdateSql = `
+SELECT templates.external_key, templates.name, templates.visibility, templates.lifecycle_status,
+  templates.current_version, templates.template, templates.governance
+FROM enterprise_resource_templates templates
+WHERE templates.tenant_id = $1
+  AND templates.external_key = $2
+  AND templates.deleted_at IS NULL
+FOR UPDATE
+`;
+const approvalTemplateStatusUpdateSql = `
+UPDATE enterprise_resource_templates templates
+SET lifecycle_status = $3,
+  governance = $4::jsonb,
+  template = $5::jsonb,
+  updated_at = $6::timestamptz
+WHERE templates.tenant_id = $1
+  AND templates.external_key = $2
+  AND templates.deleted_at IS NULL
+RETURNING templates.external_key
+`;
 const workerOperationalRecordUpsertSql = `
 INSERT INTO enterprise_operational_records (
   id, tenant_id, external_key, record_type, status, title, severity,
@@ -5127,6 +5201,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     renewalEvidenceReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL,
+      false
+    ),
+    approvalStatusWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_APPROVAL_STATUS_WRITE_MODEL,
       false
     ),
     sessionPolicyExceptionApprovalWriteModelEnabled: boolEnabled(
@@ -5595,6 +5673,52 @@ async function sessionPolicyExceptionStatusInputFromRequest(
   return {
     ...(reviewerNote ? { reviewerNote } : {}),
     status: parsed.status
+  };
+}
+
+async function approvalStatusInputFromRequest(request: Request): Promise<ApprovalStatusInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (keys.some((key) => key !== "status")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!approvalStatuses.has(parsed.status as ApprovalStatus)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    status: parsed.status as ApprovalStatus
   };
 }
 
@@ -7212,6 +7336,395 @@ function buildWorkerSessionPolicyExceptionStatusArtifacts(input: {
       title: String(taskPayload.title)
     }
   };
+}
+
+function approvalStatusError(
+  status: 400 | 401 | 403 | 404 | 409 | 503,
+  code: string
+): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(status, code);
+}
+
+function approvalPayloadError(): Error {
+  return new Error("invalid_approval_request_payload");
+}
+
+function approvalString(payload: Record<string, unknown>, key: keyof WorkerApprovalRequest): string {
+  const value = nonEmptyString(payload[key]);
+
+  if (!value) {
+    throw approvalPayloadError();
+  }
+
+  return value;
+}
+
+function approvalStatusValue(value: unknown): ApprovalStatus {
+  const candidate = nonEmptyString(value);
+
+  if (candidate && approvalStatuses.has(candidate as ApprovalStatus)) {
+    return candidate as ApprovalStatus;
+  }
+
+  throw approvalPayloadError();
+}
+
+function approvalRequestTypeValue(value: unknown): ApprovalRequestType {
+  const candidate = nonEmptyString(value);
+
+  if (candidate && approvalRequestTypes.has(candidate as ApprovalRequestType)) {
+    return candidate as ApprovalRequestType;
+  }
+
+  return "resource";
+}
+
+function optionalApprovalVersion(value: unknown): number | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 10_000) {
+    throw approvalPayloadError();
+  }
+
+  return value;
+}
+
+async function approvalRequestFromOperationalRow(input: {
+  approvalId: string;
+  row: OperationalRecordDigestRow;
+  tenantExternalKey: string;
+}): Promise<WorkerApprovalRequest> {
+  await assertOperationalRecordPayloadDigest(input.row);
+
+  if (input.row.record_type !== "approval_request" || !isRecord(input.row.payload)) {
+    throw approvalPayloadError();
+  }
+
+  const payload = input.row.payload;
+  const id = approvalString(payload, "id");
+  const tenantId = approvalString(payload, "tenantId");
+  const status = approvalStatusValue(payload.status ?? (input.row as QueryResultRow).status);
+  const submittedAt = isoTimestamp(payload.submittedAt);
+  const submittedAtMs = timestampMs(submittedAt);
+  const riskFlags = stringArray(payload.riskFlags);
+  const rowStatus = nonEmptyString((input.row as QueryResultRow).status);
+
+  if (
+    id !== input.approvalId ||
+    id !== input.row.external_key ||
+    tenantId !== input.tenantExternalKey ||
+    (rowStatus && rowStatus !== status) ||
+    !submittedAt ||
+    submittedAtMs === undefined ||
+    submittedAtMs > Date.now() + 300_000
+  ) {
+    throw approvalPayloadError();
+  }
+
+  const resource = isRecord(payload.resource) ? payload.resource : undefined;
+
+  return {
+    id,
+    ...(nonEmptyString(payload.organizationUnitId)
+      ? { organizationUnitId: nonEmptyString(payload.organizationUnitId) }
+      : {}),
+    ...(nonEmptyString(payload.organizationUnitName)
+      ? { organizationUnitName: nonEmptyString(payload.organizationUnitName) }
+      : {}),
+    requestType: approvalRequestTypeValue(payload.requestType),
+    ...(nonEmptyString(payload.requesterId)
+      ? { requesterId: nonEmptyString(payload.requesterId) }
+      : {}),
+    requesterName: approvalString(payload, "requesterName"),
+    ...(resource ? { resource } : {}),
+    resourceType: approvalString(payload, "resourceType"),
+    riskFlags,
+    status,
+    subject: approvalString(payload, "subject"),
+    submittedAt,
+    ...(nonEmptyString(payload.templateId) ? { templateId: nonEmptyString(payload.templateId) } : {}),
+    ...(nonEmptyString(payload.templateTitle)
+      ? { templateTitle: nonEmptyString(payload.templateTitle) }
+      : {}),
+    ...(optionalApprovalVersion(payload.templateVersion)
+      ? { templateVersion: optionalApprovalVersion(payload.templateVersion) }
+      : {}),
+    ...(nonEmptyString(payload.templateVersionId)
+      ? { templateVersionId: nonEmptyString(payload.templateVersionId) }
+      : {}),
+    tenantId,
+    title: approvalString(payload, "title")
+  };
+}
+
+async function reviewTaskFromOperationalRecordRow(
+  row: OperationalRecordDigestRow,
+  tenantExternalKey: string
+): Promise<ReviewTask> {
+  await assertOperationalRecordPayloadDigest(row);
+
+  if (row.record_type !== "review_task") {
+    throw reviewTaskPayloadError();
+  }
+
+  return reviewTaskFromRow(reviewTaskRowFromQueryRow(row), tenantExternalKey);
+}
+
+function approvalResourceGovernanceStatus(approval: WorkerApprovalRequest): string | undefined {
+  const resource = approval.resource;
+  const governance = isRecord(resource?.governance) ? resource.governance : undefined;
+
+  return nonEmptyString(governance?.status);
+}
+
+function completedReviewTaskRecord(input: {
+  authority: WorkerSessionAuthority;
+  nowIso: string;
+  task: ReviewTask;
+}): WorkerOperationalRecordWrite {
+  const payload: Record<string, unknown> = {
+    ...input.task,
+    completedAt: input.nowIso,
+    completedById: input.authority.userExternalKey,
+    completedByName: input.authority.userName,
+    status: "completed"
+  };
+
+  return {
+    completedAt: input.nowIso,
+    dueAt: input.task.dueAt,
+    externalKey: input.task.id,
+    occurredAt: input.task.createdAt,
+    orderIndex: 1,
+    payload,
+    recordType: "review_task",
+    relatedEntityId: input.task.approvalId,
+    relatedEntityType: "approval_request",
+    severity: input.task.priority,
+    status: "completed",
+    title: input.task.title
+  };
+}
+
+function resolvedNotificationRecord(input: {
+  approval: WorkerApprovalRequest;
+  nowIso: string;
+  task: ReviewTask;
+}): WorkerOperationalRecordWrite | undefined {
+  if (!input.task.notificationId) {
+    return undefined;
+  }
+
+  const payload: Record<string, unknown> = {
+    category: "content_quality",
+    createdAt: input.task.createdAt,
+    entityId: input.task.id,
+    entityType: "review_task",
+    id: input.task.notificationId,
+    message: `${input.approval.title} review completed with ${input.approval.status} status.`,
+    readAt: input.nowIso,
+    resolvedAt: input.nowIso,
+    severity: "info",
+    status: "resolved",
+    tenantId: input.approval.tenantId,
+    title: `${input.approval.title} review completed`
+  };
+
+  return {
+    completedAt: input.nowIso,
+    externalKey: input.task.notificationId,
+    occurredAt: input.task.createdAt,
+    orderIndex: 2,
+    payload,
+    recordType: "admin_notification",
+    relatedEntityId: input.task.id,
+    relatedEntityType: "review_task",
+    severity: "info",
+    status: "resolved",
+    title: String(payload.title)
+  };
+}
+
+function buildWorkerApprovalStatusArtifacts(input: {
+  approval: WorkerApprovalRequest;
+  authority: WorkerSessionAuthority;
+  now: Date;
+  reviewTasks: ReviewTask[];
+  status: ApprovalStatus;
+}): {
+  approval: WorkerApprovalRequest;
+  notifications: WorkerOperationalRecordWrite[];
+  tasks: WorkerOperationalRecordWrite[];
+} {
+  if (
+    input.status === "approved" &&
+    approvalResourceGovernanceStatus(input.approval) === "blocked"
+  ) {
+    throw approvalStatusError(409, "approval_resource_governance_blocked");
+  }
+
+  const nowIso = input.now.toISOString();
+  const approval: WorkerApprovalRequest = {
+    ...input.approval,
+    status: input.status
+  };
+  const activeTasks = input.status === "pending"
+    ? []
+    : input.reviewTasks.filter((task) => task.status !== "completed" && task.status !== "blocked");
+  const tasks = activeTasks.map((task) =>
+    completedReviewTaskRecord({
+      authority: input.authority,
+      nowIso,
+      task
+    })
+  );
+  const notifications = activeTasks
+    .map((task) =>
+      resolvedNotificationRecord({
+        approval,
+        nowIso,
+        task
+      })
+    )
+    .filter((record): record is WorkerOperationalRecordWrite => Boolean(record));
+
+  return {
+    approval,
+    notifications,
+    tasks
+  };
+}
+
+function approvalStatusAuditMetadata(
+  approval: WorkerApprovalRequest,
+  status: ApprovalStatus
+): Record<string, string | number | boolean | null> {
+  return {
+    requestType: approval.requestType,
+    status,
+    templateId: approval.templateId ?? null,
+    templateVersion: approval.templateVersion ?? null,
+    templateVersionId: approval.templateVersionId ?? null
+  };
+}
+
+function templateApprovalStatusProjection(input: {
+  approval: WorkerApprovalRequest;
+  row: QueryResultRow;
+  status: ApprovalStatus;
+}): {
+  governance: Record<string, unknown>;
+  lifecycleStatus: TemplateLifecycleStatus;
+  template: Record<string, unknown>;
+} {
+  if (!input.approval.templateId || !input.approval.templateVersionId) {
+    throw approvalStatusError(409, "approval_template_version_metadata_required");
+  }
+
+  const externalKey = nonEmptyString(input.row.external_key);
+  const currentVersion = typeof input.row.current_version === "number"
+    ? input.row.current_version
+    : Number(input.row.current_version);
+
+  if (
+    externalKey !== input.approval.templateId ||
+    !Number.isFinite(currentVersion) ||
+    (
+      input.approval.templateVersion !== undefined &&
+      currentVersion !== input.approval.templateVersion
+    )
+  ) {
+    throw approvalStatusError(409, "approval_template_version_mismatch");
+  }
+
+  const currentTemplate = isRecord(input.row.template) ? input.row.template : {};
+  const currentGovernance = isRecord(input.row.governance) ? input.row.governance : {};
+  const lifecycleStatus: TemplateLifecycleStatus =
+    input.status === "approved" ? "published" : "needs_review";
+  const governanceStatus: TemplateGovernanceStatus =
+    input.status === "approved"
+      ? "school_safe"
+      : input.status === "rejected"
+        ? "blocked"
+        : "needs_review";
+  const governanceNote =
+    input.status === "approved"
+      ? "Template version approved through curriculum review."
+      : input.status === "rejected"
+        ? "Template version rejected through curriculum review."
+        : input.status === "changes_requested"
+          ? "Template version changes requested through curriculum review."
+          : "Template version is awaiting curriculum review.";
+  const template: Record<string, unknown> = {
+    ...currentTemplate,
+    approved: input.status === "approved",
+    currentVersionApprovalId: input.approval.id,
+    currentVersionApprovalStatus: input.status,
+    governanceNote,
+    governanceStatus,
+    lifecycleStatus
+  };
+
+  if (input.status === "approved") {
+    template.approvedVersionId = input.approval.templateVersionId;
+    template.approvedVersion = currentVersion;
+  }
+
+  return {
+    governance: {
+      ...currentGovernance,
+      governanceStatus,
+      sourceApprovalId: input.approval.id
+    },
+    lifecycleStatus,
+    template
+  };
+}
+
+async function syncWorkerTemplateApprovalStatus(input: {
+  approval: WorkerApprovalRequest;
+  client: PostgresClientLike;
+  now: Date;
+  status: ApprovalStatus;
+  tenantUuid: string;
+}): Promise<void> {
+  if (input.approval.requestType !== "template_version") {
+    return;
+  }
+
+  if (!input.approval.templateId) {
+    throw approvalStatusError(409, "approval_template_version_metadata_required");
+  }
+
+  const templateResult = await input.client.query(approvalTemplateForUpdateSql, [
+    input.tenantUuid,
+    input.approval.templateId
+  ]);
+  const row = templateResult.rows[0];
+
+  if (!row) {
+    throw approvalStatusError(404, "approval_template_not_found");
+  }
+
+  const projection = templateApprovalStatusProjection({
+    approval: input.approval,
+    row,
+    status: input.status
+  });
+  const updateResult = await input.client.query(approvalTemplateStatusUpdateSql, [
+    input.tenantUuid,
+    input.approval.templateId,
+    projection.lifecycleStatus,
+    projection.governance,
+    projection.template,
+    input.now.toISOString()
+  ]);
+
+  if (!updateResult.rows[0]) {
+    throw approvalStatusError(404, "approval_template_not_found");
+  }
 }
 
 async function assertWorkerAnyPermission(input: {
@@ -13349,6 +13862,199 @@ async function updateSessionPolicyExceptionStatusInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "session_policy_exception_status_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function updateApprovalStatusInPostgres(input: {
+  approvalId: string;
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestId: string;
+  status: ApprovalStatus;
+  tenantExternalKey: string;
+}): Promise<WorkerApprovalRequest> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "approval.review",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const approvalResult = await client.query(approvalRequestForStatusForUpdateSql, [
+      tenantUuid,
+      input.approvalId
+    ]);
+    const approvalRow = approvalResult.rows[0] as OperationalRecordDigestRow | undefined;
+
+    if (!approvalRow) {
+      throw approvalStatusError(404, "approval_not_found");
+    }
+
+    const approval = await approvalRequestFromOperationalRow({
+      approvalId: input.approvalId,
+      row: approvalRow,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    if (
+      input.status === "approved" &&
+      approvalResourceGovernanceStatus(approval) === "blocked"
+    ) {
+      throw approvalStatusError(409, "approval_resource_governance_blocked");
+    }
+
+    const taskResult = input.status === "pending"
+      ? { rows: [] as QueryResultRow[] }
+      : await client.query(approvalReviewTasksForUpdateSql, [
+          tenantUuid,
+          input.approvalId
+        ]);
+    const reviewTasks = await Promise.all(
+      taskResult.rows.map((row) =>
+        reviewTaskFromOperationalRecordRow(row as OperationalRecordDigestRow, input.tenantExternalKey)
+      )
+    );
+    const artifacts = buildWorkerApprovalStatusArtifacts({
+      approval,
+      authority,
+      now: input.now,
+      reviewTasks,
+      status: input.status
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: {
+        completedAt: input.status === "pending" ? null : input.now.toISOString(),
+        externalKey: artifacts.approval.id,
+        occurredAt: artifacts.approval.submittedAt,
+        orderIndex: 0,
+        payload: { ...artifacts.approval },
+        recordType: "approval_request",
+        status: artifacts.approval.status,
+        title: artifacts.approval.title
+      },
+      tenantUuid
+    });
+
+    for (const task of artifacts.tasks) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: task,
+        tenantUuid
+      });
+    }
+
+    for (const notification of artifacts.notifications) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: notification,
+        tenantUuid
+      });
+    }
+
+    await syncWorkerTemplateApprovalStatus({
+      approval: artifacts.approval,
+      client,
+      now: input.now,
+      status: input.status,
+      tenantUuid
+    });
+
+    for (const task of artifacts.tasks) {
+      await appendWorkerAuditLogEntry({
+        action: "review.task.completed",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: task.externalKey,
+        entityType: "review_task",
+        metadata: {
+          approvalId: artifacts.approval.id,
+          approvalStatus: input.status,
+          completedAt: input.now.toISOString()
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "approval.status.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: artifacts.approval.id,
+      entityType: "approval_request",
+      metadata: approvalStatusAuditMetadata(approval, input.status),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return artifacts.approval;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "approval_status_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "approval_status_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -26467,6 +27173,104 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "session_policy_exception_status_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/approvals/:id/status", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.approvalStatusWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_approval_status_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const approvalId = workerPathParam(c.req.param("id"));
+      const requestBody = await approvalStatusInputFromRequest(c.req.raw);
+      const approval = await updateApprovalStatusInPostgres({
+        approvalId,
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestId,
+        status: requestBody.status,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          approval
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "approval_status_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "approval_status_unavailable",
           requestId,
           success: false
         },
