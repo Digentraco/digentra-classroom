@@ -15,6 +15,7 @@ import type {
   BillingStatus,
   ClassroomGroup,
   EnterpriseInvitation,
+  EnterprisePermission,
   EnterpriseInvitationStatus,
   EnterpriseRole,
   EnterpriseSession,
@@ -26,6 +27,7 @@ import type {
   OrganizationUnitStatus,
   OrganizationUnitType,
   PolicyDecision,
+  RolePermissionMatrixItem,
   SchoolBranding,
   SeatStatus,
   MasteryBand,
@@ -356,6 +358,7 @@ export type WorkerSnapshotCoreAuthority<
   organizationUnits: OrganizationUnit[];
   policyDecisions: PolicyDecision[];
   resources: GeneratedResource[];
+  rolePermissions: RolePermissionMatrixItem[];
   rootUser: EnterpriseUser;
   securityPolicy: TenantSecurityPolicy;
   sessions: EnterpriseSession[];
@@ -602,6 +605,15 @@ WHERE tenant_id = $1
 ORDER BY order_index ASC NULLS LAST, occurred_at DESC NULLS LAST, updated_at DESC
 `;
 
+export const snapshotRolePermissionsOperationalReadModelSql = `
+SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = 'role_permission'
+ORDER BY order_index ASC NULLS LAST, external_key ASC
+`;
+
 export const snapshotIntegrationsCoreReadModelSql = `
 SELECT id::text AS id, external_key, provider_key, status, config, created_at, updated_at
 FROM enterprise_integrations
@@ -783,6 +795,37 @@ const enterpriseRoles = new Set<EnterpriseRole>([
   "teacher",
   "student",
   "reviewer"
+]);
+const enterpriseRoleList: EnterpriseRole[] = [
+  "owner",
+  "school_admin",
+  "curriculum_lead",
+  "teacher",
+  "student",
+  "reviewer"
+];
+const enterprisePermissions = new Set<EnterprisePermission>([
+  "enterprise.read",
+  "workspace.manage",
+  "resource.generate",
+  "resource.export_pdf",
+  "assignment.create",
+  "assignment.lms_sync",
+  "assignment.review",
+  "approval.submit",
+  "approval.review",
+  "template.publish",
+  "curriculum.manage",
+  "roster.manage",
+  "analytics.read",
+  "security.manage",
+  "audit.read",
+  "data.manage",
+  "billing.manage",
+  "reports.export",
+  "implementation.manage",
+  "branding.manage",
+  "student.access"
 ]);
 const seatStatuses = new Set<SeatStatus>(["active", "invited", "suspended", "deprovisioned"]);
 const studentAccountStatuses = new Set<StudentAccountStatus>([
@@ -2317,6 +2360,75 @@ export function snapshotApprovalsFromRows(input: {
   });
 }
 
+function snapshotStableOperationalCollectionKey(
+  row: WorkerSnapshotOperationalRecordRow,
+  payload: Record<string, unknown>,
+  authorityName: string
+): string {
+  return optionalString(payload.id) ??
+    optionalString(payload.role) ??
+    requiredString(row.external_key, authorityName);
+}
+
+function snapshotRolePermissionFromOperationalRow(
+  row: WorkerSnapshotOperationalRecordRow
+): RolePermissionMatrixItem {
+  const payload = requiredRecord(row.payload, "snapshot_role_permission_payload");
+  const stableKey = snapshotStableOperationalCollectionKey(
+    row,
+    payload,
+    "snapshot_role_permission_external_key"
+  );
+  const role = requiredEnumValue(payload.role, enterpriseRoles, "snapshot_role_permission_role");
+
+  if (stableKey !== row.external_key || stableKey !== role) {
+    throw new Error("snapshot_role_permission_external_key_authority_mismatch");
+  }
+
+  const permissions = requiredNonEmptyStringArray(
+    payload.permissions,
+    "snapshot_role_permission_permissions"
+  );
+  const uniquePermissions = new Set(permissions);
+
+  if (
+    uniquePermissions.size !== permissions.length ||
+    !permissions.every((permission) =>
+      enterprisePermissions.has(permission as EnterprisePermission)
+    )
+  ) {
+    throw new Error("snapshot_role_permission_permissions_authority_invalid");
+  }
+
+  return {
+    description: requiredString(payload.description, "snapshot_role_permission_description"),
+    label: requiredString(payload.label, "snapshot_role_permission_label"),
+    locked: payload.locked === undefined || payload.locked === null
+      ? undefined
+      : requiredBoolean(payload.locked, "snapshot_role_permission_locked"),
+    permissions: permissions as EnterprisePermission[],
+    role
+  };
+}
+
+export function snapshotRolePermissionsFromRows(rows: QueryResultRow[]): RolePermissionMatrixItem[] {
+  const permissions = rows.map((row) =>
+    snapshotRolePermissionFromOperationalRow(row as WorkerSnapshotOperationalRecordRow)
+  );
+  const roles = new Set(permissions.map((item) => item.role));
+  const owner = permissions.find((item) => item.role === "owner");
+
+  if (
+    roles.size !== enterpriseRoleList.length ||
+    !enterpriseRoleList.every((role) => roles.has(role)) ||
+    owner?.locked !== true
+  ) {
+    throw new Error("snapshot_role_permission_matrix_authority_invalid");
+  }
+
+  return permissions;
+}
+
 export function snapshotIntegrationsFromRows(rows: QueryResultRow[]): LmsIntegration[] {
   return rows.map((row) => {
     const integrationRow = row as WorkerSnapshotIntegrationRow;
@@ -2850,6 +2962,10 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
     const policyDecisionResult = await client.query(snapshotPolicyDecisionsCoreReadModelSql, [
       tenantUuid
     ]);
+    const rolePermissionResult = await client.query(
+      snapshotRolePermissionsOperationalReadModelSql,
+      [tenantUuid]
+    );
     const approvalResult = await client.query(snapshotApprovalsOperationalReadModelSql, [
       tenantUuid
     ]);
@@ -2911,6 +3027,11 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       rows: policyDecisionResult.rows,
       tenantExternalKey: input.tenantExternalKey
     });
+    await assertSnapshotOperationalRecordPayloadDigests(
+      rolePermissionResult.rows,
+      "role_permission"
+    );
+    const rolePermissions = snapshotRolePermissionsFromRows(rolePermissionResult.rows);
     await assertSnapshotOperationalRecordPayloadDigests(approvalResult.rows, "approval_request");
     const approvals = snapshotApprovalsFromRows({
       rows: approvalResult.rows,
@@ -2935,6 +3056,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       organizationUnits,
       policyDecisions,
       resources,
+      rolePermissions,
       rootUser,
       securityPolicy,
       sessions,

@@ -602,6 +602,81 @@ function snapshotApprovalOperationalRow(input: {
   };
 }
 
+function snapshotRolePermissionOperationalRow(input: {
+  description?: string;
+  externalKey?: string;
+  label?: string;
+  locked?: boolean;
+  permissions?: string[];
+  role: string;
+  tamperDigest?: boolean;
+}): QueryResultRow {
+  const externalKey = input.externalKey ?? input.role;
+  const payload: Record<string, unknown> = {
+    description: input.description ?? `${input.role} permissions`,
+    label: input.label ?? input.role.replace(/_/g, " "),
+    permissions: input.permissions ?? ["enterprise.read"],
+    role: input.role
+  };
+
+  if (input.locked !== undefined) {
+    payload.locked = input.locked;
+  }
+
+  return {
+    external_key: externalKey,
+    payload,
+    payload_integrity_version: "canonical-json-sha256-v1",
+    payload_sha256: input.tamperDigest ? "0".repeat(64) : operationalRecordPayloadDigest(payload),
+    record_type: "role_permission"
+  };
+}
+
+function snapshotRolePermissionOperationalRows(
+  overrides: QueryResultRow[] = []
+): QueryResultRow[] {
+  return [
+    snapshotRolePermissionOperationalRow({
+      description: "Tenant owner permissions",
+      label: "Owner",
+      locked: true,
+      permissions: ["enterprise.read", "security.manage", "audit.read"],
+      role: "owner"
+    }),
+    snapshotRolePermissionOperationalRow({
+      description: "School admin permissions",
+      label: "School Admin",
+      permissions: ["enterprise.read", "workspace.manage", "analytics.read"],
+      role: "school_admin"
+    }),
+    snapshotRolePermissionOperationalRow({
+      description: "Curriculum lead permissions",
+      label: "Curriculum Lead",
+      permissions: ["enterprise.read", "template.publish", "curriculum.manage"],
+      role: "curriculum_lead"
+    }),
+    snapshotRolePermissionOperationalRow({
+      description: "Teacher permissions",
+      label: "Teacher",
+      permissions: ["enterprise.read", "resource.generate", "assignment.create"],
+      role: "teacher"
+    }),
+    snapshotRolePermissionOperationalRow({
+      description: "Student permissions",
+      label: "Student",
+      permissions: ["student.access"],
+      role: "student"
+    }),
+    snapshotRolePermissionOperationalRow({
+      description: "Reviewer permissions",
+      label: "Reviewer",
+      permissions: ["enterprise.read", "approval.review", "assignment.review"],
+      role: "reviewer"
+    }),
+    ...overrides
+  ];
+}
+
 function snapshotIntegrationCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
   return {
     config: {
@@ -1462,6 +1537,7 @@ function fakePostgresClient(input: {
   failSnapshotInvitationsCoreSelect?: boolean;
   failSnapshotOrganizationUnitsCoreSelect?: boolean;
   failSnapshotPolicyDecisionsCoreSelect?: boolean;
+  failSnapshotRolePermissionsOperationalSelect?: boolean;
   failSnapshotClassroomsCoreSelect?: boolean;
   failSnapshotResourcesCoreSelect?: boolean;
   failSnapshotSessionsCoreSelect?: boolean;
@@ -1532,6 +1608,7 @@ function fakePostgresClient(input: {
   snapshotInvitationRows?: QueryResultRow[];
   snapshotOrganizationUnitRows?: QueryResultRow[];
   snapshotPolicyDecisionRows?: QueryResultRow[];
+  snapshotRolePermissionRows?: QueryResultRow[];
   snapshotClassroomRows?: QueryResultRow[];
   snapshotResourceRows?: QueryResultRow[];
   snapshotSessionRows?: QueryResultRow[];
@@ -2194,6 +2271,15 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotRolePermissionsOperationalSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("record_type = 'role_permission'") &&
+        text.includes("payload_sha256")
+      ) {
+        throw new Error("simulated snapshot role permissions operational failure");
+      }
+
+      if (
         input.failProcurementIdentityCountsSelect &&
         text.includes("FROM enterprise_users users") &&
         text.includes("completed_access_reviews")
@@ -2386,6 +2472,16 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotPolicyDecisionRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("record_type = 'role_permission'") &&
+        text.includes("payload_sha256")
+      ) {
+        return {
+          rows: input.snapshotRolePermissionRows ?? []
         };
       }
 
@@ -4460,6 +4556,7 @@ describe("Cloudflare API Worker", () => {
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
       snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
       snapshotSessionRows: [snapshotSessionRow(sessionProof)],
       snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
       snapshotTemplateRows: [snapshotTemplateCoreRow()],
@@ -4550,10 +4647,14 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[17]?.text).toContain("decisions.context");
     expect(fakeClient.calls[17]?.values).toEqual([expectedTenantUuid]);
     expect(fakeClient.calls[18]?.text).toContain("FROM enterprise_operational_records");
-    expect(fakeClient.calls[18]?.text).toContain("record_type = 'approval_request'");
+    expect(fakeClient.calls[18]?.text).toContain("record_type = 'role_permission'");
     expect(fakeClient.calls[18]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[18]?.values).toEqual([expectedTenantUuid]);
-    expect(fakeClient.calls[19]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[19]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[19]?.text).toContain("record_type = 'approval_request'");
+    expect(fakeClient.calls[19]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[19]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[20]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -5100,6 +5201,7 @@ describe("Cloudflare API Worker", () => {
       snapshotInvitationRows: [snapshotInvitationCoreRow()],
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
       snapshotSessionRows: [snapshotSessionRow(sessionProof)],
       snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
       snapshotTemplateRows: [snapshotTemplateCoreRow()],
@@ -5340,6 +5442,62 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("rolls back enterprise snapshot role-permission hydration when PostgreSQL matrix authority is incomplete", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows().filter(
+        (row) => row.external_key !== "owner"
+      ),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_operational_records") &&
+          call.text.includes("record_type = 'role_permission'") &&
+          call.text.includes("payload_sha256")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("rolls back enterprise snapshot approval hydration when PostgreSQL approval payload authority is malformed", async () => {
     const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
@@ -5365,6 +5523,7 @@ describe("Cloudflare API Worker", () => {
       snapshotInvitationRows: [snapshotInvitationCoreRow()],
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
       snapshotSessionRows: [snapshotSessionRow(sessionProof)],
       snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
       snapshotTemplateRows: [snapshotTemplateCoreRow()],

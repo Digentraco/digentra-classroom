@@ -105,8 +105,14 @@ context compaction.
   SSO configuration, and security policy with explicit shape/enum/timestamp
   validation; malformed SSO/security settings now roll back instead of letting
   a partial or insecure snapshot pass.
+  The same boundary now hydrates `rolePermissions` from
+  `enterprise_operational_records` where `record_type = 'role_permission'`,
+  verifies canonical payload digests, requires role-based external keys to match
+  payload authority, enforces complete enterprise role coverage, requires the
+  owner role to remain locked, rejects duplicate/unknown permissions, and rolls
+  back malformed matrices instead of returning a partial authorization snapshot.
   Verification for this slice:
-  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 292/292;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 293/293;
   `npm run typecheck`; `npm run verify:cloudflare-api-worker` passed 6/6;
   `npm run lint`; and `git diff --check`. The database completion gate was
   regenerated after the targeted
