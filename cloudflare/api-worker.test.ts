@@ -2409,6 +2409,244 @@ function snapshotDataGovernanceBillingOperationalRows(): QueryResultRow[] {
   ];
 }
 
+function snapshotAdminNotificationOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "admin_notification_incident_open";
+  const payload = input.payload ?? {
+    category: "incident_response",
+    createdAt: "2026-06-25T10:00:00.000Z",
+    entityId: "incident_identity_triage",
+    entityType: "enterprise_incident",
+    id: externalKey,
+    message: "Identity incident requires owner acknowledgement.",
+    severity: "critical",
+    status: "unread",
+    tenantId: "tenant_northview",
+    title: "Identity incident opened"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "admin_notification",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: String(payload.title),
+    updatedAt: "2026-06-25T10:00:00.000Z"
+  });
+}
+
+function snapshotEnterpriseIncidentOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "incident_identity_triage";
+  const payload = input.payload ?? {
+    acknowledgedAt: "2026-06-25T10:05:00.000Z",
+    category: "identity",
+    createdAt: "2026-06-25T10:00:00.000Z",
+    description: "Suspicious privileged session activity detected.",
+    dueAt: "2026-06-25T14:00:00.000Z",
+    id: externalKey,
+    impact: "Privileged session exception requires security review.",
+    notificationId: "admin_notification_incident_open",
+    ownerName: "Northview Admin",
+    ownerRole: "owner",
+    ownerUserId: "user_001",
+    runbookSteps: [
+      {
+        dueAt: "2026-06-25T11:00:00.000Z",
+        evidence: "Session proof hash attached.",
+        id: "step_review_session",
+        ownerRole: "owner",
+        status: "completed",
+        title: "Review privileged session",
+        completedAt: "2026-06-25T10:30:00.000Z"
+      }
+    ],
+    severity: "sev2",
+    slaStatus: "due_soon",
+    sourceEntityId: "session_exception_pending",
+    sourceEntityType: "session",
+    status: "triaging",
+    tenantId: "tenant_northview",
+    timeline: [
+      {
+        actorId: "system",
+        actorName: "Security Monitor",
+        createdAt: "2026-06-25T10:00:00.000Z",
+        id: "event_created",
+        message: "Incident created from risky session exception.",
+        type: "created"
+      },
+      {
+        actorId: "user_001",
+        actorName: "Northview Admin",
+        createdAt: "2026-06-25T10:05:00.000Z",
+        id: "event_acknowledged",
+        message: "Owner acknowledged incident.",
+        type: "owner_changed"
+      }
+    ],
+    title: "Privileged session triage",
+    updatedAt: "2026-06-25T10:30:00.000Z",
+    workOrderId: "launch_work_order_incident_response"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "enterprise_incident",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: String(payload.title),
+    updatedAt: "2026-06-25T10:30:00.000Z"
+  });
+}
+
+function snapshotLaunchWorkOrderOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "launch_work_order_incident_response";
+  const payload = input.payload ?? {
+    assignmentHistory: [
+      {
+        actorId: "user_001",
+        actorName: "Northview Admin",
+        createdAt: "2026-06-25T10:10:00.000Z",
+        id: "assignment_initial",
+        nextOwnerName: "Northview Admin",
+        nextOwnerUserId: "user_001",
+        note: "Assigned to launch owner."
+      }
+    ],
+    category: "incident_response",
+    createdAt: "2026-06-25T10:05:00.000Z",
+    description: "Coordinate launch response for privileged session incident.",
+    dueAt: "2026-06-25T16:00:00.000Z",
+    id: externalKey,
+    organizationUnitId: "org_northview_high",
+    organizationUnitName: "Northview High",
+    ownerName: "Northview Admin",
+    ownerUserId: "user_001",
+    priority: "urgent",
+    slaStatus: "due_soon",
+    sourceAction: "open_review_triage",
+    sourceNotificationId: "admin_notification_incident_open",
+    status: "in_progress",
+    tenantId: "tenant_northview",
+    title: "Incident response launch work order",
+    updatedAt: "2026-06-25T10:10:00.000Z"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "launch_work_order",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: String(payload.title),
+    updatedAt: "2026-06-25T10:10:00.000Z"
+  });
+}
+
+function snapshotReviewTaskOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "review_task_session_exception";
+  const payload = input.payload ?? {
+    approvalId: "session_exception_pending",
+    approvalRequestType: "session_policy_exception",
+    assignedRole: "owner",
+    assignedToName: "Northview Admin",
+    assignedToUserId: "user_001",
+    createdAt: "2026-06-25T10:00:00.000Z",
+    dueAt: "2026-06-25T12:00:00.000Z",
+    id: externalKey,
+    notificationId: "admin_notification_incident_open",
+    organizationUnitId: "org_northview_high",
+    organizationUnitName: "Northview High",
+    priority: "urgent",
+    slaHours: 2,
+    status: "in_progress",
+    taskType: "session_policy_exception_approval",
+    tenantId: "tenant_northview",
+    title: "Review privileged session exception"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "review_task",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: String(payload.title),
+    updatedAt: "2026-06-25T10:00:00.000Z"
+  });
+}
+
+function snapshotSessionPolicyExceptionApprovalOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "session_exception_pending";
+  const payload = input.payload ?? {
+    createdAt: "2026-06-25T10:00:00.000Z",
+    deviceName: "Admin MacBook",
+    exceptionTtlHours: 8,
+    id: externalKey,
+    ipAddress: "203.0.113.10",
+    mobileRecoveryRequired: true,
+    privilegedSession: true,
+    reasonCodes: ["new_device", "high_risk_ip"],
+    recommendedAction: "Require owner approval before privileged access continues.",
+    requestedById: "user_001",
+    requestedByName: "Northview Admin",
+    reviewDueAt: "2026-06-25T12:00:00.000Z",
+    riskLevel: "high",
+    riskScore: 86,
+    sessionId: "session_001",
+    status: "pending",
+    tenantId: "tenant_northview",
+    userId: "user_001",
+    userName: "Northview Admin"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "session_policy_exception_approval",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Privileged session exception",
+    updatedAt: "2026-06-25T10:00:00.000Z"
+  });
+}
+
+function snapshotOperationalWorkflowRows(): QueryResultRow[] {
+  return [
+    snapshotAdminNotificationOperationalRow(),
+    snapshotEnterpriseIncidentOperationalRow(),
+    snapshotLaunchWorkOrderOperationalRow(),
+    snapshotReviewTaskOperationalRow(),
+    snapshotSessionPolicyExceptionApprovalOperationalRow()
+  ];
+}
+
 function sealedUsageOperationalRow(input: {
   externalKey: string;
   payload: Record<string, unknown>;
@@ -2530,6 +2768,7 @@ function fakePostgresClient(input: {
   failSnapshotOperationsEvidenceOperationalSelect?: boolean;
   failSnapshotComplianceEvidenceOperationalSelect?: boolean;
   failSnapshotDataGovernanceBillingOperationalSelect?: boolean;
+  failSnapshotOperationalWorkflowSelect?: boolean;
   failSnapshotPolicyDecisionsCoreSelect?: boolean;
   failSnapshotPolicyViolationsOperationalSelect?: boolean;
   failSnapshotRolePermissionsOperationalSelect?: boolean;
@@ -2612,6 +2851,7 @@ function fakePostgresClient(input: {
   snapshotOperationsEvidenceRows?: QueryResultRow[];
   snapshotComplianceEvidenceRows?: QueryResultRow[];
   snapshotDataGovernanceBillingRows?: QueryResultRow[];
+  snapshotOperationalWorkflowRows?: QueryResultRow[];
   snapshotPolicyDecisionRows?: QueryResultRow[];
   snapshotPolicyViolationRows?: QueryResultRow[];
   snapshotRolePermissionRows?: QueryResultRow[];
@@ -3364,6 +3604,16 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotOperationalWorkflowSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("launch_work_order")
+      ) {
+        throw new Error("simulated snapshot operational workflow failure");
+      }
+
+      if (
         input.failSnapshotRolePermissionsOperationalSelect &&
         text.includes("FROM enterprise_operational_records") &&
         text.includes("record_type = 'role_permission'") &&
@@ -3723,6 +3973,17 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotDataGovernanceBillingRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("launch_work_order")
+      ) {
+        return {
+          rows: input.snapshotOperationalWorkflowRows ?? []
         };
       }
 
@@ -5798,6 +6059,7 @@ describe("Cloudflare API Worker", () => {
       snapshotOperationsEvidenceRows: snapshotOperationsEvidenceOperationalRows(),
       snapshotComplianceEvidenceRows: snapshotComplianceEvidenceOperationalRows(),
       snapshotDataGovernanceBillingRows: snapshotDataGovernanceBillingOperationalRows(),
+      snapshotOperationalWorkflowRows: snapshotOperationalWorkflowRows(),
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
       snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
@@ -5967,7 +6229,20 @@ describe("Cloudflare API Worker", () => {
         "data_subject_request"
       ]
     ]);
-    expect(fakeClient.calls[31]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[31]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[31]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[31]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[31]?.values).toEqual([
+      expectedTenantUuid,
+      [
+        "admin_notification",
+        "enterprise_incident",
+        "launch_work_order",
+        "review_task",
+        "session_policy_exception_approval"
+      ]
+    ]);
+    expect(fakeClient.calls[32]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -7797,6 +8072,111 @@ describe("Cloudflare API Worker", () => {
           call.text.includes("record_type = ANY($2::text[])") &&
           call.text.includes("payload_sha256") &&
           recordTypes.includes("plan_usage_snapshot")
+        );
+      })
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot operational workflow hydration when PostgreSQL payload authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
+      snapshotAnalyticsRows: [
+        sealedAnalyticsRow({
+          payload: snapshotAnalyticsPayload()
+        })
+      ],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotComplianceEvidenceRows: snapshotComplianceEvidenceOperationalRows(),
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
+      snapshotCurriculumStandardRows: [snapshotCurriculumStandardOperationalRow()],
+      snapshotDataGovernanceBillingRows: snapshotDataGovernanceBillingOperationalRows(),
+      snapshotIdpDirectoryRows: snapshotIdpDirectoryOperationalRows(),
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
+      snapshotOperationalWorkflowRows: [
+        snapshotAdminNotificationOperationalRow(),
+        snapshotEnterpriseIncidentOperationalRow(),
+        snapshotLaunchWorkOrderOperationalRow(),
+        snapshotReviewTaskOperationalRow(),
+        snapshotSessionPolicyExceptionApprovalOperationalRow({
+          payload: {
+            createdAt: "2026-06-25T10:00:00.000Z",
+            deviceName: "Admin MacBook",
+            exceptionTtlHours: 8,
+            id: "session_exception_approved_missing_review",
+            ipAddress: "203.0.113.10",
+            mobileRecoveryRequired: true,
+            privilegedSession: true,
+            reasonCodes: ["new_device", "high_risk_ip"],
+            recommendedAction: "Require owner approval before privileged access continues.",
+            requestedById: "user_001",
+            requestedByName: "Northview Admin",
+            reviewDueAt: "2026-06-25T12:00:00.000Z",
+            riskLevel: "high",
+            riskScore: 86,
+            sessionId: "session_001",
+            status: "approved",
+            tenantId: "tenant_northview",
+            userId: "user_001",
+            userName: "Northview Admin"
+          },
+          status: "approved"
+        })
+      ],
+      snapshotOperationsEvidenceRows: snapshotOperationsEvidenceOperationalRows(),
+      snapshotSsoClaimMappingRows: [snapshotSsoClaimMappingOperationalRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some((call) => {
+        const recordTypes = Array.isArray(call.values?.[1]) ? call.values[1] : [];
+
+        return (
+          call.text.includes("FROM enterprise_operational_records") &&
+          call.text.includes("record_type = ANY($2::text[])") &&
+          call.text.includes("payload_sha256") &&
+          recordTypes.includes("session_policy_exception_approval")
         );
       })
     ).toBe(true);

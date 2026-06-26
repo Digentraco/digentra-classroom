@@ -4,6 +4,10 @@ import type {
   AccessReviewFinding,
   AccessReviewFindingSeverity,
   AccessReviewStatus,
+  AdminNotification,
+  AdminNotificationCategory,
+  AdminNotificationSeverity,
+  AdminNotificationStatus,
   AiSafetyEvaluation,
   ApprovalRequest,
   ApprovalRequestType,
@@ -27,12 +31,21 @@ import type {
   DataSubjectRequest,
   DataSubjectRequestStatus,
   DataSubjectRequestType,
+  DistrictLaunchUnitAction,
   EnterpriseAccessibilityArtifact,
   EnterpriseAccessibilityArtifactCategory,
   EnterpriseAccessibilityArtifactStatus,
   EnterpriseBackupRunStatus,
   EnterpriseBackupScope,
   EnterpriseContinuityBackupRun,
+  EnterpriseIncident,
+  EnterpriseIncidentCategory,
+  EnterpriseIncidentRunbookStep,
+  EnterpriseIncidentRunbookStepStatus,
+  EnterpriseIncidentSeverity,
+  EnterpriseIncidentSlaStatus,
+  EnterpriseIncidentStatus,
+  EnterpriseIncidentTimelineEvent,
   EnterpriseInvitation,
   EnterpriseLegalDocument,
   EnterpriseLegalDocumentCategory,
@@ -66,6 +79,15 @@ import type {
   IdpDirectoryUserRow,
   IdpDirectoryUserStatus,
   IntegrationStatus,
+  LaunchWorkOrder,
+  LaunchWorkOrderAssignmentEvent,
+  LaunchWorkOrderCategory,
+  LaunchWorkOrderEscalationEvent,
+  LaunchWorkOrderPriority,
+  LaunchWorkOrderSlaEvent,
+  LaunchWorkOrderSlaEventType,
+  LaunchWorkOrderSlaStatus,
+  LaunchWorkOrderStatus,
   LmsIntegration,
   LmsSyncRun,
   LmsSyncRunStatus,
@@ -101,7 +123,13 @@ import type {
   RunRosterImportInput,
   SchoolBranding,
   SeatStatus,
+  ReviewTask,
+  ReviewTaskPriority,
+  ReviewTaskStatus,
+  ReviewTaskType,
   MasteryBand,
+  SessionPolicyExceptionApproval,
+  SessionPolicyExceptionApprovalStatus,
   SsoClaimValue,
   SsoClaimMapping,
   SsoClaimMappingStatus,
@@ -424,6 +452,7 @@ export type WorkerSnapshotCoreAuthority<
   accessReviews: AccessReview[];
   accessibilityArtifacts: EnterpriseAccessibilityArtifact[];
   actor: TSessionAuthority;
+  adminNotifications: AdminNotification[];
   aiSafetyEvaluations: AiSafetyEvaluation[];
   analytics: UsageAnalytics;
   approvals: ApprovalRequest[];
@@ -433,6 +462,7 @@ export type WorkerSnapshotCoreAuthority<
   curriculumStandards: CurriculumStandard[];
   dataExports: DataExportRequest[];
   dataSubjectRequests: DataSubjectRequest[];
+  enterpriseIncidents: EnterpriseIncident[];
   exportPolicy: TenantExportPolicy;
   idpDirectoryEventQueue: IdentityProviderDirectoryEventQueueItem[];
   idpDirectorySyncJobs: IdentityProviderDirectorySyncJob[];
@@ -440,6 +470,7 @@ export type WorkerSnapshotCoreAuthority<
   integrations: LmsIntegration[];
   invitations: EnterpriseInvitation[];
   launchOperationsPolicy: LaunchOperationsPolicy;
+  launchWorkOrders: LaunchWorkOrder[];
   legalDocuments: EnterpriseLegalDocument[];
   lmsSyncRuns: LmsSyncRun[];
   organizationUnits: OrganizationUnit[];
@@ -453,6 +484,7 @@ export type WorkerSnapshotCoreAuthority<
   retentionRuns: DataRetentionRun[];
   restoreDrills: EnterpriseRestoreDrill[];
   resources: GeneratedResource[];
+  reviewTasks: ReviewTask[];
   rolePermissions: RolePermissionMatrixItem[];
   rosterImportIssueQueue: RosterImportIssueQueueItem[];
   rosterImportRuns: RosterImportRun[];
@@ -461,6 +493,7 @@ export type WorkerSnapshotCoreAuthority<
   rootUser: EnterpriseUser;
   securityPolicy: TenantSecurityPolicy;
   serviceHealthChecks: EnterpriseServiceHealthCheck[];
+  sessionPolicyExceptionApprovals: SessionPolicyExceptionApproval[];
   sessions: EnterpriseSession[];
   sso: SsoConfiguration;
   ssoClaimMappings: SsoClaimMapping[];
@@ -883,6 +916,37 @@ ORDER BY
     WHEN 'report_export' THEN 3
     WHEN 'data_retention_run' THEN 4
     ELSE 5
+  END,
+  order_index ASC NULLS LAST,
+  updated_at DESC,
+  external_key ASC
+`;
+
+export const snapshotOperationalWorkflowRecordTypes = [
+  "admin_notification",
+  "enterprise_incident",
+  "launch_work_order",
+  "review_task",
+  "session_policy_exception_approval"
+] as const;
+const snapshotOperationalWorkflowRecordTypeSet = new Set<string>(
+  snapshotOperationalWorkflowRecordTypes
+);
+
+export const snapshotOperationalWorkflowReadModelSql = `
+SELECT external_key, status, title, record_type, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = ANY($2::text[])
+ORDER BY
+  CASE record_type
+    WHEN 'admin_notification' THEN 0
+    WHEN 'enterprise_incident' THEN 1
+    WHEN 'launch_work_order' THEN 2
+    WHEN 'review_task' THEN 3
+    ELSE 4
   END,
   order_index ASC NULLS LAST,
   updated_at DESC,
@@ -1371,6 +1435,136 @@ const dataSubjectRequestStatuses = new Set<DataSubjectRequestStatus>([
   "in_review",
   "open",
   "rejected"
+]);
+const adminNotificationCategories = new Set<AdminNotificationCategory>([
+  "roster_sync",
+  "roster_import",
+  "launch_readiness",
+  "customer_success",
+  "review_queue",
+  "incident_response",
+  "service_health",
+  "security",
+  "policy",
+  "billing"
+]);
+const adminNotificationSeverities = new Set<AdminNotificationSeverity>([
+  "info",
+  "warning",
+  "critical"
+]);
+const adminNotificationStatuses = new Set<AdminNotificationStatus>([
+  "read",
+  "resolved",
+  "unread"
+]);
+const reviewTaskStatuses = new Set<ReviewTaskStatus>([
+  "blocked",
+  "completed",
+  "in_progress",
+  "open",
+  "overdue"
+]);
+const reviewTaskPriorities = new Set<ReviewTaskPriority>([
+  "high",
+  "low",
+  "normal",
+  "urgent"
+]);
+const reviewTaskTypes = new Set<ReviewTaskType>([
+  "resource_approval",
+  "session_policy_exception_approval",
+  "template_version_approval"
+]);
+const sessionPolicyExceptionApprovalStatuses = new Set<SessionPolicyExceptionApprovalStatus>([
+  "approved",
+  "pending",
+  "rejected"
+]);
+const sessionPolicyExceptionRiskLevels = new Set<SessionPolicyExceptionApproval["riskLevel"]>([
+  "critical",
+  "high",
+  "medium"
+]);
+const enterpriseIncidentSeverities = new Set<EnterpriseIncidentSeverity>([
+  "sev1",
+  "sev2",
+  "sev3",
+  "sev4"
+]);
+const enterpriseIncidentStatuses = new Set<EnterpriseIncidentStatus>([
+  "mitigating",
+  "open",
+  "postmortem_required",
+  "resolved",
+  "triaging"
+]);
+const enterpriseIncidentCategories = new Set<EnterpriseIncidentCategory>([
+  "ai_safety",
+  "availability",
+  "billing",
+  "content_delivery",
+  "data_governance",
+  "identity",
+  "lms_sync",
+  "policy",
+  "security"
+]);
+const enterpriseIncidentRunbookStepStatuses = new Set<EnterpriseIncidentRunbookStepStatus>([
+  "blocked",
+  "completed",
+  "in_progress",
+  "pending"
+]);
+const enterpriseIncidentSlaStatuses = new Set<EnterpriseIncidentSlaStatus>([
+  "breached",
+  "due_soon",
+  "on_track",
+  "resolved"
+]);
+const enterpriseIncidentTimelineEventTypes = new Set<EnterpriseIncidentTimelineEvent["type"]>([
+  "created",
+  "owner_changed",
+  "runbook_updated",
+  "status_changed",
+  "work_order_created"
+]);
+const launchWorkOrderCategories = new Set<LaunchWorkOrderCategory>([
+  "capacity_plan",
+  "evidence_handoff",
+  "incident_response",
+  "policy_remediation",
+  "review_triage",
+  "unit_activation"
+]);
+const launchWorkOrderPriorities = new Set<LaunchWorkOrderPriority>([
+  "high",
+  "normal",
+  "urgent"
+]);
+const launchWorkOrderStatuses = new Set<LaunchWorkOrderStatus>([
+  "blocked",
+  "completed",
+  "in_progress",
+  "open"
+]);
+const launchWorkOrderSlaStatuses = new Set<LaunchWorkOrderSlaStatus>([
+  "breached",
+  "due_soon",
+  "on_track",
+  "overdue"
+]);
+const launchWorkOrderSlaEventTypes = new Set<LaunchWorkOrderSlaEventType>([
+  "breach_escalated",
+  "due_date_changed",
+  "due_soon",
+  "overdue"
+]);
+const districtLaunchUnitActions = new Set<DistrictLaunchUnitAction>([
+  "activate_unit",
+  "create_capacity_plan",
+  "open_review_triage",
+  "pause_unit"
 ]);
 const planLimitMetrics = new Set<PlanLimitMetric>([
   "organization_students",
@@ -5915,6 +6109,1100 @@ export function snapshotDataGovernanceBillingCollectionsFromRows(input: {
   };
 }
 
+type SnapshotOperationalWorkflowCollections = Pick<
+  WorkerSnapshotCoreAuthority<SnapshotReadModelSessionAuthority>,
+  | "adminNotifications"
+  | "enterpriseIncidents"
+  | "launchWorkOrders"
+  | "reviewTasks"
+  | "sessionPolicyExceptionApprovals"
+>;
+
+function assertSnapshotTimestampOnOrAfter(input: {
+  authorityName: string;
+  candidate: string | undefined;
+  minimum: string;
+}): void {
+  if (input.candidate && Date.parse(input.candidate) < Date.parse(input.minimum)) {
+    throw new Error(`${input.authorityName}_temporal_authority_invalid`);
+  }
+}
+
+function assertSnapshotOptionalIdentityPair(input: {
+  authorityName: string;
+  left: string | undefined;
+  right: string | undefined;
+}): void {
+  if (Boolean(input.left) !== Boolean(input.right)) {
+    throw new Error(`${input.authorityName}_identity_authority_invalid`);
+  }
+}
+
+function requiredUniqueNonEmptyStringArray(value: unknown, authorityName: string): string[] {
+  const items = requiredNonEmptyStringArray(value, authorityName);
+
+  if (new Set(items).size !== items.length) {
+    throw new Error(`${authorityName}_authority_invalid`);
+  }
+
+  return items;
+}
+
+function snapshotAdminNotificationFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown; title?: unknown };
+  tenantExternalKey: string;
+}): AdminNotification {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_admin_notification",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    adminNotificationStatuses,
+    "snapshot_admin_notification_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_admin_notification",
+    payloadStatus: status,
+    row: input.row,
+    statuses: adminNotificationStatuses
+  });
+
+  const title = requiredString(input.payload.title, "snapshot_admin_notification_title");
+  assertSnapshotRowTitleMatches({
+    authorityName: "snapshot_admin_notification",
+    row: input.row,
+    title
+  });
+
+  const createdAt = requiredIsoTimestamp(
+    input.payload.createdAt,
+    "snapshot_admin_notification_created_at"
+  );
+  const readAt = optionalSettingTimestamp(
+    input.payload.readAt,
+    "snapshot_admin_notification_read_at"
+  );
+  const resolvedAt = optionalSettingTimestamp(
+    input.payload.resolvedAt,
+    "snapshot_admin_notification_resolved_at"
+  );
+  const entityType = optionalSettingString(
+    input.payload.entityType,
+    "snapshot_admin_notification_entity_type"
+  ) as AdminNotification["entityType"] | undefined;
+  const entityId = optionalSettingString(
+    input.payload.entityId,
+    "snapshot_admin_notification_entity_id"
+  );
+
+  assertSnapshotTimestampOnOrAfter({
+    authorityName: "snapshot_admin_notification_read",
+    candidate: readAt,
+    minimum: createdAt
+  });
+  assertSnapshotTimestampOnOrAfter({
+    authorityName: "snapshot_admin_notification_resolved",
+    candidate: resolvedAt,
+    minimum: createdAt
+  });
+
+  if (
+    Boolean(entityType) !== Boolean(entityId) ||
+    (readAt && resolvedAt && Date.parse(readAt) > Date.parse(resolvedAt)) ||
+    (status === "unread" && (readAt || resolvedAt)) ||
+    (status === "read" && (!readAt || resolvedAt)) ||
+    (status === "resolved" && !resolvedAt)
+  ) {
+    throw new Error("snapshot_admin_notification_lifecycle_authority_invalid");
+  }
+
+  return {
+    category: requiredEnumValue(
+      input.payload.category,
+      adminNotificationCategories,
+      "snapshot_admin_notification_category"
+    ),
+    createdAt,
+    entityId,
+    entityType,
+    id,
+    message: requiredString(input.payload.message, "snapshot_admin_notification_message"),
+    readAt,
+    resolvedAt,
+    severity: requiredEnumValue(
+      input.payload.severity,
+      adminNotificationSeverities,
+      "snapshot_admin_notification_severity"
+    ),
+    status,
+    tenantId: input.tenantExternalKey,
+    title
+  };
+}
+
+function snapshotReviewTaskFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown; title?: unknown };
+  tenantExternalKey: string;
+}): ReviewTask {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_review_task",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    reviewTaskStatuses,
+    "snapshot_review_task_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_review_task",
+    payloadStatus: status,
+    row: input.row,
+    statuses: reviewTaskStatuses
+  });
+
+  const title = requiredString(input.payload.title, "snapshot_review_task_title");
+  assertSnapshotRowTitleMatches({
+    authorityName: "snapshot_review_task",
+    row: input.row,
+    title
+  });
+
+  const createdAt = requiredIsoTimestamp(input.payload.createdAt, "snapshot_review_task_created_at");
+  const dueAt = requiredIsoTimestamp(input.payload.dueAt, "snapshot_review_task_due_at");
+  const completedAt = optionalSettingTimestamp(
+    input.payload.completedAt,
+    "snapshot_review_task_completed_at"
+  );
+  const assignedToUserId = optionalSettingString(
+    input.payload.assignedToUserId,
+    "snapshot_review_task_assigned_to_user_id"
+  );
+  const assignedToName = optionalSettingString(
+    input.payload.assignedToName,
+    "snapshot_review_task_assigned_to_name"
+  );
+  const completedById = optionalSettingString(
+    input.payload.completedById,
+    "snapshot_review_task_completed_by_id"
+  );
+  const completedByName = optionalSettingString(
+    input.payload.completedByName,
+    "snapshot_review_task_completed_by_name"
+  );
+  const escalationNote = optionalSettingString(
+    input.payload.escalationNote,
+    "snapshot_review_task_escalation_note"
+  );
+
+  assertSnapshotOptionalIdentityPair({
+    authorityName: "snapshot_review_task_assignment",
+    left: assignedToUserId,
+    right: assignedToName
+  });
+  assertSnapshotOptionalIdentityPair({
+    authorityName: "snapshot_review_task_completion",
+    left: completedById,
+    right: completedByName
+  });
+  assertSnapshotTimestampOnOrAfter({
+    authorityName: "snapshot_review_task_due",
+    candidate: dueAt,
+    minimum: createdAt
+  });
+  assertSnapshotTimestampOnOrAfter({
+    authorityName: "snapshot_review_task_completed",
+    candidate: completedAt,
+    minimum: createdAt
+  });
+
+  if (
+    (status === "completed" && (!completedAt || !completedById || !completedByName)) ||
+    (status !== "completed" && (completedAt || completedById || completedByName)) ||
+    (status === "blocked" && !escalationNote)
+  ) {
+    throw new Error("snapshot_review_task_lifecycle_authority_invalid");
+  }
+
+  const organizationUnitId = optionalSettingString(
+    input.payload.organizationUnitId,
+    "snapshot_review_task_organization_unit_id"
+  );
+  const organizationUnitName = optionalSettingString(
+    input.payload.organizationUnitName,
+    "snapshot_review_task_organization_unit_name"
+  );
+
+  assertSnapshotOptionalIdentityPair({
+    authorityName: "snapshot_review_task_organization_unit",
+    left: organizationUnitId,
+    right: organizationUnitName
+  });
+
+  return {
+    approvalId: requiredString(input.payload.approvalId, "snapshot_review_task_approval_id"),
+    approvalRequestType: requiredEnumValue(
+      input.payload.approvalRequestType,
+      approvalRequestTypes,
+      "snapshot_review_task_approval_request_type"
+    ),
+    assignedRole: requiredEnumValue(
+      input.payload.assignedRole,
+      enterpriseRoles,
+      "snapshot_review_task_assigned_role"
+    ),
+    assignedToName,
+    assignedToUserId,
+    completedAt,
+    completedById,
+    completedByName,
+    createdAt,
+    dueAt,
+    escalationNote,
+    id,
+    notificationId: optionalSettingString(
+      input.payload.notificationId,
+      "snapshot_review_task_notification_id"
+    ),
+    organizationUnitId,
+    organizationUnitName,
+    priority: requiredEnumValue(
+      input.payload.priority,
+      reviewTaskPriorities,
+      "snapshot_review_task_priority"
+    ),
+    slaHours: requiredPositiveInteger(input.payload.slaHours, "snapshot_review_task_sla_hours"),
+    sourceTemplateId: optionalSettingString(
+      input.payload.sourceTemplateId,
+      "snapshot_review_task_source_template_id"
+    ),
+    sourceTemplateVersion: optionalSettingNonNegativeInteger(
+      input.payload.sourceTemplateVersion,
+      "snapshot_review_task_source_template_version"
+    ),
+    sourceTemplateVersionId: optionalSettingString(
+      input.payload.sourceTemplateVersionId,
+      "snapshot_review_task_source_template_version_id"
+    ),
+    status,
+    taskType: requiredEnumValue(
+      input.payload.taskType,
+      reviewTaskTypes,
+      "snapshot_review_task_type"
+    ),
+    tenantId: input.tenantExternalKey,
+    title
+  };
+}
+
+function snapshotSessionPolicyExceptionApprovalFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): SessionPolicyExceptionApproval {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_session_policy_exception_approval",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    sessionPolicyExceptionApprovalStatuses,
+    "snapshot_session_policy_exception_approval_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_session_policy_exception_approval",
+    payloadStatus: status,
+    row: input.row,
+    statuses: sessionPolicyExceptionApprovalStatuses
+  });
+
+  const createdAt = requiredIsoTimestamp(
+    input.payload.createdAt,
+    "snapshot_session_policy_exception_approval_created_at"
+  );
+  const reviewDueAt = requiredIsoTimestamp(
+    input.payload.reviewDueAt,
+    "snapshot_session_policy_exception_approval_review_due_at"
+  );
+  const exceptionExpiresAt = optionalSettingTimestamp(
+    input.payload.exceptionExpiresAt,
+    "snapshot_session_policy_exception_approval_exception_expires_at"
+  );
+  const reviewedAt = optionalSettingTimestamp(
+    input.payload.reviewedAt,
+    "snapshot_session_policy_exception_approval_reviewed_at"
+  );
+  const reviewedById = optionalSettingString(
+    input.payload.reviewedById,
+    "snapshot_session_policy_exception_approval_reviewed_by_id"
+  );
+  const reviewedByName = optionalSettingString(
+    input.payload.reviewedByName,
+    "snapshot_session_policy_exception_approval_reviewed_by_name"
+  );
+  const reviewerNote = optionalSettingString(
+    input.payload.reviewerNote,
+    "snapshot_session_policy_exception_approval_reviewer_note"
+  );
+
+  assertSnapshotOptionalIdentityPair({
+    authorityName: "snapshot_session_policy_exception_approval_reviewer",
+    left: reviewedById,
+    right: reviewedByName
+  });
+  assertSnapshotTimestampOnOrAfter({
+    authorityName: "snapshot_session_policy_exception_approval_review_due",
+    candidate: reviewDueAt,
+    minimum: createdAt
+  });
+  assertSnapshotTimestampOnOrAfter({
+    authorityName: "snapshot_session_policy_exception_approval_reviewed",
+    candidate: reviewedAt,
+    minimum: createdAt
+  });
+  assertSnapshotTimestampOnOrAfter({
+    authorityName: "snapshot_session_policy_exception_approval_exception_expires",
+    candidate: exceptionExpiresAt,
+    minimum: reviewedAt ?? createdAt
+  });
+
+  if (
+    (status === "pending" &&
+      (exceptionExpiresAt || reviewedAt || reviewedById || reviewedByName || reviewerNote)) ||
+    (status === "approved" &&
+      (!exceptionExpiresAt || !reviewedAt || !reviewedById || !reviewedByName || !reviewerNote)) ||
+    (status === "rejected" &&
+      (exceptionExpiresAt || !reviewedAt || !reviewedById || !reviewedByName || !reviewerNote))
+  ) {
+    throw new Error("snapshot_session_policy_exception_approval_lifecycle_authority_invalid");
+  }
+
+  return {
+    createdAt,
+    deviceName: requiredString(
+      input.payload.deviceName,
+      "snapshot_session_policy_exception_approval_device_name"
+    ),
+    exceptionExpiresAt,
+    exceptionTtlHours: requiredPositiveInteger(
+      input.payload.exceptionTtlHours,
+      "snapshot_session_policy_exception_approval_exception_ttl_hours"
+    ),
+    id,
+    ipAddress: requiredString(
+      input.payload.ipAddress,
+      "snapshot_session_policy_exception_approval_ip_address"
+    ),
+    mobileRecoveryRequired: requiredBoolean(
+      input.payload.mobileRecoveryRequired,
+      "snapshot_session_policy_exception_approval_mobile_recovery_required"
+    ),
+    privilegedSession: requiredBoolean(
+      input.payload.privilegedSession,
+      "snapshot_session_policy_exception_approval_privileged_session"
+    ),
+    reasonCodes: requiredUniqueNonEmptyStringArray(
+      input.payload.reasonCodes,
+      "snapshot_session_policy_exception_approval_reason_codes"
+    ),
+    recommendedAction: requiredString(
+      input.payload.recommendedAction,
+      "snapshot_session_policy_exception_approval_recommended_action"
+    ),
+    requestedById: requiredString(
+      input.payload.requestedById,
+      "snapshot_session_policy_exception_approval_requested_by_id"
+    ),
+    requestedByName: requiredString(
+      input.payload.requestedByName,
+      "snapshot_session_policy_exception_approval_requested_by_name"
+    ),
+    reviewDueAt,
+    reviewedAt,
+    reviewedById,
+    reviewedByName,
+    reviewerNote,
+    riskLevel: requiredEnumValue(
+      input.payload.riskLevel,
+      sessionPolicyExceptionRiskLevels,
+      "snapshot_session_policy_exception_approval_risk_level"
+    ),
+    riskScore: requiredPercent(
+      input.payload.riskScore,
+      "snapshot_session_policy_exception_approval_risk_score"
+    ),
+    sessionId: requiredString(
+      input.payload.sessionId,
+      "snapshot_session_policy_exception_approval_session_id"
+    ),
+    status,
+    tenantId: input.tenantExternalKey,
+    userId: requiredString(
+      input.payload.userId,
+      "snapshot_session_policy_exception_approval_user_id"
+    ),
+    userName: requiredString(
+      input.payload.userName,
+      "snapshot_session_policy_exception_approval_user_name"
+    )
+  };
+}
+
+function snapshotEnterpriseIncidentRunbookStepsFromPayload(
+  value: unknown,
+  authorityName: string,
+  incidentCreatedAt: string
+): EnterpriseIncidentRunbookStep[] {
+  const steps = requiredRecordArray(value, authorityName).map((step, index) => {
+    const status = requiredEnumValue(
+      step.status,
+      enterpriseIncidentRunbookStepStatuses,
+      `${authorityName}_${index}_status`
+    );
+    const dueAt = requiredIsoTimestamp(step.dueAt, `${authorityName}_${index}_due_at`);
+    const completedAt = optionalSettingTimestamp(
+      step.completedAt,
+      `${authorityName}_${index}_completed_at`
+    );
+    const evidence = optionalSettingString(step.evidence, `${authorityName}_${index}_evidence`);
+
+    assertSnapshotTimestampOnOrAfter({
+      authorityName: `${authorityName}_${index}_due`,
+      candidate: dueAt,
+      minimum: incidentCreatedAt
+    });
+    assertSnapshotTimestampOnOrAfter({
+      authorityName: `${authorityName}_${index}_completed`,
+      candidate: completedAt,
+      minimum: incidentCreatedAt
+    });
+
+    if (
+      (status === "completed" && (!completedAt || !evidence)) ||
+      (status !== "completed" && completedAt) ||
+      (status === "blocked" && !evidence)
+    ) {
+      throw new Error("snapshot_enterprise_incident_runbook_lifecycle_authority_invalid");
+    }
+
+    return {
+      completedAt,
+      dueAt,
+      evidence,
+      id: requiredString(step.id, `${authorityName}_${index}_id`),
+      ownerRole: requiredEnumValue(
+        step.ownerRole,
+        enterpriseRoles,
+        `${authorityName}_${index}_owner_role`
+      ),
+      status,
+      title: requiredString(step.title, `${authorityName}_${index}_title`)
+    };
+  });
+
+  if (!steps.length) {
+    throw new Error("snapshot_enterprise_incident_runbook_lifecycle_authority_invalid");
+  }
+
+  return steps;
+}
+
+function snapshotEnterpriseIncidentTimelineFromPayload(
+  value: unknown,
+  authorityName: string,
+  incidentCreatedAt: string
+): EnterpriseIncidentTimelineEvent[] {
+  const events = requiredRecordArray(value, authorityName).map((event, index) => {
+    const createdAt = requiredIsoTimestamp(event.createdAt, `${authorityName}_${index}_created_at`);
+
+    assertSnapshotTimestampOnOrAfter({
+      authorityName: `${authorityName}_${index}_created`,
+      candidate: createdAt,
+      minimum: incidentCreatedAt
+    });
+
+    return {
+      actorId: requiredString(event.actorId, `${authorityName}_${index}_actor_id`),
+      actorName: requiredString(event.actorName, `${authorityName}_${index}_actor_name`),
+      createdAt,
+      id: requiredString(event.id, `${authorityName}_${index}_id`),
+      message: requiredString(event.message, `${authorityName}_${index}_message`),
+      type: requiredEnumValue(
+        event.type,
+        enterpriseIncidentTimelineEventTypes,
+        `${authorityName}_${index}_type`
+      )
+    };
+  });
+
+  if (!events.some((event) => event.type === "created")) {
+    throw new Error("snapshot_enterprise_incident_timeline_authority_invalid");
+  }
+
+  return events;
+}
+
+function snapshotEnterpriseIncidentFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown; title?: unknown };
+  tenantExternalKey: string;
+}): EnterpriseIncident {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_enterprise_incident",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    enterpriseIncidentStatuses,
+    "snapshot_enterprise_incident_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_enterprise_incident",
+    payloadStatus: status,
+    row: input.row,
+    statuses: enterpriseIncidentStatuses
+  });
+
+  const title = requiredString(input.payload.title, "snapshot_enterprise_incident_title");
+  assertSnapshotRowTitleMatches({
+    authorityName: "snapshot_enterprise_incident",
+    row: input.row,
+    title
+  });
+
+  const createdAt = requiredIsoTimestamp(
+    input.payload.createdAt,
+    "snapshot_enterprise_incident_created_at"
+  );
+  const dueAt = requiredIsoTimestamp(input.payload.dueAt, "snapshot_enterprise_incident_due_at");
+  const updatedAt = optionalSettingTimestamp(
+    input.payload.updatedAt,
+    "snapshot_enterprise_incident_updated_at"
+  );
+  const acknowledgedAt = optionalSettingTimestamp(
+    input.payload.acknowledgedAt,
+    "snapshot_enterprise_incident_acknowledged_at"
+  );
+  const mitigatedAt = optionalSettingTimestamp(
+    input.payload.mitigatedAt,
+    "snapshot_enterprise_incident_mitigated_at"
+  );
+  const resolvedAt = optionalSettingTimestamp(
+    input.payload.resolvedAt,
+    "snapshot_enterprise_incident_resolved_at"
+  );
+  const slaBreachedAt = optionalSettingTimestamp(
+    input.payload.slaBreachedAt,
+    "snapshot_enterprise_incident_sla_breached_at"
+  );
+  const slaStatus = optionalSettingEnumValue(
+    input.payload.slaStatus,
+    enterpriseIncidentSlaStatuses,
+    "snapshot_enterprise_incident_sla_status"
+  );
+  const ownerUserId = optionalSettingString(
+    input.payload.ownerUserId,
+    "snapshot_enterprise_incident_owner_user_id"
+  );
+  const ownerName = optionalSettingString(
+    input.payload.ownerName,
+    "snapshot_enterprise_incident_owner_name"
+  );
+
+  assertSnapshotOptionalIdentityPair({
+    authorityName: "snapshot_enterprise_incident_owner",
+    left: ownerUserId,
+    right: ownerName
+  });
+
+  for (const [authorityName, candidate] of [
+    ["snapshot_enterprise_incident_due", dueAt],
+    ["snapshot_enterprise_incident_updated", updatedAt],
+    ["snapshot_enterprise_incident_acknowledged", acknowledgedAt],
+    ["snapshot_enterprise_incident_mitigated", mitigatedAt],
+    ["snapshot_enterprise_incident_resolved", resolvedAt],
+    ["snapshot_enterprise_incident_sla_breached", slaBreachedAt]
+  ] as const) {
+    assertSnapshotTimestampOnOrAfter({
+      authorityName,
+      candidate,
+      minimum: createdAt
+    });
+  }
+
+  if (
+    (status === "resolved" && (!resolvedAt || (slaStatus && slaStatus !== "resolved"))) ||
+    (status !== "resolved" && slaStatus === "resolved") ||
+    (status === "postmortem_required" && !resolvedAt) ||
+    (status !== "resolved" && status !== "postmortem_required" && resolvedAt) ||
+    (slaStatus === "breached" && !slaBreachedAt)
+  ) {
+    throw new Error("snapshot_enterprise_incident_lifecycle_authority_invalid");
+  }
+
+  return {
+    acknowledgedAt,
+    category: requiredEnumValue(
+      input.payload.category,
+      enterpriseIncidentCategories,
+      "snapshot_enterprise_incident_category"
+    ),
+    createdAt,
+    description: requiredString(
+      input.payload.description,
+      "snapshot_enterprise_incident_description"
+    ),
+    dueAt,
+    id,
+    impact: requiredString(input.payload.impact, "snapshot_enterprise_incident_impact"),
+    mitigatedAt,
+    notificationId: optionalSettingString(
+      input.payload.notificationId,
+      "snapshot_enterprise_incident_notification_id"
+    ),
+    ownerName,
+    ownerRole: requiredEnumValue(
+      input.payload.ownerRole,
+      enterpriseRoles,
+      "snapshot_enterprise_incident_owner_role"
+    ),
+    ownerUserId,
+    resolvedAt,
+    runbookSteps: snapshotEnterpriseIncidentRunbookStepsFromPayload(
+      input.payload.runbookSteps,
+      "snapshot_enterprise_incident_runbook_steps",
+      createdAt
+    ),
+    severity: requiredEnumValue(
+      input.payload.severity,
+      enterpriseIncidentSeverities,
+      "snapshot_enterprise_incident_severity"
+    ),
+    slaBreachedAt,
+    slaStatus,
+    sourceEntityId: optionalSettingString(
+      input.payload.sourceEntityId,
+      "snapshot_enterprise_incident_source_entity_id"
+    ),
+    sourceEntityType: optionalSettingString(
+      input.payload.sourceEntityType,
+      "snapshot_enterprise_incident_source_entity_type"
+    ),
+    status,
+    tenantId: input.tenantExternalKey,
+    timeline: snapshotEnterpriseIncidentTimelineFromPayload(
+      input.payload.timeline,
+      "snapshot_enterprise_incident_timeline",
+      createdAt
+    ),
+    title,
+    updatedAt,
+    workOrderId: optionalSettingString(
+      input.payload.workOrderId,
+      "snapshot_enterprise_incident_work_order_id"
+    )
+  };
+}
+
+function snapshotLaunchWorkOrderAssignmentHistoryFromPayload(
+  value: unknown,
+  authorityName: string,
+  workOrderCreatedAt: string
+): LaunchWorkOrderAssignmentEvent[] | undefined {
+  const events = optionalRecordArray(value, authorityName).map((event, index) => {
+    const previousOwnerUserId = optionalSettingString(
+      event.previousOwnerUserId,
+      `${authorityName}_${index}_previous_owner_user_id`
+    );
+    const previousOwnerName = optionalSettingString(
+      event.previousOwnerName,
+      `${authorityName}_${index}_previous_owner_name`
+    );
+    const createdAt = requiredIsoTimestamp(event.createdAt, `${authorityName}_${index}_created_at`);
+
+    assertSnapshotOptionalIdentityPair({
+      authorityName: `${authorityName}_${index}_previous_owner`,
+      left: previousOwnerUserId,
+      right: previousOwnerName
+    });
+    assertSnapshotTimestampOnOrAfter({
+      authorityName: `${authorityName}_${index}_created`,
+      candidate: createdAt,
+      minimum: workOrderCreatedAt
+    });
+
+    return {
+      actorId: requiredString(event.actorId, `${authorityName}_${index}_actor_id`),
+      actorName: requiredString(event.actorName, `${authorityName}_${index}_actor_name`),
+      createdAt,
+      id: requiredString(event.id, `${authorityName}_${index}_id`),
+      nextOwnerName: requiredString(event.nextOwnerName, `${authorityName}_${index}_next_owner_name`),
+      nextOwnerUserId: requiredString(
+        event.nextOwnerUserId,
+        `${authorityName}_${index}_next_owner_user_id`
+      ),
+      note: optionalSettingString(event.note, `${authorityName}_${index}_note`),
+      previousOwnerName,
+      previousOwnerUserId
+    };
+  });
+
+  return events.length ? events : undefined;
+}
+
+function snapshotLaunchWorkOrderEscalationHistoryFromPayload(
+  value: unknown,
+  authorityName: string,
+  workOrderCreatedAt: string
+): LaunchWorkOrderEscalationEvent[] | undefined {
+  const events = optionalRecordArray(value, authorityName).map((event, index) => {
+    const createdAt = requiredIsoTimestamp(event.createdAt, `${authorityName}_${index}_created_at`);
+    const level = requiredPositiveInteger(event.level, `${authorityName}_${index}_level`);
+
+    assertSnapshotTimestampOnOrAfter({
+      authorityName: `${authorityName}_${index}_created`,
+      candidate: createdAt,
+      minimum: workOrderCreatedAt
+    });
+
+    return {
+      actorId: requiredString(event.actorId, `${authorityName}_${index}_actor_id`),
+      actorName: requiredString(event.actorName, `${authorityName}_${index}_actor_name`),
+      createdAt,
+      id: requiredString(event.id, `${authorityName}_${index}_id`),
+      level,
+      notificationId: optionalSettingString(
+        event.notificationId,
+        `${authorityName}_${index}_notification_id`
+      ),
+      reason: requiredString(event.reason, `${authorityName}_${index}_reason`)
+    };
+  });
+
+  return events.length ? events : undefined;
+}
+
+function snapshotLaunchWorkOrderSlaEventsFromPayload(
+  value: unknown,
+  authorityName: string,
+  workOrderCreatedAt: string
+): LaunchWorkOrderSlaEvent[] | undefined {
+  const events = optionalRecordArray(value, authorityName).map((event, index) => {
+    const createdAt = requiredIsoTimestamp(event.createdAt, `${authorityName}_${index}_created_at`);
+    const previousDueAt = optionalSettingTimestamp(
+      event.previousDueAt,
+      `${authorityName}_${index}_previous_due_at`
+    );
+    const nextDueAt = optionalSettingTimestamp(
+      event.nextDueAt,
+      `${authorityName}_${index}_next_due_at`
+    );
+    const type = requiredEnumValue(
+      event.type,
+      launchWorkOrderSlaEventTypes,
+      `${authorityName}_${index}_type`
+    );
+
+    assertSnapshotTimestampOnOrAfter({
+      authorityName: `${authorityName}_${index}_created`,
+      candidate: createdAt,
+      minimum: workOrderCreatedAt
+    });
+
+    if (type === "due_date_changed" && (!previousDueAt || !nextDueAt)) {
+      throw new Error("snapshot_launch_work_order_sla_event_lifecycle_authority_invalid");
+    }
+
+    return {
+      actorId: requiredString(event.actorId, `${authorityName}_${index}_actor_id`),
+      actorName: requiredString(event.actorName, `${authorityName}_${index}_actor_name`),
+      createdAt,
+      id: requiredString(event.id, `${authorityName}_${index}_id`),
+      message: requiredString(event.message, `${authorityName}_${index}_message`),
+      nextDueAt,
+      notificationId: optionalSettingString(
+        event.notificationId,
+        `${authorityName}_${index}_notification_id`
+      ),
+      previousDueAt,
+      type
+    };
+  });
+
+  return events.length ? events : undefined;
+}
+
+function snapshotLaunchWorkOrderFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown; title?: unknown };
+  tenantExternalKey: string;
+}): LaunchWorkOrder {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_launch_work_order",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    launchWorkOrderStatuses,
+    "snapshot_launch_work_order_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_launch_work_order",
+    payloadStatus: status,
+    row: input.row,
+    statuses: launchWorkOrderStatuses
+  });
+
+  const title = requiredString(input.payload.title, "snapshot_launch_work_order_title");
+  assertSnapshotRowTitleMatches({
+    authorityName: "snapshot_launch_work_order",
+    row: input.row,
+    title
+  });
+
+  const createdAt = requiredIsoTimestamp(
+    input.payload.createdAt,
+    "snapshot_launch_work_order_created_at"
+  );
+  const dueAt = requiredIsoTimestamp(input.payload.dueAt, "snapshot_launch_work_order_due_at");
+  const updatedAt = optionalSettingTimestamp(
+    input.payload.updatedAt,
+    "snapshot_launch_work_order_updated_at"
+  );
+  const completedAt = optionalSettingTimestamp(
+    input.payload.completedAt,
+    "snapshot_launch_work_order_completed_at"
+  );
+  const slaBreachedAt = optionalSettingTimestamp(
+    input.payload.slaBreachedAt,
+    "snapshot_launch_work_order_sla_breached_at"
+  );
+  const slaStatus = optionalSettingEnumValue(
+    input.payload.slaStatus,
+    launchWorkOrderSlaStatuses,
+    "snapshot_launch_work_order_sla_status"
+  );
+  const ownerUserId = optionalSettingString(
+    input.payload.ownerUserId,
+    "snapshot_launch_work_order_owner_user_id"
+  );
+  const ownerName = optionalSettingString(
+    input.payload.ownerName,
+    "snapshot_launch_work_order_owner_name"
+  );
+
+  assertSnapshotOptionalIdentityPair({
+    authorityName: "snapshot_launch_work_order_owner",
+    left: ownerUserId,
+    right: ownerName
+  });
+
+  for (const [authorityName, candidate] of [
+    ["snapshot_launch_work_order_due", dueAt],
+    ["snapshot_launch_work_order_updated", updatedAt],
+    ["snapshot_launch_work_order_completed", completedAt],
+    ["snapshot_launch_work_order_sla_breached", slaBreachedAt]
+  ] as const) {
+    assertSnapshotTimestampOnOrAfter({
+      authorityName,
+      candidate,
+      minimum: createdAt
+    });
+  }
+
+  if (
+    (status === "completed" && !completedAt) ||
+    (status !== "completed" && completedAt) ||
+    (slaStatus === "breached" && !slaBreachedAt)
+  ) {
+    throw new Error("snapshot_launch_work_order_lifecycle_authority_invalid");
+  }
+
+  const escalationHistory = snapshotLaunchWorkOrderEscalationHistoryFromPayload(
+    input.payload.escalationHistory,
+    "snapshot_launch_work_order_escalation_history",
+    createdAt
+  );
+  const escalationLevel = optionalSettingNonNegativeInteger(
+    input.payload.escalationLevel,
+    "snapshot_launch_work_order_escalation_level"
+  );
+  const maxEscalationHistoryLevel = Math.max(
+    0,
+    ...(escalationHistory ?? []).map((event) => event.level)
+  );
+
+  if (
+    (status === "blocked" && !escalationLevel && !escalationHistory?.length) ||
+    (escalationLevel !== undefined && escalationLevel < maxEscalationHistoryLevel)
+  ) {
+    throw new Error("snapshot_launch_work_order_escalation_authority_invalid");
+  }
+
+  return {
+    assignmentHistory: snapshotLaunchWorkOrderAssignmentHistoryFromPayload(
+      input.payload.assignmentHistory,
+      "snapshot_launch_work_order_assignment_history",
+      createdAt
+    ),
+    category: requiredEnumValue(
+      input.payload.category,
+      launchWorkOrderCategories,
+      "snapshot_launch_work_order_category"
+    ),
+    completedAt,
+    createdAt,
+    description: requiredString(
+      input.payload.description,
+      "snapshot_launch_work_order_description"
+    ),
+    dueAt,
+    escalationHistory,
+    escalationLevel,
+    id,
+    organizationUnitId: requiredString(
+      input.payload.organizationUnitId,
+      "snapshot_launch_work_order_organization_unit_id"
+    ),
+    organizationUnitName: requiredString(
+      input.payload.organizationUnitName,
+      "snapshot_launch_work_order_organization_unit_name"
+    ),
+    ownerName,
+    ownerUserId,
+    priority: requiredEnumValue(
+      input.payload.priority,
+      launchWorkOrderPriorities,
+      "snapshot_launch_work_order_priority"
+    ),
+    slaBreachedAt,
+    slaEvents: snapshotLaunchWorkOrderSlaEventsFromPayload(
+      input.payload.slaEvents,
+      "snapshot_launch_work_order_sla_events",
+      createdAt
+    ),
+    slaStatus,
+    sourceAction: optionalSettingEnumValue(
+      input.payload.sourceAction,
+      districtLaunchUnitActions,
+      "snapshot_launch_work_order_source_action"
+    ),
+    sourceApprovalRequirementId: optionalSettingString(
+      input.payload.sourceApprovalRequirementId,
+      "snapshot_launch_work_order_source_approval_requirement_id"
+    ),
+    sourceNotificationId: optionalSettingString(
+      input.payload.sourceNotificationId,
+      "snapshot_launch_work_order_source_notification_id"
+    ),
+    sourcePolicyViolationId: optionalSettingString(
+      input.payload.sourcePolicyViolationId,
+      "snapshot_launch_work_order_source_policy_violation_id"
+    ),
+    status,
+    tenantId: input.tenantExternalKey,
+    title,
+    updatedAt
+  };
+}
+
+export function snapshotOperationalWorkflowCollectionsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): SnapshotOperationalWorkflowCollections {
+  const collections: SnapshotOperationalWorkflowCollections = {
+    adminNotifications: [],
+    enterpriseIncidents: [],
+    launchWorkOrders: [],
+    reviewTasks: [],
+    sessionPolicyExceptionApprovals: []
+  };
+
+  for (const row of input.rows) {
+    const record = row as WorkerSnapshotOperationalRecordRow & {
+      status?: unknown;
+      title?: unknown;
+    };
+    const payload = requiredRecord(record.payload, "snapshot_operational_workflow_payload");
+    const recordType = requiredEnumValue(
+      record.record_type,
+      snapshotOperationalWorkflowRecordTypeSet,
+      "snapshot_operational_workflow_record_type"
+    );
+
+    if (recordType === "admin_notification") {
+      collections.adminNotifications.push(
+        snapshotAdminNotificationFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    if (recordType === "enterprise_incident") {
+      collections.enterpriseIncidents.push(
+        snapshotEnterpriseIncidentFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    if (recordType === "launch_work_order") {
+      collections.launchWorkOrders.push(
+        snapshotLaunchWorkOrderFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    if (recordType === "review_task") {
+      collections.reviewTasks.push(
+        snapshotReviewTaskFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    collections.sessionPolicyExceptionApprovals.push(
+      snapshotSessionPolicyExceptionApprovalFromRow({
+        payload,
+        row: record,
+        tenantExternalKey: input.tenantExternalKey
+      })
+    );
+  }
+
+  return collections;
+}
+
 function snapshotStableOperationalCollectionKey(
   row: WorkerSnapshotOperationalRecordRow,
   payload: Record<string, unknown>,
@@ -6890,6 +8178,13 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
         [...snapshotDataGovernanceBillingOperationalRecordTypes]
       ]
     );
+    const operationalWorkflowResult = await client.query(
+      snapshotOperationalWorkflowReadModelSql,
+      [
+        tenantUuid,
+        [...snapshotOperationalWorkflowRecordTypes]
+      ]
+    );
     const tenantRow = snapshotTenantCoreRowFromQueryRow(
       tenantResult.rows[0],
       input.tenantExternalKey
@@ -7047,6 +8342,14 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       rows: dataGovernanceBillingResult.rows,
       tenantExternalKey: input.tenantExternalKey
     });
+    await assertSnapshotOperationalRecordPayloadDigestsByType(
+      operationalWorkflowResult.rows,
+      snapshotOperationalWorkflowRecordTypeSet
+    );
+    const operationalWorkflowCollections = snapshotOperationalWorkflowCollectionsFromRows({
+      rows: operationalWorkflowResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
 
     await client.query("COMMIT");
     inTransaction = false;
@@ -7063,6 +8366,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       compliancePolicies,
       ...complianceEvidenceCollections,
       ...dataGovernanceBillingCollections,
+      ...operationalWorkflowCollections,
       ...operationsEvidenceCollections,
       curriculumStandards,
       exportPolicy,

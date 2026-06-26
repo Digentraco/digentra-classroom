@@ -10466,3 +10466,26 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 304/304;
   `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
   6/6; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-26: Extended the Worker snapshot PostgreSQL authority boundary with
+  operational workflow queues. `snapshotReadModel.ts` now reads tenant-scoped
+  `admin_notification`, `enterprise_incident`, `launch_work_order`,
+  `review_task`, and `session_policy_exception_approval` operational records
+  through a dedicated digest-verified SQL read model, validates notification
+  status/read/resolution lifecycle, incident runbook and timeline evidence,
+  launch work-order owner/escalation/SLA lifecycle, review-task assignment and
+  completion evidence, and session-policy exception approval reviewer/expiry
+  lifecycle. The Worker snapshot core authority now exposes
+  `adminNotifications`, `enterpriseIncidents`, `launchWorkOrders`,
+  `reviewTasks`, and `sessionPolicyExceptionApprovals` from PostgreSQL instead
+  of JSON fallback surfaces. Malformed approved session-exception authority now
+  rolls back and returns the unavailable sentinel before the not-migrated
+  marker. The Cloudflare API Worker contract pins the workflow SQL, record
+  type set, mapper, lifecycle sentinels, happy-path query order, and rollback
+  regression. Remaining Worker snapshot authority gaps are now 7 fields:
+  `user`, `implementationChecklist`, `implementationSummary`,
+  `launchReadiness`, `launchSlaDigests`, `tenantHealth`, and
+  `customerSuccessPlan`. Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 305/305;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  6/6; `npm run lint` passed; and scoped `git diff --check` passed.
