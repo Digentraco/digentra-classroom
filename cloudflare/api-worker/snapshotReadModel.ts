@@ -14,6 +14,8 @@ import type {
   AssignmentStatus,
   BillingStatus,
   ClassroomGroup,
+  CompliancePolicyRule,
+  CompliancePolicyRuleVersion,
   EnterpriseInvitation,
   EnterprisePermission,
   EnterpriseInvitationStatus,
@@ -359,6 +361,7 @@ export type WorkerSnapshotCoreAuthority<
   organizationUnits: OrganizationUnit[];
   policyDecisions: PolicyDecision[];
   policyViolations: PolicyViolation[];
+  compliancePolicies: CompliancePolicyRule[];
   resources: GeneratedResource[];
   rolePermissions: RolePermissionMatrixItem[];
   rootUser: EnterpriseUser;
@@ -623,6 +626,15 @@ WHERE tenant_id = $1
   AND deleted_at IS NULL
   AND record_type = 'policy_violation'
 ORDER BY order_index ASC NULLS LAST, occurred_at DESC NULLS LAST, updated_at DESC
+`;
+
+export const snapshotCompliancePoliciesOperationalReadModelSql = `
+SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = 'compliance_policy'
+ORDER BY order_index ASC NULLS LAST, external_key ASC
 `;
 
 export const snapshotIntegrationsCoreReadModelSql = `
@@ -1023,6 +1035,13 @@ const policyViolationStatuses = new Set<PolicyViolation["status"]>([
   "open",
   "acknowledged",
   "resolved"
+]);
+const policyRuleStatuses = new Set<CompliancePolicyRule["status"]>(["enabled", "disabled"]);
+const policyRuleApprovalStatuses = new Set<NonNullable<CompliancePolicyRule["approvalStatus"]>>([
+  "draft",
+  "pending_approval",
+  "approved",
+  "rejected"
 ]);
 const policyEntityTypes = new Set<PolicyDecision["entityType"]>([
   "workspace",
@@ -2391,6 +2410,174 @@ function snapshotStableOperationalCollectionKey(
     requiredString(row.external_key, authorityName);
 }
 
+function optionalUniqueStringArray(value: unknown, authorityName: string): string[] | undefined {
+  const items = optionalStringArray(value, authorityName);
+
+  if (!items.length) {
+    return undefined;
+  }
+
+  const uniqueItems = Array.from(new Set(items));
+
+  if (uniqueItems.length !== items.length) {
+    throw new Error(`${authorityName}_authority_invalid`);
+  }
+
+  return uniqueItems;
+}
+
+function snapshotCompliancePolicyVersionFromRecord(
+  value: unknown,
+  authorityName: string
+): CompliancePolicyRuleVersion {
+  const version = requiredRecord(value, authorityName);
+
+  return {
+    approvalStatus: requiredEnumValue(
+      version.approvalStatus,
+      policyRuleApprovalStatuses,
+      `${authorityName}_approval_status`
+    ),
+    approvedAt: optionalSettingTimestamp(version.approvedAt, `${authorityName}_approved_at`),
+    approvedByName: optionalSettingString(
+      version.approvedByName,
+      `${authorityName}_approved_by_name`
+    ),
+    changeSummary: optionalSettingString(
+      version.changeSummary,
+      `${authorityName}_change_summary`
+    ),
+    createdAt: requiredIsoTimestamp(version.createdAt, `${authorityName}_created_at`),
+    effect: requiredEnumValue(version.effect, policyEffects, `${authorityName}_effect`),
+    effectiveAt: optionalSettingTimestamp(version.effectiveAt, `${authorityName}_effective_at`),
+    organizationUnitIds: optionalUniqueStringArray(
+      version.organizationUnitIds,
+      `${authorityName}_organization_unit_ids`
+    ),
+    severity: requiredEnumValue(version.severity, policySeverities, `${authorityName}_severity`),
+    status: requiredEnumValue(version.status, policyRuleStatuses, `${authorityName}_status`),
+    version: requiredPositiveInteger(version.version, `${authorityName}_version`)
+  };
+}
+
+export function snapshotCompliancePoliciesFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): CompliancePolicyRule[] {
+  if (!input.rows.length) {
+    throw new Error("snapshot_compliance_policy_collection_authority_missing");
+  }
+
+  return input.rows.map((row) => {
+    const policyRow = row as WorkerSnapshotOperationalRecordRow;
+    const payload = requiredRecord(policyRow.payload, "snapshot_compliance_policy_payload");
+    const stableKey = snapshotStableOperationalCollectionKey(
+      policyRow,
+      payload,
+      "snapshot_compliance_policy_external_key"
+    );
+    const id = requiredString(payload.id, "snapshot_compliance_policy_id");
+    const tenantId = optionalSettingString(
+      payload.tenantId,
+      "snapshot_compliance_policy_tenant_id"
+    );
+
+    if (id !== stableKey) {
+      throw new Error("snapshot_compliance_policy_external_key_authority_mismatch");
+    }
+
+    if (tenantId && tenantId !== input.tenantExternalKey) {
+      throw new Error("snapshot_compliance_policy_tenant_authority_mismatch");
+    }
+
+    const version = optionalSettingPositiveInteger(
+      payload.version,
+      "snapshot_compliance_policy_version"
+    );
+    const previousVersion = optionalSettingPositiveInteger(
+      payload.previousVersion,
+      "snapshot_compliance_policy_previous_version"
+    );
+
+    if (version !== undefined && previousVersion !== undefined && previousVersion >= version) {
+      throw new Error("snapshot_compliance_policy_version_authority_invalid");
+    }
+
+    return {
+      action: requiredEnumValue(
+        payload.action,
+        policyActions,
+        "snapshot_compliance_policy_action"
+      ),
+      approvalStatus: optionalSettingEnumValue(
+        payload.approvalStatus,
+        policyRuleApprovalStatuses,
+        "snapshot_compliance_policy_approval_status"
+      ),
+      approvedAt: optionalSettingTimestamp(
+        payload.approvedAt,
+        "snapshot_compliance_policy_approved_at"
+      ),
+      approvedByName: optionalSettingString(
+        payload.approvedByName,
+        "snapshot_compliance_policy_approved_by_name"
+      ),
+      changeSummary: optionalSettingString(
+        payload.changeSummary,
+        "snapshot_compliance_policy_change_summary"
+      ),
+      description: requiredString(payload.description, "snapshot_compliance_policy_description"),
+      effect: requiredEnumValue(
+        payload.effect,
+        policyEffects,
+        "snapshot_compliance_policy_effect"
+      ),
+      effectiveAt: optionalSettingTimestamp(
+        payload.effectiveAt,
+        "snapshot_compliance_policy_effective_at"
+      ),
+      id,
+      name: requiredString(payload.name, "snapshot_compliance_policy_name"),
+      organizationUnitIds: optionalUniqueStringArray(
+        payload.organizationUnitIds,
+        "snapshot_compliance_policy_organization_unit_ids"
+      ),
+      previousVersion,
+      rollbackVersion: optionalSettingPositiveInteger(
+        payload.rollbackVersion,
+        "snapshot_compliance_policy_rollback_version"
+      ),
+      severity: requiredEnumValue(
+        payload.severity,
+        policySeverities,
+        "snapshot_compliance_policy_severity"
+      ),
+      status: requiredEnumValue(
+        payload.status,
+        policyRuleStatuses,
+        "snapshot_compliance_policy_status"
+      ),
+      tenantId: input.tenantExternalKey,
+      updatedAt: optionalSettingTimestamp(
+        payload.updatedAt,
+        "snapshot_compliance_policy_updated_at"
+      ),
+      version,
+      versionHistory: payload.versionHistory === undefined || payload.versionHistory === null
+        ? undefined
+        : requiredRecordArray(
+            payload.versionHistory,
+            "snapshot_compliance_policy_version_history"
+          ).map((versionRecord) =>
+            snapshotCompliancePolicyVersionFromRecord(
+              versionRecord,
+              "snapshot_compliance_policy_version_history"
+            )
+          )
+    };
+  });
+}
+
 export function snapshotPolicyViolationsFromRows(input: {
   policyDecisions: PolicyDecision[];
   rows: QueryResultRow[];
@@ -3134,6 +3321,10 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       snapshotPolicyViolationsOperationalReadModelSql,
       [tenantUuid]
     );
+    const compliancePolicyResult = await client.query(
+      snapshotCompliancePoliciesOperationalReadModelSql,
+      [tenantUuid]
+    );
     const rolePermissionResult = await client.query(
       snapshotRolePermissionsOperationalReadModelSql,
       [tenantUuid]
@@ -3209,6 +3400,14 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       tenantExternalKey: input.tenantExternalKey
     });
     await assertSnapshotOperationalRecordPayloadDigests(
+      compliancePolicyResult.rows,
+      "compliance_policy"
+    );
+    const compliancePolicies = snapshotCompliancePoliciesFromRows({
+      rows: compliancePolicyResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertSnapshotOperationalRecordPayloadDigests(
       rolePermissionResult.rows,
       "role_permission"
     );
@@ -3230,6 +3429,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       assignments,
       branding,
       classrooms,
+      compliancePolicies,
       exportPolicy,
       integrations,
       invitations,

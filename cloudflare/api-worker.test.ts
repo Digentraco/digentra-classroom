@@ -779,6 +779,56 @@ function snapshotPolicyViolationOperationalRow(input: {
   };
 }
 
+function snapshotCompliancePolicyOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "policy_resource_generation_review";
+  const payload = input.payload ?? {
+    action: "resource.generate",
+    approvalStatus: "approved",
+    approvedAt: "2026-06-20T09:00:00.000Z",
+    approvedByName: "Northview Admin",
+    changeSummary: "Require curriculum review for generated resources.",
+    description: "Generated classroom resources require curriculum lead review.",
+    effect: "require_approval",
+    effectiveAt: "2026-06-20T09:00:00.000Z",
+    id: externalKey,
+    name: "Generated Resource Review",
+    organizationUnitIds: ["org_school_northview_elementary"],
+    previousVersion: 1,
+    severity: "warning",
+    status: "enabled",
+    tenantId: "tenant_northview",
+    updatedAt: "2026-06-21T09:00:00.000Z",
+    version: 2,
+    versionHistory: [
+      {
+        approvalStatus: "approved",
+        approvedAt: "2026-06-01T09:00:00.000Z",
+        approvedByName: "Northview Admin",
+        changeSummary: "Initial policy rule.",
+        createdAt: "2026-06-01T09:00:00.000Z",
+        effect: "require_approval",
+        effectiveAt: "2026-06-01T09:00:00.000Z",
+        organizationUnitIds: ["org_school_northview_elementary"],
+        severity: "warning",
+        status: "enabled",
+        version: 1
+      }
+    ]
+  };
+
+  return {
+    external_key: externalKey,
+    payload,
+    payload_integrity_version: "canonical-json-sha256-v1",
+    payload_sha256: input.tamperDigest ? "0".repeat(64) : operationalRecordPayloadDigest(payload),
+    record_type: "compliance_policy"
+  };
+}
+
 function snapshotSessionRow(
   proof: WorkerSessionProofFixture,
   overrides: QueryResultRow = {}
@@ -1566,6 +1616,7 @@ function fakePostgresClient(input: {
   failSnapshotIntegrationsCoreSelect?: boolean;
   failSnapshotInvitationsCoreSelect?: boolean;
   failSnapshotOrganizationUnitsCoreSelect?: boolean;
+  failSnapshotCompliancePoliciesOperationalSelect?: boolean;
   failSnapshotPolicyDecisionsCoreSelect?: boolean;
   failSnapshotPolicyViolationsOperationalSelect?: boolean;
   failSnapshotRolePermissionsOperationalSelect?: boolean;
@@ -1638,6 +1689,7 @@ function fakePostgresClient(input: {
   snapshotIntegrationRows?: QueryResultRow[];
   snapshotInvitationRows?: QueryResultRow[];
   snapshotOrganizationUnitRows?: QueryResultRow[];
+  snapshotCompliancePolicyRows?: QueryResultRow[];
   snapshotPolicyDecisionRows?: QueryResultRow[];
   snapshotPolicyViolationRows?: QueryResultRow[];
   snapshotRolePermissionRows?: QueryResultRow[];
@@ -2322,6 +2374,16 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotCompliancePoliciesOperationalSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("record_type = 'compliance_policy'") &&
+        text.includes("payload_sha256") &&
+        text.includes("ORDER BY order_index ASC NULLS LAST")
+      ) {
+        throw new Error("simulated snapshot compliance policies operational failure");
+      }
+
+      if (
         input.failProcurementIdentityCountsSelect &&
         text.includes("FROM enterprise_users users") &&
         text.includes("completed_access_reviews")
@@ -2535,6 +2597,17 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotPolicyViolationRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("record_type = 'compliance_policy'") &&
+        text.includes("payload_sha256") &&
+        text.includes("ORDER BY order_index ASC NULLS LAST")
+      ) {
+        return {
+          rows: input.snapshotCompliancePolicyRows ?? []
         };
       }
 
@@ -4604,6 +4677,7 @@ describe("Cloudflare API Worker", () => {
       snapshotApprovalRows: [snapshotApprovalOperationalRow()],
       snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
       snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
       snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
       snapshotInvitationRows: [snapshotInvitationCoreRow()],
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
@@ -4705,14 +4779,18 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[18]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[18]?.values).toEqual([expectedTenantUuid]);
     expect(fakeClient.calls[19]?.text).toContain("FROM enterprise_operational_records");
-    expect(fakeClient.calls[19]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[19]?.text).toContain("record_type = 'compliance_policy'");
     expect(fakeClient.calls[19]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[19]?.values).toEqual([expectedTenantUuid]);
     expect(fakeClient.calls[20]?.text).toContain("FROM enterprise_operational_records");
-    expect(fakeClient.calls[20]?.text).toContain("record_type = 'approval_request'");
+    expect(fakeClient.calls[20]?.text).toContain("record_type = 'role_permission'");
     expect(fakeClient.calls[20]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[20]?.values).toEqual([expectedTenantUuid]);
-    expect(fakeClient.calls[21]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[21]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[21]?.text).toContain("record_type = 'approval_request'");
+    expect(fakeClient.calls[21]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[21]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[22]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -5454,9 +5532,11 @@ describe("Cloudflare API Worker", () => {
       snapshotApprovalRows: [snapshotApprovalOperationalRow({ tamperDigest: true })],
       snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
       snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
       snapshotInvitationRows: [snapshotInvitationCoreRow()],
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
       snapshotSessionRows: [snapshotSessionRow(sessionProof)],
       snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
       snapshotTemplateRows: [snapshotTemplateCoreRow()],
@@ -5500,6 +5580,80 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("rolls back enterprise snapshot compliance-policy hydration when PostgreSQL version authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotCompliancePolicyRows: [
+        snapshotCompliancePolicyOperationalRow({
+          payload: {
+            action: "resource.generate",
+            approvalStatus: "approved",
+            description: "Generated classroom resources require curriculum lead review.",
+            effect: "require_approval",
+            id: "policy_resource_generation_review",
+            name: "Generated Resource Review",
+            previousVersion: 3,
+            severity: "warning",
+            status: "enabled",
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-21T09:00:00.000Z",
+            version: 2
+          }
+        })
+      ],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_operational_records") &&
+          call.text.includes("record_type = 'compliance_policy'") &&
+          call.text.includes("payload_sha256")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("rolls back enterprise snapshot policy-violation hydration when PostgreSQL decision authority conflicts", async () => {
     const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
@@ -5507,6 +5661,7 @@ describe("Cloudflare API Worker", () => {
       snapshotApprovalRows: [snapshotApprovalOperationalRow()],
       snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
       snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
       snapshotInvitationRows: [snapshotInvitationCoreRow()],
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
@@ -5580,6 +5735,7 @@ describe("Cloudflare API Worker", () => {
       snapshotApprovalRows: [snapshotApprovalOperationalRow()],
       snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
       snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
       snapshotInvitationRows: [snapshotInvitationCoreRow()],
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotResourceRows: [snapshotResourceCoreRow()],
@@ -5651,6 +5807,7 @@ describe("Cloudflare API Worker", () => {
       ],
       snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
       snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
       snapshotInvitationRows: [snapshotInvitationCoreRow()],
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotResourceRows: [snapshotResourceCoreRow()],

@@ -118,8 +118,16 @@ context compaction.
   authority against the related PostgreSQL policy decision, and rejects
   impossible lifecycle states such as open violations with acknowledgement or
   resolved metadata.
+  The same boundary now hydrates `compliancePolicies` from
+  `enterprise_operational_records` where `record_type = 'compliance_policy'`,
+  verifies canonical payload digests, requires non-empty PostgreSQL policy
+  authority, validates payload id/external-key/tenant consistency, action/effect/
+  status/severity/approval enums, unique organization-unit scope, positive
+  policy versions, monotonic previous-version authority, optional lifecycle
+  timestamps, and version-history records before policy decisions can trust the
+  rules.
   Verification for this slice:
-  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 294/294;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 295/295;
   `npm run typecheck`; `npm run verify:cloudflare-api-worker` passed 6/6;
   `npm run lint`; and `git diff --check`. The database completion gate was
   regenerated after the targeted
