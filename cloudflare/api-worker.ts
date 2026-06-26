@@ -61,6 +61,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL?: string;
   ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION?: string;
   ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL?: string;
+  ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL?: string;
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
@@ -146,6 +147,7 @@ type ApiWorkerConfig = {
   aiPolicyDecisionsReadModelEnabled: boolean;
   aiProviderDispatchExecutionEnabled: boolean;
   aiProviderCredentialsReadModelEnabled: boolean;
+  aiProviderCredentialsWriteModelEnabled: boolean;
   aiProviderObservabilityReadModelEnabled: boolean;
   aiSafetyEvaluationsReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
@@ -342,6 +344,22 @@ type EnterpriseAiProviderCredentialResponse = {
   status: EnterpriseAiProviderCredentialStatus;
   tenantId: string;
   updatedAt: string;
+};
+type AiProviderCredentialWriteInput = {
+  allowedModalities?: EnterpriseAiJobModality[];
+  credentialType?: EnterpriseAiProviderCredentialType;
+  displayName: string;
+  externalKey?: string;
+  metadata?: {
+    ticket?: string;
+  };
+  providerKey: EnterpriseAiProviderKey;
+  rotateFromCredentialId?: string;
+  rotationDueAt?: string;
+  rotationReason?: string;
+  secretHash?: string;
+  secretRef: string;
+  status?: EnterpriseAiProviderCredentialStatus;
 };
 type PolicyRuleEffect = "allow" | "block" | "require_approval";
 type PolicyDecision = {
@@ -3483,6 +3501,104 @@ JOIN enterprise_tenants tenants
 WHERE credentials.tenant_id = $1
 ORDER BY credentials.updated_at DESC, credentials.id ASC
 `;
+const aiProviderCredentialPreviousForUpdateSql = `
+SELECT credentials.id::text AS id,
+  tenants.external_key AS tenant_external_key,
+  credentials.provider_key,
+  credentials.external_key,
+  credentials.display_name,
+  credentials.status,
+  credentials.credential_type,
+  credentials.secret_ref,
+  credentials.allowed_modalities,
+  credentials.metadata,
+  credentials.rotated_from_credential_id::text AS rotated_from_credential_id,
+  credentials.rotation_reason,
+  credentials.rotation_due_at,
+  credentials.rotated_at,
+  credentials.last_used_at,
+  credentials.disabled_at,
+  credentials.created_at,
+  credentials.updated_at
+FROM enterprise_ai_provider_credentials credentials
+JOIN enterprise_tenants tenants
+  ON tenants.id = credentials.tenant_id
+  AND tenants.deleted_at IS NULL
+WHERE credentials.tenant_id = $1
+  AND credentials.id = $2::uuid
+  AND credentials.provider_key = $3
+FOR UPDATE
+`;
+const aiProviderCredentialUpsertSql = `
+INSERT INTO enterprise_ai_provider_credentials (
+  tenant_id, provider_key, external_key, display_name, status,
+  credential_type, secret_ref, secret_hash, allowed_modalities, metadata,
+  rotated_from_credential_id, rotation_reason, rotation_due_at, rotated_at,
+  disabled_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb, $10::jsonb,
+  $11::uuid, $12, $13::timestamptz, $14::timestamptz,
+  CASE WHEN $5 = 'disabled' THEN now() ELSE NULL END)
+ON CONFLICT (tenant_id, provider_key, external_key)
+WHERE external_key IS NOT NULL
+DO UPDATE SET
+  display_name = EXCLUDED.display_name,
+  status = EXCLUDED.status,
+  credential_type = EXCLUDED.credential_type,
+  secret_ref = EXCLUDED.secret_ref,
+  secret_hash = EXCLUDED.secret_hash,
+  allowed_modalities = EXCLUDED.allowed_modalities,
+  metadata = EXCLUDED.metadata,
+  rotated_from_credential_id = COALESCE(
+    EXCLUDED.rotated_from_credential_id,
+    enterprise_ai_provider_credentials.rotated_from_credential_id
+  ),
+  rotation_reason = COALESCE(
+    EXCLUDED.rotation_reason,
+    enterprise_ai_provider_credentials.rotation_reason
+  ),
+  rotation_due_at = COALESCE(
+    EXCLUDED.rotation_due_at,
+    enterprise_ai_provider_credentials.rotation_due_at
+  ),
+  rotated_at = COALESCE(
+    EXCLUDED.rotated_at,
+    enterprise_ai_provider_credentials.rotated_at
+  ),
+  disabled_at = CASE
+    WHEN EXCLUDED.status = 'disabled' THEN COALESCE(enterprise_ai_provider_credentials.disabled_at, now())
+    ELSE NULL
+  END,
+  updated_at = now()
+RETURNING id::text AS id,
+  $15::text AS tenant_external_key,
+  provider_key,
+  external_key,
+  display_name,
+  status,
+  credential_type,
+  secret_ref,
+  allowed_modalities,
+  metadata,
+  rotated_from_credential_id::text AS rotated_from_credential_id,
+  rotation_reason,
+  rotation_due_at,
+  rotated_at,
+  last_used_at,
+  disabled_at,
+  created_at,
+  updated_at
+`;
+const aiProviderCredentialDisablePreviousSql = `
+UPDATE enterprise_ai_provider_credentials
+SET status = 'disabled',
+  disabled_at = COALESCE(disabled_at, now()),
+  metadata = COALESCE(metadata, '{}'::jsonb) || $3::jsonb,
+  updated_at = now()
+WHERE tenant_id = $1
+  AND id = $2::uuid
+  AND id <> $4::uuid
+`;
 const analyticsReadModelSql = `
 SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version, updated_at
 FROM enterprise_operational_records
@@ -4505,6 +4621,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL,
       false
     ),
+    aiProviderCredentialsWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_WRITE_MODEL,
+      false
+    ),
     aiProviderObservabilityReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL,
       false
@@ -5149,6 +5269,229 @@ async function aiModelConfigWriteInputFromRequest(
     modelId: aiModelConfigWriteString(parsed, "modelId", 240),
     providerKey,
     safetyPolicy: aiModelConfigPolicyInputObject(parsed.safetyPolicy),
+    ...(status ? { status } : {})
+  };
+}
+
+const workerUuidPattern =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const aiProviderCredentialMetadataTicketPattern =
+  /^(?:AI|CHG|INC|JIRA|OPS|SEC|TICKET)-[A-Z0-9][A-Z0-9_-]{1,80}$/i;
+
+function optionalAiProviderCredentialWriteString(
+  body: Record<string, unknown>,
+  key: string,
+  maxLength: number
+): string | undefined {
+  const value = body[key];
+
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const trimmed = value.trim();
+
+  if (!trimmed || trimmed.length > maxLength) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return trimmed;
+}
+
+function aiProviderCredentialWriteMetadata(
+  value: unknown
+): AiProviderCredentialWriteInput["metadata"] {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (!isRecord(value)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(value);
+
+  if (keys.some((key) => key !== "ticket")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (value.ticket === undefined || value.ticket === null) {
+    return undefined;
+  }
+
+  if (typeof value.ticket !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const ticket = value.ticket.trim();
+
+  if (!aiProviderCredentialMetadataTicketPattern.test(ticket)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    ticket
+  };
+}
+
+function aiProviderCredentialWriteModalities(value: unknown): EnterpriseAiJobModality[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (!Array.isArray(value)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const modalities = value.map((item) => {
+    const candidate = nonEmptyString(item);
+
+    if (!candidate || !enterpriseAiJobModalities.has(candidate as EnterpriseAiJobModality)) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    return candidate as EnterpriseAiJobModality;
+  });
+
+  return [...new Set(modalities)];
+}
+
+function aiProviderCredentialWriteProviderKey(value: unknown): EnterpriseAiProviderKey {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !enterpriseAiProviderKeys.has(candidate as EnterpriseAiProviderKey)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return candidate as EnterpriseAiProviderKey;
+}
+
+function aiProviderCredentialWriteStatus(
+  value: unknown
+): EnterpriseAiProviderCredentialStatus {
+  const candidate = nonEmptyString(value);
+
+  if (
+    !candidate ||
+    !["active", "disabled", "rotating"].includes(candidate)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return candidate as EnterpriseAiProviderCredentialStatus;
+}
+
+function aiProviderCredentialWriteType(
+  value: unknown
+): EnterpriseAiProviderCredentialType {
+  const candidate = nonEmptyString(value);
+
+  if (
+    !candidate ||
+    !["encrypted_secret", "env", "external_vault"].includes(candidate)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return candidate as EnterpriseAiProviderCredentialType;
+}
+
+async function aiProviderCredentialWriteInputFromRequest(
+  request: Request
+): Promise<AiProviderCredentialWriteInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 16_384) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!request.body) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (!rawBody.trim() || rawBody.length > 16_384) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (
+    keys.some((key) =>
+      key !== "allowedModalities" &&
+      key !== "credentialType" &&
+      key !== "displayName" &&
+      key !== "externalKey" &&
+      key !== "metadata" &&
+      key !== "providerKey" &&
+      key !== "rotateFromCredentialId" &&
+      key !== "rotationDueAt" &&
+      key !== "rotationReason" &&
+      key !== "secretHash" &&
+      key !== "secretRef" &&
+      key !== "status"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const providerKey = aiProviderCredentialWriteProviderKey(parsed.providerKey);
+  const status = parsed.status === undefined
+    ? undefined
+    : aiProviderCredentialWriteStatus(parsed.status);
+  const credentialType = parsed.credentialType === undefined
+    ? undefined
+    : aiProviderCredentialWriteType(parsed.credentialType);
+  const rotateFromCredentialId = optionalAiProviderCredentialWriteString(
+    parsed,
+    "rotateFromCredentialId",
+    36
+  );
+  const rotationDueAt = optionalAiProviderCredentialWriteString(parsed, "rotationDueAt", 80);
+
+  if (rotateFromCredentialId && !workerUuidPattern.test(rotateFromCredentialId)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (rotationDueAt && !Number.isFinite(Date.parse(rotationDueAt))) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    allowedModalities: aiProviderCredentialWriteModalities(parsed.allowedModalities),
+    ...(credentialType ? { credentialType } : {}),
+    displayName: aiModelConfigWriteString(parsed, "displayName", 240),
+    externalKey: optionalAiProviderCredentialWriteString(parsed, "externalKey", 160),
+    metadata: aiProviderCredentialWriteMetadata(parsed.metadata),
+    providerKey,
+    ...(rotateFromCredentialId ? { rotateFromCredentialId } : {}),
+    ...(rotationDueAt ? { rotationDueAt } : {}),
+    rotationReason: optionalAiProviderCredentialWriteString(parsed, "rotationReason", 500),
+    secretHash: optionalAiProviderCredentialWriteString(parsed, "secretHash", 240),
+    secretRef: aiModelConfigWriteString(parsed, "secretRef", 240),
     ...(status ? { status } : {})
   };
 }
@@ -20261,6 +20604,186 @@ async function upsertAiModelConfigInPostgres(input: {
   }
 }
 
+async function upsertAiProviderCredentialInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  providerCredential: AiProviderCredentialWriteInput;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<EnterpriseAiProviderCredentialResponse> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const providerDefaults = aiModelProviderDefaults(input.providerCredential.providerKey);
+    await client.query(aiModelProviderUpsertSql, [
+      input.providerCredential.providerKey,
+      providerDefaults.displayName,
+      providerDefaults.baseUrl,
+      providerDefaults.config
+    ]);
+
+    const effectiveStatus = input.providerCredential.status ?? "active";
+    const rotatedAt = input.providerCredential.rotateFromCredentialId
+      ? new Date().toISOString()
+      : undefined;
+    const rotationReason = input.providerCredential.rotationReason?.trim() ||
+      (input.providerCredential.rotateFromCredentialId ? "credential_rotation" : undefined);
+    let previousCredential: EnterpriseAiProviderCredentialResponse | undefined;
+
+    if (input.providerCredential.rotateFromCredentialId) {
+      if (effectiveStatus !== "active") {
+        throw new WorkerAuthorizationError(400, "rotated_provider_credential_must_be_active");
+      }
+
+      if (!input.providerCredential.externalKey?.trim()) {
+        throw new WorkerAuthorizationError(400, "rotated_provider_credential_requires_external_key");
+      }
+
+      const previousResult = await client.query(aiProviderCredentialPreviousForUpdateSql, [
+        tenantUuid,
+        input.providerCredential.rotateFromCredentialId,
+        input.providerCredential.providerKey
+      ]);
+
+      if (!previousResult.rows[0]) {
+        throw new WorkerAuthorizationError(404, "provider_credential_to_rotate_not_found");
+      }
+
+      previousCredential = await aiProviderCredentialFromRow(
+        previousResult.rows[0],
+        input.tenantExternalKey
+      );
+
+      if (previousCredential.status === "disabled") {
+        throw new WorkerAuthorizationError(409, "disabled_provider_credential_cannot_be_rotated");
+      }
+
+      if (previousCredential.externalKey === input.providerCredential.externalKey) {
+        throw new WorkerAuthorizationError(409, "rotated_provider_credential_requires_new_external_key");
+      }
+    }
+
+    const metadata = {
+      ...(input.providerCredential.metadata ?? {}),
+      ...(previousCredential
+        ? {
+            credentialRotation: {
+              rotatedAt,
+              rotatedFromCredentialId: previousCredential.id,
+              rotatedFromExternalKey: previousCredential.externalKey ?? null,
+              rotationDueAt: input.providerCredential.rotationDueAt ?? null,
+              rotationReason: rotationReason ?? null
+            }
+          }
+        : {})
+    };
+    const result = await client.query(aiProviderCredentialUpsertSql, [
+      tenantUuid,
+      input.providerCredential.providerKey,
+      input.providerCredential.externalKey ?? `default_${input.providerCredential.providerKey}`,
+      input.providerCredential.displayName,
+      effectiveStatus,
+      input.providerCredential.credentialType ?? "env",
+      input.providerCredential.secretRef,
+      input.providerCredential.secretHash ?? null,
+      JSON.stringify(input.providerCredential.allowedModalities ?? []),
+      JSON.stringify(metadata),
+      previousCredential?.id ?? null,
+      rotationReason ?? null,
+      input.providerCredential.rotationDueAt ?? null,
+      rotatedAt ?? null,
+      input.tenantExternalKey
+    ]);
+    const row = result.rows[0];
+
+    if (!row) {
+      throw new WorkerAuthorizationError(404, "ai_provider_credential_not_found");
+    }
+
+    const credential = await aiProviderCredentialFromRow(row, input.tenantExternalKey);
+
+    if (previousCredential) {
+      await client.query(aiProviderCredentialDisablePreviousSql, [
+        tenantUuid,
+        previousCredential.id,
+        JSON.stringify({
+          credentialRotation: {
+            rotatedAt,
+            rotatedToCredentialId: credential.id,
+            rotatedToExternalKey: credential.externalKey ?? null,
+            rotationDueAt: input.providerCredential.rotationDueAt ?? null,
+            rotationReason: rotationReason ?? null
+          }
+        }),
+        credential.id
+      ]);
+    }
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return credential;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_provider_credential_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_provider_credential_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiProviderObservabilityFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -22623,6 +23146,97 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "audit_log_integrity_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.put("/api/enterprise/ai/provider-credentials", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiProviderCredentialsWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_provider_credentials_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const providerCredential = await upsertAiProviderCredentialInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        providerCredential: await aiProviderCredentialWriteInputFromRequest(c.req.raw),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        providerCredential,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_provider_credentials_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_provider_credentials_write_unavailable",
           requestId,
           success: false
         },

@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 91,
-  movedRoutes: 50,
+  missingWriteRoutes: 90,
+  movedRoutes: 51,
   total: 141,
-  workerDeclarations: 54,
-  workerEffectiveRoutes: 57,
+  workerDeclarations: 55,
+  workerEffectiveRoutes: 58,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     POST: 4,
-    PUT: 1
+    PUT: 2
   }
 };
 
@@ -108,6 +108,7 @@ const expectedWorkerApiRoutes = [
   "GET /health",
   "GET /metrics",
   "GET /ready",
+  "PUT /api/enterprise/ai/provider-credentials",
   "PUT /api/enterprise/ai/model-configs",
   "POST /api/enterprise/ai/jobs",
   "POST /api/enterprise/ai/media-assets/:id/quarantine",
@@ -215,7 +216,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/users/:userId/deprovision",
   "POST /api/enterprise/workspace-mode",
   "POST /api/generate-resource",
-  "PUT /api/enterprise/ai/provider-credentials",
   "PUT /api/enterprise/assignments/:id/rubric"
 ];
 
@@ -760,6 +760,7 @@ function checkApiWorkerSource(source) {
     "ENABLE_WORKER_AI_OUTBOX_DISPATCH_WRITE_MODEL",
     "ENABLE_WORKER_AI_OUTBOX_RETRY_WRITE_MODEL",
     "ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION",
+    "ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_WRITE_MODEL",
     "WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS",
     "ai_outbox_dispatch_queue_consumer_disabled",
     "ai_outbox_dispatch_queue_message_rejected",
@@ -840,6 +841,12 @@ function checkApiWorkerSource(source) {
     "ai_outbox_event_not_retryable",
     "enterprise_policy_decisions",
     "enterprise_ai_provider_credentials",
+    "aiProviderCredentialUpsertSql",
+    "aiProviderCredentialPreviousForUpdateSql",
+    "aiProviderCredentialDisablePreviousSql",
+    "worker_ai_provider_credentials_write_model_route_disabled",
+    "ai_provider_credentials_write_unavailable",
+    "INSERT INTO enterprise_ai_provider_credentials",
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
     "ENABLE_WORKER_RISK_REGISTER_READ_MODEL",
@@ -1558,6 +1565,12 @@ function checkApiWorkerTests(source) {
     "simulated AI outbox dispatch result failure",
     "enterprise_policy_decisions",
     "enterprise_ai_provider_credentials",
+    "aiProviderCredentialRow",
+    "worker_ai_provider_credentials_write_model_route_disabled",
+    "ai_provider_credentials_write_unavailable",
+    "simulated AI provider credential write failure",
+    "rotates Worker AI provider credentials atomically inside one PostgreSQL transaction",
+    "rejects raw secret-shaped Worker AI provider credential payloads before PostgreSQL",
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
     "record_type = 'curriculum_standard'",

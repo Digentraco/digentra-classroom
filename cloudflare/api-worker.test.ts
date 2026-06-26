@@ -44,6 +44,7 @@ const env = {
   ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL: "false",
   ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION: "false",
   ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL: "false",
+  ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_WRITE_MODEL: "false",
   ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL: "false",
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL: "false",
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
@@ -1058,6 +1059,18 @@ function aiProviderCredentialsPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function aiProviderCredentialsWritePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -2965,7 +2978,9 @@ function fakePostgresClient(input: {
   aiModelConfigRows?: QueryResultRow[];
   aiModelConfigWriteReadbackRows?: QueryResultRow[];
   aiPolicyDecisionRows?: QueryResultRow[];
+  aiProviderCredentialPreviousRows?: QueryResultRow[];
   aiProviderCredentialRows?: QueryResultRow[];
+  aiProviderCredentialWriteRows?: QueryResultRow[];
   aiProviderObservabilityJobRows?: QueryResultRow[];
   aiOutboxClaimRows?: QueryResultRow[];
   aiOutboxDispatchResultRows?: QueryResultRow[];
@@ -3001,6 +3016,7 @@ function fakePostgresClient(input: {
   failAiOutboxRetry?: boolean;
   failAiPolicyDecisionsSelect?: boolean;
   failAiProviderCredentialsSelect?: boolean;
+  failAiProviderCredentialWrite?: boolean;
   failAiProviderObservabilityJobsSelect?: boolean;
   failAiSafetyEvaluationsSelect?: boolean;
   failAuditLogSelect?: boolean;
@@ -3334,6 +3350,13 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_ai_model_configs")
       ) {
         throw new Error("simulated AI model config write failure");
+      }
+
+      if (
+        input.failAiProviderCredentialWrite &&
+        text.includes("INSERT INTO enterprise_ai_provider_credentials")
+      ) {
+        throw new Error("simulated AI provider credential write failure");
       }
 
       if (
@@ -4590,6 +4613,21 @@ function fakePostgresClient(input: {
       }
 
       if (
+        text.includes("FROM enterprise_ai_provider_credentials credentials") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.aiProviderCredentialPreviousRows ?? []
+        };
+      }
+
+      if (text.includes("INSERT INTO enterprise_ai_provider_credentials")) {
+        return {
+          rows: input.aiProviderCredentialWriteRows ?? input.aiProviderCredentialRows ?? []
+        };
+      }
+
+      if (
         text.includes("FROM enterprise_ai_model_configs configs") &&
         text.includes("JOIN enterprise_tenants tenants") &&
         text.includes("configs.provider_key = $2") &&
@@ -4721,7 +4759,19 @@ function fakePostgresClient(input: {
         };
       }
 
-      if (text.includes("UPDATE enterprise_ai_provider_credentials")) {
+      if (
+        text.includes("UPDATE enterprise_ai_provider_credentials") &&
+        text.includes("SET status = 'disabled'")
+      ) {
+        return {
+          rows: []
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_ai_provider_credentials") &&
+        text.includes("SET last_used_at = now()")
+      ) {
         return {
           rows: input.aiJobSubmissionCredentialRows ?? [
             {
@@ -5245,6 +5295,65 @@ function aiModelConfigRow(input: {
     status: input.status ?? "approved",
     tenant_external_key: input.tenantId ?? "tenant_northview",
     updated_at: input.updatedAt ?? "2026-06-25T09:00:00.000Z"
+  };
+}
+
+function aiProviderCredentialRow(input: {
+  allowedModalities?: string[];
+  createdAt?: string;
+  credentialType?: string;
+  disabledAt?: string | null;
+  displayName?: string;
+  externalKey?: string | null;
+  id?: string;
+  lastUsedAt?: string | null;
+  metadata?: Record<string, unknown>;
+  providerKey?: string;
+  rotatedAt?: string | null;
+  rotatedFromCredentialId?: string | null;
+  rotationDueAt?: string | null;
+  rotationReason?: string | null;
+  secretRef?: string;
+  status?: string;
+  tenantId?: string;
+  updatedAt?: string;
+} = {}): QueryResultRow {
+  const status = input.status ?? "active";
+  const rotatedFromCredentialId = input.rotatedFromCredentialId ?? null;
+  const rotationReason = input.rotationReason ?? (rotatedFromCredentialId ? "scheduled_rotation" : null);
+  const rotatedAt = input.rotatedAt ?? (rotatedFromCredentialId ? "2026-06-25T09:30:00.000Z" : null);
+
+  return {
+    allowed_modalities: input.allowedModalities ?? ["text"],
+    created_at: new Date(input.createdAt ?? "2026-06-25T08:00:00.000Z"),
+    credential_type: input.credentialType ?? "external_vault",
+    disabled_at: input.disabledAt === undefined
+      ? status === "disabled"
+        ? new Date("2026-06-25T09:45:00.000Z")
+        : null
+      : input.disabledAt === null
+        ? null
+        : new Date(input.disabledAt),
+    display_name: input.displayName ?? "OpenAI Production Vault",
+    external_key: input.externalKey === undefined ? "openai-prod" : input.externalKey,
+    id: input.id ?? "11111111-1111-4111-8111-111111111111",
+    last_used_at: input.lastUsedAt === undefined
+      ? null
+      : input.lastUsedAt === null
+        ? null
+        : new Date(input.lastUsedAt),
+    metadata: input.metadata ?? {},
+    provider_key: input.providerKey ?? "openai",
+    rotated_at: rotatedAt === null ? null : new Date(rotatedAt),
+    rotated_from_credential_id: rotatedFromCredentialId,
+    rotation_due_at: input.rotationDueAt === undefined || input.rotationDueAt === null
+      ? null
+      : new Date(input.rotationDueAt),
+    rotation_reason: rotationReason,
+    secret_ref: input.secretRef ?? "vault://openai/raw-provider-secret-ref",
+    status,
+    tenant_external_key: input.tenantId ?? "tenant_northview",
+    updated_at: new Date(input.updatedAt ?? "2026-06-25T09:00:00.000Z")
   };
 }
 
@@ -12356,6 +12465,357 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[4]?.text).not.toContain("secret_hash");
     expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
     expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker AI provider credential writes disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/provider-credentials", {
+        body: JSON.stringify({
+          displayName: "OpenAI Production Vault",
+          providerKey: "openai",
+          secretRef: "vault://openai/raw-provider-secret-ref"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PUT"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json() as { error: string; success: boolean };
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_ai_provider_credentials_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects raw secret-shaped Worker AI provider credential payloads before PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/provider-credentials", {
+        body: JSON.stringify({
+          apiKey: "sk-raw-secret-must-not-pass",
+          displayName: "OpenAI Production Vault",
+          providerKey: "openai",
+          secretRef: "vault://openai/raw-provider-secret-ref"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PUT"
+      }),
+      aiProviderCredentialsWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as { error: string; success: boolean };
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("upserts Worker AI provider credentials through Hyperdrive without leaking raw secrets", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const rawSecretRef = "vault://openai/raw-provider-secret-ref";
+    const rawSecretHash = "sha256:raw-secret-hash-must-not-leak";
+    const expectedSecretPreview = `vault:configured:${createHash("sha256")
+      .update(rawSecretRef, "utf8")
+      .digest("hex")
+      .slice(0, 12)}`;
+    const fakeClient = fakePostgresClient({
+      aiProviderCredentialWriteRows: [
+        aiProviderCredentialRow({
+          allowedModalities: ["text", "image"],
+          externalKey: "openai-prod-v2",
+          secretRef: rawSecretRef
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/provider-credentials", {
+        body: JSON.stringify({
+          allowedModalities: ["text", "image", "text"],
+          credentialType: "external_vault",
+          displayName: "OpenAI Production Vault",
+          externalKey: "openai-prod-v2",
+          metadata: {
+            ticket: "SEC-2048"
+          },
+          providerKey: "openai",
+          secretHash: rawSecretHash,
+          secretRef: rawSecretRef,
+          status: "active"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PUT"
+      }),
+      aiProviderCredentialsWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      providerCredential: Record<string, unknown>;
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body).toEqual({
+      providerCredential: expect.objectContaining({
+        allowedModalities: ["text", "image"],
+        credentialType: "external_vault",
+        displayName: "OpenAI Production Vault",
+        externalKey: "openai-prod-v2",
+        id: "11111111-1111-4111-8111-111111111111",
+        metadata: {},
+        providerKey: "openai",
+        secretRef: expectedSecretPreview,
+        status: "active",
+        tenantId: "tenant_northview"
+      }),
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain(rawSecretRef);
+    expect(JSON.stringify(body)).not.toContain(rawSecretHash);
+    expect(JSON.stringify(body)).not.toContain("secretHash");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("INSERT INTO enterprise_ai_providers");
+    expect(fakeClient.calls[4]?.values).toEqual([
+      "openai",
+      "OpenAI",
+      "https://api.openai.com",
+      {
+        secretEnv: "OPENAI_API_KEY"
+      }
+    ]);
+    expect(fakeClient.calls[5]?.text).toContain("INSERT INTO enterprise_ai_provider_credentials");
+    expect(fakeClient.calls[5]?.text).not.toContain("RETURNING secret_hash");
+    expect(fakeClient.calls[5]?.values).toEqual([
+      expectedTenantUuid,
+      "openai",
+      "openai-prod-v2",
+      "OpenAI Production Vault",
+      "active",
+      "external_vault",
+      rawSecretRef,
+      rawSecretHash,
+      JSON.stringify(["text", "image"]),
+      JSON.stringify({
+        ticket: "SEC-2048"
+      }),
+      null,
+      null,
+      null,
+      null,
+      "tenant_northview"
+    ]);
+    expect(fakeClient.calls[6]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rotates Worker AI provider credentials atomically inside one PostgreSQL transaction", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const previousCredentialId = "22222222-2222-4222-8222-222222222222";
+    const newCredentialId = "33333333-3333-4333-8333-333333333333";
+    const dueAt = "2026-09-25T09:30:00.000Z";
+    const fakeClient = fakePostgresClient({
+      aiProviderCredentialPreviousRows: [
+        aiProviderCredentialRow({
+          externalKey: "openai-prod-v2",
+          id: previousCredentialId
+        })
+      ],
+      aiProviderCredentialWriteRows: [
+        aiProviderCredentialRow({
+          externalKey: "openai-prod-v3",
+          id: newCredentialId,
+          metadata: {
+            credentialRotation: {
+              rotatedAt: "2026-06-25T09:30:00.000Z",
+              rotatedFromCredentialId: previousCredentialId,
+              rotationDueAt: dueAt,
+              rotationReason: "scheduled_rotation"
+            }
+          },
+          rotatedAt: "2026-06-25T09:30:00.000Z",
+          rotatedFromCredentialId: previousCredentialId,
+          rotationDueAt: dueAt,
+          rotationReason: "scheduled_rotation"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/provider-credentials", {
+        body: JSON.stringify({
+          credentialType: "external_vault",
+          displayName: "OpenAI Production Vault",
+          externalKey: "openai-prod-v3",
+          providerKey: "openai",
+          rotateFromCredentialId: previousCredentialId,
+          rotationDueAt: dueAt,
+          rotationReason: "scheduled_rotation",
+          secretRef: "vault://openai/rotated-provider-secret-ref",
+          status: "active"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PUT"
+      }),
+      aiProviderCredentialsWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      providerCredential: Record<string, unknown>;
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.providerCredential).toEqual(expect.objectContaining({
+      externalKey: "openai-prod-v3",
+      id: newCredentialId,
+      metadata: {
+        credentialRotation: expect.objectContaining({
+          rotatedFromCredentialId: previousCredentialId,
+          rotationDueAt: dueAt,
+          rotationReason: "scheduled_rotation"
+        })
+      },
+      rotatedFromCredentialId: previousCredentialId,
+      rotationDueAt: dueAt,
+      rotationReason: "scheduled_rotation",
+      status: "active"
+    }));
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[5]?.text).toContain("FOR UPDATE");
+    expect(fakeClient.calls[5]?.values).toEqual([
+      expectedTenantUuid,
+      previousCredentialId,
+      "openai"
+    ]);
+    expect(fakeClient.calls[6]?.text).toContain("INSERT INTO enterprise_ai_provider_credentials");
+    expect(fakeClient.calls[6]?.values).toEqual([
+      expectedTenantUuid,
+      "openai",
+      "openai-prod-v3",
+      "OpenAI Production Vault",
+      "active",
+      "external_vault",
+      "vault://openai/rotated-provider-secret-ref",
+      null,
+      JSON.stringify([]),
+      expect.stringContaining("rotatedFromCredentialId"),
+      previousCredentialId,
+      "scheduled_rotation",
+      dueAt,
+      expect.any(String),
+      "tenant_northview"
+    ]);
+    expect(fakeClient.calls[7]?.text).toContain("SET status = 'disabled'");
+    expect(fakeClient.calls[7]?.values).toEqual([
+      expectedTenantUuid,
+      previousCredentialId,
+      expect.stringContaining("rotatedToCredentialId"),
+      newCredentialId
+    ]);
+    expect(fakeClient.calls[8]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker AI provider credential write failures without leaking raw secrets", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const sessionProof = createWorkerSessionProof();
+    const rawSecretRef = "vault://openai/raw-provider-secret-ref";
+    const fakeClient = fakePostgresClient({
+      failAiProviderCredentialWrite: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/provider-credentials", {
+        body: JSON.stringify({
+          displayName: "OpenAI Production Vault",
+          externalKey: "openai-prod-v2",
+          providerKey: "openai",
+          secretRef: rawSecretRef
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PUT"
+      }),
+      aiProviderCredentialsWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as Record<string, unknown>;
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_provider_credentials_write_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain(rawSecretRef);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

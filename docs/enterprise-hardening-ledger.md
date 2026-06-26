@@ -10565,3 +10565,29 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 307/307;
   `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
   6/6; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker write strangler migration
+  with `PUT /api/enterprise/ai/provider-credentials`. The route is production
+  disabled by `ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_WRITE_MODEL=false`,
+  rejects unsafe tenant-data Hyperdrive cache mode, missing Hyperdrive binding,
+  missing tenant header, missing session proof, and invalid/extra request body
+  fields before opening unsafe work. The Worker request parser now allow-lists
+  the provider credential payload, accepts only bounded `secretRef` /
+  `secretHash` references rather than arbitrary raw secret fields, validates
+  metadata ticket shape, allowed modalities, UUID rotation ids, and rotation
+  timestamps, then runs the write in one PostgreSQL transaction with
+  `app.tenant_id` RLS context, `enterprise_sessions` token-hash authority,
+  `security.manage`, provider bootstrap, credential upsert, and optional
+  previous-credential `FOR UPDATE` rotation disable. The returning row omits
+  `secret_hash`, the API response exposes only the hashed secret reference
+  preview, and rollback/error responses do not leak raw secrets or the
+  Hyperdrive connection string. Focused Worker tests now cover default-disabled
+  production config, invalid raw secret-shaped payload rejection, successful
+  credential upsert query order, atomic rotation query order, and write failure
+  rollback. Route inventory after this slice: Express API 141 total (`GET` 44,
+  write 97); Worker/Hono declarations 55 total; Express-equivalent routes
+  moved 51 total (`GET` 44, write 7); Express remaining 90 total (`GET` 0,
+  write 90). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 324/324;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  7/7; `npm run lint` passed; and scoped `git diff --check` passed.
