@@ -10489,3 +10489,27 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 305/305;
   `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
   6/6; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-26: Extended the Worker snapshot PostgreSQL authority boundary with
+  implementation, launch, health, and customer-success lifecycle evidence.
+  `snapshotReadModel.ts` now reads tenant-scoped
+  `implementation_checklist_item`, `implementation_summary`,
+  `launch_readiness`, `launch_sla_digest`, `tenant_health`, and
+  `customer_success_plan` operational records through a dedicated
+  digest-verified SQL read model, validates checklist item lifecycle,
+  implementation summary counts against the checklist collection, launch
+  readiness counters against blocking/warning checks and required checklist
+  steps, launch SLA digest policy/count/failure lifecycle, tenant health
+  renewal-day and signal/action consistency, and customer-success milestone
+  lifecycle. The Worker snapshot core authority now exposes
+  `implementationChecklist`, `implementationSummary`, `launchReadiness`,
+  `launchSlaDigests`, `tenantHealth`, and `customerSuccessPlan` from
+  PostgreSQL instead of JSON fallback surfaces. Malformed launch readiness
+  counter authority now rolls back and returns the unavailable sentinel. The
+  Cloudflare API Worker contract pins the lifecycle SQL, record type set,
+  mapper, lifecycle/counter sentinels, happy-path query order, and rollback
+  regression. Remaining Worker snapshot authority gap is now only `user`.
+  Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 306/306;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  6/6; `npm run lint` passed; and scoped `git diff --check` passed.

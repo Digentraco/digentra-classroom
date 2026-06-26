@@ -32,6 +32,10 @@ import type {
   DataSubjectRequestStatus,
   DataSubjectRequestType,
   DistrictLaunchUnitAction,
+  CustomerSuccessLifecycleStage,
+  CustomerSuccessMilestone,
+  CustomerSuccessMilestoneStatus,
+  CustomerSuccessPlan,
   EnterpriseAccessibilityArtifact,
   EnterpriseAccessibilityArtifactCategory,
   EnterpriseAccessibilityArtifactStatus,
@@ -79,6 +83,16 @@ import type {
   IdpDirectoryUserRow,
   IdpDirectoryUserStatus,
   IntegrationStatus,
+  ImplementationChecklistItem,
+  ImplementationChecklistSummary,
+  ImplementationStepCategory,
+  ImplementationStepStatus,
+  LaunchReadinessCheck,
+  LaunchReadinessCheckStatus,
+  LaunchReadinessReport,
+  LaunchSlaMonitorDigest,
+  LaunchSlaMonitorStatus,
+  LaunchSlaMonitorTrigger,
   LaunchWorkOrder,
   LaunchWorkOrderAssignmentEvent,
   LaunchWorkOrderCategory,
@@ -149,6 +163,10 @@ import type {
   TemplateLibraryItem,
   TemplateLifecycleStatus,
   TemplateVisibility,
+  TenantHealthScore,
+  TenantHealthSignal,
+  TenantHealthSignalStatus,
+  TenantHealthStatus,
   RetentionRunMode,
   UsageAnalytics,
   UserSessionStatus,
@@ -467,9 +485,13 @@ export type WorkerSnapshotCoreAuthority<
   idpDirectoryEventQueue: IdentityProviderDirectoryEventQueueItem[];
   idpDirectorySyncJobs: IdentityProviderDirectorySyncJob[];
   idpDirectorySyncRuns: IdentityProviderDirectorySyncRun[];
+  implementationChecklist: ImplementationChecklistItem[];
+  implementationSummary: ImplementationChecklistSummary;
   integrations: LmsIntegration[];
   invitations: EnterpriseInvitation[];
   launchOperationsPolicy: LaunchOperationsPolicy;
+  launchReadiness: LaunchReadinessReport;
+  launchSlaDigests: LaunchSlaMonitorDigest[];
   launchWorkOrders: LaunchWorkOrder[];
   legalDocuments: EnterpriseLegalDocument[];
   lmsSyncRuns: LmsSyncRun[];
@@ -503,6 +525,8 @@ export type WorkerSnapshotCoreAuthority<
   templates: TemplateLibraryItem[];
   teachers: TeacherSeat[];
   tenant: TenantAccount;
+  tenantHealth: TenantHealthScore;
+  customerSuccessPlan: CustomerSuccessPlan;
 };
 
 export const snapshotTenantCoreReadModelSql = `
@@ -947,6 +971,39 @@ ORDER BY
     WHEN 'launch_work_order' THEN 2
     WHEN 'review_task' THEN 3
     ELSE 4
+  END,
+  order_index ASC NULLS LAST,
+  updated_at DESC,
+  external_key ASC
+`;
+
+export const snapshotImplementationLifecycleRecordTypes = [
+  "implementation_checklist_item",
+  "implementation_summary",
+  "launch_readiness",
+  "launch_sla_digest",
+  "tenant_health",
+  "customer_success_plan"
+] as const;
+const snapshotImplementationLifecycleRecordTypeSet = new Set<string>(
+  snapshotImplementationLifecycleRecordTypes
+);
+
+export const snapshotImplementationLifecycleReadModelSql = `
+SELECT external_key, status, title, record_type, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = ANY($2::text[])
+ORDER BY
+  CASE record_type
+    WHEN 'implementation_checklist_item' THEN 0
+    WHEN 'implementation_summary' THEN 1
+    WHEN 'launch_readiness' THEN 2
+    WHEN 'launch_sla_digest' THEN 3
+    WHEN 'tenant_health' THEN 4
+    ELSE 5
   END,
   order_index ASC NULLS LAST,
   updated_at DESC,
@@ -1565,6 +1622,74 @@ const districtLaunchUnitActions = new Set<DistrictLaunchUnitAction>([
   "create_capacity_plan",
   "open_review_triage",
   "pause_unit"
+]);
+const implementationStepCategories = new Set<ImplementationStepCategory>([
+  "billing",
+  "data_governance",
+  "identity_security",
+  "lms",
+  "organization",
+  "roster",
+  "tenant_setup",
+  "training"
+]);
+const implementationStepStatuses = new Set<ImplementationStepStatus>([
+  "blocked",
+  "completed",
+  "in_progress",
+  "not_started"
+]);
+const launchReadinessCheckStatuses = new Set<LaunchReadinessCheckStatus>([
+  "blocked",
+  "passed",
+  "warning"
+]);
+const launchReadinessCheckCategories = new Set<LaunchReadinessCheck["category"]>([
+  "ai_governance",
+  "billing",
+  "branding",
+  "capacity",
+  "compliance",
+  "data_governance",
+  "identity_security",
+  "lms",
+  "organization",
+  "review_queue",
+  "roster",
+  "tenant_setup",
+  "training"
+]);
+const launchSlaMonitorTriggers = new Set<LaunchSlaMonitorTrigger>([
+  "manual",
+  "scheduled"
+]);
+const launchSlaMonitorStatuses = new Set<LaunchSlaMonitorStatus>([
+  "completed",
+  "failed",
+  "skipped"
+]);
+const tenantHealthStatuses = new Set<TenantHealthStatus>([
+  "at_risk",
+  "critical",
+  "healthy",
+  "watch"
+]);
+const tenantHealthSignalStatuses = new Set<TenantHealthSignalStatus>([
+  "positive",
+  "risk",
+  "watch"
+]);
+const customerSuccessLifecycleStages = new Set<CustomerSuccessLifecycleStage>([
+  "adoption",
+  "implementation",
+  "launch",
+  "renewal"
+]);
+const customerSuccessMilestoneStatuses = new Set<CustomerSuccessMilestoneStatus>([
+  "blocked",
+  "completed",
+  "in_progress",
+  "not_started"
 ]);
 const planLimitMetrics = new Set<PlanLimitMetric>([
   "organization_students",
@@ -7203,6 +7328,788 @@ export function snapshotOperationalWorkflowCollectionsFromRows(input: {
   return collections;
 }
 
+type SnapshotImplementationLifecycleCollections = Pick<
+  WorkerSnapshotCoreAuthority<SnapshotReadModelSessionAuthority>,
+  | "customerSuccessPlan"
+  | "implementationChecklist"
+  | "implementationSummary"
+  | "launchReadiness"
+  | "launchSlaDigests"
+  | "tenantHealth"
+>;
+
+function requiredFiniteNumber(value: unknown, authorityName: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`${authorityName}_number_authority_invalid`);
+  }
+
+  return value;
+}
+
+function requiredBoundedNumber(
+  value: unknown,
+  authorityName: string,
+  min: number,
+  max: number
+): number {
+  const numeric = requiredFiniteNumber(value, authorityName);
+
+  if (numeric < min || numeric > max) {
+    throw new Error(`${authorityName}_number_authority_invalid`);
+  }
+
+  return numeric;
+}
+
+function requiredUniqueStringArray(value: unknown, authorityName: string): string[] {
+  const items = requiredStringArray(value, authorityName);
+
+  if (new Set(items).size !== items.length) {
+    throw new Error(`${authorityName}_authority_invalid`);
+  }
+
+  return items;
+}
+
+function assertSnapshotSingletonPayloadIdentity(input: {
+  authorityName: string;
+  expectedExternalKey: string;
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow;
+  tenantExternalKey: string;
+}): void {
+  const externalKey = requiredString(input.row.external_key, `${input.authorityName}_external_key`);
+  const tenantId = requiredString(input.payload.tenantId, `${input.authorityName}_tenant_id`);
+
+  if (externalKey !== input.expectedExternalKey || tenantId !== input.tenantExternalKey) {
+    throw new Error(`${input.authorityName}_identity_authority_invalid`);
+  }
+}
+
+function snapshotImplementationChecklistItemFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown; title?: unknown };
+  tenantExternalKey: string;
+}): ImplementationChecklistItem {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_implementation_checklist_item",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    implementationStepStatuses,
+    "snapshot_implementation_checklist_item_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_implementation_checklist_item",
+    payloadStatus: status,
+    row: input.row,
+    statuses: implementationStepStatuses
+  });
+
+  const title = requiredString(
+    input.payload.title,
+    "snapshot_implementation_checklist_item_title"
+  );
+  assertSnapshotRowTitleMatches({
+    authorityName: "snapshot_implementation_checklist_item",
+    row: input.row,
+    title
+  });
+
+  const dueAt = optionalSettingTimestamp(
+    input.payload.dueAt,
+    "snapshot_implementation_checklist_item_due_at"
+  );
+  const completedAt = optionalSettingTimestamp(
+    input.payload.completedAt,
+    "snapshot_implementation_checklist_item_completed_at"
+  );
+  const updatedAt = optionalSettingTimestamp(
+    input.payload.updatedAt,
+    "snapshot_implementation_checklist_item_updated_at"
+  );
+  const blockerNote = optionalSettingString(
+    input.payload.blockerNote,
+    "snapshot_implementation_checklist_item_blocker_note"
+  );
+
+  if (
+    (completedAt && updatedAt && Date.parse(updatedAt) < Date.parse(completedAt)) ||
+    (status === "completed" && !completedAt) ||
+    (status !== "completed" && completedAt) ||
+    (status === "blocked" && !blockerNote) ||
+    (status !== "blocked" && blockerNote)
+  ) {
+    throw new Error("snapshot_implementation_checklist_item_lifecycle_authority_invalid");
+  }
+
+  return {
+    blockerNote,
+    category: requiredEnumValue(
+      input.payload.category,
+      implementationStepCategories,
+      "snapshot_implementation_checklist_item_category"
+    ),
+    completedAt,
+    description: requiredString(
+      input.payload.description,
+      "snapshot_implementation_checklist_item_description"
+    ),
+    dueAt,
+    id,
+    ownerRole: requiredEnumValue(
+      input.payload.ownerRole,
+      enterpriseRoles,
+      "snapshot_implementation_checklist_item_owner_role"
+    ),
+    required: requiredBoolean(
+      input.payload.required,
+      "snapshot_implementation_checklist_item_required"
+    ),
+    status,
+    tenantId: input.tenantExternalKey,
+    title,
+    updatedAt
+  };
+}
+
+function snapshotImplementationSummaryFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow;
+  tenantExternalKey: string;
+}): ImplementationChecklistSummary {
+  assertSnapshotSingletonPayloadIdentity({
+    authorityName: "snapshot_implementation_summary",
+    expectedExternalKey: "implementation_summary",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+
+  const total = requiredNonNegativeInteger(input.payload.total, "snapshot_implementation_summary_total");
+  const completed = requiredNonNegativeInteger(
+    input.payload.completed,
+    "snapshot_implementation_summary_completed"
+  );
+  const blocked = requiredNonNegativeInteger(
+    input.payload.blocked,
+    "snapshot_implementation_summary_blocked"
+  );
+  const requiredRemaining = requiredNonNegativeInteger(
+    input.payload.requiredRemaining,
+    "snapshot_implementation_summary_required_remaining"
+  );
+  const percentComplete = requiredPercent(
+    input.payload.percentComplete,
+    "snapshot_implementation_summary_percent_complete"
+  );
+
+  if (completed + blocked > total || requiredRemaining > total) {
+    throw new Error("snapshot_implementation_summary_lifecycle_authority_invalid");
+  }
+
+  return {
+    blocked,
+    completed,
+    nextMilestone: optionalSettingString(
+      input.payload.nextMilestone,
+      "snapshot_implementation_summary_next_milestone"
+    ),
+    percentComplete,
+    requiredRemaining,
+    total
+  };
+}
+
+function snapshotLaunchReadinessCheckFromPayload(
+  value: unknown,
+  authorityName: string
+): LaunchReadinessCheck {
+  const check = requiredRecord(value, authorityName);
+  const status = requiredEnumValue(
+    check.status,
+    launchReadinessCheckStatuses,
+    `${authorityName}_status`
+  );
+  const blocking = requiredBoolean(check.blocking, `${authorityName}_blocking`);
+  const evidence = optionalSettingString(check.evidence, `${authorityName}_evidence`);
+
+  if ((status === "blocked" && !blocking) || (status !== "passed" && !evidence)) {
+    throw new Error("snapshot_launch_readiness_check_lifecycle_authority_invalid");
+  }
+
+  return {
+    blocking,
+    category: requiredEnumValue(
+      check.category,
+      launchReadinessCheckCategories,
+      `${authorityName}_category`
+    ),
+    evidence,
+    id: requiredString(check.id, `${authorityName}_id`),
+    message: requiredString(check.message, `${authorityName}_message`),
+    status,
+    title: requiredString(check.title, `${authorityName}_title`)
+  };
+}
+
+function snapshotLaunchReadinessFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow;
+  tenantExternalKey: string;
+}): LaunchReadinessReport {
+  assertSnapshotSingletonPayloadIdentity({
+    authorityName: "snapshot_launch_readiness",
+    expectedExternalKey: "launch_readiness",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+
+  const checks = requiredRecordArray(
+    input.payload.checks,
+    "snapshot_launch_readiness_checks"
+  ).map((check, index) =>
+    snapshotLaunchReadinessCheckFromPayload(check, `snapshot_launch_readiness_check_${index}`)
+  );
+  const blockers = requiredNonNegativeInteger(
+    input.payload.blockers,
+    "snapshot_launch_readiness_blockers"
+  );
+  const warnings = requiredNonNegativeInteger(
+    input.payload.warnings,
+    "snapshot_launch_readiness_warnings"
+  );
+  const requiredSteps = requiredNonNegativeInteger(
+    input.payload.requiredSteps,
+    "snapshot_launch_readiness_required_steps"
+  );
+  const completedRequiredSteps = requiredNonNegativeInteger(
+    input.payload.completedRequiredSteps,
+    "snapshot_launch_readiness_completed_required_steps"
+  );
+  const actualBlockers = checks.filter(
+    (check) => check.blocking && check.status === "blocked"
+  ).length;
+  const actualWarnings = checks.filter((check) => check.status === "warning").length;
+  const ready = requiredBoolean(input.payload.ready, "snapshot_launch_readiness_ready");
+
+  if (
+    blockers !== actualBlockers ||
+    warnings !== actualWarnings ||
+    completedRequiredSteps > requiredSteps ||
+    ready !== (blockers === 0) ||
+    (requiredSteps > 0 && !checks.length)
+  ) {
+    throw new Error("snapshot_launch_readiness_counter_authority_invalid");
+  }
+
+  return {
+    blockers,
+    checks,
+    completedRequiredSteps,
+    generatedAt: requiredIsoTimestamp(
+      input.payload.generatedAt,
+      "snapshot_launch_readiness_generated_at"
+    ),
+    ready,
+    requiredSteps,
+    warnings
+  };
+}
+
+function snapshotLaunchOperationsPolicyFromPayload(
+  value: unknown,
+  authorityName: string
+): LaunchOperationsPolicy {
+  const policy = requiredRecord(value, authorityName);
+
+  return {
+    autoReviewEnabled: requiredBoolean(
+      policy.autoReviewEnabled,
+      `${authorityName}_auto_review_enabled`
+    ),
+    dueSoonHours: requiredPositiveInteger(policy.dueSoonHours, `${authorityName}_due_soon_hours`),
+    escalateOverdueHours: requiredPositiveInteger(
+      policy.escalateOverdueHours,
+      `${authorityName}_escalate_overdue_hours`
+    ),
+    notifyOnDueSoon: requiredBoolean(policy.notifyOnDueSoon, `${authorityName}_notify_on_due_soon`),
+    notifyOnOverdue: requiredBoolean(policy.notifyOnOverdue, `${authorityName}_notify_on_overdue`),
+    updatedAt: optionalSettingTimestamp(policy.updatedAt, `${authorityName}_updated_at`)
+  };
+}
+
+function snapshotLaunchSlaDigestFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): LaunchSlaMonitorDigest {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_launch_sla_digest",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    launchSlaMonitorStatuses,
+    "snapshot_launch_sla_digest_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_launch_sla_digest",
+    payloadStatus: status,
+    row: input.row,
+    statuses: launchSlaMonitorStatuses
+  });
+
+  const failureReason = optionalSettingString(
+    input.payload.failureReason,
+    "snapshot_launch_sla_digest_failure_reason"
+  );
+  const runtimeMs = optionalSettingNonNegativeInteger(
+    input.payload.runtimeMs,
+    "snapshot_launch_sla_digest_runtime_ms"
+  );
+  const timeoutMs = optionalSettingNonNegativeInteger(
+    input.payload.timeoutMs,
+    "snapshot_launch_sla_digest_timeout_ms"
+  );
+
+  if (
+    (status === "failed" && !failureReason) ||
+    (status !== "failed" && failureReason) ||
+    (runtimeMs !== undefined && timeoutMs !== undefined && runtimeMs > timeoutMs)
+  ) {
+    throw new Error("snapshot_launch_sla_digest_lifecycle_authority_invalid");
+  }
+
+  return {
+    actorId: requiredString(input.payload.actorId, "snapshot_launch_sla_digest_actor_id"),
+    actorName: requiredString(input.payload.actorName, "snapshot_launch_sla_digest_actor_name"),
+    breached: requiredNonNegativeInteger(
+      input.payload.breached,
+      "snapshot_launch_sla_digest_breached"
+    ),
+    createdAt: requiredIsoTimestamp(
+      input.payload.createdAt,
+      "snapshot_launch_sla_digest_created_at"
+    ),
+    dueSoon: requiredNonNegativeInteger(
+      input.payload.dueSoon,
+      "snapshot_launch_sla_digest_due_soon"
+    ),
+    escalated: requiredNonNegativeInteger(
+      input.payload.escalated,
+      "snapshot_launch_sla_digest_escalated"
+    ),
+    eventsCreated: requiredNonNegativeInteger(
+      input.payload.eventsCreated,
+      "snapshot_launch_sla_digest_events_created"
+    ),
+    failureReason,
+    id,
+    note: optionalSettingString(input.payload.note, "snapshot_launch_sla_digest_note"),
+    notificationsCreated: requiredNonNegativeInteger(
+      input.payload.notificationsCreated,
+      "snapshot_launch_sla_digest_notifications_created"
+    ),
+    overdue: requiredNonNegativeInteger(
+      input.payload.overdue,
+      "snapshot_launch_sla_digest_overdue"
+    ),
+    policy: snapshotLaunchOperationsPolicyFromPayload(
+      input.payload.policy,
+      "snapshot_launch_sla_digest_policy"
+    ),
+    recommendedActions: requiredStringArray(
+      input.payload.recommendedActions,
+      "snapshot_launch_sla_digest_recommended_actions"
+    ),
+    runtimeMs,
+    status,
+    tenantId: input.tenantExternalKey,
+    timeoutMs,
+    trigger: requiredEnumValue(
+      input.payload.trigger,
+      launchSlaMonitorTriggers,
+      "snapshot_launch_sla_digest_trigger"
+    ),
+    workOrderIds: requiredUniqueStringArray(
+      input.payload.workOrderIds,
+      "snapshot_launch_sla_digest_work_order_ids"
+    )
+  };
+}
+
+function snapshotTenantHealthSignalFromPayload(
+  value: unknown,
+  authorityName: string
+): TenantHealthSignal {
+  const signal = requiredRecord(value, authorityName);
+  const status = requiredEnumValue(
+    signal.status,
+    tenantHealthSignalStatuses,
+    `${authorityName}_status`
+  );
+  const evidence = optionalSettingString(signal.evidence, `${authorityName}_evidence`);
+
+  if (status !== "positive" && !evidence) {
+    throw new Error("snapshot_tenant_health_signal_lifecycle_authority_invalid");
+  }
+
+  return {
+    evidence,
+    id: requiredString(signal.id, `${authorityName}_id`),
+    label: requiredString(signal.label, `${authorityName}_label`),
+    message: requiredString(signal.message, `${authorityName}_message`),
+    scoreImpact: requiredBoundedNumber(signal.scoreImpact, `${authorityName}_score_impact`, -100, 100),
+    status
+  };
+}
+
+function snapshotTenantHealthFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): TenantHealthScore {
+  assertSnapshotSingletonPayloadIdentity({
+    authorityName: "snapshot_tenant_health",
+    expectedExternalKey: "tenant_health",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+
+  const status = requiredEnumValue(
+    input.payload.status,
+    tenantHealthStatuses,
+    "snapshot_tenant_health_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_tenant_health",
+    payloadStatus: status,
+    row: input.row,
+    statuses: tenantHealthStatuses
+  });
+
+  const generatedAt = requiredIsoTimestamp(
+    input.payload.generatedAt,
+    "snapshot_tenant_health_generated_at"
+  );
+  const renewalAt = requiredIsoTimestamp(input.payload.renewalAt, "snapshot_tenant_health_renewal_at");
+  const daysToRenewal = requiredNonNegativeInteger(
+    input.payload.daysToRenewal,
+    "snapshot_tenant_health_days_to_renewal"
+  );
+  const reviewedAt = optionalSettingTimestamp(
+    input.payload.reviewedAt,
+    "snapshot_tenant_health_reviewed_at"
+  );
+  const reviewedByName = optionalSettingString(
+    input.payload.reviewedByName,
+    "snapshot_tenant_health_reviewed_by_name"
+  );
+  const signals = requiredRecordArray(
+    input.payload.signals,
+    "snapshot_tenant_health_signals"
+  ).map((signal, index) =>
+    snapshotTenantHealthSignalFromPayload(signal, `snapshot_tenant_health_signal_${index}`)
+  );
+  const recommendedActions = requiredStringArray(
+    input.payload.recommendedActions,
+    "snapshot_tenant_health_recommended_actions"
+  );
+  const computedDaysToRenewal = Math.max(
+    0,
+    Math.ceil((Date.parse(renewalAt) - Date.parse(generatedAt)) / 86_400_000)
+  );
+
+  if (
+    !signals.length ||
+    daysToRenewal !== computedDaysToRenewal ||
+    Boolean(reviewedAt) !== Boolean(reviewedByName) ||
+    (status !== "healthy" && !recommendedActions.length)
+  ) {
+    throw new Error("snapshot_tenant_health_lifecycle_authority_invalid");
+  }
+
+  return {
+    daysToRenewal,
+    generatedAt,
+    recommendedActions,
+    renewalAt,
+    reviewedAt,
+    reviewedByName,
+    score: requiredPercent(input.payload.score, "snapshot_tenant_health_score"),
+    signals,
+    status
+  };
+}
+
+function snapshotCustomerSuccessMilestoneFromPayload(
+  value: unknown,
+  authorityName: string,
+  planUpdatedAt: string
+): CustomerSuccessMilestone {
+  const milestone = requiredRecord(value, authorityName);
+  const status = requiredEnumValue(
+    milestone.status,
+    customerSuccessMilestoneStatuses,
+    `${authorityName}_status`
+  );
+  const dueAt = optionalSettingTimestamp(milestone.dueAt, `${authorityName}_due_at`);
+  const completedAt = optionalSettingTimestamp(
+    milestone.completedAt,
+    `${authorityName}_completed_at`
+  );
+  const updatedAt = optionalSettingTimestamp(milestone.updatedAt, `${authorityName}_updated_at`);
+  const note = optionalSettingString(milestone.note, `${authorityName}_note`);
+
+  if (
+    (completedAt && updatedAt && Date.parse(updatedAt) < Date.parse(completedAt)) ||
+    (updatedAt && Date.parse(updatedAt) > Date.parse(planUpdatedAt)) ||
+    (status === "completed" && !completedAt) ||
+    (status !== "completed" && completedAt) ||
+    (status === "blocked" && !note)
+  ) {
+    throw new Error("snapshot_customer_success_milestone_lifecycle_authority_invalid");
+  }
+
+  return {
+    completedAt,
+    dueAt,
+    id: requiredString(milestone.id, `${authorityName}_id`),
+    note,
+    ownerRole: requiredEnumValue(
+      milestone.ownerRole,
+      enterpriseRoles,
+      `${authorityName}_owner_role`
+    ),
+    status,
+    title: requiredString(milestone.title, `${authorityName}_title`),
+    updatedAt
+  };
+}
+
+function snapshotCustomerSuccessPlanFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow;
+  tenantExternalKey: string;
+}): CustomerSuccessPlan {
+  assertSnapshotSingletonPayloadIdentity({
+    authorityName: "snapshot_customer_success_plan",
+    expectedExternalKey: "customer_success_plan",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+
+  const updatedAt = requiredIsoTimestamp(
+    input.payload.updatedAt,
+    "snapshot_customer_success_plan_updated_at"
+  );
+  const milestones = requiredRecordArray(
+    input.payload.milestones,
+    "snapshot_customer_success_plan_milestones"
+  ).map((milestone, index) =>
+    snapshotCustomerSuccessMilestoneFromPayload(
+      milestone,
+      `snapshot_customer_success_plan_milestone_${index}`,
+      updatedAt
+    )
+  );
+  const goals = requiredUniqueNonEmptyStringArray(
+    input.payload.goals,
+    "snapshot_customer_success_plan_goals"
+  );
+
+  if (!milestones.length) {
+    throw new Error("snapshot_customer_success_plan_lifecycle_authority_invalid");
+  }
+
+  return {
+    goals,
+    lifecycleStage: requiredEnumValue(
+      input.payload.lifecycleStage,
+      customerSuccessLifecycleStages,
+      "snapshot_customer_success_plan_lifecycle_stage"
+    ),
+    milestones,
+    ownerName: requiredString(
+      input.payload.ownerName,
+      "snapshot_customer_success_plan_owner_name"
+    ),
+    tenantId: input.tenantExternalKey,
+    updatedAt
+  };
+}
+
+function assertSnapshotImplementationSummaryMatchesChecklist(input: {
+  checklist: ImplementationChecklistItem[];
+  summary: ImplementationChecklistSummary;
+}): void {
+  const completed = input.checklist.filter((item) => item.status === "completed").length;
+  const blocked = input.checklist.filter((item) => item.status === "blocked").length;
+  const requiredRemaining = input.checklist.filter(
+    (item) => item.required && item.status !== "completed"
+  ).length;
+  const percentComplete = input.checklist.length
+    ? Math.round((completed / input.checklist.length) * 100)
+    : 0;
+
+  if (
+    input.summary.total !== input.checklist.length ||
+    input.summary.completed !== completed ||
+    input.summary.blocked !== blocked ||
+    input.summary.requiredRemaining !== requiredRemaining ||
+    input.summary.percentComplete !== percentComplete
+  ) {
+    throw new Error("snapshot_implementation_summary_collection_authority_invalid");
+  }
+}
+
+function assertSnapshotLaunchReadinessMatchesChecklist(input: {
+  checklist: ImplementationChecklistItem[];
+  launchReadiness: LaunchReadinessReport;
+}): void {
+  const requiredSteps = input.checklist.filter((item) => item.required).length;
+  const completedRequiredSteps = input.checklist.filter(
+    (item) => item.required && item.status === "completed"
+  ).length;
+
+  if (
+    input.launchReadiness.requiredSteps !== requiredSteps ||
+    input.launchReadiness.completedRequiredSteps !== completedRequiredSteps
+  ) {
+    throw new Error("snapshot_launch_readiness_checklist_authority_invalid");
+  }
+}
+
+export function snapshotImplementationLifecycleCollectionsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): SnapshotImplementationLifecycleCollections {
+  const implementationChecklist: ImplementationChecklistItem[] = [];
+  const launchSlaDigests: LaunchSlaMonitorDigest[] = [];
+  let customerSuccessPlan: CustomerSuccessPlan | undefined;
+  let implementationSummary: ImplementationChecklistSummary | undefined;
+  let launchReadiness: LaunchReadinessReport | undefined;
+  let tenantHealth: TenantHealthScore | undefined;
+
+  for (const row of input.rows) {
+    const record = row as WorkerSnapshotOperationalRecordRow & {
+      status?: unknown;
+      title?: unknown;
+    };
+    const payload = requiredRecord(record.payload, "snapshot_implementation_lifecycle_payload");
+    const recordType = requiredEnumValue(
+      record.record_type,
+      snapshotImplementationLifecycleRecordTypeSet,
+      "snapshot_implementation_lifecycle_record_type"
+    );
+
+    if (recordType === "implementation_checklist_item") {
+      implementationChecklist.push(
+        snapshotImplementationChecklistItemFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    if (recordType === "implementation_summary") {
+      if (implementationSummary) {
+        throw new Error("snapshot_implementation_summary_singleton_authority_invalid");
+      }
+      implementationSummary = snapshotImplementationSummaryFromRow({
+        payload,
+        row: record,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      continue;
+    }
+
+    if (recordType === "launch_readiness") {
+      if (launchReadiness) {
+        throw new Error("snapshot_launch_readiness_singleton_authority_invalid");
+      }
+      launchReadiness = snapshotLaunchReadinessFromRow({
+        payload,
+        row: record,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      continue;
+    }
+
+    if (recordType === "launch_sla_digest") {
+      launchSlaDigests.push(
+        snapshotLaunchSlaDigestFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    if (recordType === "tenant_health") {
+      if (tenantHealth) {
+        throw new Error("snapshot_tenant_health_singleton_authority_invalid");
+      }
+      tenantHealth = snapshotTenantHealthFromRow({
+        payload,
+        row: record,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      continue;
+    }
+
+    if (customerSuccessPlan) {
+      throw new Error("snapshot_customer_success_plan_singleton_authority_invalid");
+    }
+    customerSuccessPlan = snapshotCustomerSuccessPlanFromRow({
+      payload,
+      row: record,
+      tenantExternalKey: input.tenantExternalKey
+    });
+  }
+
+  if (!implementationChecklist.length) {
+    throw new Error("snapshot_implementation_checklist_collection_authority_missing");
+  }
+
+  if (!implementationSummary || !launchReadiness || !tenantHealth || !customerSuccessPlan) {
+    throw new Error("snapshot_implementation_lifecycle_singleton_authority_missing");
+  }
+
+  assertSnapshotImplementationSummaryMatchesChecklist({
+    checklist: implementationChecklist,
+    summary: implementationSummary
+  });
+  assertSnapshotLaunchReadinessMatchesChecklist({
+    checklist: implementationChecklist,
+    launchReadiness
+  });
+
+  return {
+    customerSuccessPlan,
+    implementationChecklist,
+    implementationSummary,
+    launchReadiness,
+    launchSlaDigests,
+    tenantHealth
+  };
+}
+
 function snapshotStableOperationalCollectionKey(
   row: WorkerSnapshotOperationalRecordRow,
   payload: Record<string, unknown>,
@@ -8185,6 +9092,13 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
         [...snapshotOperationalWorkflowRecordTypes]
       ]
     );
+    const implementationLifecycleResult = await client.query(
+      snapshotImplementationLifecycleReadModelSql,
+      [
+        tenantUuid,
+        [...snapshotImplementationLifecycleRecordTypes]
+      ]
+    );
     const tenantRow = snapshotTenantCoreRowFromQueryRow(
       tenantResult.rows[0],
       input.tenantExternalKey
@@ -8350,6 +9264,14 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       rows: operationalWorkflowResult.rows,
       tenantExternalKey: input.tenantExternalKey
     });
+    await assertSnapshotOperationalRecordPayloadDigestsByType(
+      implementationLifecycleResult.rows,
+      snapshotImplementationLifecycleRecordTypeSet
+    );
+    const implementationLifecycleCollections = snapshotImplementationLifecycleCollectionsFromRows({
+      rows: implementationLifecycleResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
 
     await client.query("COMMIT");
     inTransaction = false;
@@ -8371,6 +9293,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       curriculumStandards,
       exportPolicy,
       ...idpDirectoryCollections,
+      ...implementationLifecycleCollections,
       integrations,
       invitations,
       launchOperationsPolicy,

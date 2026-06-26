@@ -2647,6 +2647,248 @@ function snapshotOperationalWorkflowRows(): QueryResultRow[] {
   ];
 }
 
+function snapshotImplementationChecklistOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "impl_identity_security";
+  const payload = input.payload ?? {
+    category: "identity_security",
+    completedAt: "2026-06-25T09:00:00.000Z",
+    description: "Staff SSO, session proofs, and tenant-scoped auth checks are configured.",
+    dueAt: "2026-06-30T00:00:00.000Z",
+    id: externalKey,
+    ownerRole: "owner",
+    required: true,
+    status: "completed",
+    tenantId: "tenant_northview",
+    title: "Identity security",
+    updatedAt: "2026-06-25T09:30:00.000Z"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "implementation_checklist_item",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: String(payload.title),
+    updatedAt: "2026-06-25T09:30:00.000Z"
+  });
+}
+
+function snapshotImplementationLifecycleRows(input: {
+  malformedLaunchReadiness?: boolean;
+} = {}): QueryResultRow[] {
+  const checklistRows = [
+    snapshotImplementationChecklistOperationalRow(),
+    snapshotImplementationChecklistOperationalRow({
+      externalKey: "impl_roster",
+      payload: {
+        category: "roster",
+        completedAt: "2026-06-25T09:10:00.000Z",
+        description: "Roster sync and import evidence are configured.",
+        dueAt: "2026-06-30T00:00:00.000Z",
+        id: "impl_roster",
+        ownerRole: "school_admin",
+        required: true,
+        status: "completed",
+        tenantId: "tenant_northview",
+        title: "Roster operations",
+        updatedAt: "2026-06-25T09:40:00.000Z"
+      },
+      status: "completed"
+    }),
+    snapshotImplementationChecklistOperationalRow({
+      externalKey: "impl_lms",
+      payload: {
+        blockerNote: "LMS production handoff is still waiting on district admin approval.",
+        category: "lms",
+        description: "Production LMS handoff must be completed before full launch.",
+        dueAt: "2026-06-30T00:00:00.000Z",
+        id: "impl_lms",
+        ownerRole: "school_admin",
+        required: true,
+        status: "blocked",
+        tenantId: "tenant_northview",
+        title: "LMS handoff",
+        updatedAt: "2026-06-25T09:50:00.000Z"
+      },
+      status: "blocked"
+    })
+  ];
+  const launchReadinessPayload = {
+    blockers: input.malformedLaunchReadiness ? 0 : 1,
+    checks: [
+      {
+        blocking: true,
+        category: "identity_security",
+        evidence: "SSO authority, session proof validation, and RLS context are configured.",
+        id: "identity_security",
+        message: "Identity security is ready.",
+        status: "passed",
+        title: "Identity security"
+      },
+      {
+        blocking: true,
+        category: "roster",
+        evidence: "Roster sync and issue queue checks are green.",
+        id: "roster",
+        message: "Roster operations are ready.",
+        status: "passed",
+        title: "Roster operations"
+      },
+      {
+        blocking: true,
+        category: "lms",
+        evidence: "District LMS production approval is still pending.",
+        id: "lms",
+        message: "LMS production handoff must be completed before launch.",
+        status: "blocked",
+        title: "LMS handoff"
+      }
+    ],
+    completedRequiredSteps: 2,
+    generatedAt: "2026-06-25T10:00:00.000Z",
+    ready: false,
+    requiredSteps: 3,
+    tenantId: "tenant_northview",
+    warnings: 0
+  };
+
+  return [
+    ...checklistRows,
+    sealedIdpDirectoryOperationalRow({
+      externalKey: "implementation_summary",
+      payload: {
+        blocked: 1,
+        completed: 2,
+        nextMilestone: "Complete LMS handoff",
+        percentComplete: 67,
+        requiredRemaining: 1,
+        tenantId: "tenant_northview",
+        total: 3
+      },
+      recordType: "implementation_summary",
+      status: "active",
+      title: "Implementation summary",
+      updatedAt: "2026-06-25T10:00:00.000Z"
+    }),
+    sealedIdpDirectoryOperationalRow({
+      externalKey: "launch_readiness",
+      payload: launchReadinessPayload,
+      recordType: "launch_readiness",
+      status: "blocked",
+      title: "Launch readiness",
+      updatedAt: "2026-06-25T10:00:00.000Z"
+    }),
+    sealedIdpDirectoryOperationalRow({
+      externalKey: "launch_sla_digest_current",
+      payload: {
+        actorId: "system",
+        actorName: "Launch SLA Monitor",
+        breached: 0,
+        createdAt: "2026-06-25T10:05:00.000Z",
+        dueSoon: 1,
+        escalated: 0,
+        eventsCreated: 1,
+        id: "launch_sla_digest_current",
+        notificationsCreated: 1,
+        overdue: 0,
+        policy: {
+          autoReviewEnabled: true,
+          dueSoonHours: 24,
+          escalateOverdueHours: 24,
+          notifyOnDueSoon: true,
+          notifyOnOverdue: true,
+          updatedAt: "2026-06-25T10:00:00.000Z"
+        },
+        recommendedActions: ["Complete LMS handoff before launch."],
+        runtimeMs: 120,
+        status: "completed",
+        tenantId: "tenant_northview",
+        timeoutMs: 5000,
+        trigger: "scheduled",
+        workOrderIds: ["launch_work_order_incident_response"]
+      },
+      recordType: "launch_sla_digest",
+      status: "completed",
+      title: "Launch SLA monitor digest",
+      updatedAt: "2026-06-25T10:05:00.000Z"
+    }),
+    sealedIdpDirectoryOperationalRow({
+      externalKey: "tenant_health",
+      payload: {
+        daysToRenewal: 37,
+        generatedAt: "2026-06-25T10:00:00.000Z",
+        recommendedActions: ["Complete LMS handoff before renewal evidence review."],
+        renewalAt: "2026-08-01T00:00:00.000Z",
+        score: 82,
+        signals: [
+          {
+            evidence: "2/3 required launch steps are complete.",
+            id: "launch_readiness",
+            label: "Launch readiness",
+            message: "One launch blocker remains.",
+            scoreImpact: -8,
+            status: "watch"
+          },
+          {
+            evidence: "Roster and identity authority are configured.",
+            id: "enterprise_foundation",
+            label: "Enterprise foundation",
+            message: "Core enterprise controls are ready.",
+            scoreImpact: 6,
+            status: "positive"
+          }
+        ],
+        status: "watch",
+        tenantId: "tenant_northview"
+      },
+      recordType: "tenant_health",
+      status: "watch",
+      title: "Tenant health",
+      updatedAt: "2026-06-25T10:00:00.000Z"
+    }),
+    sealedIdpDirectoryOperationalRow({
+      externalKey: "customer_success_plan",
+      payload: {
+        goals: ["Launch safely", "Prepare renewal evidence"],
+        lifecycleStage: "launch",
+        milestones: [
+          {
+            completedAt: "2026-06-25T09:45:00.000Z",
+            dueAt: "2026-06-26T00:00:00.000Z",
+            id: "success_identity_review",
+            ownerRole: "owner",
+            status: "completed",
+            title: "Identity review",
+            updatedAt: "2026-06-25T10:00:00.000Z"
+          },
+          {
+            dueAt: "2026-06-30T00:00:00.000Z",
+            id: "success_lms_handoff",
+            note: "Waiting for district admin approval.",
+            ownerRole: "school_admin",
+            status: "blocked",
+            title: "LMS production handoff",
+            updatedAt: "2026-06-25T10:00:00.000Z"
+          }
+        ],
+        ownerName: "Northview Success",
+        tenantId: "tenant_northview",
+        updatedAt: "2026-06-25T10:00:00.000Z"
+      },
+      recordType: "customer_success_plan",
+      status: "active",
+      title: "Customer success plan",
+      updatedAt: "2026-06-25T10:00:00.000Z"
+    })
+  ];
+}
+
 function sealedUsageOperationalRow(input: {
   externalKey: string;
   payload: Record<string, unknown>;
@@ -2769,6 +3011,7 @@ function fakePostgresClient(input: {
   failSnapshotComplianceEvidenceOperationalSelect?: boolean;
   failSnapshotDataGovernanceBillingOperationalSelect?: boolean;
   failSnapshotOperationalWorkflowSelect?: boolean;
+  failSnapshotImplementationLifecycleSelect?: boolean;
   failSnapshotPolicyDecisionsCoreSelect?: boolean;
   failSnapshotPolicyViolationsOperationalSelect?: boolean;
   failSnapshotRolePermissionsOperationalSelect?: boolean;
@@ -2852,6 +3095,7 @@ function fakePostgresClient(input: {
   snapshotComplianceEvidenceRows?: QueryResultRow[];
   snapshotDataGovernanceBillingRows?: QueryResultRow[];
   snapshotOperationalWorkflowRows?: QueryResultRow[];
+  snapshotImplementationLifecycleRows?: QueryResultRow[];
   snapshotPolicyDecisionRows?: QueryResultRow[];
   snapshotPolicyViolationRows?: QueryResultRow[];
   snapshotRolePermissionRows?: QueryResultRow[];
@@ -3614,6 +3858,16 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotImplementationLifecycleSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("launch_readiness")
+      ) {
+        throw new Error("simulated snapshot implementation lifecycle failure");
+      }
+
+      if (
         input.failSnapshotRolePermissionsOperationalSelect &&
         text.includes("FROM enterprise_operational_records") &&
         text.includes("record_type = 'role_permission'") &&
@@ -3984,6 +4238,17 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotOperationalWorkflowRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("launch_readiness")
+      ) {
+        return {
+          rows: input.snapshotImplementationLifecycleRows ?? []
         };
       }
 
@@ -6060,6 +6325,7 @@ describe("Cloudflare API Worker", () => {
       snapshotComplianceEvidenceRows: snapshotComplianceEvidenceOperationalRows(),
       snapshotDataGovernanceBillingRows: snapshotDataGovernanceBillingOperationalRows(),
       snapshotOperationalWorkflowRows: snapshotOperationalWorkflowRows(),
+      snapshotImplementationLifecycleRows: snapshotImplementationLifecycleRows(),
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
       snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
@@ -6242,7 +6508,21 @@ describe("Cloudflare API Worker", () => {
         "session_policy_exception_approval"
       ]
     ]);
-    expect(fakeClient.calls[32]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[32]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[32]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[32]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[32]?.values).toEqual([
+      expectedTenantUuid,
+      [
+        "implementation_checklist_item",
+        "implementation_summary",
+        "launch_readiness",
+        "launch_sla_digest",
+        "tenant_health",
+        "customer_success_plan"
+      ]
+    ]);
+    expect(fakeClient.calls[33]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -8177,6 +8457,85 @@ describe("Cloudflare API Worker", () => {
           call.text.includes("record_type = ANY($2::text[])") &&
           call.text.includes("payload_sha256") &&
           recordTypes.includes("session_policy_exception_approval")
+        );
+      })
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot implementation lifecycle hydration when PostgreSQL payload authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
+      snapshotAnalyticsRows: [
+        sealedAnalyticsRow({
+          payload: snapshotAnalyticsPayload()
+        })
+      ],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotComplianceEvidenceRows: snapshotComplianceEvidenceOperationalRows(),
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
+      snapshotCurriculumStandardRows: [snapshotCurriculumStandardOperationalRow()],
+      snapshotDataGovernanceBillingRows: snapshotDataGovernanceBillingOperationalRows(),
+      snapshotIdpDirectoryRows: snapshotIdpDirectoryOperationalRows(),
+      snapshotImplementationLifecycleRows: snapshotImplementationLifecycleRows({
+        malformedLaunchReadiness: true
+      }),
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
+      snapshotOperationalWorkflowRows: snapshotOperationalWorkflowRows(),
+      snapshotOperationsEvidenceRows: snapshotOperationsEvidenceOperationalRows(),
+      snapshotSsoClaimMappingRows: [snapshotSsoClaimMappingOperationalRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some((call) => {
+        const recordTypes = Array.isArray(call.values?.[1]) ? call.values[1] : [];
+
+        return (
+          call.text.includes("FROM enterprise_operational_records") &&
+          call.text.includes("record_type = ANY($2::text[])") &&
+          call.text.includes("payload_sha256") &&
+          recordTypes.includes("launch_readiness")
         );
       })
     ).toBe(true);
