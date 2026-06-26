@@ -42,15 +42,18 @@ context compaction.
   tenant query performance, and runtime generated-resource mirror checks.
   The Worker migration is still partial, not complete: the generated enterprise
   API contract has 141 registered application routes (44 GET and 97 write
-  routes), and the current Hono Worker has 51 syntactic route declarations that
-  expand to 54 effective paths, of which 47 are contract-equivalent routes
-  (`GET` 44, write 3: two POST and one DELETE). The
+  routes), and the current Hono Worker has 52 syntactic route declarations that
+  expand to 55 effective paths, of which 48 are contract-equivalent routes
+  (`GET` 44, write 4: three POST and one DELETE). The
   `verify:cloudflare-api-worker` gate now parses
   `src/features/enterprise/enterpriseApiContract.ts` and `cloudflare/api-worker.ts`
   instead of trusting route-count prose; it fails on duplicate declarations,
   unexpected Worker routes, missing GET routes, route-count drift, or any change
-  to the exact 94-route write gap until the migrated route inventory is updated
-  deliberately. That leaves 94 Express write routes still to move or
+  to the exact 93-route write gap until the migrated route inventory is updated
+  deliberately. The Worker now owns `POST /api/enterprise/ai/outbox-events/:id/retry`
+  as a PostgreSQL-authoritative Hyperdrive write path with session-token
+  authority, `security.manage` permission checks, tenant RLS context, retryable
+  event SQL, and rollback tests. That leaves 93 Express write routes still to move or
   intentionally retire before the Node API can stop being the main origin. The
   snapshot Worker read-model boundary now hydrates tenant core, organization
   unit DTOs, root user authority, teacher seats, student accounts, classroom

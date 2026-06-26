@@ -55,6 +55,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER?: string;
   ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL?: string;
+  ENABLE_WORKER_AI_OUTBOX_RETRY_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_POLICY_DECISIONS_READ_MODEL?: string;
   ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION?: string;
   ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL?: string;
@@ -137,6 +138,7 @@ type ApiWorkerConfig = {
   aiOutboxDispatchQueueRetryDelaySeconds: number;
   aiOutboxDispatchResultWriteModelEnabled: boolean;
   aiOutboxEventsReadModelEnabled: boolean;
+  aiOutboxRetryWriteModelEnabled: boolean;
   aiPolicyDecisionsReadModelEnabled: boolean;
   aiProviderDispatchExecutionEnabled: boolean;
   aiProviderCredentialsReadModelEnabled: boolean;
@@ -3858,6 +3860,30 @@ RETURNING events.id::text AS id,
   events.last_error,
   events.processed_at
 `;
+const aiOutboxRetrySql = `
+UPDATE enterprise_outbox_events events
+SET status = 'pending',
+  attempts = 0,
+  available_at = now(),
+  processed_at = NULL
+WHERE events.tenant_id = $1
+  AND events.id::text = $2
+  AND events.status IN ('failed', 'processing')
+  AND events.event_type LIKE 'ai.%'
+RETURNING events.id::text AS id,
+  $3::text AS tenant_external_key,
+  events.aggregate_type,
+  events.aggregate_id,
+  events.event_type,
+  events.payload,
+  events.status,
+  events.attempts,
+  events.available_at,
+  events.created_at,
+  events.last_attempted_at,
+  events.last_error,
+  events.processed_at
+`;
 const workerSessionAuthoritySql = `
 SELECT sessions.external_key, sessions.status, sessions.expires_at, sessions.revoked_at,
   sessions.token_hash, users.id::text AS user_id, users.name AS user_name,
@@ -4401,6 +4427,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     aiOutboxEventsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL,
+      false
+    ),
+    aiOutboxRetryWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_OUTBOX_RETRY_WRITE_MODEL,
       false
     ),
     aiPolicyDecisionsReadModelEnabled: boolEnabled(
@@ -18781,6 +18811,93 @@ async function recordAiOutboxDispatchResultInPostgres(input: {
   }
 }
 
+async function retryAiOutboxEventInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  eventId: string;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<EnterpriseOutboxEvent> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(aiOutboxRetrySql, [
+      tenantUuid,
+      input.eventId,
+      input.tenantExternalKey
+    ]);
+    const row = result.rows[0];
+
+    if (!row) {
+      throw new WorkerAuthorizationError(404, "ai_outbox_event_not_retryable");
+    }
+
+    const outboxEvent = aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return outboxEvent;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_outbox_retry_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_outbox_retry_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function recordAiOutboxDispatchResultFromQueueInPostgres(input: {
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
@@ -23875,6 +23992,97 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
   app.delete("/api/enterprise/ai/media-assets/:id", async (c) =>
     handleAiMediaAssetLifecycle(c, "delete")
   );
+
+  app.post("/api/enterprise/ai/outbox-events/:id/retry", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiOutboxRetryWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_outbox_retry_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const outboxEvent = await retryAiOutboxEventInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        eventId: workerPathParam(c.req.param("id")),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        outboxEvent,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_outbox_retry_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_outbox_retry_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
 
   app.post(aiOutboxClaimRoutePath, async (c) => {
     const config = c.get("config");
