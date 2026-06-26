@@ -111,8 +111,15 @@ context compaction.
   payload authority, enforces complete enterprise role coverage, requires the
   owner role to remain locked, rejects duplicate/unknown permissions, and rolls
   back malformed matrices instead of returning a partial authorization snapshot.
+  The boundary now also hydrates `policyViolations` from
+  `enterprise_operational_records` where `record_type = 'policy_violation'`,
+  verifies canonical payload digests, requires payload ids to match operational
+  external keys, validates tenant/action/severity/status/entity/reason/timestamp
+  authority against the related PostgreSQL policy decision, and rejects
+  impossible lifecycle states such as open violations with acknowledgement or
+  resolved metadata.
   Verification for this slice:
-  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 293/293;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 294/294;
   `npm run typecheck`; `npm run verify:cloudflare-api-worker` passed 6/6;
   `npm run lint`; and `git diff --check`. The database completion gate was
   regenerated after the targeted

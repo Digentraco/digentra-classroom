@@ -749,6 +749,36 @@ function snapshotPolicyDecisionCoreRow(overrides: QueryResultRow = {}): QueryRes
   };
 }
 
+function snapshotPolicyViolationOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "policy_violation_resource_ela";
+  const payload = input.payload ?? {
+    action: "resource.generate",
+    actorId: "teacher_northview_001",
+    actorName: "Ava Teacher",
+    createdAt: "2026-06-21T10:00:45.000Z",
+    decisionId: "policy_decision_resource_ela",
+    entityId: "resource_ela_central_idea",
+    entityType: "resource",
+    id: externalKey,
+    reasons: ["Generated resource requires curriculum lead review."],
+    severity: "warning",
+    status: "open",
+    tenantId: "tenant_northview"
+  };
+
+  return {
+    external_key: externalKey,
+    payload,
+    payload_integrity_version: "canonical-json-sha256-v1",
+    payload_sha256: input.tamperDigest ? "0".repeat(64) : operationalRecordPayloadDigest(payload),
+    record_type: "policy_violation"
+  };
+}
+
 function snapshotSessionRow(
   proof: WorkerSessionProofFixture,
   overrides: QueryResultRow = {}
@@ -1537,6 +1567,7 @@ function fakePostgresClient(input: {
   failSnapshotInvitationsCoreSelect?: boolean;
   failSnapshotOrganizationUnitsCoreSelect?: boolean;
   failSnapshotPolicyDecisionsCoreSelect?: boolean;
+  failSnapshotPolicyViolationsOperationalSelect?: boolean;
   failSnapshotRolePermissionsOperationalSelect?: boolean;
   failSnapshotClassroomsCoreSelect?: boolean;
   failSnapshotResourcesCoreSelect?: boolean;
@@ -1608,6 +1639,7 @@ function fakePostgresClient(input: {
   snapshotInvitationRows?: QueryResultRow[];
   snapshotOrganizationUnitRows?: QueryResultRow[];
   snapshotPolicyDecisionRows?: QueryResultRow[];
+  snapshotPolicyViolationRows?: QueryResultRow[];
   snapshotRolePermissionRows?: QueryResultRow[];
   snapshotClassroomRows?: QueryResultRow[];
   snapshotResourceRows?: QueryResultRow[];
@@ -2280,6 +2312,16 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotPolicyViolationsOperationalSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("record_type = 'policy_violation'") &&
+        text.includes("payload_sha256") &&
+        text.includes("ORDER BY order_index ASC NULLS LAST")
+      ) {
+        throw new Error("simulated snapshot policy violations operational failure");
+      }
+
+      if (
         input.failProcurementIdentityCountsSelect &&
         text.includes("FROM enterprise_users users") &&
         text.includes("completed_access_reviews")
@@ -2482,6 +2524,17 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotRolePermissionRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("record_type = 'policy_violation'") &&
+        text.includes("payload_sha256") &&
+        text.includes("ORDER BY order_index ASC NULLS LAST")
+      ) {
+        return {
+          rows: input.snapshotPolicyViolationRows ?? []
         };
       }
 
@@ -4555,6 +4608,7 @@ describe("Cloudflare API Worker", () => {
       snapshotInvitationRows: [snapshotInvitationCoreRow()],
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
       snapshotResourceRows: [snapshotResourceCoreRow()],
       snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
       snapshotSessionRows: [snapshotSessionRow(sessionProof)],
@@ -4647,14 +4701,18 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[17]?.text).toContain("decisions.context");
     expect(fakeClient.calls[17]?.values).toEqual([expectedTenantUuid]);
     expect(fakeClient.calls[18]?.text).toContain("FROM enterprise_operational_records");
-    expect(fakeClient.calls[18]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[18]?.text).toContain("record_type = 'policy_violation'");
     expect(fakeClient.calls[18]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[18]?.values).toEqual([expectedTenantUuid]);
     expect(fakeClient.calls[19]?.text).toContain("FROM enterprise_operational_records");
-    expect(fakeClient.calls[19]?.text).toContain("record_type = 'approval_request'");
+    expect(fakeClient.calls[19]?.text).toContain("record_type = 'role_permission'");
     expect(fakeClient.calls[19]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[19]?.values).toEqual([expectedTenantUuid]);
-    expect(fakeClient.calls[20]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[20]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[20]?.text).toContain("record_type = 'approval_request'");
+    expect(fakeClient.calls[20]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[20]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[21]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -5434,6 +5492,79 @@ describe("Cloudflare API Worker", () => {
         (call) =>
           call.text.includes("FROM enterprise_operational_records") &&
           call.text.includes("record_type = 'approval_request'") &&
+          call.text.includes("payload_sha256")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot policy-violation hydration when PostgreSQL decision authority conflicts", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [
+        snapshotPolicyViolationOperationalRow({
+          payload: {
+            action: "template.publish",
+            actorId: "teacher_northview_001",
+            actorName: "Ava Teacher",
+            createdAt: "2026-06-21T10:00:45.000Z",
+            decisionId: "policy_decision_resource_ela",
+            entityId: "resource_ela_central_idea",
+            entityType: "resource",
+            id: "policy_violation_resource_ela",
+            reasons: ["Generated resource requires curriculum lead review."],
+            severity: "warning",
+            status: "open",
+            tenantId: "tenant_northview"
+          }
+        })
+      ],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_operational_records") &&
+          call.text.includes("record_type = 'policy_violation'") &&
           call.text.includes("payload_sha256")
       )
     ).toBe(true);
