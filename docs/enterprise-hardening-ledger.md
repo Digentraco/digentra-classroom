@@ -126,8 +126,14 @@ context compaction.
   policy versions, monotonic previous-version authority, optional lifecycle
   timestamps, and version-history records before policy decisions can trust the
   rules.
+  The boundary now also hydrates `analytics` from the latest
+  `enterprise_operational_records` row where `record_type = 'analytics_snapshot'`,
+  verifies the canonical payload digest, requires singleton operational
+  authority, validates optional tenant ownership, non-negative integer usage
+  counters, decimal-safe average generation seconds, and enum-bounded resource
+  mix rows before the Worker can return a snapshot DTO.
   Verification for this slice:
-  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 295/295;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 296/296;
   `npm run typecheck`; `npm run verify:cloudflare-api-worker` passed 6/6;
   `npm run lint`; and `git diff --check`. The database completion gate was
   regenerated after the targeted

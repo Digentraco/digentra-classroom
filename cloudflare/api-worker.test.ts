@@ -1492,6 +1492,25 @@ function sealedAnalyticsRow(input: {
   };
 }
 
+function snapshotAnalyticsPayload(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    activeStudents: 360,
+    activeTeachers: 18,
+    approvalQueueCount: 7,
+    averageGenerationSeconds: 11.5,
+    byResourceType: [
+      { count: 90, resourceType: "worksheet" },
+      { count: 54, resourceType: "quiz" }
+    ],
+    pdfExportsThisMonth: 42,
+    resourcesGeneratedThisMonth: 144,
+    tenantId: "tenant_northview",
+    ...overrides
+  };
+}
+
 function sealedCurriculumStandardRow(input: {
   externalKey: string;
   payload: Record<string, unknown>;
@@ -1611,6 +1630,7 @@ function fakePostgresClient(input: {
   failRenewalEvidenceOperationalSelect?: boolean;
   failSnapshotAccessReviewsCoreSelect?: boolean;
   failSnapshotAiSafetyEvaluationsCoreSelect?: boolean;
+  failSnapshotAnalyticsOperationalSelect?: boolean;
   failSnapshotApprovalsOperationalSelect?: boolean;
   failSnapshotAssignmentsCoreSelect?: boolean;
   failSnapshotIntegrationsCoreSelect?: boolean;
@@ -1684,6 +1704,7 @@ function fakePostgresClient(input: {
   sessionRows?: QueryResultRow[];
   snapshotAccessReviewRows?: QueryResultRow[];
   snapshotAiSafetyEvaluationRows?: QueryResultRow[];
+  snapshotAnalyticsRows?: QueryResultRow[];
   snapshotApprovalRows?: QueryResultRow[];
   snapshotAssignmentRows?: QueryResultRow[];
   snapshotIntegrationRows?: QueryResultRow[];
@@ -2355,6 +2376,16 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotAnalyticsOperationalSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = 'analytics_snapshot'") &&
+        text.includes("payload_sha256") &&
+        text.includes("LIMIT 1")
+      ) {
+        throw new Error("simulated snapshot analytics operational failure");
+      }
+
+      if (
         input.failSnapshotRolePermissionsOperationalSelect &&
         text.includes("FROM enterprise_operational_records") &&
         text.includes("record_type = 'role_permission'") &&
@@ -2618,6 +2649,17 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotApprovalRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = 'analytics_snapshot'") &&
+        text.includes("payload_sha256") &&
+        text.includes("LIMIT 1")
+      ) {
+        return {
+          rows: input.snapshotAnalyticsRows ?? []
         };
       }
 
@@ -4674,6 +4716,11 @@ describe("Cloudflare API Worker", () => {
     const fakeClient = fakePostgresClient({
       snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
       snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
+      snapshotAnalyticsRows: [
+        sealedAnalyticsRow({
+          payload: snapshotAnalyticsPayload()
+        })
+      ],
       snapshotApprovalRows: [snapshotApprovalOperationalRow()],
       snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
       snapshotClassroomRows: [snapshotClassroomCoreRow()],
@@ -4790,7 +4837,12 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[21]?.text).toContain("record_type = 'approval_request'");
     expect(fakeClient.calls[21]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[21]?.values).toEqual([expectedTenantUuid]);
-    expect(fakeClient.calls[22]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[22]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[22]?.text).toContain("record_type = 'analytics_snapshot'");
+    expect(fakeClient.calls[22]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[22]?.text).toContain("LIMIT 1");
+    expect(fakeClient.calls[22]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[23]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -5842,6 +5894,73 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(response.status).toBe(503);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot analytics hydration when PostgreSQL payload authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
+      snapshotAnalyticsRows: [
+        sealedAnalyticsRow({
+          payload: snapshotAnalyticsPayload({
+            resourcesGeneratedThisMonth: -1
+          })
+        })
+      ],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_operational_records") &&
+          call.text.includes("record_type = 'analytics_snapshot'") &&
+          call.text.includes("payload_sha256") &&
+          call.text.includes("LIMIT 1")
+      )
+    ).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
     expect(fakeClient.end).toHaveBeenCalledOnce();

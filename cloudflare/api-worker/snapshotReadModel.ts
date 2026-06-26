@@ -49,6 +49,7 @@ import type {
   TemplateLibraryItem,
   TemplateLifecycleStatus,
   TemplateVisibility,
+  UsageAnalytics,
   UserSessionStatus,
   WorkspaceMode
 } from "../../src/features/enterprise/types";
@@ -350,6 +351,7 @@ export type WorkerSnapshotCoreAuthority<
   accessReviews: AccessReview[];
   actor: TSessionAuthority;
   aiSafetyEvaluations: AiSafetyEvaluation[];
+  analytics: UsageAnalytics;
   approvals: ApprovalRequest[];
   assignments: Assignment[];
   branding: SchoolBranding;
@@ -610,6 +612,16 @@ WHERE tenant_id = $1
 ORDER BY order_index ASC NULLS LAST, occurred_at DESC NULLS LAST, updated_at DESC
 `;
 
+export const snapshotAnalyticsOperationalReadModelSql = `
+SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = 'analytics_snapshot'
+ORDER BY updated_at DESC, external_key ASC
+LIMIT 1
+`;
+
 export const snapshotRolePermissionsOperationalReadModelSql = `
 SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
 FROM enterprise_operational_records
@@ -731,6 +743,16 @@ function requiredNonNegativeNumber(value: unknown, authorityName: string): numbe
   }
 
   return value;
+}
+
+function requiredNonNegativeInteger(value: unknown, authorityName: string): number {
+  const numeric = requiredNonNegativeNumber(value, authorityName);
+
+  if (Math.trunc(numeric) !== numeric) {
+    throw new Error(`${authorityName}_number_authority_invalid`);
+  }
+
+  return numeric;
 }
 
 function stringArrayFrom(value: unknown): string[] {
@@ -2400,6 +2422,64 @@ export function snapshotApprovalsFromRows(input: {
   });
 }
 
+export function snapshotAnalyticsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): UsageAnalytics {
+  if (input.rows.length !== 1) {
+    throw new Error("snapshot_analytics_singleton_authority_missing");
+  }
+
+  const row = input.rows[0] as WorkerSnapshotOperationalRecordRow;
+  const payload = requiredRecord(row.payload, "snapshot_analytics_payload");
+  const tenantId = optionalSettingString(payload.tenantId, "snapshot_analytics_tenant_id");
+
+  if (row.external_key !== "analytics_snapshot") {
+    throw new Error("snapshot_analytics_external_key_authority_mismatch");
+  }
+
+  if (tenantId && tenantId !== input.tenantExternalKey) {
+    throw new Error("snapshot_analytics_tenant_authority_mismatch");
+  }
+
+  return {
+    activeStudents: requiredNonNegativeInteger(
+      payload.activeStudents,
+      "snapshot_analytics_active_students"
+    ),
+    activeTeachers: requiredNonNegativeInteger(
+      payload.activeTeachers,
+      "snapshot_analytics_active_teachers"
+    ),
+    approvalQueueCount: requiredNonNegativeInteger(
+      payload.approvalQueueCount,
+      "snapshot_analytics_approval_queue_count"
+    ),
+    averageGenerationSeconds: requiredNonNegativeNumber(
+      payload.averageGenerationSeconds,
+      "snapshot_analytics_average_generation_seconds"
+    ),
+    byResourceType: requiredRecordArray(
+      payload.byResourceType,
+      "snapshot_analytics_by_resource_type"
+    ).map((item) => ({
+      count: requiredNonNegativeInteger(item.count, "snapshot_analytics_resource_type_count"),
+      resourceType: requiredResourceType(
+        item.resourceType,
+        "snapshot_analytics_resource_type"
+      )
+    })),
+    pdfExportsThisMonth: requiredNonNegativeInteger(
+      payload.pdfExportsThisMonth,
+      "snapshot_analytics_pdf_exports_this_month"
+    ),
+    resourcesGeneratedThisMonth: requiredNonNegativeInteger(
+      payload.resourcesGeneratedThisMonth,
+      "snapshot_analytics_resources_generated_this_month"
+    )
+  };
+}
+
 function snapshotStableOperationalCollectionKey(
   row: WorkerSnapshotOperationalRecordRow,
   payload: Record<string, unknown>,
@@ -3332,6 +3412,9 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
     const approvalResult = await client.query(snapshotApprovalsOperationalReadModelSql, [
       tenantUuid
     ]);
+    const analyticsResult = await client.query(snapshotAnalyticsOperationalReadModelSql, [
+      tenantUuid
+    ]);
     const tenantRow = snapshotTenantCoreRowFromQueryRow(
       tenantResult.rows[0],
       input.tenantExternalKey
@@ -3417,6 +3500,14 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       rows: approvalResult.rows,
       tenantExternalKey: input.tenantExternalKey
     });
+    await assertSnapshotOperationalRecordPayloadDigests(
+      analyticsResult.rows,
+      "analytics_snapshot"
+    );
+    const analytics = snapshotAnalyticsFromRows({
+      rows: analyticsResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
 
     await client.query("COMMIT");
     inTransaction = false;
@@ -3425,6 +3516,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       accessReviews,
       actor: authority,
       aiSafetyEvaluations,
+      analytics,
       approvals,
       assignments,
       branding,
