@@ -32,6 +32,75 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-26: Refreshed the live production posture after the DigitalOcean
+  PostgreSQL cutover work and Cloudflare Worker route inventory. Live managed
+  PostgreSQL verification now passes with `db:verify:live` under
+  `ENTERPRISE_STATE_BACKEND=postgres`: `work/enterprise-database-readiness-report.json`
+  reports 78/78 checks passed, including live migrations, restore drill,
+  import idempotency, RLS/session authority, outbox hygiene, temporal
+  constraints, AI ledger/media/outbox integrity, credential integrity, critical
+  tenant query performance, and runtime generated-resource mirror checks.
+  The Worker migration is still partial, not complete: the Express API surface
+  has 141 registered application routes (44 GET and 97 write routes), and 51
+  Worker/Hono declarations are registered (`GET` 46, write 5). Of those, 46
+  are Express-equivalent routes that are actually moved behind Worker/Hyperdrive
+  paths (`GET` 43, write 3); snapshot remains registered but intentionally not
+  counted as moved while it returns the not-migrated sentinel. That leaves 95
+  Express routes still to move or intentionally retire before the Node API can
+  stop being the main origin (`GET` 1 snapshot, write 94). The
+  snapshot Worker read-model boundary now hydrates tenant core, organization
+  unit DTOs, root user authority, teacher seats, student accounts, classroom
+  groups, and sessions from PostgreSQL inside one tenant-scoped transaction;
+  malformed classroom authority fails closed with rollback, and the route still
+  returns `worker_snapshot_read_model_not_migrated` until the remaining snapshot
+  domains are wired. The same Worker boundary now also hydrates enterprise
+  invitations and access reviews from PostgreSQL, preserving current
+  same-tenant/non-deleted inviter, accepted-user, and reviewer joins while
+  failing closed if reviewer/inviter authority is missing. The snapshot
+  boundary now also hydrates generated resources from PostgreSQL
+  `enterprise_resources`, validates subject/resource-type/timestamp authority,
+  applies server-compatible resource input fallbacks, and rolls back malformed
+  resource authority instead of returning a partial snapshot. The boundary now
+  also hydrates reusable template library records from
+  `enterprise_resource_templates`, validates owner/version/visibility/lifecycle/
+  governance/resource authority, keeps template lineage SQL routing isolated
+  from the snapshot query, and rolls back malformed template owner authority
+  instead of returning a partial snapshot. The boundary now also hydrates
+  assignments from `enterprise_assignments`, validates same-tenant/non-deleted
+  resource joins through the already-hydrated generated-resource map, validates
+  creator and organization-unit relationship authority when DB references are
+  present, strictly validates delivery-readiness JSON, completion rate, status,
+  approval/LMS/template source settings, and rubric shape, and rolls back
+  malformed assignment resource or readiness authority instead of returning a
+  partial snapshot. The boundary now also hydrates student submissions from
+  `enterprise_student_submissions`, validates assignment/student/reviewer joins,
+  checks submission assignment classroom consistency against the hydrated
+  assignment map, strictly validates submitted/reviewed/returned response,
+  feedback, score/max-score, mastery band, and rubric score authority, and rolls
+  back missing student authority or score overflow instead of returning a
+  partial snapshot. The same Worker boundary now hydrates approval requests
+  from `enterprise_operational_records` with `record_type = 'approval_request'`,
+  verifies `canonical-json-sha256-v1` payload digests before trusting the
+  payload, validates approval id/tenant/status/request type/resource type/
+  subject/risk flag/template/resource authority, and rolls back tampered
+  digests or malformed approval payloads instead of returning a partial
+  snapshot. The boundary now also hydrates LMS integrations from
+  `enterprise_integrations`, validates the tenant-scoped/non-deleted `lms`
+  integration SQL path, enforces DB status/config status consistency, validates
+  LMS name/status/description authority without exposing credential-like config
+  fields, and rolls back conflicting integration authority instead of returning
+  a partial snapshot. Verification for this slice:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 289/289;
+  `npm run typecheck`; `npm run verify:cloudflare-api-worker` passed 6/6;
+  `npm run lint`; and `git diff --check`. The database completion gate was
+  regenerated after the targeted
+  role-journey, Postgres UI smoke, and production-readiness contract fixes:
+  `work/enterprise-database-completion-report.json` now reports 984/984 checks
+  passed, 0 failed, and proves the database completion bundle is internally
+  green. Immediate next verification is regenerating the full
+  `verify:enterprise:postgres` production-readiness report so stale failures in
+  the older report are replaced by current evidence.
+
 - 2026-06-26: Closed the code-level P0-01 split production predicate gap by
   centralizing production runtime classification. Commit `02e6f05` adds
   `classifyProductionRuntime()` in `server/config/productionRuntime.ts` as the
@@ -269,7 +338,7 @@ context compaction.
 | C1 | Partial | Header-trusted authentication | Production/strict SSO session creation now requires verified IdP JWT issuer/audience/signature/expiry/tenant claims, protected routes now derive actors from the signed session subject while rejecting conflicting identity headers, protected-route static/runtime boundary coverage is gated, self-service demo session mint now fails closed across enterprise production runtime signals before state access, and SSO live IdP/JWKS evidence is now a fail-closed production readiness gate for production/Cloudflare/explicit cutover profiles; remaining closure is executing that gate against the actual production IdP/JWKS secret set and completing real credential cutover |
 | C2 | Partial | `enterprise_sessions` not runtime auth authority | PostgreSQL read models now attach non-enumerable session authority and runtime auth requires matching token hashes in production/Postgres mode; remaining closure is live migration/backfill evidence and real credential cutover |
 | C3 | Partial | JSON to PostgreSQL dual-write is not atomic | PostgreSQL mirror failures write a durable divergence marker, PG read models fail closed while pending, production/Postgres mode now blocks file-backed mutations, production demo-session mint fails closed before JSON state or mirror fallback, and production invitation creation/revocation/acceptance, SSO session creation/blocked-attempt, SSO readiness hardening, IdP directory sync/readiness hardening, IdP directory sync job upsert/run, IdP directory webhook processing, IdP directory event retry, access-review creation/completion/readiness hardening, data-governance readiness hardening, data export request creation, data retention run creation, data subject request creation/status updates, AI-safety readiness hardening, AI generation policy preflight decision/violation persistence, Worker AI job submission queueing through `POST /api/enterprise/ai/jobs`, Worker AI outbox event claiming through `POST /api/enterprise/ai/outbox-events/claim`, Worker AI outbox dispatch-result recording through `POST /api/enterprise/ai/outbox-events/:id/dispatch-result`, implementation checklist updates, approval status updates, student submission creation/review, assignment rubric upsert, direct assignment creation, assignment delivery updates, approval submission, template assignment creation, template version creation/rollback, template publication, template usage, template governance update, launch readiness hardening, launch approval hardening, LMS sync/retry, LMS readiness hardening, adoption readiness hardening with LMS sync, roster import/sync job upsert/sync job run/import-issue status updates, tenant health review, customer success milestone updates, report export creation, user deprovisioning, workspace mode updates, school branding updates, tenant security policy updates, tenant plan updates, tenant export policy updates, SSO configuration updates, SSO claim mapping upserts/evaluations, organization unit creation/update, RBAC role permission/user role updates with base-snapshot authority and no production file reads, teacher seat invitations, classroom group creation, student account creation, launch operations policy updates, compliance policy rule updates, admin notification status updates, launch SLA review/monitor runs, district launch unit actions, tenant launch activation/sign-off, launch approval/policy violation work-order creation, launch work-order updates, policy violation status updates, parent policy readiness hardening, curriculum standard creation/update, session policy exception approval/review, enterprise incident creation/update, risk remediation plan creation, renewal readiness hardening, session revocation persistence, kernel policy decisions, blocked session attempts, plan limit events, AI safety evaluation recording, student assignment read-audit persistence, and IdP directory nested sync state progression now write through centralized PostgreSQL authority without JSON mutation; remaining closure is implementing PostgreSQL-authoritative write paths for all live mutations, including provider dispatch completion where applicable, and proving them against live PostgreSQL credentials |
-| C4 | Closed | Garbage/future timestamps can enter learning resource rows | Code and migration hardening added for learning resource timestamps, and local live PostgreSQL `db:verify:live` now proves migration application, restore drill, import idempotency, and rollback-only temporal constraint rejection with 77/77 passed, 0 failed, and 0 skipped. |
+| C4 | Closed | Garbage/future timestamps can enter learning resource rows | Code and migration hardening added for learning resource timestamps, and local live PostgreSQL `db:verify:live` now proves migration application, restore drill, import idempotency, RLS/session authority, mirror/import integrity, and rollback-only temporal constraint rejection with 78/78 passed, 0 failed, and 0 skipped. |
 
 ## Status Semantics
 
@@ -9793,3 +9862,471 @@ context compaction.
   run verify:cloudflare-deployment` passed 7/7; `npm run
   verify:cloudflare-hyperdrive-live` passed 1/1; and `git diff --check`
   passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  trust-evidence report read model. This adds
+  `GET /api/enterprise/reports/trust-evidence` as a Worker-native Hono route
+  through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL=false`, rejects missing session
+  proofs and enabled tenant-data Hyperdrive query caching before opening a
+  PostgreSQL client, sets tenant RLS context, validates the token hash against
+  `enterprise_sessions`, requires `reports.export`, reads only tenant-scoped
+  profile/settings, identity/session/access-review counts, bounded operational
+  records, launch policy/work-order rows, organization-unit scope, and
+  `enterprise_audit_log`, recomputes audit hash integrity, and builds the
+  trust-evidence DTO without JSON snapshot fallback. The shared procurement
+  operational counter now also counts IdP directory sync jobs/runs so directory
+  evidence cannot be silently omitted. The route rolls back without leaking the
+  Hyperdrive connection string on SQL or malformed evidence failure. Verification
+  before docs logging: `npm run test:unit -- cloudflare/api-worker.test.ts`
+  passed 202/202; `npm run typecheck`; and
+  `npm run verify:cloudflare-api-worker` passed 5/5.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  SSO readiness read model. This adds
+  `GET /api/enterprise/security/sso-readiness` as a Worker-native Hono route
+  through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_SSO_READINESS_READ_MODEL=false`, rejects missing session proofs
+  before opening a PostgreSQL client, fails closed when tenant-data Hyperdrive
+  query caching is enabled, sets tenant RLS context, validates the token hash
+  against `enterprise_sessions`, requires `enterprise.read`, reads tenant SSO
+  settings from `enterprise_tenants`, enabled/staff/admin claim mappings from
+  tenant-scoped `sso_claim_mapping` operational records, active staff sessions
+  from `enterprise_sessions`, and blocked/evaluated/created SSO audit signals
+  from `enterprise_audit_log`, then builds the legacy-compatible readiness
+  summary without JSON snapshot fallback. The route rolls back without leaking
+  the Hyperdrive connection string on SQL failure. Route inventory after this
+  slice: Express API 141 total (`GET` 44, write 97); Worker/Hono declarations
+  37 total (`GET` 32, write 5); Express-equivalent routes moved 33 total
+  (`GET` 30, write 3); Express remaining 108 total (`GET` 14, write 94).
+  Remaining GET routes are IdP directory readiness, snapshot, risk register,
+  progress analytics, curriculum coverage, implementation readiness, launch
+  evidence, district launch console, renewal evidence, student assignments,
+  template lineage, `/health`, `/metrics`, and `/ready`. Verification before
+  docs logging: `npm run test:unit -- cloudflare/api-worker.test.ts` passed
+  207/207; `npm run typecheck` passed; `npm run verify:cloudflare-api-worker`
+  passed 5/5; and `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  IdP directory readiness read model. This adds
+  `GET /api/enterprise/security/idp-directory-readiness` as a Worker-native
+  Hono route through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL=false`, rejects missing
+  session proofs before opening a PostgreSQL client, fails closed when
+  tenant-data Hyperdrive query caching is enabled, sets tenant RLS context,
+  validates the token hash against `enterprise_sessions`, requires
+  `enterprise.read`, reads only tenant-scoped `idp_directory_sync_job`,
+  `idp_directory_sync_run`, and `idp_directory_event` operational records,
+  validates operational payload integrity before building the legacy-compatible
+  readiness summary, and avoids JSON snapshot fallback. The route rolls back
+  without leaking the Hyperdrive connection string on SQL or malformed payload
+  failure. Route inventory after this slice: Express API 141 total (`GET` 44,
+  write 97); Worker/Hono declarations 38 total (`GET` 33, write 5);
+  Express-equivalent routes moved 34 total (`GET` 31, write 3); Express
+  remaining 107 total (`GET` 13, write 94). Remaining GET routes are snapshot,
+  risk register, progress analytics, curriculum coverage, implementation
+  readiness, launch evidence, district launch console, renewal evidence,
+  student assignments, template lineage, `/health`, `/metrics`, and `/ready`.
+  Verification before docs logging: `npm run test:unit -- cloudflare/api-worker.test.ts`
+  passed 211/211; `npm run typecheck` passed; and
+  `npm run verify:cloudflare-api-worker` passed 5/5.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  root production operations endpoints. This adds `GET /health`, `GET /ready`,
+  and `GET /metrics` as Worker-native Hono routes for platform probes and
+  monitoring. `/health` returns edge/runtime posture without opening a database
+  client. `/ready` fails closed when Hyperdrive is missing, tenant-data
+  Hyperdrive query caching is enabled, or a live PostgreSQL `SELECT 1` probe
+  fails; it never returns the Hyperdrive connection string. `/metrics` requires
+  `ENTERPRISE_METRICS_ACCESS_TOKEN` as a Worker secret in production, accepts
+  Bearer or `X-Digentra-Metrics-Token`, compares SHA-256 digests with
+  `crypto.subtle.timingSafeEqual` when available and a fixed-length digest loop
+  fallback in local tests, rejects missing/invalid tokens before opening a
+  PostgreSQL client, and reports database readiness without exposing secrets.
+  The Cloudflare API Worker contract now rejects plaintext metrics tokens in
+  `wrangler.api.jsonc` vars and requires the root operations paths, metrics
+  secret guard, `WWW-Authenticate`, and live database probe fragments. Route
+  inventory after this slice: Express API 141 total (`GET` 44, write 97);
+  Worker/Hono declarations 41 total (`GET` 36, write 5); Express-equivalent
+  routes moved 37 total (`GET` 34, write 3); Express remaining 104 total
+  (`GET` 10, write 94). Remaining GET routes are snapshot, risk register,
+  progress analytics, curriculum coverage, implementation readiness, launch
+  evidence, district launch console, renewal evidence, student assignments,
+  and template lineage. Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 217/217;
+  `npm run typecheck` passed; and `npm run verify:cloudflare-api-worker`
+  passed 5/5.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  template lineage read model. This adds
+  `GET /api/enterprise/templates/:id/lineage` as a Worker-native Hono route
+  through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL=false`, rejects malformed template
+  ids, missing session proofs, enabled tenant-data Hyperdrive query caching, and
+  missing Hyperdrive bindings before unsafe work, sets tenant RLS context,
+  validates the token hash against `enterprise_sessions`, requires
+  `enterprise.read`, enforces template visibility from PostgreSQL owner and
+  organization-unit authority, reads tenant-scoped template rows from
+  `enterprise_resource_templates`, template-assignment audit lineage from
+  `enterprise_audit_log`, and assignment/classroom/teacher/resource lineage from
+  `enterprise_assignments`, `enterprise_classrooms`, `enterprise_users`, and
+  `enterprise_resources`, then builds the legacy-compatible lineage DTO without
+  JSON snapshot fallback. The route rolls back without leaking the Hyperdrive
+  connection string on SQL or malformed row authority failure. Route inventory
+  after this slice: Express API 141 total (`GET` 44, write 97); Worker/Hono
+  declarations 42 total (`GET` 37, write 5); Express-equivalent routes moved
+  38 total (`GET` 35, write 3); Express remaining 103 total (`GET` 9, write
+  94). Remaining GET routes are snapshot, risk register, progress analytics,
+  curriculum coverage, implementation readiness, launch evidence, district
+  launch console, renewal evidence, and student assignments. Verification
+  before docs logging: `npm run test:unit -- cloudflare/api-worker.test.ts`
+  passed 223/223; `npm run typecheck` passed; `npm run verify:cloudflare-api-worker`
+  passed 5/5; and `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  student assignments read model. This adds
+  `GET /api/enterprise/students/:studentId/assignments` as a Worker-native Hono
+  route through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL=false`, rejects malformed
+  student ids, missing session proofs, enabled tenant-data Hyperdrive query
+  caching, and missing Hyperdrive bindings before unsafe work, sets tenant RLS
+  context, validates the token hash against `enterprise_sessions`, requires
+  either `student.access` or `assignment.review`, reads the active student,
+  classroom teacher, organization-unit scope, and visible assignments from
+  tenant-scoped `enterprise_users`, `enterprise_classrooms`,
+  `enterprise_assignments`, and `enterprise_resources`, and builds the
+  legacy-compatible student assignment DTO without JSON snapshot fallback.
+  The route denies student-to-student cross-read attempts, allows tenant-wide
+  roles, teacher classroom scope, and same organization-unit scope, appends the
+  `student.assignments.read` audit event to `enterprise_audit_log` in the same
+  transaction using the Worker audit hash payload, and rolls back without
+  leaking the Hyperdrive connection string on SQL, audit persistence, or
+  malformed row failure. Route inventory after this slice: Express API 141
+  total (`GET` 44, write 97); Worker/Hono declarations 43 total (`GET` 38,
+  write 5); Express-equivalent routes moved 39 total (`GET` 36, write 3);
+  Express remaining 102 total (`GET` 8, write 94). Remaining GET routes are
+  snapshot, risk register, progress analytics, curriculum coverage,
+  implementation readiness, launch evidence, district launch console, and
+  renewal evidence. Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 229/229;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  5/5; and `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  progress analytics read model. This adds
+  `GET /api/enterprise/progress-analytics` as a Worker-native Hono route
+  through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL=false`, rejects missing session
+  proofs, enabled tenant-data Hyperdrive query caching, and missing Hyperdrive
+  bindings before unsafe work, sets tenant RLS context, validates the token hash
+  against `enterprise_sessions`, requires `analytics.read`, and builds the
+  progress analytics DTO directly from tenant-scoped PostgreSQL rows without
+  JSON snapshot fallback. The read model combines active classrooms from
+  `enterprise_classrooms`, active students from `enterprise_users`, assignments
+  and resources from `enterprise_assignments` and `enterprise_resources`,
+  submissions from `enterprise_student_submissions`, and curriculum standards
+  from `enterprise_operational_records` with canonical payload digest
+  verification for `record_type='curriculum_standard'`. It fails closed on
+  malformed completion-rate, delivery-readiness, submission-score, classroom
+  reference, or curriculum-standard payload rows, and rolls back without leaking
+  the Hyperdrive connection string on SQL, digest, or DTO-authority failure.
+  The Cloudflare API Worker contract now requires the progress route, flag,
+  SQL fragments, production-disabled wrangler variable, and focused test
+  fragments. Route inventory after this slice: Express API 141 total (`GET`
+  44, write 97); Worker/Hono declarations 44 total (`GET` 39, write 5);
+  Express-equivalent routes moved 40 total (`GET` 37, write 3); Express
+  remaining 101 total (`GET` 7, write 94). Remaining GET routes are snapshot,
+  risk register, curriculum coverage, implementation readiness, launch
+  evidence, district launch console, and renewal evidence. Verification before
+  docs logging: `npm run test:unit -- cloudflare/api-worker.test.ts` passed
+  235/235; `npm run typecheck` passed; `npm run verify:cloudflare-api-worker`
+  passed 5/5; and `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  curriculum coverage read model. This adds
+  `GET /api/enterprise/curriculum/coverage` as a Worker-native Hono route
+  through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL=false`, rejects missing session
+  proofs, enabled tenant-data Hyperdrive query caching, and missing Hyperdrive
+  bindings before PostgreSQL work, sets tenant RLS context, validates the token
+  hash against `enterprise_sessions`, requires `analytics.read`, and builds the
+  coverage DTO directly from tenant-scoped PostgreSQL rows without JSON snapshot
+  fallback. The read model reads assignment standard coverage from
+  `enterprise_assignments`, submission rubric evidence from
+  `enterprise_student_submissions`, and curriculum standards from
+  `enterprise_operational_records` with canonical payload digest verification
+  for `record_type='curriculum_standard'`. It fails closed on SQL failure,
+  malformed assignment standard IDs, malformed rubric score payloads, or
+  curriculum-standard digest mismatch, and rolls back without leaking the
+  Hyperdrive connection string. The Cloudflare API Worker contract now requires
+  the curriculum route, flag, SQL fragments, production-disabled wrangler
+  variable, and focused test fragments. Route inventory after this slice:
+  Express API 141 total (`GET` 44, write 97); Worker/Hono declarations 45 total
+  (`GET` 40, write 5); Express-equivalent routes moved 41 total (`GET` 38,
+  write 3); Express remaining 100 total (`GET` 6, write 94). Remaining GET
+  routes are snapshot, risk register, implementation readiness, launch evidence,
+  district launch console, and renewal evidence. Verification before docs
+  logging: `npm run test:unit -- cloudflare/api-worker.test.ts` passed 242/242;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed 5/5;
+  and `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  enterprise risk-register read model. This adds
+  `GET /api/enterprise/risk-register` as a Worker-native Hono route through
+  Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_RISK_REGISTER_READ_MODEL=false`, rejects missing session
+  proofs, enabled tenant-data Hyperdrive query caching, and missing Hyperdrive
+  bindings before PostgreSQL work, sets tenant RLS context, validates the token
+  hash against `enterprise_sessions`, requires `analytics.read`, and builds the
+  risk-register DTO directly from tenant-scoped PostgreSQL rows without JSON
+  snapshot fallback. The read model combines tenant profile and billing posture
+  from `enterprise_tenants`, launch operations policy, bounded operational
+  records from `enterprise_operational_records`, and AI safety evaluations from
+  `enterprise_ai_generation_jobs`; every operational row must pass
+  `canonical-json-sha256-v1` payload digest verification before risk synthesis.
+  The Worker risk register covers AI safety, policy, launch, security,
+  incident-response, service-health, continuity, legal/privacy, support SLA,
+  accessibility, billing, capacity, data-governance, and customer-health risk
+  categories, and it rolls back without leaking the Hyperdrive connection
+  string on SQL, digest, or malformed row failure. The Cloudflare API Worker
+  contract now requires the risk-register route, flag, SQL fragments,
+  production-disabled wrangler variable, and focused positive/negative test
+  fragments. Route inventory after this slice: Express API 141 total (`GET`
+  44, write 97); Worker/Hono declarations 46 total (`GET` 41, write 5);
+  Express-equivalent routes moved 42 total (`GET` 39, write 3); Express
+  remaining 99 total (`GET` 5, write 94). Remaining GET routes are snapshot,
+  implementation readiness, launch evidence, district launch console, and
+  renewal evidence. Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 248/248;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  5/5; and `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  implementation-readiness read model. This adds
+  `GET /api/enterprise/implementation-readiness` as a Worker-native Hono route
+  through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL=false`, rejects missing
+  session proofs, enabled tenant-data Hyperdrive query caching, and missing
+  Hyperdrive bindings before PostgreSQL work, sets tenant RLS context, validates
+  the token hash against `enterprise_sessions`, requires
+  `implementation.manage`, and returns the PostgreSQL-authoritative
+  `launch_readiness` singleton from `enterprise_operational_records` without
+  JSON snapshot fallback. The route validates `canonical-json-sha256-v1` payload
+  integrity plus the readiness payload contract (`ready`, blocker/warning
+  counters, required-step counters, check status/category enum values, and
+  counter consistency) before commit, and rolls back without leaking the
+  Hyperdrive connection string on SQL, digest, malformed row, or inconsistent
+  counter failure. The Cloudflare API Worker contract now requires the
+  implementation-readiness route, flag, SQL fragment, production-disabled
+  wrangler variable, permission string, and focused positive/negative test
+  fragments. Route inventory after this slice: Express API 141 total (`GET`
+  44, write 97); Worker/Hono declarations 47 total (`GET` 42, write 5);
+  Express-equivalent routes moved 43 total (`GET` 40, write 3); Express
+  remaining 98 total (`GET` 4, write 94). Remaining GET routes are snapshot,
+  launch evidence, district launch console, and renewal evidence. Verification
+  before docs logging: `npm run test:unit -- cloudflare/api-worker.test.ts`
+  passed 254/254; `npm run typecheck` passed; `npm run
+  verify:cloudflare-api-worker` passed 5/5; and `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  launch-evidence read model. This adds
+  `GET /api/enterprise/implementation/launch-evidence` as a Worker-native Hono
+  route through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL=false`, rejects missing session
+  proofs, enabled tenant-data Hyperdrive query caching, and missing Hyperdrive
+  bindings before PostgreSQL work, sets tenant RLS context, validates the token
+  hash against `enterprise_sessions`, requires `implementation.manage`, and
+  builds the launch-evidence packet from PostgreSQL-authoritative readiness,
+  tenant profile, launch policy, operational evidence, launch work orders, audit
+  integrity rows, and AI safety rows without JSON snapshot fallback. The route
+  validates `canonical-json-sha256-v1` payload digests for the launch readiness
+  singleton and bounded operational evidence, verifies report-export evidence,
+  synthesizes policy-remediation and approval-gate evidence from tenant-scoped
+  rows, and rolls back without leaking the Hyperdrive connection string on SQL,
+  digest, malformed row, or audit-chain failure. The Cloudflare API Worker
+  contract now requires the launch-evidence route, flag, tenant-profile SQL,
+  operational record type set, builder/read function, production-disabled
+  wrangler variable, and focused positive/negative test fragments. Route
+  inventory after this slice: Express API 141 total (`GET` 44, write 97);
+  Worker/Hono declarations 48 total (`GET` 43, write 5); Express-equivalent
+  routes moved 44 total (`GET` 41, write 3); Express remaining 97 total (`GET`
+  3, write 94). Remaining GET routes are snapshot, district launch console, and
+  renewal evidence. Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 259/259;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  5/5; and `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  district launch console read model. This adds
+  `GET /api/enterprise/district-launch-console` as a Worker-native Hono route
+  through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL=false`, rejects missing
+  session proofs, enabled tenant-data Hyperdrive query caching, and missing
+  Hyperdrive bindings before PostgreSQL work, sets tenant RLS context, validates
+  the token hash against `enterprise_sessions`, requires
+  `implementation.manage`, and builds the launch console directly from
+  PostgreSQL-authoritative tenant profile, launch readiness, plan usage,
+  organization unit, classroom, assignment, review-task, and AI-safety rows
+  without JSON snapshot fallback. The route validates canonical payload digests
+  for readiness and plan-usage operational evidence, validates district/school
+  organization-unit status and classroom/assignment enums before commit,
+  computes district and school launch status from tenant-scoped usage,
+  classroom, delivery, review, capacity, and AI-safety evidence, and rolls back
+  without leaking the Hyperdrive connection string on SQL, digest, malformed
+  row, or scope failure. The Cloudflare API Worker contract now requires the
+  district-console route, flag, SQL fragments, builder/read function,
+  production-disabled wrangler variable, and focused positive/negative test
+  fragments. Route inventory after this slice: Express API 141 total (`GET`
+  44, write 97); Worker/Hono declarations 49 total (`GET` 44, write 5);
+  Express-equivalent routes moved 45 total (`GET` 42, write 3); Express
+  remaining 96 total (`GET` 2, write 94). Remaining GET routes are snapshot and
+  renewal evidence. Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 264/264;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  5/5; and `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker strangler migration with the
+  renewal evidence read model. This adds
+  `GET /api/enterprise/reports/renewal-evidence` as a Worker-native Hono route
+  through Hyperdrive, keeps it production-disabled by
+  `ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL=false`, rejects malformed period
+  query parameters, missing session proofs, enabled tenant-data Hyperdrive query
+  caching, and missing Hyperdrive bindings before PostgreSQL work, sets tenant
+  RLS context, validates the token hash against `enterprise_sessions`, requires
+  `reports.export`, and builds the renewal evidence packet from
+  PostgreSQL-authoritative usage, risk, audit-integrity, launch-readiness,
+  plan-usage, customer-success-plan, policy-remediation, AI-safety, and
+  launch-work-order rows without JSON snapshot fallback. The route validates
+  canonical payload digests for usage, launch readiness, operational evidence,
+  and `customer_success_plan`, keeps missing continuity/legal/accessibility/
+  support evidence as real renewal blockers instead of treating absence as
+  green, synthesizes tenant health and risk-remediation evidence from live
+  rows, and rolls back without leaking the Hyperdrive connection string on SQL,
+  digest, malformed row, or scope failure. The Cloudflare API Worker contract
+  now requires the renewal-evidence route, flag, SQL fragments, builder/read
+  function, production-disabled wrangler variable, and focused positive/negative
+  test fragments. Route inventory after this slice: Express API 141 total
+  (`GET` 44, write 97); Worker/Hono declarations 50 total (`GET` 45, write 5);
+  Express-equivalent routes moved 46 total (`GET` 43, write 3); Express
+  remaining 95 total (`GET` 1, write 94). Remaining GET route is snapshot.
+  Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 269/269;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  5/5; and `git diff --check` passed.
+
+- 2026-06-26: Added a guard-only Cloudflare API Worker declaration for
+  `GET /api/enterprise/snapshot` without counting the route as migrated. The
+  route is controlled by `ENABLE_WORKER_SNAPSHOT_READ_MODEL=false` in every
+  Wrangler environment, fails closed when tenant-data Hyperdrive query caching
+  is enabled, when the Hyperdrive binding is missing, when the tenant header is
+  absent, or when the session proof is missing, and deliberately returns
+  `worker_snapshot_read_model_not_migrated` after those guards until the
+  PostgreSQL-authoritative full `EnterpriseSnapshot` hydrator is wired. It does
+  not read PostgreSQL snapshot state, does not build the legacy enterprise
+  snapshot response, and must not be counted as an Express-equivalent route
+  moved. This is intentionally not an Express-equivalent cutover: it prevents
+  accidental green theater while the full snapshot parity work remains open.
+  `src/features/enterprise/enterpriseSnapshotSecurity.ts` now holds the
+  Worker-safe shared snapshot sanitizer/scope helpers without importing the
+  server snapshot module, mock data, filesystem, PostgreSQL pool, or Express
+  dependencies. The server snapshot scope tests pin parity between the shared
+  Worker-safe helper and the existing server helper for secret redaction,
+  IdP-directory job redaction, student scoping, and template visibility, so the
+  future Worker route cannot drift into a different RBAC/redaction contract.
+  The Cloudflare API Worker contract now requires the snapshot flag, disabled
+  production config, route guard, and not-migrated sentinel. Route inventory
+  after this guard:
+  Express API 141 total (`GET` 44, write 97); Worker/Hono declarations 51 total
+  (`GET` 46, write 5); Express-equivalent routes moved 46 total (`GET` 43,
+  write 3); Express remaining 95 total (`GET` 1, write 94). Remaining GET route
+  is still snapshot until the full PostgreSQL hydrator, scope, sanitizer, and
+  live proof land.
+  Verification before docs logging:
+  `npm run test:unit -- server/enterprise/enterpriseSnapshotScope.test.ts`
+  passed 10/10;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 275/275;
+  `npm run verify:cloudflare-api-worker` passed 5/5; `npm run typecheck`
+  passed; and `git diff --check` passed.
+
+- 2026-06-26: Connected the guard-only Cloudflare API Worker snapshot route to
+  PostgreSQL-backed session and permission authority without marking the route
+  migrated. When `ENABLE_WORKER_SNAPSHOT_READ_MODEL=true`, `GET
+  /api/enterprise/snapshot` now opens Hyperdrive only after the tenant header
+  and session proof are present, starts a transaction, sets
+  `app.tenant_id`, validates the presented token hash against
+  `enterprise_sessions`, verifies the signed token payload against the
+  PostgreSQL session authority, requires the same `enterprise.read` permission
+  as the Express snapshot route, commits, and still returns
+  `worker_snapshot_read_model_not_migrated` until the full PostgreSQL
+  `EnterpriseSnapshot` hydrator is wired. Permission denial returns a real
+  403, session failures return 401, SQL failures roll back and return a
+  redacted 503, and no raw database URL or tenant-data Hyperdrive cache path is
+  introduced. The Cloudflare API Worker contract now requires the snapshot
+  core authority function, rollback/end error handling, unavailable sentinel,
+  and focused permission-denial test fragments. Route inventory is unchanged:
+  Express API 141 total (`GET` 44, write 97); Worker/Hono declarations 51
+  total (`GET` 46, write 5); Express-equivalent routes moved 46 total (`GET`
+  43, write 3); Express remaining 95 total (`GET` 1, write 94). Remaining GET
+  route is still snapshot until the full hydrator response and live proof land.
+  Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 276/276;
+  `npm run verify:cloudflare-api-worker` passed 5/5; and `npm run typecheck`
+  passed.
+
+- 2026-06-26: Advanced the guard-only Worker snapshot route from DB-auth-only
+  to the first PostgreSQL hydration core slice. After the Worker validates the
+  `enterprise_sessions` token authority and `enterprise.read`, it now reads the
+  tenant core row from `enterprise_tenants` plus organization-unit core rows
+  from `enterprise_organization_units` inside the same transaction and validates
+  external key, required text fields, settings objects, and timestamps before
+  allowing the route to reach the not-migrated sentinel. Missing or malformed
+  tenant/org-unit authority now rolls back and returns
+  `worker_snapshot_read_model_unavailable`; it does not fall back to JSON/base
+  snapshot state. The contract gate pins the new snapshot core SQL, invalid
+  authority sentinels, and rollback test fragments. This remains non-migrated:
+  no full `EnterpriseSnapshot` response is served yet, and the inventory is
+  unchanged. Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 277/277;
+  `npm run verify:cloudflare-api-worker` passed 5/5; and `npm run typecheck`
+  passed.
+
+- 2026-06-26: Split the Worker snapshot PostgreSQL core authority boundary out
+  of the monolithic Cloudflare API Worker entrypoint. `cloudflare/api-worker/
+  snapshotReadModel.ts` now owns the snapshot tenant core SQL,
+  organization-unit core SQL, row-authority validation, transaction lifecycle,
+  rollback logging, client-end logging, and `enterprise.read` permission
+  checkpoint, while `cloudflare/api-worker.ts` only wires route guards, the
+  Hyperdrive connection string, existing session/token helpers, and HTTP error
+  mapping. The split prevents the full snapshot hydrator from growing the
+  already-large Worker entrypoint and avoids duplicating the session/JWT/
+  permission implementation. `verify:cloudflare-api-worker` now includes a
+  dedicated `cloudflare-api-worker-snapshot-boundary` check that requires the
+  snapshot module, forbids the snapshot SQL/row validators from drifting back
+  into `api-worker.ts`, and pins the transaction/RLS/permission/rollback
+  fragments in the module. This remains non-migrated: no full
+  `EnterpriseSnapshot` response is served yet, and route inventory is
+  unchanged. Verification before docs logging:
+  `npm run verify:cloudflare-api-worker` passed 6/6;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 277/277; and
+  `npm run typecheck` passed.
+
+- 2026-06-26: Extended the Worker snapshot boundary with the tenant identity
+  and session authority slice needed for full `EnterpriseSnapshot` hydration.
+  `snapshotReadModel.ts` now reads and validates `enterprise_users` and
+  `enterprise_sessions` rows after tenant/org-unit authority, maps the tenant
+  core row into a `TenantAccount`, maps the owner row into the root
+  `EnterpriseUser`, maps session rows into secret-free `EnterpriseSession`
+  DTOs, and refuses to continue when root-user authority, tenant settings,
+  session identity, roles, or required timestamps are missing or malformed.
+  The route still returns `worker_snapshot_read_model_not_migrated`, but it
+  now reaches that sentinel only after PostgreSQL-backed tenant, organization,
+  root-user, and session authority have all passed inside the same transaction.
+  Focused Worker coverage now proves the route queries tenant, org-unit, user,
+  and session SQL in order and rolls back when root-user authority is missing.
+  The Cloudflare API Worker contract pins the new user/session SQL, root-user
+  and session mapper fragments, and root-user rollback test. This remains
+  non-migrated: no full snapshot response is served yet, and route inventory is
+  unchanged. Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 278/278;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  6/6; and `git diff --check` passed.

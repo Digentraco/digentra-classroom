@@ -1,0 +1,2421 @@
+import type { QueryResultRow } from "pg";
+import type {
+  AccessReview,
+  AccessReviewFinding,
+  AccessReviewFindingSeverity,
+  AccessReviewStatus,
+  ApprovalRequest,
+  ApprovalRequestType,
+  ApprovalStatus,
+  Assignment,
+  AssignmentDeliveryReadiness,
+  AssignmentDeliveryStatus,
+  AssignmentStatus,
+  BillingStatus,
+  ClassroomGroup,
+  EnterpriseInvitation,
+  EnterpriseInvitationStatus,
+  EnterpriseRole,
+  EnterpriseSession,
+  EnterpriseUser,
+  IntegrationStatus,
+  LmsIntegration,
+  OrganizationUnit,
+  OrganizationUnitStatus,
+  OrganizationUnitType,
+  SeatStatus,
+  MasteryBand,
+  StudentAccount,
+  StudentAccountStatus,
+  StudentSubmission,
+  StudentSubmissionStatus,
+  TenantAccount,
+  TenantPlan,
+  TenantStatus,
+  TeacherSeat,
+  TemplateGovernanceStatus,
+  TemplateLibraryItem,
+  TemplateLifecycleStatus,
+  TemplateVisibility,
+  UserSessionStatus,
+  WorkspaceMode
+} from "../../src/features/enterprise/types";
+import type {
+  ColorMode,
+  DetailLevel,
+  Difficulty,
+  GeneratedResource,
+  ResourceInput,
+  ResourceType,
+  Subject,
+  VisualStyle
+} from "../../src/features/resource-generation/types";
+
+export type SnapshotPostgresQueryResult = {
+  rows: QueryResultRow[];
+};
+
+export type SnapshotPostgresClientLike = {
+  connect(): Promise<unknown>;
+  end(): Promise<void>;
+  query(text: string, values?: readonly unknown[]): Promise<SnapshotPostgresQueryResult>;
+};
+
+export type SnapshotReadModelSessionAuthority = {
+  roles: string[];
+};
+
+export type SnapshotReadModelLogEntry = {
+  error: string;
+  errorType: string;
+  service: string;
+};
+
+export type SnapshotReadModelAuthorizationStatus = 400 | 401 | 403 | 404 | 409 | 503;
+
+export type SnapshotReadModelDependencies<
+  TSessionPayload,
+  TSessionAuthority extends SnapshotReadModelSessionAuthority
+> = {
+  assertPermission(input: {
+    client: SnapshotPostgresClientLike;
+    permission: string;
+    roles: string[];
+    tenantUuid: string;
+  }): Promise<void>;
+  assertTokenMatchesSessionAuthority(input: {
+    audience: string;
+    authority: TSessionAuthority;
+    payload: TSessionPayload | undefined;
+    tenantExternalKey: string;
+  }): void;
+  createAuthorizationError(status: SnapshotReadModelAuthorizationStatus, code: string): Error;
+  createPostgresClient(connectionString: string): SnapshotPostgresClientLike;
+  errorType(error: unknown): string;
+  logError(entry: SnapshotReadModelLogEntry): void;
+  readSessionAuthority(input: {
+    client: SnapshotPostgresClientLike;
+    sessionTokenHash: string;
+    tenantUuid: string;
+  }): Promise<TSessionAuthority>;
+  requestSessionProof(request: Request): string | undefined;
+  serviceName: string;
+  sessionTokenHash(token: string): Promise<string>;
+  sessionTokenPayload(token: string): TSessionPayload | undefined;
+  tenantExternalKeyToUuid(scope: string, legacyId: string | undefined): Promise<string>;
+};
+
+export type WorkerSnapshotCoreTenantRow = QueryResultRow & {
+  billing_status: string | null;
+  created_at: Date | string;
+  external_key: string | null;
+  id: string;
+  name: string | null;
+  plan: string | null;
+  region: string | null;
+  settings: unknown;
+  status: string | null;
+  updated_at: Date | string;
+};
+
+export type WorkerSnapshotCoreOrganizationUnitRow = QueryResultRow & {
+  created_at: Date | string;
+  domain: string | null;
+  external_key: string | null;
+  grade_bands: unknown;
+  id: string;
+  name: string | null;
+  parent_external_key: string | null;
+  settings: unknown;
+  status: string | null;
+  type: string | null;
+  updated_at: Date | string;
+};
+
+export type WorkerSnapshotUserRow = QueryResultRow & {
+  created_at: Date | string;
+  deprovisioned_at: Date | string | null;
+  email: string | null;
+  external_key: string | null;
+  id: string;
+  metadata: unknown;
+  name: string | null;
+  organization_unit_external_key: string | null;
+  roles: string[] | null;
+  status: string | null;
+  updated_at: Date | string;
+  user_type: "staff" | "student" | "service" | string;
+};
+
+export type WorkerSnapshotSessionRow = QueryResultRow & {
+  created_at: Date | string;
+  device_name: string | null;
+  expires_at: Date | string;
+  external_key: string | null;
+  id: string;
+  ip_address: string | null;
+  last_seen_at: Date | string;
+  metadata: unknown;
+  revoked_at: Date | string | null;
+  roles: string[] | null;
+  status: string | null;
+  token_hash: string | null;
+  user_email: string | null;
+  user_external_key: string | null;
+  user_id: string | null;
+  user_name: string | null;
+};
+
+export type WorkerSnapshotClassroomRow = QueryResultRow & {
+  external_key: string | null;
+  grade_level: string | null;
+  id: string;
+  name: string | null;
+  organization_unit_external_key: string | null;
+  student_count: number | null;
+  subject_focus: unknown;
+  teacher_external_key: string | null;
+  teacher_user_id: string | null;
+};
+
+export type WorkerSnapshotInvitationRow = QueryResultRow & {
+  accepted_at: Date | string | null;
+  accepted_by_external_key: string | null;
+  created_at: Date | string;
+  email: string | null;
+  expires_at: Date | string;
+  external_key: string | null;
+  id: string;
+  invited_by_external_key: string | null;
+  invited_by_name: string | null;
+  invited_by_user_id: string | null;
+  metadata: unknown;
+  name: string | null;
+  organization_unit_external_key: string | null;
+  revoked_at: Date | string | null;
+  roles: unknown;
+  status: string | null;
+  token_preview: string | null;
+};
+
+export type WorkerSnapshotAccessReviewRow = QueryResultRow & {
+  active_sessions: number | null;
+  completed_at: Date | string | null;
+  completion_note: string | null;
+  created_at: Date | string;
+  deprovisioned_accounts: number | null;
+  external_key: string | null;
+  findings: unknown;
+  id: string;
+  period_end: Date | string;
+  period_start: Date | string;
+  privileged_accounts: number | null;
+  resolved_finding_count: number | null;
+  reviewer_external_key: string | null;
+  reviewer_name: string | null;
+  reviewer_roles: unknown;
+  reviewer_user_id: string | null;
+  status: string | null;
+  total_staff_accounts: number | null;
+  total_student_accounts: number | null;
+};
+
+export type WorkerSnapshotResourceRow = QueryResultRow & {
+  content: unknown;
+  created_at: Date | string;
+  external_key: string | null;
+  governance: unknown;
+  grade_level: string | null;
+  id: string;
+  input: unknown;
+  resource_type: string | null;
+  subject: string | null;
+  title: string | null;
+  updated_at: Date | string;
+};
+
+export type WorkerSnapshotTemplateRow = QueryResultRow & {
+  created_at: Date | string;
+  current_version: number | null;
+  external_key: string | null;
+  governance: unknown;
+  id: string;
+  lifecycle_status: string | null;
+  name: string | null;
+  owner_external_key: string | null;
+  owner_name: string | null;
+  template: unknown;
+  updated_at: Date | string;
+  visibility: string | null;
+};
+
+export type WorkerSnapshotAssignmentRow = QueryResultRow & {
+  created_at: Date | string;
+  created_by_external_key: string | null;
+  created_by_name: string | null;
+  delivery_status: string | null;
+  due_at: Date | string | null;
+  external_key: string | null;
+  has_created_by_reference: boolean | null;
+  has_organization_unit_reference: boolean | null;
+  id: string;
+  organization_unit_external_key: string | null;
+  resource_external_key: string | null;
+  resource_id: string;
+  settings: unknown;
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string;
+};
+
+export type WorkerSnapshotStudentSubmissionRow = QueryResultRow & {
+  assignment_external_key: string | null;
+  assignment_settings: unknown;
+  created_at: Date | string;
+  external_key: string | null;
+  feedback: unknown;
+  has_reviewer_reference: boolean | null;
+  id: string;
+  response: unknown;
+  reviewed_at: Date | string | null;
+  reviewed_by_external_key: string | null;
+  reviewed_by_name: string | null;
+  status: string | null;
+  student_external_key: string | null;
+  student_name: string | null;
+  submitted_at: Date | string | null;
+  updated_at: Date | string;
+};
+
+export type WorkerSnapshotOperationalRecordRow = QueryResultRow & {
+  external_key: string | null;
+  payload: unknown;
+  payload_integrity_version: string | null;
+  payload_sha256: string | null;
+  record_type: string | null;
+};
+
+export type WorkerSnapshotIntegrationRow = QueryResultRow & {
+  config: unknown;
+  created_at: Date | string;
+  external_key: string | null;
+  id: string;
+  provider_key: string | null;
+  status: string | null;
+  updated_at: Date | string;
+};
+
+export type WorkerSnapshotCoreAuthority<
+  TSessionAuthority extends SnapshotReadModelSessionAuthority
+> = {
+  accessReviews: AccessReview[];
+  actor: TSessionAuthority;
+  approvals: ApprovalRequest[];
+  assignments: Assignment[];
+  classrooms: ClassroomGroup[];
+  integrations: LmsIntegration[];
+  invitations: EnterpriseInvitation[];
+  organizationUnits: OrganizationUnit[];
+  resources: GeneratedResource[];
+  rootUser: EnterpriseUser;
+  sessions: EnterpriseSession[];
+  students: StudentAccount[];
+  studentSubmissions: StudentSubmission[];
+  templates: TemplateLibraryItem[];
+  teachers: TeacherSeat[];
+  tenant: TenantAccount;
+};
+
+export const snapshotTenantCoreReadModelSql = `
+SELECT id::text AS id, external_key, name, status, plan, billing_status, region,
+  settings, created_at, updated_at
+FROM enterprise_tenants
+WHERE id = $1
+  AND deleted_at IS NULL
+LIMIT 1
+`;
+
+export const snapshotOrganizationUnitsCoreReadModelSql = `
+SELECT unit.id::text AS id, unit.external_key, unit.name, unit.type, unit.status,
+  unit.domain::text AS domain, unit.grade_bands, unit.settings,
+  parent.external_key AS parent_external_key,
+  unit.created_at, unit.updated_at
+FROM enterprise_organization_units unit
+LEFT JOIN enterprise_organization_units parent
+  ON parent.id = unit.parent_id
+  AND parent.tenant_id = unit.tenant_id
+WHERE unit.tenant_id = $1
+  AND unit.deleted_at IS NULL
+ORDER BY unit.type ASC, unit.name ASC, unit.external_key ASC
+`;
+
+export const snapshotUsersCoreReadModelSql = `
+SELECT users.id::text AS id, users.external_key,
+  COALESCE(users.email::text, duplicate_email_owner.email::text) AS email,
+  users.name,
+  users.user_type, users.status, org.external_key AS organization_unit_external_key,
+  users.metadata, users.deprovisioned_at, users.created_at, users.updated_at,
+  COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS roles
+FROM enterprise_users users
+LEFT JOIN enterprise_organization_units org
+  ON org.id = users.organization_unit_id
+  AND org.tenant_id = users.tenant_id
+  AND org.deleted_at IS NULL
+LEFT JOIN enterprise_users duplicate_email_owner
+  ON duplicate_email_owner.tenant_id = users.tenant_id
+  AND duplicate_email_owner.external_key = NULLIF(btrim(users.metadata->>'duplicateEmailOwnerId'), '')
+  AND duplicate_email_owner.deleted_at IS NULL
+LEFT JOIN enterprise_user_roles roles
+  ON roles.user_id = users.id
+  AND roles.tenant_id = users.tenant_id
+WHERE users.tenant_id = $1
+  AND users.deleted_at IS NULL
+GROUP BY users.id, org.external_key, duplicate_email_owner.email
+ORDER BY users.created_at ASC, users.name ASC
+`;
+
+export const snapshotSessionsCoreReadModelSql = `
+SELECT sessions.id::text AS id, sessions.external_key, users.id::text AS user_id,
+  users.external_key AS user_external_key,
+  users.email::text AS user_email, users.name AS user_name,
+  COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS roles,
+  sessions.status, sessions.device_name, sessions.ip_address::text AS ip_address,
+  sessions.created_at, sessions.last_seen_at, sessions.expires_at,
+  sessions.revoked_at, sessions.token_hash, sessions.metadata
+FROM enterprise_sessions sessions
+LEFT JOIN enterprise_users users
+  ON users.id = sessions.user_id
+  AND users.tenant_id = sessions.tenant_id
+  AND users.deleted_at IS NULL
+LEFT JOIN enterprise_user_roles roles
+  ON roles.user_id = users.id
+  AND roles.tenant_id = sessions.tenant_id
+WHERE sessions.tenant_id = $1
+GROUP BY sessions.id, sessions.external_key, users.id, users.external_key, users.email, users.name
+ORDER BY sessions.last_seen_at DESC
+`;
+
+export const snapshotClassroomsCoreReadModelSql = `
+SELECT classrooms.id::text AS id, classrooms.external_key,
+  org.external_key AS organization_unit_external_key,
+  teachers.id::text AS teacher_user_id,
+  teachers.external_key AS teacher_external_key,
+  classrooms.name, classrooms.grade_level, classrooms.student_count,
+  classrooms.subject_focus
+FROM enterprise_classrooms classrooms
+LEFT JOIN enterprise_organization_units org
+  ON org.id = classrooms.organization_unit_id
+  AND org.tenant_id = classrooms.tenant_id
+  AND org.deleted_at IS NULL
+LEFT JOIN enterprise_users teachers
+  ON teachers.id = classrooms.teacher_user_id
+  AND teachers.tenant_id = classrooms.tenant_id
+  AND teachers.deleted_at IS NULL
+WHERE classrooms.tenant_id = $1
+  AND classrooms.deleted_at IS NULL
+ORDER BY classrooms.name ASC, classrooms.external_key ASC
+`;
+
+export const snapshotInvitationsCoreReadModelSql = `
+SELECT invitations.id::text AS id, invitations.external_key,
+  org.external_key AS organization_unit_external_key,
+  invited_by.id::text AS invited_by_user_id,
+  invited_by.external_key AS invited_by_external_key,
+  invited_by.name AS invited_by_name,
+  accepted_by.external_key AS accepted_by_external_key,
+  invitations.email::text AS email, invitations.name, invitations.roles,
+  invitations.status, invitations.token_preview, invitations.expires_at,
+  invitations.accepted_at, invitations.revoked_at, invitations.metadata,
+  invitations.created_at
+FROM enterprise_invitations invitations
+LEFT JOIN enterprise_organization_units org
+  ON org.id = invitations.organization_unit_id
+  AND org.tenant_id = invitations.tenant_id
+  AND org.deleted_at IS NULL
+LEFT JOIN enterprise_users invited_by
+  ON invited_by.id = invitations.invited_by_user_id
+  AND invited_by.tenant_id = invitations.tenant_id
+  AND invited_by.deleted_at IS NULL
+LEFT JOIN enterprise_users accepted_by
+  ON accepted_by.id = invitations.accepted_by_user_id
+  AND accepted_by.tenant_id = invitations.tenant_id
+  AND accepted_by.deleted_at IS NULL
+WHERE invitations.tenant_id = $1
+  AND invitations.deleted_at IS NULL
+ORDER BY invitations.created_at DESC, invitations.external_key ASC
+`;
+
+export const snapshotAccessReviewsCoreReadModelSql = `
+SELECT reviews.id::text AS id, reviews.external_key,
+  reviewers.id::text AS reviewer_user_id,
+  reviewers.external_key AS reviewer_external_key,
+  reviews.status, reviews.period_start, reviews.period_end,
+  reviews.reviewer_name, reviews.reviewer_roles,
+  reviews.total_staff_accounts, reviews.total_student_accounts,
+  reviews.active_sessions, reviews.privileged_accounts,
+  reviews.deprovisioned_accounts, reviews.findings,
+  reviews.resolved_finding_count, reviews.completion_note,
+  reviews.completed_at, reviews.created_at
+FROM enterprise_access_reviews reviews
+LEFT JOIN enterprise_users reviewers
+  ON reviewers.id = reviews.reviewer_user_id
+  AND reviewers.tenant_id = reviews.tenant_id
+  AND reviewers.deleted_at IS NULL
+WHERE reviews.tenant_id = $1
+  AND reviews.deleted_at IS NULL
+ORDER BY reviews.period_end DESC, reviews.created_at DESC
+`;
+
+export const snapshotResourcesCoreReadModelSql = `
+SELECT resources.id::text AS id, resources.external_key, resources.title,
+  resources.resource_type, resources.subject, resources.grade_level,
+  resources.input, resources.content, resources.governance,
+  resources.created_at, resources.updated_at
+FROM enterprise_resources resources
+WHERE resources.tenant_id = $1
+  AND resources.deleted_at IS NULL
+ORDER BY resources.created_at DESC, resources.title ASC
+`;
+
+export const snapshotTemplatesCoreReadModelSql = `
+SELECT templates.id::text AS id, templates.external_key,
+  owners.external_key AS owner_external_key,
+  owners.name AS owner_name,
+  templates.name, templates.visibility, templates.lifecycle_status,
+  templates.current_version, templates.template, templates.governance,
+  templates.created_at, templates.updated_at
+FROM enterprise_resource_templates templates
+LEFT JOIN enterprise_users owners
+  ON owners.id = templates.owner_user_id
+  AND owners.tenant_id = templates.tenant_id
+  AND owners.deleted_at IS NULL
+WHERE templates.tenant_id = $1
+  AND templates.deleted_at IS NULL
+ORDER BY templates.updated_at DESC, templates.name ASC
+`;
+
+export const snapshotAssignmentsCoreReadModelSql = `
+SELECT assignments.id::text AS id, assignments.external_key, assignments.resource_id::text,
+  resources.external_key AS resource_external_key,
+  creators.external_key AS created_by_external_key,
+  creators.name AS created_by_name,
+  (assignments.created_by_user_id IS NOT NULL) AS has_created_by_reference,
+  org.external_key AS organization_unit_external_key,
+  (assignments.organization_unit_id IS NOT NULL) AS has_organization_unit_reference,
+  assignments.title, assignments.status, assignments.delivery_status,
+  assignments.due_at, assignments.settings, assignments.created_at, assignments.updated_at
+FROM enterprise_assignments assignments
+LEFT JOIN enterprise_resources resources
+  ON resources.id = assignments.resource_id
+  AND resources.tenant_id = assignments.tenant_id
+  AND resources.deleted_at IS NULL
+LEFT JOIN enterprise_users creators
+  ON creators.id = assignments.created_by_user_id
+  AND creators.tenant_id = assignments.tenant_id
+  AND creators.deleted_at IS NULL
+LEFT JOIN enterprise_organization_units org
+  ON org.id = assignments.organization_unit_id
+  AND org.tenant_id = assignments.tenant_id
+  AND org.deleted_at IS NULL
+WHERE assignments.tenant_id = $1
+  AND assignments.deleted_at IS NULL
+ORDER BY assignments.due_at ASC NULLS LAST, assignments.created_at DESC
+`;
+
+export const snapshotStudentSubmissionsCoreReadModelSql = `
+SELECT submissions.id::text AS id, submissions.external_key,
+  assignments.external_key AS assignment_external_key,
+  assignments.settings AS assignment_settings,
+  students.external_key AS student_external_key,
+  students.name AS student_name,
+  reviewers.external_key AS reviewed_by_external_key,
+  reviewers.name AS reviewed_by_name,
+  (submissions.reviewed_by_user_id IS NOT NULL) AS has_reviewer_reference,
+  submissions.status, submissions.response, submissions.feedback,
+  submissions.submitted_at, submissions.reviewed_at,
+  submissions.created_at, submissions.updated_at
+FROM enterprise_student_submissions submissions
+LEFT JOIN enterprise_assignments assignments
+  ON assignments.id = submissions.assignment_id
+  AND assignments.tenant_id = submissions.tenant_id
+  AND assignments.deleted_at IS NULL
+LEFT JOIN enterprise_users students
+  ON students.id = submissions.student_user_id
+  AND students.tenant_id = submissions.tenant_id
+  AND students.deleted_at IS NULL
+LEFT JOIN enterprise_users reviewers
+  ON reviewers.id = submissions.reviewed_by_user_id
+  AND reviewers.tenant_id = submissions.tenant_id
+  AND reviewers.deleted_at IS NULL
+WHERE submissions.tenant_id = $1
+  AND submissions.deleted_at IS NULL
+ORDER BY submissions.submitted_at DESC NULLS LAST, submissions.created_at DESC
+`;
+
+export const snapshotApprovalsOperationalReadModelSql = `
+SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = 'approval_request'
+ORDER BY order_index ASC NULLS LAST, occurred_at DESC NULLS LAST, updated_at DESC
+`;
+
+export const snapshotIntegrationsCoreReadModelSql = `
+SELECT id::text AS id, external_key, provider_key, status, config, created_at, updated_at
+FROM enterprise_integrations
+WHERE tenant_id = $1
+  AND integration_type = 'lms'
+  AND deleted_at IS NULL
+ORDER BY provider_key ASC
+`;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function nonEmptyString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function isoTimestamp(value: unknown): string | undefined {
+  if (value instanceof Date && Number.isFinite(value.getTime())) {
+    return value.toISOString();
+  }
+
+  if (typeof value !== "string" || !value.trim()) {
+    return undefined;
+  }
+
+  const timestamp = Date.parse(value);
+
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined;
+}
+
+function requiredIsoTimestamp(value: unknown, authorityName: string): string {
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw new Error(`${authorityName}_timestamp_invalid`);
+  }
+
+  return timestamp;
+}
+
+function optionalString(value: unknown): string | undefined {
+  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+}
+
+function requiredString(value: unknown, authorityName: string): string {
+  const text = optionalString(value);
+
+  if (!text) {
+    throw new Error(`${authorityName}_text_authority_missing`);
+  }
+
+  return text;
+}
+
+function requiredNonNegativeNumber(value: unknown, authorityName: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+    throw new Error(`${authorityName}_number_authority_invalid`);
+  }
+
+  return value;
+}
+
+function stringArrayFrom(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
+    : [];
+}
+
+function canonicalOperationalRecordPayload(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalOperationalRecordPayload).join(",")}]`;
+  }
+
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+
+    return `{${Object.keys(record)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalOperationalRecordPayload(record[key])}`)
+      .join(",")}}`;
+  }
+
+  return value === undefined ? "null" : JSON.stringify(value);
+}
+
+async function sha256Hex(value: string): Promise<string> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(value));
+
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function assertSnapshotOperationalRecordPayloadDigest(
+  row: WorkerSnapshotOperationalRecordRow,
+  expectedRecordType: string
+): Promise<void> {
+  if (row.record_type !== expectedRecordType) {
+    throw new Error("snapshot_operational_record_type_authority_invalid");
+  }
+
+  if (row.payload_integrity_version !== "canonical-json-sha256-v1") {
+    throw new Error("snapshot_operational_record_integrity_version_authority_invalid");
+  }
+
+  if (!row.payload_sha256) {
+    throw new Error("snapshot_operational_record_payload_digest_authority_missing");
+  }
+
+  const digest = await sha256Hex(canonicalOperationalRecordPayload(row.payload));
+
+  if (row.payload_sha256 !== digest) {
+    throw new Error("snapshot_operational_record_payload_digest_authority_invalid");
+  }
+}
+
+async function assertSnapshotOperationalRecordPayloadDigests(
+  rows: QueryResultRow[],
+  expectedRecordType: string
+): Promise<void> {
+  await Promise.all(
+    rows.map((row) =>
+      assertSnapshotOperationalRecordPayloadDigest(
+        row as WorkerSnapshotOperationalRecordRow,
+        expectedRecordType
+      )
+    )
+  );
+}
+
+const tenantPlans = new Set<TenantPlan>(["pilot", "school", "district", "enterprise"]);
+const tenantStatuses = new Set<TenantStatus>(["implementation", "active", "suspended"]);
+const billingStatuses = new Set<BillingStatus>(["trialing", "active", "past_due", "paused"]);
+const organizationUnitTypes = new Set<OrganizationUnitType>(["district", "school", "department"]);
+const organizationUnitStatuses = new Set<OrganizationUnitStatus>([
+  "implementation",
+  "active",
+  "paused",
+  "archived"
+]);
+const enterpriseRoles = new Set<EnterpriseRole>([
+  "owner",
+  "school_admin",
+  "curriculum_lead",
+  "teacher",
+  "student",
+  "reviewer"
+]);
+const seatStatuses = new Set<SeatStatus>(["active", "invited", "suspended", "deprovisioned"]);
+const studentAccountStatuses = new Set<StudentAccountStatus>([
+  "active",
+  "suspended",
+  "deprovisioned"
+]);
+const invitationStatuses = new Set<EnterpriseInvitationStatus>([
+  "pending",
+  "accepted",
+  "revoked",
+  "expired"
+]);
+const accessReviewStatuses = new Set<AccessReviewStatus>(["open", "completed"]);
+const accessReviewFindingSeverities = new Set<AccessReviewFindingSeverity>([
+  "info",
+  "warning",
+  "critical"
+]);
+const accessReviewFindingUserTypes = new Set<AccessReviewFinding["userType"]>([
+  "owner",
+  "teacher",
+  "student",
+  "session",
+  "role"
+]);
+const accessReviewFindingStatuses = new Set<AccessReviewFinding["status"]>([
+  "open",
+  "resolved"
+]);
+const approvalRequestTypes = new Set<ApprovalRequestType>([
+  "resource",
+  "template_version",
+  "session_policy_exception"
+]);
+const integrationStatuses = new Set<IntegrationStatus>([
+  "not_connected",
+  "connected",
+  "needs_attention"
+]);
+const lmsIntegrationNames = new Set<LmsIntegration["name"]>([
+  "Google Classroom",
+  "Canvas",
+  "Schoology",
+  "Moodle"
+]);
+const assignmentStatuses = new Set<AssignmentStatus>([
+  "draft",
+  "assigned",
+  "in_progress",
+  "submitted",
+  "reviewed",
+  "closed"
+]);
+const assignmentDeliveryStatuses = new Set<AssignmentDeliveryStatus>([
+  "not_ready",
+  "ready",
+  "delivered",
+  "closed",
+  "blocked"
+]);
+const approvalStatuses = new Set<ApprovalStatus>([
+  "pending",
+  "approved",
+  "changes_requested",
+  "rejected"
+]);
+const lmsNames = new Set<NonNullable<Assignment["lmsName"]>>([
+  "Google Classroom",
+  "Canvas",
+  "Schoology",
+  "Moodle"
+]);
+const lmsSyncStatuses = new Set<NonNullable<Assignment["lmsSyncStatus"]>>([
+  "not_synced",
+  "synced",
+  "failed"
+]);
+const studentSubmissionStatuses = new Set<StudentSubmissionStatus>([
+  "not_started",
+  "submitted",
+  "reviewed",
+  "returned"
+]);
+const masteryBands = new Set<MasteryBand>([
+  "developing",
+  "approaching",
+  "secure",
+  "advanced"
+]);
+const workspaceModes = new Set<WorkspaceMode>(["teacher", "student", "school", "creator"]);
+const sessionStatuses = new Set<UserSessionStatus>(["active", "revoked", "expired"]);
+const subjects = new Set<Subject>([
+  "science",
+  "social_studies",
+  "history",
+  "geography",
+  "english_language_arts",
+  "esl",
+  "general"
+]);
+const resourceTypes = new Set<ResourceType>([
+  "worksheet",
+  "quiz",
+  "flashcards",
+  "vocabulary",
+  "exit_ticket",
+  "infographic"
+]);
+const difficulties = new Set<Difficulty>(["easy", "medium", "hard"]);
+const detailLevels = new Set<DetailLevel>(["short", "standard", "detailed"]);
+const visualStyles = new Set<VisualStyle>([
+  "clean",
+  "kid_friendly",
+  "minimal",
+  "illustrated",
+  "low_ink"
+]);
+const colorModes = new Set<ColorMode>(["color", "black_white", "low_ink"]);
+const templateVisibilities = new Set<TemplateVisibility>(["private", "school", "district"]);
+const templateLifecycleStatuses = new Set<TemplateLifecycleStatus>([
+  "published",
+  "needs_review",
+  "archived"
+]);
+const templateGovernanceStatuses = new Set<TemplateGovernanceStatus>([
+  "school_safe",
+  "needs_review",
+  "blocked"
+]);
+
+function requiredEnumValue<T extends string>(
+  value: unknown,
+  values: Set<T>,
+  authorityName: string
+): T {
+  if (typeof value === "string" && values.has(value as T)) {
+    return value as T;
+  }
+
+  throw new Error(`${authorityName}_authority_invalid`);
+}
+
+function requiredRoleArray(value: unknown, authorityName: string): EnterpriseRole[] {
+  const roles = stringArrayFrom(value);
+
+  if (!roles.length || !roles.every((role) => enterpriseRoles.has(role as EnterpriseRole))) {
+    throw new Error(`${authorityName}_roles_authority_invalid`);
+  }
+
+  return roles as EnterpriseRole[];
+}
+
+function requiredBoolean(value: unknown, authorityName: string): boolean {
+  if (typeof value === "boolean") {
+    return value;
+  }
+
+  throw new Error(`${authorityName}_boolean_authority_invalid`);
+}
+
+function requiredRecord(value: unknown, authorityName: string): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new Error(`${authorityName}_authority_invalid`);
+  }
+
+  return value;
+}
+
+function requiredStringArray(value: unknown, authorityName: string): string[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`${authorityName}_authority_invalid`);
+  }
+
+  return value.map((item) => requiredString(item, authorityName));
+}
+
+function requiredRecordArray(value: unknown, authorityName: string): Record<string, unknown>[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`${authorityName}_authority_invalid`);
+  }
+
+  return value.map((item) => requiredRecord(item, authorityName));
+}
+
+function optionalSettingString(value: unknown, authorityName: string): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (typeof value === "string") {
+    return optionalString(value);
+  }
+
+  throw new Error(`${authorityName}_text_authority_invalid`);
+}
+
+function optionalSettingTimestamp(value: unknown, authorityName: string): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  return requiredIsoTimestamp(value, authorityName);
+}
+
+function optionalSettingNonNegativeNumber(
+  value: unknown,
+  authorityName: string
+): number | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  return requiredNonNegativeNumber(value, authorityName);
+}
+
+function optionalSettingPositiveInteger(value: unknown, authorityName: string): number | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  return requiredPositiveInteger(value, authorityName);
+}
+
+function requiredCompletionRate(value: unknown, authorityName: string): number {
+  const numeric =
+    typeof value === "number"
+      ? value
+      : typeof value === "string" && value.trim()
+        ? Number(value)
+        : Number.NaN;
+
+  if (Number.isFinite(numeric) && numeric >= 0 && numeric <= 1) {
+    return numeric;
+  }
+
+  throw new Error(`${authorityName}_number_authority_invalid`);
+}
+
+function requiredPositiveNumber(value: unknown, authorityName: string): number {
+  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+    return value;
+  }
+
+  throw new Error(`${authorityName}_number_authority_invalid`);
+}
+
+function requiredDeliveryReadiness(
+  value: unknown,
+  authorityName: string
+): AssignmentDeliveryReadiness {
+  const readiness = requiredRecord(value, authorityName);
+
+  return {
+    approvalReady: requiredBoolean(readiness.approvalReady, `${authorityName}_approval_ready`),
+    blockers: requiredStringArray(readiness.blockers, `${authorityName}_blockers`),
+    dueDateReady: requiredBoolean(readiness.dueDateReady, `${authorityName}_due_date_ready`),
+    lmsReady: requiredBoolean(readiness.lmsReady, `${authorityName}_lms_ready`),
+    recommendedActions: requiredStringArray(
+      readiness.recommendedActions,
+      `${authorityName}_recommended_actions`
+    ),
+    resourceReady: requiredBoolean(readiness.resourceReady, `${authorityName}_resource_ready`),
+    status: requiredEnumValue(
+      readiness.status,
+      assignmentDeliveryStatuses,
+      `${authorityName}_status`
+    ),
+    studentVisible: requiredBoolean(
+      readiness.studentVisible,
+      `${authorityName}_student_visible`
+    ),
+    warnings: requiredStringArray(readiness.warnings, `${authorityName}_warnings`)
+  };
+}
+
+function optionalAssignmentRubric(
+  value: unknown,
+  authorityName: string
+): Assignment["rubric"] {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  const rubric = requiredRecord(value, authorityName);
+
+  return {
+    assignmentId: requiredString(rubric.assignmentId, `${authorityName}_assignment_id`),
+    createdAt: requiredIsoTimestamp(rubric.createdAt, `${authorityName}_created_at`),
+    criteria: requiredRecordArray(rubric.criteria, `${authorityName}_criteria`).map(
+      (criterion) => ({
+        description: requiredString(criterion.description, `${authorityName}_criterion_description`),
+        id: requiredString(criterion.id, `${authorityName}_criterion_id`),
+        label: requiredString(criterion.label, `${authorityName}_criterion_label`),
+        maxScore: requiredPositiveNumber(
+          criterion.maxScore,
+          `${authorityName}_criterion_max_score`
+        ),
+        standardIds: requiredStringArray(
+          criterion.standardIds,
+          `${authorityName}_criterion_standard_ids`
+        )
+      })
+    ),
+    id: requiredString(rubric.id, `${authorityName}_id`),
+    standardIds: requiredStringArray(rubric.standardIds, `${authorityName}_standard_ids`),
+    tenantId: optionalSettingString(rubric.tenantId, `${authorityName}_tenant_id`),
+    title: requiredString(rubric.title, `${authorityName}_title`),
+    updatedAt: optionalSettingTimestamp(rubric.updatedAt, `${authorityName}_updated_at`)
+  };
+}
+
+function conditionalRecordText(
+  record: Record<string, unknown>,
+  key: string,
+  authorityName: string,
+  required: boolean
+): string | undefined {
+  return required
+    ? requiredString(record[key], authorityName)
+    : optionalSettingString(record[key], authorityName);
+}
+
+function conditionalTimestamp(
+  value: unknown,
+  authorityName: string,
+  required: boolean
+): string | undefined {
+  return required
+    ? requiredIsoTimestamp(value, authorityName)
+    : optionalSettingTimestamp(value, authorityName);
+}
+
+function conditionalRecordNonNegativeNumber(
+  record: Record<string, unknown>,
+  key: string,
+  authorityName: string,
+  required: boolean
+): number | undefined {
+  return required
+    ? requiredNonNegativeNumber(record[key], authorityName)
+    : optionalSettingNonNegativeNumber(record[key], authorityName);
+}
+
+function conditionalRecordPositiveNumber(
+  record: Record<string, unknown>,
+  key: string,
+  authorityName: string,
+  required: boolean
+): number | undefined {
+  const value = record[key];
+
+  if (required) {
+    return requiredPositiveNumber(value, authorityName);
+  }
+
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  return requiredPositiveNumber(value, authorityName);
+}
+
+function optionalRubricScores(
+  value: unknown,
+  authorityName: string
+): StudentSubmission["rubricScores"] {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  const scores = requiredRecordArray(value, authorityName).map((score) => ({
+    criterionId: requiredString(score.criterionId, `${authorityName}_criterion_id`),
+    feedback: optionalSettingString(score.feedback, `${authorityName}_feedback`),
+    label: requiredString(score.label, `${authorityName}_label`),
+    maxScore: requiredPositiveNumber(score.maxScore, `${authorityName}_max_score`),
+    score: requiredNonNegativeNumber(score.score, `${authorityName}_score`),
+    standardIds: requiredStringArray(score.standardIds, `${authorityName}_standard_ids`)
+  }));
+
+  for (const score of scores) {
+    if (score.score > score.maxScore) {
+      throw new Error(`${authorityName}_score_authority_invalid`);
+    }
+  }
+
+  return scores.length ? scores : undefined;
+}
+
+export function snapshotTenantCoreRowFromQueryRow(
+  row: QueryResultRow | undefined,
+  tenantExternalKey: string
+): WorkerSnapshotCoreTenantRow {
+  const tenantRow = row as WorkerSnapshotCoreTenantRow | undefined;
+  const externalKey = nonEmptyString(tenantRow?.external_key);
+  const name = nonEmptyString(tenantRow?.name);
+  const status = nonEmptyString(tenantRow?.status);
+  const createdAt = isoTimestamp(tenantRow?.created_at);
+  const updatedAt = isoTimestamp(tenantRow?.updated_at);
+
+  if (
+    !tenantRow ||
+    externalKey !== tenantExternalKey ||
+    !name ||
+    !status ||
+    !createdAt ||
+    !updatedAt ||
+    !isRecord(tenantRow.settings)
+  ) {
+    throw new Error("snapshot_tenant_core_authority_invalid");
+  }
+
+  return tenantRow;
+}
+
+export function snapshotTenantFromCoreRow(row: WorkerSnapshotCoreTenantRow): TenantAccount {
+  const settings = isRecord(row.settings) ? row.settings : {};
+
+  return {
+    id: requiredString(row.external_key, "snapshot_tenant_external_key"),
+    name: requiredString(row.name, "snapshot_tenant_name"),
+    legalName: optionalString(settings.legalName),
+    plan: requiredEnumValue(row.plan, tenantPlans, "snapshot_tenant_plan"),
+    status: requiredEnumValue(row.status, tenantStatuses, "snapshot_tenant_status"),
+    billingStatus: requiredEnumValue(
+      row.billing_status,
+      billingStatuses,
+      "snapshot_tenant_billing_status"
+    ),
+    billingEmail: optionalString(settings.billingEmail),
+    externalCustomerId: optionalString(settings.externalCustomerId),
+    primaryDomain: requiredString(settings.primaryDomain, "snapshot_tenant_primary_domain"),
+    dataRegion: requiredString(row.region, "snapshot_tenant_data_region"),
+    seatLimit: requiredNonNegativeNumber(settings.seatLimit, "snapshot_tenant_seat_limit"),
+    studentLimit: requiredNonNegativeNumber(
+      settings.studentLimit,
+      "snapshot_tenant_student_limit"
+    ),
+    contractStartAt: requiredIsoTimestamp(
+      settings.contractStartAt,
+      "snapshot_tenant_contract_start_at"
+    ),
+    renewalAt: requiredIsoTimestamp(settings.renewalAt, "snapshot_tenant_renewal_at")
+  };
+}
+
+export function snapshotOrganizationUnitRowsFromQueryRows(
+  rows: QueryResultRow[]
+): WorkerSnapshotCoreOrganizationUnitRow[] {
+  const organizationUnitRows = rows.map((row) => row as WorkerSnapshotCoreOrganizationUnitRow);
+
+  if (organizationUnitRows.length === 0) {
+    throw new Error("snapshot_organization_unit_core_authority_missing");
+  }
+
+  for (const row of organizationUnitRows) {
+    const externalKey = nonEmptyString(row.external_key);
+    const name = nonEmptyString(row.name);
+    const type = nonEmptyString(row.type);
+    const status = nonEmptyString(row.status);
+    const createdAt = isoTimestamp(row.created_at);
+    const updatedAt = isoTimestamp(row.updated_at);
+
+    if (
+      !externalKey ||
+      !name ||
+      !type ||
+      !status ||
+      !createdAt ||
+      !updatedAt ||
+      !isRecord(row.settings)
+    ) {
+      throw new Error("snapshot_organization_unit_core_authority_invalid");
+    }
+  }
+
+  return organizationUnitRows;
+}
+
+export function snapshotOrganizationUnitsFromRows(
+  rows: WorkerSnapshotCoreOrganizationUnitRow[],
+  tenantExternalKey: string
+): OrganizationUnit[] {
+  return rows.map((row) => {
+    const settings = isRecord(row.settings) ? row.settings : {};
+
+    return {
+      id: requiredString(row.external_key ?? row.id, "snapshot_organization_unit_id"),
+      tenantId: tenantExternalKey,
+      name: requiredString(row.name, "snapshot_organization_unit_name"),
+      type: requiredEnumValue(
+        row.type,
+        organizationUnitTypes,
+        "snapshot_organization_unit_type"
+      ),
+      status: requiredEnumValue(
+        row.status,
+        organizationUnitStatuses,
+        "snapshot_organization_unit_status"
+      ),
+      parentId: optionalString(row.parent_external_key),
+      domain: optionalString(row.domain),
+      gradeBands: stringArrayFrom(row.grade_bands),
+      adminUserIds: stringArrayFrom(settings.adminUserIds),
+      teacherSeatLimit:
+        typeof settings.teacherSeatLimit === "number" && Number.isFinite(settings.teacherSeatLimit)
+          ? requiredNonNegativeNumber(
+              settings.teacherSeatLimit,
+              "snapshot_organization_unit_teacher_seat_limit"
+            )
+          : 0,
+      studentLimit:
+        typeof settings.studentLimit === "number" && Number.isFinite(settings.studentLimit)
+          ? requiredNonNegativeNumber(
+              settings.studentLimit,
+              "snapshot_organization_unit_student_limit"
+            )
+          : 0,
+      createdAt: requiredIsoTimestamp(row.created_at, "snapshot_organization_unit_created_at"),
+      updatedAt: requiredIsoTimestamp(row.updated_at, "snapshot_organization_unit_updated_at")
+    };
+  });
+}
+
+export function snapshotRootUserFromUserRows(
+  rows: QueryResultRow[],
+  tenantExternalKey: string
+): EnterpriseUser {
+  const userRows = rows.map((row) => row as WorkerSnapshotUserRow);
+  const rootUserRow = userRows.find((row) => stringArrayFrom(row.roles).includes("owner"));
+
+  if (!rootUserRow) {
+    throw new Error("snapshot_root_user_authority_missing");
+  }
+
+  const metadata = isRecord(rootUserRow.metadata) ? rootUserRow.metadata : {};
+
+  return {
+    id: requiredString(rootUserRow.external_key, "snapshot_root_user_external_key"),
+    tenantId: tenantExternalKey,
+    name: requiredString(rootUserRow.name, "snapshot_root_user_name"),
+    email: requiredString(rootUserRow.email, "snapshot_root_user_email"),
+    roles: requiredRoleArray(rootUserRow.roles, "snapshot_root_user"),
+    mode: requiredEnumValue(metadata.mode, workspaceModes, "snapshot_root_user_mode")
+  };
+}
+
+export function snapshotTeacherSeatsFromUserRows(
+  rows: QueryResultRow[],
+  tenantExternalKey: string,
+  rootUserId: string
+): TeacherSeat[] {
+  return rows
+    .map((row) => row as WorkerSnapshotUserRow)
+    .filter((row) => row.user_type === "staff" && (row.external_key ?? row.id) !== rootUserId)
+    .map((row) => {
+      const metadata = isRecord(row.metadata) ? row.metadata : {};
+      const status = requiredEnumValue(row.status, seatStatuses, "snapshot_teacher_status");
+
+      return {
+        id: requiredString(row.external_key ?? row.id, "snapshot_teacher_external_key"),
+        tenantId: tenantExternalKey,
+        name: requiredString(row.name, "snapshot_teacher_name"),
+        email: requiredString(row.email, "snapshot_teacher_email"),
+        organizationUnitId: optionalString(row.organization_unit_external_key),
+        roles: requiredRoleArray(row.roles, "snapshot_teacher"),
+        status,
+        resourcesCreated:
+          typeof metadata.resourcesCreated === "number" &&
+          Number.isFinite(metadata.resourcesCreated)
+            ? requiredNonNegativeNumber(
+                metadata.resourcesCreated,
+                "snapshot_teacher_resources_created"
+              )
+            : 0,
+        lastActiveAt:
+          optionalString(metadata.lastActiveAt) ??
+          requiredIsoTimestamp(row.updated_at, "snapshot_teacher_last_active_at"),
+        deprovisionedAt: row.deprovisioned_at
+          ? requiredIsoTimestamp(row.deprovisioned_at, "snapshot_teacher_deprovisioned_at")
+          : undefined,
+        deprovisionedByName: optionalString(metadata.deprovisionedByName),
+        deprovisionReason: optionalString(metadata.deprovisionReason)
+      };
+    });
+}
+
+export function snapshotStudentAccountsFromUserRows(
+  rows: QueryResultRow[],
+  tenantExternalKey: string
+): StudentAccount[] {
+  return rows
+    .map((row) => row as WorkerSnapshotUserRow)
+    .filter((row) => row.user_type === "student")
+    .map((row) => {
+      const metadata = isRecord(row.metadata) ? row.metadata : {};
+      const status = requiredEnumValue(
+        row.status,
+        studentAccountStatuses,
+        "snapshot_student_status"
+      );
+
+      return {
+        id: requiredString(row.external_key ?? row.id, "snapshot_student_external_key"),
+        tenantId: tenantExternalKey,
+        name: requiredString(row.name, "snapshot_student_name"),
+        gradeLevel: requiredString(metadata.gradeLevel, "snapshot_student_grade_level"),
+        classroomId: requiredString(metadata.classroomId, "snapshot_student_classroom_id"),
+        organizationUnitId: optionalString(row.organization_unit_external_key),
+        status,
+        activeAssignments:
+          typeof metadata.activeAssignments === "number" &&
+          Number.isFinite(metadata.activeAssignments)
+            ? requiredNonNegativeNumber(
+                metadata.activeAssignments,
+                "snapshot_student_active_assignments"
+              )
+            : 0,
+        deprovisionedAt: row.deprovisioned_at
+          ? requiredIsoTimestamp(row.deprovisioned_at, "snapshot_student_deprovisioned_at")
+          : undefined,
+        deprovisionedByName: optionalString(metadata.deprovisionedByName),
+        deprovisionReason: optionalString(metadata.deprovisionReason)
+      };
+    });
+}
+
+function requiredSubjectArray(value: unknown, authorityName: string): Subject[] {
+  if (!Array.isArray(value)) {
+    throw new Error(`${authorityName}_authority_invalid`);
+  }
+
+  const subjectList = value.filter((item): item is string => typeof item === "string");
+
+  if (
+    subjectList.length !== value.length ||
+    !subjectList.every((subject) => subjects.has(subject as Subject))
+  ) {
+    throw new Error(`${authorityName}_authority_invalid`);
+  }
+
+  return subjectList as Subject[];
+}
+
+function requiredResourceSubject(value: unknown, authorityName: string): Subject {
+  return requiredEnumValue(value, subjects, authorityName);
+}
+
+function requiredResourceType(value: unknown, authorityName: string): ResourceType {
+  return requiredEnumValue(value, resourceTypes, authorityName);
+}
+
+function optionalEnumValue<T extends string>(
+  value: unknown,
+  values: Set<T>,
+  fallback: T
+): T {
+  return typeof value === "string" && values.has(value as T) ? value as T : fallback;
+}
+
+function optionalSettingEnumValue<T extends string>(
+  value: unknown,
+  values: Set<T>,
+  authorityName: string
+): T | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  return requiredEnumValue(value, values, authorityName);
+}
+
+function optionalPositiveInteger(value: unknown, fallback: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    return fallback;
+  }
+
+  const integer = Math.trunc(value);
+
+  return integer > 0 ? integer : fallback;
+}
+
+function requiredPositiveInteger(value: unknown, authorityName: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`${authorityName}_number_authority_invalid`);
+  }
+
+  const integer = Math.trunc(value);
+
+  if (integer <= 0 || integer !== value) {
+    throw new Error(`${authorityName}_number_authority_invalid`);
+  }
+
+  return integer;
+}
+
+function optionalNonNegativeNumber(value: unknown, authorityName: string, fallback: number): number {
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+
+  return requiredNonNegativeNumber(value, authorityName);
+}
+
+function optionalStringArray(value: unknown, authorityName: string): string[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+
+  if (!Array.isArray(value)) {
+    throw new Error(`${authorityName}_authority_invalid`);
+  }
+
+  return value.map((item) => requiredString(item, authorityName));
+}
+
+function requiredGeneratedResourceRecord(value: unknown, authorityName: string): GeneratedResource {
+  const resource = requiredRecord(value, authorityName) as Partial<GeneratedResource>;
+  const title = requiredString(resource.title, `${authorityName}_title`);
+  const gradeLevel = requiredString(resource.gradeLevel, `${authorityName}_grade_level`);
+  const subject = requiredResourceSubject(resource.subject, `${authorityName}_subject`);
+  const resourceType = requiredResourceType(resource.resourceType, `${authorityName}_resource_type`);
+
+  return {
+    ...resource,
+    id: requiredString(resource.id, `${authorityName}_id`),
+    title,
+    subtitle: optionalString(resource.subtitle),
+    gradeLevel,
+    subject,
+    resourceType,
+    teacherNote: optionalString(resource.teacherNote),
+    studentInstructions: optionalString(resource.studentInstructions),
+    sections: typedArrayFrom<GeneratedResource["sections"][number]>(resource.sections),
+    questions: typedArrayFrom<NonNullable<GeneratedResource["questions"]>[number]>(
+      resource.questions
+    ),
+    vocabulary: typedArrayFrom<NonNullable<GeneratedResource["vocabulary"]>[number]>(
+      resource.vocabulary
+    ),
+    answerKey: typedArrayFrom<NonNullable<GeneratedResource["answerKey"]>[number]>(
+      resource.answerKey
+    ),
+    governance: isRecord(resource.governance) ? resource.governance : undefined,
+    createdAt: requiredIsoTimestamp(resource.createdAt, `${authorityName}_created_at`),
+    input: snapshotResourceInputFrom(resource.input, {
+      gradeLevel,
+      resourceType,
+      subject,
+      title
+    })
+  };
+}
+
+function snapshotResourceInputFrom(
+  value: unknown,
+  authority: {
+    gradeLevel: string;
+    resourceType: ResourceType;
+    subject: Subject;
+    title: string;
+  }
+): ResourceInput {
+  const input = isRecord(value) ? value : {};
+
+  return {
+    colorMode: optionalEnumValue(input.colorMode, colorModes, "black_white"),
+    detailLevel: optionalEnumValue(input.detailLevel, detailLevels, "standard"),
+    difficulty: optionalEnumValue(input.difficulty, difficulties, "medium"),
+    gradeLevel: authority.gradeLevel,
+    includeAnswerKey: typeof input.includeAnswerKey === "boolean" ? input.includeAnswerKey : true,
+    questionCount: optionalPositiveInteger(input.questionCount, 10),
+    resourceType: authority.resourceType,
+    subject: authority.subject,
+    topic: optionalString(input.topic) ?? authority.title,
+    visualStyle: optionalEnumValue(input.visualStyle, visualStyles, "clean")
+  };
+}
+
+function typedArrayFrom<T>(value: unknown): T[] {
+  return Array.isArray(value) ? value as T[] : [];
+}
+
+function compactRecord(value: unknown): Record<string, unknown> | undefined {
+  return isRecord(value) && Object.keys(value).length > 0 ? value : undefined;
+}
+
+export function snapshotResourcesFromRows(rows: QueryResultRow[]): GeneratedResource[] {
+  return rows.map((row) => {
+    const resourceRow = row as WorkerSnapshotResourceRow;
+    const content = isRecord(resourceRow.content) ? resourceRow.content as Partial<GeneratedResource> : {};
+    const input = {
+      ...(isRecord(resourceRow.input) ? resourceRow.input : {}),
+      ...(isRecord(content.input) ? content.input : {})
+    };
+    const title = requiredString(resourceRow.title, "snapshot_resource_title");
+    const gradeLevel = requiredString(resourceRow.grade_level, "snapshot_resource_grade_level");
+    const subject = requiredResourceSubject(resourceRow.subject, "snapshot_resource_subject");
+    const resourceType = requiredResourceType(
+      resourceRow.resource_type,
+      "snapshot_resource_type"
+    );
+
+    return {
+      ...content,
+      id: requiredString(
+        resourceRow.external_key ?? resourceRow.id,
+        "snapshot_resource_external_key"
+      ),
+      title,
+      subtitle: optionalString(content.subtitle),
+      gradeLevel,
+      subject,
+      resourceType,
+      teacherNote: optionalString(content.teacherNote),
+      studentInstructions: optionalString(content.studentInstructions),
+      sections: typedArrayFrom<GeneratedResource["sections"][number]>(content.sections),
+      questions: typedArrayFrom<NonNullable<GeneratedResource["questions"]>[number]>(
+        content.questions
+      ),
+      vocabulary: typedArrayFrom<NonNullable<GeneratedResource["vocabulary"]>[number]>(
+        content.vocabulary
+      ),
+      answerKey: typedArrayFrom<NonNullable<GeneratedResource["answerKey"]>[number]>(
+        content.answerKey
+      ),
+      governance: (
+        compactRecord(resourceRow.governance) ??
+        (isRecord(content.governance) ? content.governance : undefined)
+      ) as GeneratedResource["governance"],
+      createdAt: requiredIsoTimestamp(resourceRow.created_at, "snapshot_resource_created_at"),
+      input: snapshotResourceInputFrom(input, {
+        gradeLevel,
+        resourceType,
+        subject,
+        title
+      })
+    };
+  });
+}
+
+export function snapshotTemplatesFromRows(
+  rows: QueryResultRow[],
+  tenantExternalKey: string
+): TemplateLibraryItem[] {
+  return rows.map((row) => {
+    const templateRow = row as WorkerSnapshotTemplateRow;
+    const storedTemplate = isRecord(templateRow.template)
+      ? templateRow.template as Partial<TemplateLibraryItem>
+      : {};
+    const governance = isRecord(templateRow.governance) ? templateRow.governance : {};
+    const resource = storedTemplate.resource
+      ? requiredGeneratedResourceRecord(storedTemplate.resource, "snapshot_template_resource")
+      : undefined;
+    const resourceType = requiredResourceType(
+      storedTemplate.resourceType ?? resource?.input?.resourceType,
+      "snapshot_template_resource_type"
+    );
+    const subject = requiredResourceSubject(
+      storedTemplate.subject ?? resource?.input?.subject,
+      "snapshot_template_subject"
+    );
+    const gradeBand = requiredString(
+      storedTemplate.gradeBand ?? resource?.gradeLevel,
+      "snapshot_template_grade_band"
+    );
+    const governanceStatus = requiredEnumValue(
+      governance.governanceStatus ?? storedTemplate.governanceStatus,
+      templateGovernanceStatuses,
+      "snapshot_template_governance_status"
+    );
+
+    return {
+      ...storedTemplate,
+      id: requiredString(
+        templateRow.external_key ?? templateRow.id,
+        "snapshot_template_external_key"
+      ),
+      tenantId: tenantExternalKey,
+      title: requiredString(templateRow.name, "snapshot_template_title"),
+      version: requiredPositiveInteger(
+        templateRow.current_version,
+        "snapshot_template_version"
+      ),
+      resourceType,
+      subject,
+      gradeBand,
+      visibility: requiredEnumValue(
+        templateRow.visibility,
+        templateVisibilities,
+        "snapshot_template_visibility"
+      ),
+      lifecycleStatus: requiredEnumValue(
+        templateRow.lifecycle_status,
+        templateLifecycleStatuses,
+        "snapshot_template_lifecycle_status"
+      ),
+      governanceStatus,
+      approved: templateRow.lifecycle_status === "published",
+      sourceApprovalId: optionalString(governance.sourceApprovalId),
+      usageCount: optionalNonNegativeNumber(
+        storedTemplate.usageCount,
+        "snapshot_template_usage_count",
+        0
+      ),
+      tags: optionalStringArray(
+        governance.tags ?? storedTemplate.tags,
+        "snapshot_template_tags"
+      ),
+      resource,
+      createdAt: requiredIsoTimestamp(templateRow.created_at, "snapshot_template_created_at"),
+      createdById: requiredString(templateRow.owner_external_key, "snapshot_template_owner_id"),
+      createdByName: requiredString(templateRow.owner_name, "snapshot_template_owner_name")
+    };
+  });
+}
+
+function assignmentResourceTypeFrom(resource: GeneratedResource): ResourceType {
+  return requiredResourceType(resource.input.resourceType, "snapshot_assignment_resource_type");
+}
+
+function assignmentOrganizationUnitAuthority(row: WorkerSnapshotAssignmentRow): string | undefined {
+  if (row.has_organization_unit_reference) {
+    return requiredString(
+      row.organization_unit_external_key,
+      "snapshot_assignment_organization_unit_id"
+    );
+  }
+
+  return optionalString(row.organization_unit_external_key);
+}
+
+function assertAssignmentCreatorAuthority(row: WorkerSnapshotAssignmentRow): void {
+  if (!row.has_created_by_reference) {
+    return;
+  }
+
+  requiredString(row.created_by_external_key, "snapshot_assignment_creator_id");
+  requiredString(row.created_by_name, "snapshot_assignment_creator_name");
+}
+
+export function snapshotAssignmentsFromRows(input: {
+  resources: GeneratedResource[];
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): Assignment[] {
+  const resourcesByExternalKey = new Map(input.resources.map((resource) => [resource.id, resource]));
+
+  return input.rows.map((row) => {
+    const assignmentRow = row as WorkerSnapshotAssignmentRow;
+    const settings = requiredRecord(assignmentRow.settings, "snapshot_assignment_settings");
+    const lms = assignmentRow.settings && isRecord(settings.lms) ? settings.lms : {};
+    const resourceExternalKey = requiredString(
+      assignmentRow.resource_external_key,
+      "snapshot_assignment_resource_id"
+    );
+    const resource = resourcesByExternalKey.get(resourceExternalKey);
+
+    if (!resource) {
+      throw new Error("snapshot_assignment_resource_authority_missing");
+    }
+
+    assertAssignmentCreatorAuthority(assignmentRow);
+
+    return {
+      approvalId: optionalSettingString(settings.approvalId, "snapshot_assignment_approval_id"),
+      approvalStatus: settings.approvalStatus === undefined || settings.approvalStatus === null
+        ? undefined
+        : requiredEnumValue(
+            settings.approvalStatus,
+            approvalStatuses,
+            "snapshot_assignment_approval_status"
+          ),
+      averageScore: optionalSettingNonNegativeNumber(
+        settings.averageScore,
+        "snapshot_assignment_average_score"
+      ),
+      classroomId: requiredString(settings.classroomId, "snapshot_assignment_classroom_id"),
+      closedAt: optionalSettingTimestamp(settings.closedAt, "snapshot_assignment_closed_at"),
+      deliveredAt: optionalSettingTimestamp(
+        settings.deliveredAt,
+        "snapshot_assignment_delivered_at"
+      ),
+      deliveryNote: optionalSettingString(settings.deliveryNote, "snapshot_assignment_delivery_note"),
+      deliveryReadiness: requiredDeliveryReadiness(
+        settings.deliveryReadiness,
+        "snapshot_assignment_delivery_readiness"
+      ),
+      deliveryStatus: requiredEnumValue(
+        assignmentRow.delivery_status,
+        assignmentDeliveryStatuses,
+        "snapshot_assignment_delivery_status"
+      ),
+      dueAt: requiredIsoTimestamp(assignmentRow.due_at, "snapshot_assignment_due_at"),
+      id: requiredString(
+        assignmentRow.external_key ?? assignmentRow.id,
+        "snapshot_assignment_external_key"
+      ),
+      lastReminderAt: optionalSettingTimestamp(
+        settings.lastReminderAt,
+        "snapshot_assignment_last_reminder_at"
+      ),
+      lmsExternalUrl: optionalSettingString(lms.externalUrl, "snapshot_assignment_lms_url"),
+      lmsIntegrationId: optionalSettingString(
+        lms.integrationId,
+        "snapshot_assignment_lms_integration_id"
+      ),
+      lmsName: lms.name === undefined || lms.name === null
+        ? undefined
+        : requiredEnumValue(lms.name, lmsNames, "snapshot_assignment_lms_name"),
+      lmsSyncStatus: lms.status === undefined || lms.status === null
+        ? undefined
+        : requiredEnumValue(lms.status, lmsSyncStatuses, "snapshot_assignment_lms_status"),
+      lmsSyncedAt: optionalSettingTimestamp(
+        lms.syncedAt,
+        "snapshot_assignment_lms_synced_at"
+      ),
+      organizationUnitId: assignmentOrganizationUnitAuthority(assignmentRow),
+      policyDecisionId: optionalSettingString(
+        settings.policyDecisionId,
+        "snapshot_assignment_policy_decision_id"
+      ),
+      resource,
+      resourceType: assignmentResourceTypeFrom(resource),
+      reviewedCount: optionalSettingNonNegativeNumber(
+        settings.reviewedCount,
+        "snapshot_assignment_reviewed_count"
+      ),
+      rubric: optionalAssignmentRubric(settings.rubric, "snapshot_assignment_rubric"),
+      sourceTemplateId: optionalSettingString(
+        settings.sourceTemplateId,
+        "snapshot_assignment_source_template_id"
+      ),
+      sourceTemplateTitle: optionalSettingString(
+        settings.sourceTemplateTitle,
+        "snapshot_assignment_source_template_title"
+      ),
+      sourceTemplateVersion: optionalSettingPositiveInteger(
+        settings.sourceTemplateVersion,
+        "snapshot_assignment_source_template_version"
+      ),
+      sourceTemplateVersionId: optionalSettingString(
+        settings.sourceTemplateVersionId,
+        "snapshot_assignment_source_template_version_id"
+      ),
+      standardIds: optionalStringArray(settings.standardIds, "snapshot_assignment_standard_ids"),
+      status: requiredEnumValue(
+        assignmentRow.status,
+        assignmentStatuses,
+        "snapshot_assignment_status"
+      ),
+      studentCompletionRate: requiredCompletionRate(
+        settings.studentCompletionRate,
+        "snapshot_assignment_student_completion_rate"
+      ),
+      studentVisible: requiredBoolean(
+        settings.studentVisible,
+        "snapshot_assignment_student_visible"
+      ),
+      submittedCount: optionalSettingNonNegativeNumber(
+        settings.submittedCount,
+        "snapshot_assignment_submitted_count"
+      ),
+      tenantId: input.tenantExternalKey,
+      title: requiredString(assignmentRow.title, "snapshot_assignment_title")
+    };
+  });
+}
+
+function reviewerAuthority(input: {
+  reviewRequired: boolean;
+  row: WorkerSnapshotStudentSubmissionRow;
+}): { id?: string; name?: string } {
+  const required =
+    input.reviewRequired ||
+    Boolean(input.row.reviewed_at) ||
+    Boolean(input.row.has_reviewer_reference);
+
+  if (!required) {
+    return {
+      id: optionalString(input.row.reviewed_by_external_key),
+      name: optionalString(input.row.reviewed_by_name)
+    };
+  }
+
+  return {
+    id: requiredString(
+      input.row.reviewed_by_external_key,
+      "snapshot_submission_reviewer_id"
+    ),
+    name: requiredString(input.row.reviewed_by_name, "snapshot_submission_reviewer_name")
+  };
+}
+
+export function snapshotStudentSubmissionsFromRows(input: {
+  assignments: Assignment[];
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): StudentSubmission[] {
+  const assignmentsById = new Map(input.assignments.map((assignment) => [assignment.id, assignment]));
+
+  return input.rows.map((row) => {
+    const submissionRow = row as WorkerSnapshotStudentSubmissionRow;
+    const response = requiredRecord(submissionRow.response, "snapshot_submission_response");
+    const feedback = requiredRecord(submissionRow.feedback, "snapshot_submission_feedback");
+    const assignmentSettings = requiredRecord(
+      submissionRow.assignment_settings,
+      "snapshot_submission_assignment_settings"
+    );
+    const status = requiredEnumValue(
+      submissionRow.status,
+      studentSubmissionStatuses,
+      "snapshot_submission_status"
+    );
+    const responseRequired =
+      status === "submitted" || status === "reviewed" || status === "returned";
+    const reviewRequired = status === "reviewed" || status === "returned";
+    const assignmentId = requiredString(
+      submissionRow.assignment_external_key,
+      "snapshot_submission_assignment_id"
+    );
+    const assignment = assignmentsById.get(assignmentId);
+
+    if (!assignment) {
+      throw new Error("snapshot_submission_assignment_authority_missing");
+    }
+
+    const classroomId = requiredString(
+      assignmentSettings.classroomId,
+      "snapshot_submission_classroom_id"
+    );
+
+    if (classroomId !== assignment.classroomId) {
+      throw new Error("snapshot_submission_assignment_classroom_authority_mismatch");
+    }
+
+    const reviewer = reviewerAuthority({ reviewRequired, row: submissionRow });
+    const reviewedAt = conditionalTimestamp(
+      submissionRow.reviewed_at,
+      "snapshot_submission_reviewed_at",
+      reviewRequired
+    );
+    const score = conditionalRecordNonNegativeNumber(
+      feedback,
+      "score",
+      "snapshot_submission_score",
+      reviewRequired
+    );
+    const maxScore = conditionalRecordPositiveNumber(
+      feedback,
+      "maxScore",
+      "snapshot_submission_max_score",
+      reviewRequired
+    ) ?? 0;
+
+    if (reviewRequired && score !== undefined && score > maxScore) {
+      throw new Error("snapshot_submission_score_authority_invalid");
+    }
+
+    return {
+      assignmentId,
+      classroomId,
+      feedback: conditionalRecordText(
+        feedback,
+        "feedback",
+        "snapshot_submission_feedback_text",
+        status === "returned"
+      ),
+      id: requiredString(
+        submissionRow.external_key ?? submissionRow.id,
+        "snapshot_submission_external_key"
+      ),
+      masteryBand: feedback.masteryBand === undefined || feedback.masteryBand === null
+        ? undefined
+        : requiredEnumValue(
+            feedback.masteryBand,
+            masteryBands,
+            "snapshot_submission_mastery_band"
+          ),
+      maxScore,
+      responseText: conditionalRecordText(
+        response,
+        "responseText",
+        "snapshot_submission_response_text",
+        responseRequired
+      ) ?? "",
+      returnedAt: status === "returned" ? reviewedAt : undefined,
+      reviewedAt,
+      reviewedById: reviewer.id,
+      reviewedByName: reviewer.name,
+      rubricScores: optionalRubricScores(
+        feedback.rubricScores,
+        "snapshot_submission_rubric_scores"
+      ),
+      score,
+      status,
+      studentId: requiredString(
+        submissionRow.student_external_key,
+        "snapshot_submission_student_id"
+      ),
+      studentName: requiredString(submissionRow.student_name, "snapshot_submission_student_name"),
+      submittedAt: conditionalTimestamp(
+        submissionRow.submitted_at,
+        "snapshot_submission_submitted_at",
+        responseRequired
+      ) ?? requiredIsoTimestamp(submissionRow.created_at, "snapshot_submission_created_at"),
+      tenantId: input.tenantExternalKey
+    };
+  });
+}
+
+export function snapshotApprovalsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): ApprovalRequest[] {
+  return input.rows.map((row) => {
+    const approvalRow = row as WorkerSnapshotOperationalRecordRow;
+    const payload = requiredRecord(approvalRow.payload, "snapshot_approval_payload");
+    const externalKey = requiredString(
+      approvalRow.external_key,
+      "snapshot_approval_external_key"
+    );
+    const id = requiredString(payload.id, "snapshot_approval_id");
+    const tenantId = optionalSettingString(payload.tenantId, "snapshot_approval_tenant_id");
+
+    if (id !== externalKey) {
+      throw new Error("snapshot_approval_external_key_authority_mismatch");
+    }
+
+    if (tenantId && tenantId !== input.tenantExternalKey) {
+      throw new Error("snapshot_approval_tenant_authority_mismatch");
+    }
+
+    return {
+      id,
+      tenantId: input.tenantExternalKey,
+      requestType: optionalSettingEnumValue(
+        payload.requestType,
+        approvalRequestTypes,
+        "snapshot_approval_request_type"
+      ),
+      title: requiredString(payload.title, "snapshot_approval_title"),
+      requesterId: optionalSettingString(payload.requesterId, "snapshot_approval_requester_id"),
+      requesterName: requiredString(
+        payload.requesterName,
+        "snapshot_approval_requester_name"
+      ),
+      resourceType: requiredResourceType(
+        payload.resourceType,
+        "snapshot_approval_resource_type"
+      ),
+      subject: requiredResourceSubject(payload.subject, "snapshot_approval_subject"),
+      status: requiredEnumValue(payload.status, approvalStatuses, "snapshot_approval_status"),
+      submittedAt: requiredIsoTimestamp(
+        payload.submittedAt,
+        "snapshot_approval_submitted_at"
+      ),
+      organizationUnitId: optionalSettingString(
+        payload.organizationUnitId,
+        "snapshot_approval_organization_unit_id"
+      ),
+      organizationUnitName: optionalSettingString(
+        payload.organizationUnitName,
+        "snapshot_approval_organization_unit_name"
+      ),
+      riskFlags: requiredStringArray(payload.riskFlags, "snapshot_approval_risk_flags"),
+      resource: payload.resource === undefined || payload.resource === null
+        ? undefined
+        : requiredGeneratedResourceRecord(payload.resource, "snapshot_approval_resource"),
+      reviewerNote: optionalSettingString(payload.reviewerNote, "snapshot_approval_reviewer_note"),
+      templateId: optionalSettingString(payload.templateId, "snapshot_approval_template_id"),
+      templateTitle: optionalSettingString(
+        payload.templateTitle,
+        "snapshot_approval_template_title"
+      ),
+      templateVersion: optionalSettingPositiveInteger(
+        payload.templateVersion,
+        "snapshot_approval_template_version"
+      ),
+      templateVersionId: optionalSettingString(
+        payload.templateVersionId,
+        "snapshot_approval_template_version_id"
+      )
+    };
+  });
+}
+
+export function snapshotIntegrationsFromRows(rows: QueryResultRow[]): LmsIntegration[] {
+  return rows.map((row) => {
+    const integrationRow = row as WorkerSnapshotIntegrationRow;
+    const config = requiredRecord(integrationRow.config, "snapshot_integration_config");
+    const status = requiredEnumValue(
+      integrationRow.status,
+      integrationStatuses,
+      "snapshot_integration_status"
+    );
+    const configStatus = optionalSettingEnumValue(
+      config.status,
+      integrationStatuses,
+      "snapshot_integration_config_status"
+    );
+
+    if (configStatus && configStatus !== status) {
+      throw new Error("snapshot_integration_status_authority_mismatch");
+    }
+
+    return {
+      id: requiredString(
+        integrationRow.external_key ?? config.id ?? integrationRow.provider_key,
+        "snapshot_integration_id"
+      ),
+      name: requiredEnumValue(
+        config.name,
+        lmsIntegrationNames,
+        "snapshot_integration_name"
+      ),
+      status,
+      description: requiredString(
+        config.description,
+        "snapshot_integration_description"
+      )
+    };
+  });
+}
+
+function snapshotClassroomRowsFromQueryRows(rows: QueryResultRow[]): WorkerSnapshotClassroomRow[] {
+  return rows.map((row) => row as WorkerSnapshotClassroomRow);
+}
+
+export function snapshotClassroomsFromRows(
+  rows: QueryResultRow[],
+  tenantExternalKey: string
+): ClassroomGroup[] {
+  return snapshotClassroomRowsFromQueryRows(rows).map((row) => ({
+    id: requiredString(row.external_key ?? row.id, "snapshot_classroom_external_key"),
+    tenantId: tenantExternalKey,
+    name: requiredString(row.name, "snapshot_classroom_name"),
+    gradeLevel: requiredString(row.grade_level, "snapshot_classroom_grade_level"),
+    organizationUnitId: optionalString(row.organization_unit_external_key),
+    teacherId: requiredString(
+      row.teacher_external_key ?? row.teacher_user_id,
+      "snapshot_classroom_teacher_id"
+    ),
+    studentCount: requiredNonNegativeNumber(row.student_count, "snapshot_classroom_student_count"),
+    subjectFocus: requiredSubjectArray(row.subject_focus, "snapshot_classroom_subject_focus")
+  }));
+}
+
+function snapshotInviterAuthority(row: WorkerSnapshotInvitationRow): { id: string; name: string } {
+  return {
+    id: requiredString(
+      row.invited_by_external_key ?? row.invited_by_user_id,
+      "snapshot_invitation_inviter_id"
+    ),
+    name: requiredString(row.invited_by_name, "snapshot_invitation_inviter_name")
+  };
+}
+
+export function snapshotInvitationsFromRows(
+  rows: QueryResultRow[],
+  tenantExternalKey: string
+): EnterpriseInvitation[] {
+  return rows.map((row) => {
+    const invitationRow = row as WorkerSnapshotInvitationRow;
+    const metadata = isRecord(invitationRow.metadata) ? invitationRow.metadata : {};
+    const inviter = snapshotInviterAuthority(invitationRow);
+
+    return {
+      id: requiredString(
+        invitationRow.external_key ?? invitationRow.id,
+        "snapshot_invitation_external_key"
+      ),
+      tenantId: tenantExternalKey,
+      email: requiredString(invitationRow.email, "snapshot_invitation_email"),
+      name: optionalString(invitationRow.name),
+      roles: requiredRoleArray(invitationRow.roles, "snapshot_invitation"),
+      organizationUnitId: optionalString(invitationRow.organization_unit_external_key),
+      status: requiredEnumValue(
+        invitationRow.status,
+        invitationStatuses,
+        "snapshot_invitation_status"
+      ),
+      tokenPreview: requiredString(
+        invitationRow.token_preview,
+        "snapshot_invitation_token_preview"
+      ),
+      invitedById: inviter.id,
+      invitedByName: inviter.name,
+      createdAt: requiredIsoTimestamp(invitationRow.created_at, "snapshot_invitation_created_at"),
+      expiresAt: requiredIsoTimestamp(invitationRow.expires_at, "snapshot_invitation_expires_at"),
+      acceptedAt: invitationRow.accepted_at
+        ? requiredIsoTimestamp(invitationRow.accepted_at, "snapshot_invitation_accepted_at")
+        : undefined,
+      acceptedByUserId: optionalString(invitationRow.accepted_by_external_key),
+      revokedAt: invitationRow.revoked_at
+        ? requiredIsoTimestamp(invitationRow.revoked_at, "snapshot_invitation_revoked_at")
+        : undefined,
+      revokedByName: optionalString(metadata.revokedByName)
+    };
+  });
+}
+
+function snapshotAccessReviewReviewerAuthority(row: WorkerSnapshotAccessReviewRow): string {
+  return requiredString(
+    row.reviewer_external_key ?? row.reviewer_user_id,
+    "snapshot_access_review_reviewer_id"
+  );
+}
+
+function requiredAccessReviewFindings(value: unknown): AccessReviewFinding[] {
+  if (!Array.isArray(value)) {
+    throw new Error("snapshot_access_review_findings_authority_invalid");
+  }
+
+  return value.map((item) => {
+    if (!isRecord(item)) {
+      throw new Error("snapshot_access_review_finding_authority_invalid");
+    }
+
+    return {
+      id: requiredString(item.id, "snapshot_access_review_finding_id"),
+      severity: requiredEnumValue(
+        item.severity,
+        accessReviewFindingSeverities,
+        "snapshot_access_review_finding_severity"
+      ),
+      userId: optionalString(item.userId),
+      userName: optionalString(item.userName),
+      userType: requiredEnumValue(
+        item.userType,
+        accessReviewFindingUserTypes,
+        "snapshot_access_review_finding_user_type"
+      ),
+      issue: requiredString(item.issue, "snapshot_access_review_finding_issue"),
+      recommendedAction: requiredString(
+        item.recommendedAction,
+        "snapshot_access_review_finding_recommended_action"
+      ),
+      status: requiredEnumValue(
+        item.status,
+        accessReviewFindingStatuses,
+        "snapshot_access_review_finding_status"
+      )
+    };
+  });
+}
+
+export function snapshotAccessReviewsFromRows(
+  rows: QueryResultRow[],
+  tenantExternalKey: string
+): AccessReview[] {
+  return rows.map((row) => {
+    const reviewRow = row as WorkerSnapshotAccessReviewRow;
+
+    return {
+      id: requiredString(
+        reviewRow.external_key ?? reviewRow.id,
+        "snapshot_access_review_external_key"
+      ),
+      tenantId: tenantExternalKey,
+      status: requiredEnumValue(
+        reviewRow.status,
+        accessReviewStatuses,
+        "snapshot_access_review_status"
+      ),
+      periodStart: requiredIsoTimestamp(
+        reviewRow.period_start,
+        "snapshot_access_review_period_start"
+      ),
+      periodEnd: requiredIsoTimestamp(reviewRow.period_end, "snapshot_access_review_period_end"),
+      reviewerId: snapshotAccessReviewReviewerAuthority(reviewRow),
+      reviewerName: requiredString(reviewRow.reviewer_name, "snapshot_access_review_reviewer_name"),
+      reviewerRoles: requiredRoleArray(reviewRow.reviewer_roles, "snapshot_access_review"),
+      createdAt: requiredIsoTimestamp(reviewRow.created_at, "snapshot_access_review_created_at"),
+      completedAt: reviewRow.completed_at
+        ? requiredIsoTimestamp(reviewRow.completed_at, "snapshot_access_review_completed_at")
+        : undefined,
+      completionNote: optionalString(reviewRow.completion_note),
+      totalStaffAccounts: requiredNonNegativeNumber(
+        reviewRow.total_staff_accounts,
+        "snapshot_access_review_total_staff_accounts"
+      ),
+      totalStudentAccounts: requiredNonNegativeNumber(
+        reviewRow.total_student_accounts,
+        "snapshot_access_review_total_student_accounts"
+      ),
+      activeSessions: requiredNonNegativeNumber(
+        reviewRow.active_sessions,
+        "snapshot_access_review_active_sessions"
+      ),
+      privilegedAccounts: requiredNonNegativeNumber(
+        reviewRow.privileged_accounts,
+        "snapshot_access_review_privileged_accounts"
+      ),
+      deprovisionedAccounts: requiredNonNegativeNumber(
+        reviewRow.deprovisioned_accounts,
+        "snapshot_access_review_deprovisioned_accounts"
+      ),
+      findings: requiredAccessReviewFindings(reviewRow.findings),
+      resolvedFindingCount:
+        reviewRow.resolved_finding_count === null
+          ? undefined
+          : requiredNonNegativeNumber(
+              reviewRow.resolved_finding_count,
+              "snapshot_access_review_resolved_finding_count"
+            )
+    };
+  });
+}
+
+export function snapshotSessionsFromRows(
+  rows: QueryResultRow[],
+  tenantExternalKey: string
+): EnterpriseSession[] {
+  return rows.map((row) => {
+    const sessionRow = row as WorkerSnapshotSessionRow;
+    const metadata = isRecord(sessionRow.metadata) ? sessionRow.metadata : {};
+
+    return {
+      id: requiredString(sessionRow.external_key, "snapshot_session_external_key"),
+      tenantId: tenantExternalKey,
+      userId: requiredString(
+        sessionRow.user_external_key ?? sessionRow.user_id,
+        "snapshot_session_user_id"
+      ),
+      userName: requiredString(sessionRow.user_name, "snapshot_session_user_name"),
+      userEmail: optionalString(sessionRow.user_email),
+      roles: requiredRoleArray(sessionRow.roles, "snapshot_session"),
+      deviceName: requiredString(sessionRow.device_name, "snapshot_session_device_name"),
+      deviceTrustAttestedAt: optionalString(metadata.deviceTrustAttestedAt),
+      deviceTrustLevel: optionalString(metadata.deviceTrustLevel) as EnterpriseSession["deviceTrustLevel"],
+      ipAddress: optionalString(sessionRow.ip_address) ?? "",
+      status: requiredEnumValue(sessionRow.status, sessionStatuses, "snapshot_session_status"),
+      createdAt: requiredIsoTimestamp(sessionRow.created_at, "snapshot_session_created_at"),
+      lastSeenAt: requiredIsoTimestamp(sessionRow.last_seen_at, "snapshot_session_last_seen_at"),
+      reauthRequiredAt: optionalString(metadata.reauthRequiredAt),
+      expiresAt: requiredIsoTimestamp(sessionRow.expires_at, "snapshot_session_expires_at"),
+      revokedAt: sessionRow.revoked_at
+        ? requiredIsoTimestamp(sessionRow.revoked_at, "snapshot_session_revoked_at")
+        : undefined
+    };
+  });
+}
+
+export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
+  TSessionPayload,
+  TSessionAuthority extends SnapshotReadModelSessionAuthority
+>(input: {
+  audience: string;
+  connectionString: string;
+  dependencies: SnapshotReadModelDependencies<TSessionPayload, TSessionAuthority>;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<WorkerSnapshotCoreAuthority<TSessionAuthority>> {
+  const sessionProof = input.dependencies.requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw input.dependencies.createAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await input.dependencies.tenantExternalKeyToUuid(
+    "enterprise_tenant",
+    input.tenantExternalKey
+  );
+  const sessionTokenHash = await input.dependencies.sessionTokenHash(sessionProof);
+  const sessionPayload = input.dependencies.sessionTokenPayload(sessionProof);
+  const client = input.dependencies.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await input.dependencies.readSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    input.dependencies.assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await input.dependencies.assertPermission({
+      client,
+      permission: "enterprise.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+    const tenantResult = await client.query(snapshotTenantCoreReadModelSql, [tenantUuid]);
+    const organizationUnitResult = await client.query(snapshotOrganizationUnitsCoreReadModelSql, [
+      tenantUuid
+    ]);
+    const userResult = await client.query(snapshotUsersCoreReadModelSql, [tenantUuid]);
+    const sessionResult = await client.query(snapshotSessionsCoreReadModelSql, [tenantUuid]);
+    const classroomResult = await client.query(snapshotClassroomsCoreReadModelSql, [tenantUuid]);
+    const invitationResult = await client.query(snapshotInvitationsCoreReadModelSql, [tenantUuid]);
+    const accessReviewResult = await client.query(snapshotAccessReviewsCoreReadModelSql, [
+      tenantUuid
+    ]);
+    const resourceResult = await client.query(snapshotResourcesCoreReadModelSql, [tenantUuid]);
+    const templateResult = await client.query(snapshotTemplatesCoreReadModelSql, [tenantUuid]);
+    const assignmentResult = await client.query(snapshotAssignmentsCoreReadModelSql, [tenantUuid]);
+    const studentSubmissionResult = await client.query(
+      snapshotStudentSubmissionsCoreReadModelSql,
+      [tenantUuid]
+    );
+    const integrationResult = await client.query(snapshotIntegrationsCoreReadModelSql, [
+      tenantUuid
+    ]);
+    const approvalResult = await client.query(snapshotApprovalsOperationalReadModelSql, [
+      tenantUuid
+    ]);
+    const tenantRow = snapshotTenantCoreRowFromQueryRow(
+      tenantResult.rows[0],
+      input.tenantExternalKey
+    );
+    const tenant = snapshotTenantFromCoreRow(tenantRow);
+    const organizationUnitRows = snapshotOrganizationUnitRowsFromQueryRows(
+      organizationUnitResult.rows
+    );
+    const organizationUnits = snapshotOrganizationUnitsFromRows(
+      organizationUnitRows,
+      input.tenantExternalKey
+    );
+    const rootUser = snapshotRootUserFromUserRows(userResult.rows, input.tenantExternalKey);
+    const teachers = snapshotTeacherSeatsFromUserRows(
+      userResult.rows,
+      input.tenantExternalKey,
+      rootUser.id
+    );
+    const students = snapshotStudentAccountsFromUserRows(
+      userResult.rows,
+      input.tenantExternalKey
+    );
+    const sessions = snapshotSessionsFromRows(sessionResult.rows, input.tenantExternalKey);
+    const classrooms = snapshotClassroomsFromRows(classroomResult.rows, input.tenantExternalKey);
+    const invitations = snapshotInvitationsFromRows(
+      invitationResult.rows,
+      input.tenantExternalKey
+    );
+    const accessReviews = snapshotAccessReviewsFromRows(
+      accessReviewResult.rows,
+      input.tenantExternalKey
+    );
+    const resources = snapshotResourcesFromRows(resourceResult.rows);
+    const templates = snapshotTemplatesFromRows(templateResult.rows, input.tenantExternalKey);
+    const assignments = snapshotAssignmentsFromRows({
+      resources,
+      rows: assignmentResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const studentSubmissions = snapshotStudentSubmissionsFromRows({
+      assignments,
+      rows: studentSubmissionResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const integrations = snapshotIntegrationsFromRows(integrationResult.rows);
+    await assertSnapshotOperationalRecordPayloadDigests(approvalResult.rows, "approval_request");
+    const approvals = snapshotApprovalsFromRows({
+      rows: approvalResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      accessReviews,
+      actor: authority,
+      approvals,
+      assignments,
+      classrooms,
+      integrations,
+      invitations,
+      organizationUnits,
+      resources,
+      rootUser,
+      sessions,
+      students,
+      studentSubmissions,
+      templates,
+      teachers,
+      tenant
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        input.dependencies.logError({
+          error: "snapshot_read_model_rollback_failed",
+          errorType: input.dependencies.errorType(rollbackError),
+          service: input.dependencies.serviceName
+        });
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      input.dependencies.logError({
+        error: "snapshot_read_model_client_end_failed",
+        errorType: input.dependencies.errorType(endError),
+        service: input.dependencies.serviceName
+      });
+    });
+  }
+}

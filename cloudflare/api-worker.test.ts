@@ -46,14 +46,28 @@ const env = {
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL: "false",
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL: "false",
+  ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL: "false",
+  ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL: "false",
+  ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL: "false",
+  ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL: "false",
+  ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL: "false",
+  ENABLE_WORKER_RISK_REGISTER_READ_MODEL: "false",
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "false",
+  ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL: "false",
+  ENABLE_WORKER_SNAPSHOT_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
+  ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL: "false",
+  ENABLE_WORKER_SSO_READINESS_READ_MODEL: "false",
+  ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL: "false",
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL: "false",
+  ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL: "false",
+  ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_USAGE_REPORT_READ_MODEL: "false",
+  ENTERPRISE_METRICS_ACCESS_TOKEN: "metrics_token_12345678901234567890",
   ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
   HYPERDRIVE: {
     connectionString: "postgres://hyperdrive.internal/digentra_classroom"
@@ -130,7 +144,470 @@ function sessionAuthorityRow(input: {
     user_organization_unit_name: input.organizationUnitName ?? null,
     user_external_key: input.proof.payload.userId,
     user_id: legacyIdToUuid("enterprise_user", input.proof.payload.userId),
+    user_name: "Northview Admin",
     user_status: input.userStatus ?? "active"
+  };
+}
+
+function snapshotTenantCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    billing_status: "trialing",
+    created_at: new Date("2026-06-01T00:00:00.000Z"),
+    external_key: "tenant_northview",
+    id: legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+    name: "Northview School District",
+    plan: "district",
+    region: "us",
+    settings: {
+      branding: {
+        logoUrl: "https://assets.digentra.example/northview/logo.png",
+        primaryColor: "#1d4ed8"
+      },
+      contractStartAt: "2026-06-01T00:00:00.000Z",
+      primaryDomain: "northview.edu",
+      renewalAt: "2027-06-01T00:00:00.000Z",
+      seatLimit: 120,
+      studentLimit: 2400
+    },
+    status: "implementation",
+    updated_at: new Date("2026-06-25T09:00:00.000Z"),
+    ...overrides
+  };
+}
+
+function snapshotOrganizationUnitCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    created_at: new Date("2026-06-01T00:00:00.000Z"),
+    domain: "northview.edu",
+    external_key: "org_school_northview_elementary",
+    grade_bands: ["Grade 3", "Grade 4", "Grade 5"],
+    id: legacyIdToUuid("enterprise_organization_unit", "org_school_northview_elementary"),
+    name: "Northview Elementary",
+    parent_external_key: "org_district_northview",
+    settings: {
+      launchOperationsPolicy: {
+        rolloutStage: "implementation"
+      }
+    },
+    status: "implementation",
+    type: "school",
+    updated_at: new Date("2026-06-25T09:00:00.000Z"),
+    ...overrides
+  };
+}
+
+function snapshotRootUserRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    created_at: new Date("2026-06-01T00:00:00.000Z"),
+    deprovisioned_at: null,
+    email: "admin@northview.edu",
+    external_key: "user_admin",
+    id: legacyIdToUuid("enterprise_user", "user_admin"),
+    metadata: {
+      mode: "school"
+    },
+    name: "Northview Admin",
+    organization_unit_external_key: "org_school_northview_elementary",
+    roles: ["owner", "school_admin"],
+    status: "active",
+    updated_at: new Date("2026-06-25T09:00:00.000Z"),
+    user_type: "staff",
+    ...overrides
+  };
+}
+
+function snapshotTeacherUserRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    created_at: new Date("2026-06-01T00:00:00.000Z"),
+    deprovisioned_at: null,
+    email: "teacher@northview.edu",
+    external_key: "teacher_northview_001",
+    id: legacyIdToUuid("enterprise_user", "teacher_northview_001"),
+    metadata: {
+      lastActiveAt: "2026-06-25T08:55:00.000Z",
+      resourcesCreated: 18
+    },
+    name: "Ava Teacher",
+    organization_unit_external_key: "org_school_northview_elementary",
+    roles: ["teacher"],
+    status: "active",
+    updated_at: new Date("2026-06-25T08:55:00.000Z"),
+    user_type: "staff",
+    ...overrides
+  };
+}
+
+function snapshotStudentUserRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    created_at: new Date("2026-06-01T00:00:00.000Z"),
+    deprovisioned_at: null,
+    email: null,
+    external_key: "student_northview_001",
+    id: legacyIdToUuid("enterprise_user", "student_northview_001"),
+    metadata: {
+      activeAssignments: 3,
+      classroomId: "classroom_northview_ela_4",
+      gradeLevel: "Grade 4"
+    },
+    name: "Kai Student",
+    organization_unit_external_key: "org_school_northview_elementary",
+    roles: ["student"],
+    status: "active",
+    updated_at: new Date("2026-06-25T08:50:00.000Z"),
+    user_type: "student",
+    ...overrides
+  };
+}
+
+function snapshotClassroomCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    external_key: "classroom_northview_ela_4",
+    grade_level: "Grade 4",
+    id: legacyIdToUuid("enterprise_classroom", "classroom_northview_ela_4"),
+    name: "Grade 4 ELA",
+    organization_unit_external_key: "org_school_northview_elementary",
+    student_count: 24,
+    subject_focus: ["english_language_arts"],
+    teacher_external_key: "teacher_northview_001",
+    teacher_user_id: legacyIdToUuid("enterprise_user", "teacher_northview_001"),
+    ...overrides
+  };
+}
+
+function snapshotInvitationCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    accepted_at: null,
+    accepted_by_external_key: null,
+    created_at: new Date("2026-06-20T09:00:00.000Z"),
+    email: "new.teacher@northview.edu",
+    expires_at: new Date("2026-07-04T09:00:00.000Z"),
+    external_key: "invitation_teacher_001",
+    id: legacyIdToUuid("enterprise_invitation", "invitation_teacher_001"),
+    invited_by_external_key: "user_admin",
+    invited_by_name: "Northview Admin",
+    invited_by_user_id: legacyIdToUuid("enterprise_user", "user_admin"),
+    metadata: {},
+    name: "New Teacher",
+    organization_unit_external_key: "org_school_northview_elementary",
+    revoked_at: null,
+    roles: ["teacher"],
+    status: "pending",
+    token_preview: "invite_...c7f2",
+    ...overrides
+  };
+}
+
+function snapshotAccessReviewCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    active_sessions: 4,
+    completed_at: null,
+    completion_note: null,
+    created_at: new Date("2026-06-24T09:00:00.000Z"),
+    deprovisioned_accounts: 1,
+    external_key: "access_review_q2",
+    findings: [
+      {
+        id: "finding_privileged_reviewer",
+        issue: "Reviewer role requires quarterly confirmation.",
+        recommendedAction: "Confirm reviewer access with the tenant owner.",
+        severity: "warning",
+        status: "open",
+        userId: "reviewer_001",
+        userName: "Review Lead",
+        userType: "role"
+      }
+    ],
+    id: legacyIdToUuid("enterprise_access_review", "access_review_q2"),
+    period_end: new Date("2026-06-30T23:59:59.000Z"),
+    period_start: new Date("2026-04-01T00:00:00.000Z"),
+    privileged_accounts: 2,
+    resolved_finding_count: 0,
+    reviewer_external_key: "user_admin",
+    reviewer_name: "Northview Admin",
+    reviewer_roles: ["owner", "school_admin"],
+    reviewer_user_id: legacyIdToUuid("enterprise_user", "user_admin"),
+    status: "open",
+    total_staff_accounts: 18,
+    total_student_accounts: 420,
+    ...overrides
+  };
+}
+
+function snapshotResourceCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    content: {
+      sections: [
+        {
+          body: "Read the passage and identify the central idea.",
+          heading: "Close Reading"
+        }
+      ],
+      studentInstructions: "Answer each question using evidence from the text.",
+      teacherNote: "Use this for small-group instruction."
+    },
+    created_at: new Date("2026-06-21T10:00:00.000Z"),
+    external_key: "resource_ela_central_idea",
+    governance: {
+      checkedAt: "2026-06-21T10:00:30.000Z",
+      copyrightNotice: "Teacher-created classroom use only.",
+      evaluationId: "eval_resource_ela_central_idea",
+      flags: [],
+      modelProvider: "google",
+      promptPolicyVersion: "digentra-resource-policy-2026-06",
+      provenance: {
+        inputFingerprint: "resource-fixture-fingerprint",
+        promptPolicyVersion: "digentra-resource-policy-2026-06",
+        source: "structured_prompt"
+      },
+      riskLevel: "low",
+      safetyNotice: "Reviewed for classroom suitability.",
+      status: "cleared",
+      teacherReviewRequired: false
+    },
+    grade_level: "Grade 4",
+    id: legacyIdToUuid("enterprise_resource", "resource_ela_central_idea"),
+    input: {
+      colorMode: "black_white",
+      detailLevel: "standard",
+      difficulty: "medium",
+      includeAnswerKey: true,
+      questionCount: 6,
+      topic: "Central idea",
+      visualStyle: "clean"
+    },
+    resource_type: "worksheet",
+    subject: "english_language_arts",
+    title: "Central Idea Practice",
+    updated_at: new Date("2026-06-21T10:05:00.000Z"),
+    ...overrides
+  };
+}
+
+function snapshotTemplateCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
+  const resource = {
+    createdAt: "2026-06-21T10:00:00.000Z",
+    gradeLevel: "Grade 4",
+    id: "resource_ela_central_idea",
+    input: {
+      colorMode: "black_white",
+      detailLevel: "standard",
+      difficulty: "medium",
+      gradeLevel: "Grade 4",
+      includeAnswerKey: true,
+      questionCount: 6,
+      resourceType: "worksheet",
+      subject: "english_language_arts",
+      topic: "Central idea",
+      visualStyle: "clean"
+    },
+    resourceType: "worksheet",
+    sections: [],
+    subject: "english_language_arts",
+    title: "Central Idea Practice"
+  };
+
+  return {
+    created_at: new Date("2026-06-22T10:00:00.000Z"),
+    current_version: 2,
+    external_key: "template_ela_central_idea",
+    governance: {
+      governanceStatus: "school_safe",
+      sourceApprovalId: "approval_template_ela",
+      tags: ["ela", "grade-4"]
+    },
+    id: legacyIdToUuid("enterprise_resource_template", "template_ela_central_idea"),
+    lifecycle_status: "published",
+    name: "Central Idea Template",
+    owner_external_key: "user_admin",
+    owner_name: "Northview Admin",
+    template: {
+      gradeBand: "Grade 4",
+      resource,
+      resourceType: "worksheet",
+      subject: "english_language_arts",
+      usageCount: 3
+    },
+    updated_at: new Date("2026-06-22T10:05:00.000Z"),
+    visibility: "school",
+    ...overrides
+  };
+}
+
+function snapshotAssignmentCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    created_at: new Date("2026-06-23T10:00:00.000Z"),
+    created_by_external_key: "teacher_northview_001",
+    created_by_name: "Ava Teacher",
+    delivery_status: "ready",
+    due_at: new Date("2026-07-01T15:00:00.000Z"),
+    external_key: "assignment_ela_central_idea",
+    has_created_by_reference: true,
+    has_organization_unit_reference: true,
+    id: legacyIdToUuid("enterprise_assignment", "assignment_ela_central_idea"),
+    organization_unit_external_key: "org_school_northview_elementary",
+    resource_external_key: "resource_ela_central_idea",
+    resource_id: legacyIdToUuid("enterprise_resource", "resource_ela_central_idea"),
+    settings: {
+      approvalId: "approval_template_ela",
+      approvalStatus: "approved",
+      classroomId: "classroom_northview_ela_4",
+      deliveryReadiness: {
+        approvalReady: true,
+        blockers: [],
+        dueDateReady: true,
+        lmsReady: true,
+        recommendedActions: [],
+        resourceReady: true,
+        status: "ready",
+        studentVisible: true,
+        warnings: []
+      },
+      lms: {
+        externalUrl: "https://classroom.google.com/c/assignment_ela_central_idea",
+        integrationId: "integration_google_classroom",
+        name: "Google Classroom",
+        status: "synced",
+        syncedAt: "2026-06-23T10:05:00.000Z"
+      },
+      policyDecisionId: "policy_decision_assignment_ela",
+      sourceTemplateId: "template_ela_central_idea",
+      sourceTemplateTitle: "Central Idea Template",
+      sourceTemplateVersion: 2,
+      sourceTemplateVersionId: "template_ela_central_idea_v2",
+      standardIds: ["std_ela_4_reading_01"],
+      studentCompletionRate: 0.25,
+      studentVisible: true,
+      submittedCount: 6,
+      reviewedCount: 2
+    },
+    status: "assigned",
+    title: "Central Idea Assignment",
+    updated_at: new Date("2026-06-23T10:05:00.000Z"),
+    ...overrides
+  };
+}
+
+function snapshotStudentSubmissionCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    assignment_external_key: "assignment_ela_central_idea",
+    assignment_settings: {
+      classroomId: "classroom_northview_ela_4"
+    },
+    created_at: new Date("2026-06-24T10:00:00.000Z"),
+    external_key: "submission_ela_central_idea_kai",
+    feedback: {
+      feedback: "Strong text evidence. Tighten the final explanation.",
+      masteryBand: "secure",
+      maxScore: 10,
+      rubricScores: [
+        {
+          criterionId: "crit_central_idea",
+          feedback: "Clear central idea with relevant evidence.",
+          label: "Central idea",
+          maxScore: 4,
+          score: 4,
+          standardIds: ["std_ela_4_reading_01"]
+        }
+      ],
+      score: 8
+    },
+    has_reviewer_reference: true,
+    id: legacyIdToUuid("enterprise_student_submission", "submission_ela_central_idea_kai"),
+    response: {
+      responseText: "The central idea is that readers should use details as evidence."
+    },
+    reviewed_at: new Date("2026-06-24T11:00:00.000Z"),
+    reviewed_by_external_key: "teacher_northview_001",
+    reviewed_by_name: "Ava Teacher",
+    status: "returned",
+    student_external_key: "student_northview_001",
+    student_name: "Kai Student",
+    submitted_at: new Date("2026-06-24T10:30:00.000Z"),
+    updated_at: new Date("2026-06-24T11:00:00.000Z"),
+    ...overrides
+  };
+}
+
+function snapshotApprovalOperationalRow(input: {
+  externalKey?: string;
+  integrityVersion?: string | null;
+  payload?: Record<string, unknown>;
+  payloadSha256?: string | null;
+  recordType?: string | null;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "approval_template_ela";
+  const payload = input.payload ?? {
+    id: externalKey,
+    organizationUnitId: "org_school_northview_elementary",
+    organizationUnitName: "Northview Elementary",
+    requestType: "resource",
+    requesterId: "teacher_northview_001",
+    requesterName: "Ava Teacher",
+    resourceType: "worksheet",
+    riskFlags: ["Template lineage approval"],
+    status: "approved",
+    subject: "english_language_arts",
+    submittedAt: "2026-06-22T09:00:00.000Z",
+    tenantId: "tenant_northview",
+    title: "Central Idea Template"
+  };
+
+  return {
+    external_key: externalKey,
+    payload,
+    payload_integrity_version: input.integrityVersion ?? "canonical-json-sha256-v1",
+    payload_sha256: input.payloadSha256 === undefined
+      ? input.tamperDigest
+        ? "0".repeat(64)
+        : operationalRecordPayloadDigest(payload)
+      : input.payloadSha256,
+    record_type: input.recordType ?? "approval_request"
+  };
+}
+
+function snapshotIntegrationCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    config: {
+      description: "Connected district Google Classroom roster and assignment sync.",
+      name: "Google Classroom",
+      status: "connected"
+    },
+    created_at: new Date("2026-06-20T08:00:00.000Z"),
+    external_key: "integration_google_classroom",
+    id: legacyIdToUuid("enterprise_integration", "integration_google_classroom"),
+    provider_key: "google_classroom",
+    status: "connected",
+    updated_at: new Date("2026-06-25T08:00:00.000Z"),
+    ...overrides
+  };
+}
+
+function snapshotSessionRow(
+  proof: WorkerSessionProofFixture,
+  overrides: QueryResultRow = {}
+): QueryResultRow {
+  return {
+    created_at: new Date("2026-06-25T09:00:00.000Z"),
+    device_name: "Managed MacBook",
+    expires_at: new Date(proof.expiresAt),
+    external_key: proof.payload.sessionId,
+    id: legacyIdToUuid("enterprise_session", proof.payload.sessionId),
+    ip_address: "203.0.113.10",
+    last_seen_at: new Date("2026-06-25T09:10:00.000Z"),
+    metadata: {
+      deviceTrustAttestedAt: "2026-06-25T09:00:30.000Z",
+      deviceTrustLevel: "managed"
+    },
+    revoked_at: null,
+    roles: ["school_admin"],
+    status: "active",
+    token_hash: proof.hash,
+    user_email: "admin@northview.edu",
+    user_external_key: proof.payload.userId,
+    user_id: legacyIdToUuid("enterprise_user", proof.payload.userId),
+    user_name: "Northview Admin",
+    ...overrides
   };
 }
 
@@ -220,6 +697,52 @@ function generatedResourcesPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function templateLineagePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function studentAssignmentsPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function progressAnalyticsPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function curriculumCoveragePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL: "true",
     ...overrides
   };
 }
@@ -320,6 +843,106 @@ function procurementReadinessPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function riskRegisterPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_RISK_REGISTER_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function implementationReadinessPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function launchEvidencePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function districtLaunchConsolePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function renewalEvidencePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function snapshotPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function trustEvidencePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function ssoReadinessPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_SSO_READINESS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function idpDirectoryReadinessPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL: "true",
     ...overrides
   };
 }
@@ -623,6 +1246,19 @@ function sealedAnalyticsRow(input: {
   };
 }
 
+function sealedCurriculumStandardRow(input: {
+  externalKey: string;
+  payload: Record<string, unknown>;
+  tamperDigest?: boolean;
+}): QueryResultRow {
+  return sealedAiOperationsEvidenceRow({
+    externalKey: input.externalKey,
+    payload: input.payload,
+    recordType: "curriculum_standard",
+    tamperDigest: input.tamperDigest
+  });
+}
+
 function sealedUsageOperationalRow(input: {
   externalKey: string;
   payload: Record<string, unknown>;
@@ -679,6 +1315,7 @@ function fakePostgresClient(input: {
   failUsageReportPlanLimitSelect?: boolean;
   failUsageReportPlanUsageSelect?: boolean;
   failUsageReportPolicyViolationSelect?: boolean;
+  failWorkerDatabaseReadinessSelect?: boolean;
   failAiBudgetCostPolicySelect?: boolean;
   failAiBudgetUsageSelect?: boolean;
   failAiJobDetailSelect?: boolean;
@@ -705,7 +1342,13 @@ function fakePostgresClient(input: {
   failAnalyticsSelect?: boolean;
   failContinuitySelect?: boolean;
   failGeneratedResourcesSelect?: boolean;
+  failIdpDirectoryReadinessSelect?: boolean;
   failIncidentQueueSelect?: boolean;
+  failImplementationReadinessSelect?: boolean;
+  failDistrictLaunchClassroomsSelect?: boolean;
+  failDistrictLaunchOrganizationUnitsSelect?: boolean;
+  failLaunchEvidenceOperationalSelect?: boolean;
+  failLaunchEvidenceTenantProfileSelect?: boolean;
   failLaunchOperationsPolicySelect?: boolean;
   failLaunchWorkOrderOrganizationUnitsSelect?: boolean;
   failLaunchWorkOrderQueueSelect?: boolean;
@@ -715,25 +1358,101 @@ function fakePostgresClient(input: {
   failProcurementIdentityCountsSelect?: boolean;
   failProcurementOperationalSelect?: boolean;
   failProcurementTenantProfileSelect?: boolean;
+  failRiskRegisterAiSafetySelect?: boolean;
+  failRiskRegisterOperationalSelect?: boolean;
+  failRiskRegisterTenantProfileSelect?: boolean;
+  failRenewalEvidenceCustomerSuccessPlanSelect?: boolean;
+  failRenewalEvidenceOperationalSelect?: boolean;
+  failSnapshotAccessReviewsCoreSelect?: boolean;
+  failSnapshotApprovalsOperationalSelect?: boolean;
+  failSnapshotAssignmentsCoreSelect?: boolean;
+  failSnapshotIntegrationsCoreSelect?: boolean;
+  failSnapshotInvitationsCoreSelect?: boolean;
+  failSnapshotOrganizationUnitsCoreSelect?: boolean;
+  failSnapshotClassroomsCoreSelect?: boolean;
+  failSnapshotResourcesCoreSelect?: boolean;
+  failSnapshotSessionsCoreSelect?: boolean;
+  failSnapshotStudentSubmissionsCoreSelect?: boolean;
+  failSnapshotTemplatesCoreSelect?: boolean;
+  failSnapshotTenantCoreSelect?: boolean;
+  failSnapshotUsersCoreSelect?: boolean;
+  failCurriculumCoverageAssignmentsSelect?: boolean;
+  failCurriculumCoverageStandardsSelect?: boolean;
+  failCurriculumCoverageSubmissionsSelect?: boolean;
+  failProgressAnalyticsAssignmentsSelect?: boolean;
+  failProgressAnalyticsClassroomsSelect?: boolean;
+  failProgressAnalyticsStandardsSelect?: boolean;
+  failProgressAnalyticsStudentsSelect?: boolean;
+  failProgressAnalyticsSubmissionsSelect?: boolean;
   failReviewTaskQueueSelect?: boolean;
   failServiceHealthSelect?: boolean;
+  failSsoReadinessAuditSignalsSelect?: boolean;
+  failSsoReadinessClaimMappingsSelect?: boolean;
+  failSsoReadinessStaffSessionsSelect?: boolean;
+  failStudentAssignmentsAuditHashSelect?: boolean;
+  failStudentAssignmentsAuditInsert?: boolean;
+  failStudentAssignmentsSelect?: boolean;
+  failStudentAssignmentsStudentSelect?: boolean;
   failSupportSlaSelect?: boolean;
+  failTemplateLineageAssignmentsSelect?: boolean;
+  failTemplateLineageAuditSelect?: boolean;
+  failTemplateLineageTemplateSelect?: boolean;
   legalPrivacyRows?: QueryResultRow[];
+  idpDirectoryReadinessRows?: QueryResultRow[];
   incidentRows?: QueryResultRow[];
+  implementationReadinessRows?: QueryResultRow[];
+  districtLaunchClassroomRows?: QueryResultRow[];
+  districtLaunchOrganizationUnitRows?: QueryResultRow[];
+  launchEvidenceOperationalRows?: QueryResultRow[];
+  launchEvidenceTenantProfileRows?: QueryResultRow[];
   launchOperationsPolicyRows?: QueryResultRow[];
   launchWorkOrderOrganizationUnitRows?: QueryResultRow[];
   launchWorkOrderRows?: QueryResultRow[];
+  latestAuditHashRows?: QueryResultRow[];
   lmsSyncRows?: QueryResultRow[];
   permissionAllowed?: boolean;
   procurementAuditRows?: QueryResultRow[];
   procurementIdentityCountRows?: QueryResultRow[];
   procurementOperationalRows?: QueryResultRow[];
   procurementTenantProfileRows?: QueryResultRow[];
+  curriculumCoverageAssignmentRows?: QueryResultRow[];
+  curriculumCoverageStandardRows?: QueryResultRow[];
+  curriculumCoverageSubmissionRows?: QueryResultRow[];
+  progressAnalyticsAssignmentRows?: QueryResultRow[];
+  progressAnalyticsClassroomRows?: QueryResultRow[];
+  progressAnalyticsStandardRows?: QueryResultRow[];
+  progressAnalyticsStudentRows?: QueryResultRow[];
+  progressAnalyticsSubmissionRows?: QueryResultRow[];
   resourceRows?: QueryResultRow[];
   reviewTaskRows?: QueryResultRow[];
+  renewalEvidenceCustomerSuccessPlanRows?: QueryResultRow[];
+  renewalEvidenceOperationalRows?: QueryResultRow[];
+  riskRegisterOperationalRows?: QueryResultRow[];
+  riskRegisterTenantProfileRows?: QueryResultRow[];
   rows?: QueryResultRow[];
   sessionRows?: QueryResultRow[];
+  snapshotAccessReviewRows?: QueryResultRow[];
+  snapshotApprovalRows?: QueryResultRow[];
+  snapshotAssignmentRows?: QueryResultRow[];
+  snapshotIntegrationRows?: QueryResultRow[];
+  snapshotInvitationRows?: QueryResultRow[];
+  snapshotOrganizationUnitRows?: QueryResultRow[];
+  snapshotClassroomRows?: QueryResultRow[];
+  snapshotResourceRows?: QueryResultRow[];
+  snapshotSessionRows?: QueryResultRow[];
+  snapshotStudentSubmissionRows?: QueryResultRow[];
+  snapshotTemplateRows?: QueryResultRow[];
+  snapshotTenantCoreRows?: QueryResultRow[];
+  snapshotUserRows?: QueryResultRow[];
+  ssoReadinessAuditSignalsRows?: QueryResultRow[];
+  ssoReadinessClaimMappingRows?: QueryResultRow[];
+  ssoReadinessStaffSessionRows?: QueryResultRow[];
+  studentAssignmentRows?: QueryResultRow[];
+  studentAssignmentStudentRows?: QueryResultRow[];
   supportRows?: QueryResultRow[];
+  templateLineageAssignmentRows?: QueryResultRow[];
+  templateLineageAuditRows?: QueryResultRow[];
+  templateLineageTemplateRows?: QueryResultRow[];
   usageReportAuditActionActivityRows?: QueryResultRow[];
   usageReportBlockedPlanEventsCountRows?: QueryResultRow[];
   usageReportAuditCountRows?: QueryResultRow[];
@@ -743,6 +1462,7 @@ function fakePostgresClient(input: {
   usageReportPolicyViolationCountRows?: QueryResultRow[];
   usageReportPolicyViolationRows?: QueryResultRow[];
   usageReportRecentAuditRows?: QueryResultRow[];
+  workerDatabaseReadinessRows?: QueryResultRow[];
 } = {}) {
   const calls: RecordedQuery[] = [];
   const connect = vi.fn(async () => {});
@@ -757,6 +1477,19 @@ function fakePostgresClient(input: {
         text.includes("record_type = 'service_health_check'")
       ) {
         throw new Error("simulated service-health read-model failure");
+      }
+
+      if (
+        input.failWorkerDatabaseReadinessSelect &&
+        text.includes("SELECT 1::int AS ok")
+      ) {
+        throw new Error("simulated worker database readiness failure");
+      }
+
+      if (text.includes("SELECT 1::int AS ok")) {
+        return {
+          rows: input.workerDatabaseReadinessRows ?? [{ ok: 1 }]
+        };
       }
 
       if (
@@ -934,6 +1667,14 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failRiskRegisterAiSafetySelect &&
+        text.includes("FROM enterprise_ai_generation_jobs") &&
+        text.includes("aiSafetyEvaluationId")
+      ) {
+        throw new Error("simulated risk register AI safety read-model failure");
+      }
+
+      if (
         input.failSupportSlaSelect &&
         text.includes("record_type = 'support_case'")
       ) {
@@ -959,6 +1700,177 @@ function fakePostgresClient(input: {
         text.includes("FROM enterprise_resources resources")
       ) {
         throw new Error("simulated generated resources read-model failure");
+      }
+
+      if (
+        input.failImplementationReadinessSelect &&
+        text.includes("record_type = 'launch_readiness'")
+      ) {
+        throw new Error("simulated implementation readiness read-model failure");
+      }
+
+      if (
+        input.failDistrictLaunchOrganizationUnitsSelect &&
+        text.includes("unit.settings") &&
+        text.includes("FROM enterprise_organization_units unit")
+      ) {
+        throw new Error("simulated district launch organization-unit read-model failure");
+      }
+
+      if (
+        input.failDistrictLaunchClassroomsSelect &&
+        text.includes("FROM enterprise_classrooms classrooms") &&
+        text.includes("organization_unit_external_key")
+      ) {
+        throw new Error("simulated district launch classroom read-model failure");
+      }
+
+      if (
+        input.failLaunchEvidenceTenantProfileSelect &&
+        text.includes("SELECT external_key, name, status, billing_status, settings") &&
+        text.includes("FROM enterprise_tenants")
+      ) {
+        throw new Error("simulated launch evidence tenant profile failure");
+      }
+
+      if (
+        input.failLaunchEvidenceOperationalSelect &&
+        text.includes("record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("report_export")
+      ) {
+        throw new Error("simulated launch evidence operational read-model failure");
+      }
+
+      if (
+        input.failRenewalEvidenceOperationalSelect &&
+        text.includes("record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("customer_success_plan")
+      ) {
+        throw new Error("simulated renewal evidence operational read-model failure");
+      }
+
+      if (
+        input.failRenewalEvidenceCustomerSuccessPlanSelect &&
+        text.includes("record_type = 'customer_success_plan'")
+      ) {
+        throw new Error("simulated renewal evidence customer-success read-model failure");
+      }
+
+      if (
+        input.failTemplateLineageTemplateSelect &&
+        text.includes("FROM enterprise_resource_templates templates")
+      ) {
+        throw new Error("simulated template lineage template read-model failure");
+      }
+
+      if (
+        input.failTemplateLineageAuditSelect &&
+        text.includes("template.assignment.created") &&
+        text.includes("SELECT audit.entity_id") &&
+        text.includes("FROM enterprise_audit_log audit")
+      ) {
+        throw new Error("simulated template lineage audit read-model failure");
+      }
+
+      if (
+        input.failTemplateLineageAssignmentsSelect &&
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("template.assignment.created")
+      ) {
+        throw new Error("simulated template lineage assignment read-model failure");
+      }
+
+      if (
+        input.failCurriculumCoverageAssignmentsSelect &&
+        text.includes("SELECT assignments.external_key, assignments.settings") &&
+        text.includes("FROM enterprise_assignments assignments")
+      ) {
+        throw new Error("simulated curriculum coverage assignment read-model failure");
+      }
+
+      if (
+        input.failCurriculumCoverageSubmissionsSelect &&
+        text.includes("assignments.external_key AS assignment_external_key,\n  submissions.feedback") &&
+        text.includes("FROM enterprise_student_submissions submissions")
+      ) {
+        throw new Error("simulated curriculum coverage submission read-model failure");
+      }
+
+      if (
+        input.failCurriculumCoverageStandardsSelect &&
+        text.includes("record_type = 'curriculum_standard'")
+      ) {
+        throw new Error("simulated curriculum coverage standards read-model failure");
+      }
+
+      if (
+        input.failProgressAnalyticsClassroomsSelect &&
+        text.includes("FROM enterprise_classrooms classrooms") &&
+        text.includes("classrooms.status = 'active'")
+      ) {
+        throw new Error("simulated progress analytics classroom read-model failure");
+      }
+
+      if (
+        input.failProgressAnalyticsStudentsSelect &&
+        text.includes("FROM enterprise_users students") &&
+        text.includes("students.metadata->>'gradeLevel'")
+      ) {
+        throw new Error("simulated progress analytics student read-model failure");
+      }
+
+      if (
+        input.failProgressAnalyticsAssignmentsSelect &&
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("AS classroom_external_key")
+      ) {
+        throw new Error("simulated progress analytics assignment read-model failure");
+      }
+
+      if (
+        input.failProgressAnalyticsSubmissionsSelect &&
+        text.includes("FROM enterprise_student_submissions submissions")
+      ) {
+        throw new Error("simulated progress analytics submission read-model failure");
+      }
+
+      if (
+        input.failProgressAnalyticsStandardsSelect &&
+        text.includes("record_type = 'curriculum_standard'")
+      ) {
+        throw new Error("simulated progress analytics standards read-model failure");
+      }
+
+      if (
+        input.failStudentAssignmentsStudentSelect &&
+        text.includes("FROM enterprise_users students")
+      ) {
+        throw new Error("simulated student assignments student read-model failure");
+      }
+
+      if (
+        input.failStudentAssignmentsSelect &&
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("assignments.settings->>'classroomId' = $2")
+      ) {
+        throw new Error("simulated student assignments read-model failure");
+      }
+
+      if (
+        input.failStudentAssignmentsAuditHashSelect &&
+        text.includes("SELECT hash") &&
+        text.includes("FROM enterprise_audit_log")
+      ) {
+        throw new Error("simulated student assignments audit hash failure");
+      }
+
+      if (
+        input.failStudentAssignmentsAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log")
+      ) {
+        throw new Error("simulated student assignments audit insert failure");
       }
 
       if (
@@ -1019,6 +1931,23 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failRiskRegisterTenantProfileSelect &&
+        text.includes("SELECT external_key, name, billing_status, settings") &&
+        text.includes("FROM enterprise_tenants")
+      ) {
+        throw new Error("simulated risk register tenant profile failure");
+      }
+
+      if (
+        input.failRiskRegisterOperationalSelect &&
+        text.includes("record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("tenant_health")
+      ) {
+        throw new Error("simulated risk register operational read-model failure");
+      }
+
+      if (
         input.failLaunchWorkOrderQueueSelect &&
         text.includes("record_type = 'launch_work_order'")
       ) {
@@ -1038,6 +1967,116 @@ function fakePostgresClient(input: {
         text.includes("FROM enterprise_tenants")
       ) {
         throw new Error("simulated procurement tenant profile failure");
+      }
+
+      if (
+        input.failSnapshotTenantCoreSelect &&
+        text.includes("SELECT id::text AS id, external_key, name, status, plan") &&
+        text.includes("FROM enterprise_tenants")
+      ) {
+        throw new Error("simulated snapshot tenant core failure");
+      }
+
+      if (
+        input.failSnapshotOrganizationUnitsCoreSelect &&
+        text.includes("unit.grade_bands") &&
+        text.includes("FROM enterprise_organization_units unit")
+      ) {
+        throw new Error("simulated snapshot organization-unit core failure");
+      }
+
+      if (
+        input.failSnapshotUsersCoreSelect &&
+        text.includes("users.metadata") &&
+        text.includes("FROM enterprise_users users")
+      ) {
+        throw new Error("simulated snapshot users core failure");
+      }
+
+      if (
+        input.failSnapshotSessionsCoreSelect &&
+        text.includes("sessions.device_name") &&
+        text.includes("FROM enterprise_sessions sessions")
+      ) {
+        throw new Error("simulated snapshot sessions core failure");
+      }
+
+      if (
+        input.failSnapshotClassroomsCoreSelect &&
+        text.includes("FROM enterprise_classrooms classrooms") &&
+        text.includes("teachers.id::text AS teacher_user_id") &&
+        text.includes("classrooms.subject_focus")
+      ) {
+        throw new Error("simulated snapshot classrooms core failure");
+      }
+
+      if (
+        input.failSnapshotInvitationsCoreSelect &&
+        text.includes("FROM enterprise_invitations invitations") &&
+        text.includes("invited_by.id::text AS invited_by_user_id")
+      ) {
+        throw new Error("simulated snapshot invitations core failure");
+      }
+
+      if (
+        input.failSnapshotAccessReviewsCoreSelect &&
+        text.includes("FROM enterprise_access_reviews reviews") &&
+        text.includes("reviews.total_staff_accounts")
+      ) {
+        throw new Error("simulated snapshot access reviews core failure");
+      }
+
+      if (
+        input.failSnapshotResourcesCoreSelect &&
+        text.includes("FROM enterprise_resources resources") &&
+        !text.includes("JOIN enterprise_tenants tenants") &&
+        text.includes("resources.governance")
+      ) {
+        throw new Error("simulated snapshot resources core failure");
+      }
+
+      if (
+        input.failSnapshotTemplatesCoreSelect &&
+        text.includes("FROM enterprise_resource_templates templates") &&
+        text.includes("owners.external_key AS owner_external_key") &&
+        !text.includes("AND templates.external_key = $2")
+      ) {
+        throw new Error("simulated snapshot templates core failure");
+      }
+
+      if (
+        input.failSnapshotAssignmentsCoreSelect &&
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("resources.external_key AS resource_external_key") &&
+        text.includes("has_created_by_reference")
+      ) {
+        throw new Error("simulated snapshot assignments core failure");
+      }
+
+      if (
+        input.failSnapshotStudentSubmissionsCoreSelect &&
+        text.includes("FROM enterprise_student_submissions submissions") &&
+        text.includes("assignments.external_key AS assignment_external_key") &&
+        text.includes("has_reviewer_reference")
+      ) {
+        throw new Error("simulated snapshot student submissions core failure");
+      }
+
+      if (
+        input.failSnapshotIntegrationsCoreSelect &&
+        text.includes("FROM enterprise_integrations") &&
+        text.includes("integration_type = 'lms'")
+      ) {
+        throw new Error("simulated snapshot integrations core failure");
+      }
+
+      if (
+        input.failSnapshotApprovalsOperationalSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("record_type = 'approval_request'") &&
+        text.includes("payload_sha256")
+      ) {
+        throw new Error("simulated snapshot approvals operational failure");
       }
 
       if (
@@ -1064,11 +2103,173 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSsoReadinessClaimMappingsSelect &&
+        text.includes("record_type = 'sso_claim_mapping'")
+      ) {
+        throw new Error("simulated SSO readiness claim mapping failure");
+      }
+
+      if (
+        input.failSsoReadinessStaffSessionsSelect &&
+        text.includes("COUNT(DISTINCT staff_sessions.id)::int AS active_staff_sessions")
+      ) {
+        throw new Error("simulated SSO readiness staff-session failure");
+      }
+
+      if (
+        input.failSsoReadinessAuditSignalsSelect &&
+        text.includes("blocked_session_attempts") &&
+        text.includes("FROM enterprise_audit_log audit")
+      ) {
+        throw new Error("simulated SSO readiness audit-signal failure");
+      }
+
+      if (
+        input.failIdpDirectoryReadinessSelect &&
+        text.includes("record_type = ANY($2::text[])") &&
+        recordTypes.includes("idp_directory_sync_job")
+      ) {
+        throw new Error("simulated IdP directory readiness failure");
+      }
+
+      if (
         text.includes("SELECT external_key, name, settings") &&
         text.includes("FROM enterprise_tenants")
       ) {
         return {
           rows: input.procurementTenantProfileRows ?? []
+        };
+      }
+
+      if (
+        text.includes("SELECT id::text AS id, external_key, name, status, plan") &&
+        text.includes("FROM enterprise_tenants")
+      ) {
+        return {
+          rows: input.snapshotTenantCoreRows ?? []
+        };
+      }
+
+      if (
+        text.includes("unit.grade_bands") &&
+        text.includes("FROM enterprise_organization_units unit")
+      ) {
+        return {
+          rows: input.snapshotOrganizationUnitRows ?? []
+        };
+      }
+
+      if (
+        text.includes("users.metadata") &&
+        text.includes("FROM enterprise_users users")
+      ) {
+        return {
+          rows: input.snapshotUserRows ?? []
+        };
+      }
+
+      if (
+        text.includes("sessions.device_name") &&
+        text.includes("FROM enterprise_sessions sessions")
+      ) {
+        return {
+          rows: input.snapshotSessionRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_classrooms classrooms") &&
+        text.includes("teachers.id::text AS teacher_user_id") &&
+        text.includes("classrooms.subject_focus")
+      ) {
+        return {
+          rows: input.snapshotClassroomRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_invitations invitations") &&
+        text.includes("invited_by.id::text AS invited_by_user_id")
+      ) {
+        return {
+          rows: input.snapshotInvitationRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_access_reviews reviews") &&
+        text.includes("reviews.total_staff_accounts")
+      ) {
+        return {
+          rows: input.snapshotAccessReviewRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_resources resources") &&
+        !text.includes("JOIN enterprise_tenants tenants") &&
+        text.includes("resources.governance")
+      ) {
+        return {
+          rows: input.snapshotResourceRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_resource_templates templates") &&
+        text.includes("owners.external_key AS owner_external_key") &&
+        !text.includes("AND templates.external_key = $2")
+      ) {
+        return {
+          rows: input.snapshotTemplateRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("resources.external_key AS resource_external_key") &&
+        text.includes("has_created_by_reference")
+      ) {
+        return {
+          rows: input.snapshotAssignmentRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_student_submissions submissions") &&
+        text.includes("assignments.external_key AS assignment_external_key") &&
+        text.includes("has_reviewer_reference")
+      ) {
+        return {
+          rows: input.snapshotStudentSubmissionRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_integrations") &&
+        text.includes("integration_type = 'lms'")
+      ) {
+        return {
+          rows: input.snapshotIntegrationRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("record_type = 'approval_request'") &&
+        text.includes("payload_sha256")
+      ) {
+        return {
+          rows: input.snapshotApprovalRows ?? []
+        };
+      }
+
+      if (
+        text.includes("SELECT external_key, name, billing_status, settings") &&
+        text.includes("FROM enterprise_tenants")
+      ) {
+        return {
+          rows: input.riskRegisterTenantProfileRows ?? []
         };
       }
 
@@ -1081,9 +2282,40 @@ function fakePostgresClient(input: {
         };
       }
 
+      if (text.includes("COUNT(DISTINCT staff_sessions.id)::int AS active_staff_sessions")) {
+        return {
+          rows: input.ssoReadinessStaffSessionRows ?? []
+        };
+      }
+
       if (text.includes("FROM enterprise_sessions")) {
         return {
           rows: input.sessionRows ?? []
+        };
+      }
+
+      if (text.includes("FROM enterprise_resource_templates templates")) {
+        return {
+          rows: input.templateLineageTemplateRows ?? []
+        };
+      }
+
+      if (
+        text.includes("template.assignment.created") &&
+        text.includes("SELECT audit.entity_id") &&
+        text.includes("FROM enterprise_audit_log audit")
+      ) {
+        return {
+          rows: input.templateLineageAuditRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("template.assignment.created")
+      ) {
+        return {
+          rows: input.templateLineageAssignmentRows ?? []
         };
       }
 
@@ -1094,6 +2326,87 @@ function fakePostgresClient(input: {
               allowed: input.permissionAllowed ?? true
             }
           ]
+        };
+      }
+
+      if (
+        text.includes("SELECT assignments.external_key, assignments.settings") &&
+        text.includes("FROM enterprise_assignments assignments")
+      ) {
+        return {
+          rows: input.curriculumCoverageAssignmentRows ?? []
+        };
+      }
+
+      if (
+        text.includes("assignments.external_key AS assignment_external_key,\n  submissions.feedback") &&
+        text.includes("FROM enterprise_student_submissions submissions")
+      ) {
+        return {
+          rows: input.curriculumCoverageSubmissionRows ?? []
+        };
+      }
+
+      if (text.includes("record_type = 'curriculum_standard'")) {
+        return {
+          rows: input.curriculumCoverageStandardRows ?? input.progressAnalyticsStandardRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_classrooms classrooms") &&
+        text.includes("classrooms.status = 'active'")
+      ) {
+        return {
+          rows: input.progressAnalyticsClassroomRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_users students") &&
+        text.includes("students.metadata->>'gradeLevel'")
+      ) {
+        return {
+          rows: input.progressAnalyticsStudentRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("AS classroom_external_key")
+      ) {
+        return {
+          rows: input.progressAnalyticsAssignmentRows ?? []
+        };
+      }
+
+      if (text.includes("FROM enterprise_student_submissions submissions")) {
+        return {
+          rows: input.progressAnalyticsSubmissionRows ?? []
+        };
+      }
+
+      if (text.includes("FROM enterprise_users students")) {
+        return {
+          rows: input.studentAssignmentStudentRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("assignments.settings->>'classroomId' = $2")
+      ) {
+        return {
+          rows: input.studentAssignmentRows ?? []
+        };
+      }
+
+      if (
+        text.includes("SELECT hash") &&
+        text.includes("FROM enterprise_audit_log")
+      ) {
+        return {
+          rows: input.latestAuditHashRows ?? []
         };
       }
 
@@ -1133,10 +2446,61 @@ function fakePostgresClient(input: {
 
       if (
         text.includes("record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("customer_success_plan")
+      ) {
+        return {
+          rows: input.renewalEvidenceOperationalRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("report_export")
+      ) {
+        return {
+          rows: input.launchEvidenceOperationalRows ?? []
+        };
+      }
+
+      if (text.includes("record_type = 'customer_success_plan'")) {
+        return {
+          rows: input.renewalEvidenceCustomerSuccessPlanRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("tenant_health")
+      ) {
+        return {
+          rows: input.riskRegisterOperationalRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = ANY($2::text[])") &&
         recordTypes.includes("service_health_check")
       ) {
         return {
           rows: input.procurementOperationalRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = ANY($2::text[])") &&
+        recordTypes.includes("idp_directory_sync_job")
+      ) {
+        return {
+          rows: input.idpDirectoryReadinessRows ?? []
+        };
+      }
+
+      if (text.includes("record_type = 'sso_claim_mapping'")) {
+        return {
+          rows: input.ssoReadinessClaimMappingRows ?? []
         };
       }
 
@@ -1380,6 +2744,12 @@ function fakePostgresClient(input: {
         };
       }
 
+      if (text.includes("record_type = 'launch_readiness'")) {
+        return {
+          rows: input.implementationReadinessRows ?? []
+        };
+      }
+
       if (text.includes("FROM enterprise_resources resources")) {
         return {
           rows: input.resourceRows ?? []
@@ -1461,6 +2831,33 @@ function fakePostgresClient(input: {
         };
       }
 
+      if (
+        text.includes("SELECT external_key, name, status, billing_status, settings") &&
+        text.includes("FROM enterprise_tenants")
+      ) {
+        return {
+          rows: input.launchEvidenceTenantProfileRows ?? []
+        };
+      }
+
+      if (
+        text.includes("unit.settings") &&
+        text.includes("FROM enterprise_organization_units unit")
+      ) {
+        return {
+          rows: input.districtLaunchOrganizationUnitRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_classrooms classrooms") &&
+        text.includes("organization_unit_external_key")
+      ) {
+        return {
+          rows: input.districtLaunchClassroomRows ?? []
+        };
+      }
+
       if (text.includes("FROM enterprise_organization_units unit")) {
         return {
           rows: input.launchWorkOrderOrganizationUnitRows ?? []
@@ -1486,6 +2883,15 @@ function fakePostgresClient(input: {
       }
 
       if (text.includes("FROM enterprise_audit_log audit")) {
+        if (
+          text.includes("blocked_session_attempts") &&
+          text.includes("latest_evaluation_at")
+        ) {
+          return {
+            rows: input.ssoReadinessAuditSignalsRows ?? []
+          };
+        }
+
         return {
           rows: input.auditLogRows ?? input.auditLogIntegrityRows ?? input.procurementAuditRows ?? []
         };
@@ -1528,6 +2934,31 @@ function operationalRow(input: {
     status: input.status ?? null,
     title: input.title ?? null,
     updated_at: input.updatedAt ? new Date(input.updatedAt) : new Date("2026-06-25T09:00:00.000Z")
+  };
+}
+
+function sealedIdpDirectoryOperationalRow(input: {
+  externalKey: string;
+  payload: Record<string, unknown>;
+  recordType: string;
+  status?: string;
+  tamperDigest?: boolean;
+  title?: string;
+  updatedAt?: string;
+}): QueryResultRow {
+  return {
+    ...operationalRow({
+      externalKey: input.externalKey,
+      payload: input.payload,
+      recordType: input.recordType,
+      status: input.status,
+      title: input.title,
+      updatedAt: input.updatedAt
+    }),
+    payload_integrity_version: "canonical-json-sha256-v1",
+    payload_sha256: input.tamperDigest
+      ? "0".repeat(64)
+      : operationalRecordPayloadDigest(input.payload)
   };
 }
 
@@ -1871,11 +3302,19 @@ describe("Cloudflare API Worker", () => {
     );
     const body = await response.json();
 
-    expect(body).toEqual({
+    expect(body).toMatchObject({
       error: "hyperdrive_binding_required",
       ok: false,
       service: "digentra-classroom-api"
     });
+    expect(body.checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "hyperdrive-binding",
+          status: "fail"
+        })
+      ])
+    );
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(response.status).toBe(503);
   });
@@ -1890,12 +3329,181 @@ describe("Cloudflare API Worker", () => {
       context()
     );
 
-    await expect(response.json()).resolves.toEqual({
+    const body = await response.json();
+
+    expect(body).toMatchObject({
       error: "tenant_data_hyperdrive_cache_must_be_disabled",
       ok: false,
       service: "digentra-classroom-api"
     });
+    expect(body.checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "tenant-data-hyperdrive-cache",
+          status: "fail"
+        })
+      ])
+    );
     expect(response.status).toBe(503);
+  });
+
+  it("serves root health for production platform probes", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/health"),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toMatchObject({
+      edge: "cloudflare-workers",
+      hyperdriveConfigured: true,
+      ok: true,
+      releaseChannel: "production",
+      service: "digentra-classroom-api"
+    });
+    expect(response.status).toBe(200);
+  });
+
+  it("serves root readiness with live Hyperdrive database proof", async () => {
+    const fakeClient = fakePostgresClient();
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/ready", {
+        headers: {
+          "X-Digentra-Request-Id": "req_worker_ready"
+        }
+      }),
+      env,
+      context()
+    );
+    const body = await response.json() as {
+      checks: { details?: { latencyMs?: number }; name: string; status: string }[];
+      ok: boolean;
+      service: string;
+    };
+
+    expect(response.status).toBe(200);
+    expect(body.ok).toBe(true);
+    expect(body.service).toBe("digentra-classroom-api");
+    expect(body.checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          name: "database",
+          status: "pass"
+        })
+      ])
+    );
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "SELECT 1::int AS ok", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("fails root readiness closed when live Hyperdrive database proof fails", async () => {
+    const fakeClient = fakePostgresClient({
+      failWorkerDatabaseReadinessSelect: true
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/ready", {
+        headers: {
+          "X-Digentra-Request-Id": "req_worker_ready_failure"
+        }
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "worker_database_readiness_unavailable",
+      ok: false,
+      requestId: "req_worker_ready_failure",
+      service: "digentra-classroom-api"
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("requires the metrics token before opening a database client in production", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/metrics"),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "Metrics access token is required.",
+      ok: false
+    });
+    expect(response.headers.get("WWW-Authenticate")).toBe('Bearer realm="digentra-metrics"');
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("fails metrics closed when the production metrics secret is not bound", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/metrics", {
+        headers: {
+          Authorization: "Bearer metrics_token_12345678901234567890"
+        }
+      }),
+      {
+        ...env,
+        ENTERPRISE_METRICS_ACCESS_TOKEN: undefined
+      },
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "metrics_access_token_not_configured",
+      ok: false,
+      service: "digentra-classroom-api"
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("serves root metrics with token auth and live database readiness evidence", async () => {
+    const fakeClient = fakePostgresClient();
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/metrics", {
+        headers: {
+          Authorization: "Bearer metrics_token_12345678901234567890",
+          "X-Digentra-Request-Id": "req_worker_metrics"
+        }
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      database: {
+        configured: true,
+        required: true,
+        status: "pass"
+      },
+      edge: "cloudflare-workers",
+      ok: true,
+      requestId: "req_worker_metrics",
+      service: "digentra-classroom-api"
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls[0]).toEqual({ text: "SELECT 1::int AS ok", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
   it("rejects launch work-order tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
@@ -1931,6 +3539,52 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       procurementReadinessPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects trust evidence tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/trust-evidence", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      trustEvidencePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects SSO readiness tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-readiness", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      ssoReadinessPreviewEnv({
         DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
       }),
       context()
@@ -2422,6 +4076,42 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the trust evidence read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/trust-evidence", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_trust_evidence_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it("keeps the SSO readiness read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-readiness", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_sso_readiness_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
   it("keeps the LMS sync queue read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/lms-sync-queue", {
@@ -2492,6 +4182,889 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(response.status).toBe(503);
+  });
+
+  it("keeps the enterprise snapshot read model disabled in production by default", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it("fails closed for enterprise snapshot when tenant-data Hyperdrive caching is enabled", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it("requires Hyperdrive before enterprise snapshot reads can run", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv({
+        HYPERDRIVE: undefined
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "hyperdrive_binding_required",
+      success: false
+    });
+    expect(response.status).toBe(503);
+  });
+
+  it("requires a tenant header before enterprise snapshot reads can run", async () => {
+    const response = await apiWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot"),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    expect(response.status).toBe(400);
+  });
+
+  it("requires a session proof before enterprise snapshot reads can run", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires enterprise.read permission before enterprise snapshot hydration can proceed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(fakeClient.calls.some((call) => call.text.includes("FROM enterprise_sessions"))).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "enterprise.read"
+      )
+    ).toBe(true);
+  });
+
+  it("does not report enterprise snapshot as migrated until the PostgreSQL hydrator is wired", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_not_migrated",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "enterprise.read"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("FROM enterprise_tenants");
+    expect(fakeClient.calls[4]?.text).toContain("external_key, name, status, plan");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]?.text).toContain("FROM enterprise_organization_units unit");
+    expect(fakeClient.calls[5]?.text).toContain("unit.grade_bands");
+    expect(fakeClient.calls[5]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[6]?.text).toContain("FROM enterprise_users users");
+    expect(fakeClient.calls[6]?.text).toContain("users.metadata");
+    expect(fakeClient.calls[6]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[7]?.text).toContain("FROM enterprise_sessions sessions");
+    expect(fakeClient.calls[7]?.text).toContain("sessions.device_name");
+    expect(fakeClient.calls[7]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[8]?.text).toContain("FROM enterprise_classrooms classrooms");
+    expect(fakeClient.calls[8]?.text).toContain("classrooms.subject_focus");
+    expect(fakeClient.calls[8]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[9]?.text).toContain("FROM enterprise_invitations invitations");
+    expect(fakeClient.calls[9]?.text).toContain("invited_by.id::text AS invited_by_user_id");
+    expect(fakeClient.calls[9]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[10]?.text).toContain("FROM enterprise_access_reviews reviews");
+    expect(fakeClient.calls[10]?.text).toContain("reviews.total_staff_accounts");
+    expect(fakeClient.calls[10]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[11]?.text).toContain("FROM enterprise_resources resources");
+    expect(fakeClient.calls[11]?.text).toContain("resources.governance");
+    expect(fakeClient.calls[11]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[12]?.text).toContain("FROM enterprise_resource_templates templates");
+    expect(fakeClient.calls[12]?.text).toContain("owners.external_key AS owner_external_key");
+    expect(fakeClient.calls[12]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[13]?.text).toContain("FROM enterprise_assignments assignments");
+    expect(fakeClient.calls[13]?.text).toContain("resources.external_key AS resource_external_key");
+    expect(fakeClient.calls[13]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[14]?.text).toContain("FROM enterprise_student_submissions submissions");
+    expect(fakeClient.calls[14]?.text).toContain("assignments.external_key AS assignment_external_key");
+    expect(fakeClient.calls[14]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[15]?.text).toContain("FROM enterprise_integrations");
+    expect(fakeClient.calls[15]?.text).toContain("integration_type = 'lms'");
+    expect(fakeClient.calls[15]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[16]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[16]?.text).toContain("record_type = 'approval_request'");
+    expect(fakeClient.calls[16]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[16]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[17]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot core hydration when PostgreSQL tenant authority is missing", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotTenantCoreRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot core hydration when PostgreSQL root user authority is missing", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot roster hydration when PostgreSQL classroom authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotClassroomRows: [
+        snapshotClassroomCoreRow({
+          teacher_external_key: null,
+          teacher_user_id: null
+        })
+      ],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(fakeClient.calls.some((call) => call.text.includes("FROM enterprise_classrooms classrooms"))).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot access hydration when PostgreSQL reviewer authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [
+        snapshotAccessReviewCoreRow({
+          reviewer_external_key: null,
+          reviewer_user_id: null
+        })
+      ],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(fakeClient.calls.some((call) => call.text.includes("FROM enterprise_access_reviews reviews"))).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot resource hydration when PostgreSQL resource authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotResourceRows: [
+        snapshotResourceCoreRow({
+          subject: "untrusted_subject"
+        })
+      ],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(fakeClient.calls.some((call) => call.text.includes("FROM enterprise_resources resources"))).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot template hydration when PostgreSQL template owner authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotTemplateRows: [
+        snapshotTemplateCoreRow({
+          owner_external_key: null,
+          owner_name: null
+        })
+      ],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_resource_templates templates") &&
+          call.text.includes("owners.external_key AS owner_external_key")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot assignment hydration when PostgreSQL resource authority is missing", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAssignmentRows: [
+        snapshotAssignmentCoreRow({
+          resource_external_key: null
+        })
+      ],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_assignments assignments") &&
+          call.text.includes("resources.external_key AS resource_external_key")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot assignment hydration when PostgreSQL readiness authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAssignmentRows: [
+        snapshotAssignmentCoreRow({
+          settings: {
+            classroomId: "classroom_northview_ela_4",
+            deliveryReadiness: {
+              approvalReady: true,
+              blockers: [],
+              dueDateReady: true,
+              lmsReady: true,
+              recommendedActions: [],
+              resourceReady: true,
+              status: "unsafe_status",
+              studentVisible: true,
+              warnings: []
+            },
+            studentCompletionRate: 0.25,
+            studentVisible: true
+          }
+        })
+      ],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot submission hydration when PostgreSQL student authority is missing", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [
+        snapshotStudentSubmissionCoreRow({
+          student_external_key: null,
+          student_name: null
+        })
+      ],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_student_submissions submissions") &&
+          call.text.includes("assignments.external_key AS assignment_external_key")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot submission hydration when PostgreSQL score authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [
+        snapshotStudentSubmissionCoreRow({
+          feedback: {
+            feedback: "Score cannot exceed max score.",
+            maxScore: 10,
+            score: 11
+          }
+        })
+      ],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot integration hydration when PostgreSQL status authority conflicts with config", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotIntegrationRows: [
+        snapshotIntegrationCoreRow({
+          config: {
+            description: "Connected district Google Classroom roster and assignment sync.",
+            name: "Google Classroom",
+            status: "needs_attention"
+          },
+          status: "connected"
+        })
+      ],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_integrations") &&
+          call.text.includes("integration_type = 'lms'")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot approval hydration when PostgreSQL payload digest is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow({ tamperDigest: true })],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_operational_records") &&
+          call.text.includes("record_type = 'approval_request'") &&
+          call.text.includes("payload_sha256")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot approval hydration when PostgreSQL approval payload authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotApprovalRows: [
+        snapshotApprovalOperationalRow({
+          payload: {
+            id: "approval_template_ela",
+            organizationUnitId: "org_school_northview_elementary",
+            requesterName: "Ava Teacher",
+            resourceType: "unsafe_resource_type",
+            riskFlags: ["Template lineage approval"],
+            status: "approved",
+            subject: "english_language_arts",
+            submittedAt: "2026-06-22T09:00:00.000Z",
+            tenantId: "tenant_northview",
+            title: "Central Idea Template"
+          }
+        })
+      ],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
   it("keeps the AI operations evidence read model disabled in production by default", async () => {
@@ -2888,6 +5461,27 @@ describe("Cloudflare API Worker", () => {
         }
       }),
       usageReportPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before trust evidence reads can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/trust-evidence", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      trustEvidencePreviewEnv(),
       context()
     );
 
@@ -3761,6 +6355,429 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[4]?.text).toContain("record_type = 'service_health_check'");
     expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
     expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("requires PostgreSQL session authority before serving SSO readiness", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-readiness", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      ssoReadinessPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("reads SSO readiness through Hyperdrive with tenant RLS context and PostgreSQL session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      ssoReadinessAuditSignalsRows: [
+        {
+          blocked_session_attempts: 1,
+          latest_evaluation_at: new Date("2026-06-25T10:05:00.000Z"),
+          latest_sso_session_at: new Date("2026-06-25T10:10:00.000Z")
+        }
+      ],
+      ssoReadinessClaimMappingRows: [
+        operationalRow({
+          externalKey: "claim_mapping_staff",
+          payload: {
+            assignedRoles: ["teacher"],
+            id: "claim_mapping_staff",
+            matchType: "email_domain",
+            matchValue: "northview.edu",
+            status: "enabled"
+          },
+          recordType: "sso_claim_mapping",
+          status: "enabled"
+        }),
+        operationalRow({
+          externalKey: "claim_mapping_admin",
+          payload: {
+            assignedRoles: ["school_admin", "curriculum_lead"],
+            id: "claim_mapping_admin",
+            matchType: "group",
+            matchValue: "Classroom Admins",
+            status: "enabled"
+          },
+          recordType: "sso_claim_mapping",
+          status: "enabled"
+        }),
+        operationalRow({
+          externalKey: "claim_mapping_disabled",
+          payload: {
+            assignedRoles: ["student"],
+            id: "claim_mapping_disabled",
+            status: "disabled"
+          },
+          recordType: "sso_claim_mapping",
+          status: "disabled"
+        })
+      ],
+      ssoReadinessStaffSessionRows: [
+        {
+          active_staff_sessions: 4
+        }
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-readiness", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      ssoReadinessPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      success: boolean;
+      summary: {
+        activeStaffSessions: number;
+        adminMappings: number;
+        blockedSessionAttempts: number;
+        enabledMappings: number;
+        enforcedForStaff: boolean;
+        evidence: string[];
+        latestEvaluationAt?: string;
+        latestSsoSessionAt?: string;
+        provider: string;
+        providerStatus: string;
+        recommendedActions: string[];
+        staffMappings: number;
+        status: string;
+        tenantId: string;
+      };
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.summary).toMatchObject({
+      activeStaffSessions: 4,
+      adminMappings: 1,
+      blockedSessionAttempts: 1,
+      enabledMappings: 2,
+      enforcedForStaff: true,
+      latestEvaluationAt: "2026-06-25T10:05:00.000Z",
+      latestSsoSessionAt: "2026-06-25T10:10:00.000Z",
+      provider: "SAML",
+      providerStatus: "connected",
+      staffMappings: 2,
+      status: "ready",
+      tenantId: "tenant_northview"
+    });
+    expect(body.summary.evidence).toEqual([
+      "SAML is connected",
+      "Staff SSO enforced",
+      "2 enabled staff mapping(s)",
+      "1 privileged admin mapping(s)",
+      "4 active staff session(s)"
+    ]);
+    expect(body.summary.recommendedActions).toEqual([
+      "Review blocked SSO/session attempts in the audit log."
+    ]);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "enterprise.read"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("SELECT external_key, name, settings");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[5]?.text).toContain("record_type = 'sso_claim_mapping'");
+    expect(fakeClient.calls[5]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[6]?.text).toContain(
+      "COUNT(DISTINCT staff_sessions.id)::int AS active_staff_sessions"
+    );
+    expect(fakeClient.calls[6]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[7]?.text).toContain("blocked_session_attempts");
+    expect(fakeClient.calls[7]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[8]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back SSO readiness read-model database failures", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failSsoReadinessClaimMappingsSelect: true,
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-readiness", {
+        headers: {
+          "X-Digentra-Request-Id": "req_sso_readiness_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      ssoReadinessPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      error: string;
+      requestId: string;
+      success: boolean;
+    };
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "sso_readiness_unavailable",
+      requestId: "req_sso_readiness_failure",
+      success: false
+    });
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects IdP directory readiness tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-readiness", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      idpDirectoryReadinessPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires PostgreSQL session authority before serving IdP directory readiness", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-readiness", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      idpDirectoryReadinessPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("reads IdP directory readiness through Hyperdrive with tenant RLS context and PostgreSQL session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      idpDirectoryReadinessRows: [
+        sealedIdpDirectoryOperationalRow({
+          externalKey: "idp_job_worker",
+          payload: {
+            enabled: true,
+            id: "idp_job_worker",
+            providerName: "Okta SCIM",
+            status: "scheduled",
+            webhookEnabled: true,
+            webhookSecretConfigured: true
+          },
+          recordType: "idp_directory_sync_job",
+          status: "scheduled"
+        }),
+        sealedIdpDirectoryOperationalRow({
+          externalKey: "idp_run_worker",
+          payload: {
+            appliedAt: "2026-06-25T10:05:00.000Z",
+            createdAt: "2026-06-25T10:00:00.000Z",
+            id: "idp_run_worker",
+            mode: "apply",
+            providerName: "Okta SCIM",
+            status: "completed",
+            summary: {
+              errors: 0,
+              staffToCreate: 1,
+              staffToDeprovision: 0,
+              staffToUpdate: 2,
+              warnings: 1
+            }
+          },
+          recordType: "idp_directory_sync_run",
+          status: "completed",
+          updatedAt: "2026-06-25T10:05:00.000Z"
+        }),
+        sealedIdpDirectoryOperationalRow({
+          externalKey: "idp_event_queued_worker",
+          payload: {
+            id: "idp_event_queued_worker",
+            status: "queued"
+          },
+          recordType: "idp_directory_event",
+          status: "queued"
+        }),
+        sealedIdpDirectoryOperationalRow({
+          externalKey: "idp_event_retry_worker",
+          payload: {
+            id: "idp_event_retry_worker",
+            status: "retrying"
+          },
+          recordType: "idp_directory_event",
+          status: "retrying"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-readiness", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      idpDirectoryReadinessPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      success: boolean;
+      summary: {
+        completedRuns: number;
+        deadLetterEvents: number;
+        enabledJobs: number;
+        evidence: string[];
+        jobsTotal: number;
+        latestRunAt?: string;
+        latestRunStatus?: string;
+        queuedEvents: number;
+        recommendedActions: string[];
+        retryingEvents: number;
+        status: string;
+        syncRunsTotal: number;
+        tenantId: string;
+        webhookConfigured: boolean;
+      };
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.summary).toMatchObject({
+      completedRuns: 1,
+      deadLetterEvents: 0,
+      enabledJobs: 1,
+      jobsTotal: 1,
+      latestRunAt: "2026-06-25T10:05:00.000Z",
+      latestRunStatus: "completed",
+      queuedEvents: 1,
+      retryingEvents: 1,
+      status: "ready",
+      syncRunsTotal: 1,
+      tenantId: "tenant_northview",
+      webhookConfigured: true
+    });
+    expect(body.summary.evidence).toEqual([
+      "Okta SCIM apply run completed",
+      "1 create, 2 update, 0 deprovision",
+      "0 error(s), 1 warning(s)",
+      "1 queued, 1 retrying, 0 dead-lettered event(s)"
+    ]);
+    expect(body.summary.recommendedActions).toEqual([]);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "enterprise.read"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[4]?.values).toEqual([
+      expectedTenantUuid,
+      ["idp_directory_sync_job", "idp_directory_sync_run", "idp_directory_event"]
+    ]);
+    expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back IdP directory readiness read-model database failures", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failIdpDirectoryReadinessSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-readiness", {
+        headers: {
+          "X-Digentra-Request-Id": "req_idp_directory_readiness_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      idpDirectoryReadinessPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      error: string;
+      requestId: string;
+      success: boolean;
+    };
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "idp_directory_readiness_unavailable",
+      requestId: "req_idp_directory_readiness_failure",
+      success: false
+    });
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -7908,6 +10925,16 @@ describe("Cloudflare API Worker", () => {
           status: "enabled"
         }),
         operationalRow({
+          externalKey: "idp_sync_run_001",
+          payload: {
+            createdAt: "2026-06-24T10:00:00.000Z",
+            id: "idp_sync_run_001",
+            status: "completed"
+          },
+          recordType: "idp_directory_sync_run",
+          status: "completed"
+        }),
+        operationalRow({
           externalKey: "policy_ai",
           payload: {
             status: "enabled"
@@ -8002,6 +11029,281 @@ describe("Cloudflare API Worker", () => {
       expectedTenantUuid,
       expect.arrayContaining(["service_health_check", "legal_document", "accessibility_artifact"])
     ]);
+    expect(fakeClient.calls[7]?.text).toContain("FROM enterprise_organization_units unit");
+    expect(fakeClient.calls[8]?.text).toContain("SELECT settings");
+    expect(fakeClient.calls[9]?.text).toContain("record_type = 'launch_work_order'");
+    expect(fakeClient.calls[10]?.text).toContain("FROM enterprise_audit_log audit");
+    expect(fakeClient.calls[11]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("reads trust evidence through Hyperdrive with tenant RLS, report-export permission, and PostgreSQL session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const legalRows = [
+      "dpa",
+      "privacy_notice",
+      "subprocessor_list",
+      "data_processing_terms",
+      "security_addendum"
+    ].map((category) =>
+      operationalRow({
+        externalKey: `legal_${category}`,
+        payload: {
+          acceptedAt: "2026-06-01T10:00:00.000Z",
+          category,
+          evidence: [`${category} accepted.`],
+          id: `legal_${category}`,
+          ownerRole: "owner",
+          status: "accepted",
+          title: category,
+          version: "2026.1"
+        },
+        recordType: "legal_document",
+        status: "accepted",
+        title: category
+      })
+    );
+    const accessibilityRows = [
+      "wcag_ui",
+      "keyboard_navigation",
+      "screen_reader",
+      "pdf_accessibility",
+      "print_accessibility"
+    ].map((category) =>
+      operationalRow({
+        externalKey: `accessibility_${category}`,
+        payload: {
+          category,
+          evidence: [`${category} evidence ready.`],
+          id: `accessibility_${category}`,
+          ownerRole: "school_admin",
+          reviewedAt: "2026-06-20T10:00:00.000Z",
+          standard: "WCAG 2.2 AA",
+          status: "ready",
+          title: category
+        },
+        recordType: "accessibility_artifact",
+        status: "ready",
+        title: category
+      })
+    );
+    const fakeClient = fakePostgresClient({
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              autoEscalateOverdueHours: 24,
+              dueSoonHours: 48,
+              requireOwnerForUrgent: true
+            }
+          }
+        }
+      ],
+      launchWorkOrderOrganizationUnitRows: [],
+      launchWorkOrderRows: [],
+      procurementAuditRows: [],
+      procurementIdentityCountRows: [
+        {
+          active_sessions: 3,
+          active_students: 120,
+          active_teachers: 12,
+          completed_access_reviews: 1,
+          deprovisioned_teachers: 0,
+          revoked_sessions: 2
+        }
+      ],
+      procurementOperationalRows: [
+        operationalRow({
+          externalKey: "svc_api",
+          payload: {
+            category: "core_api",
+            checkedAt: "2026-06-25T09:00:00.000Z",
+            evidence: ["API uptime verified."],
+            id: "svc_api",
+            latencyMs: 95,
+            name: "Classroom API",
+            ownerRole: "owner",
+            status: "operational",
+            uptimePercent: 99.99
+          },
+          recordType: "service_health_check",
+          status: "operational",
+          title: "Classroom API"
+        }),
+        operationalRow({
+          externalKey: "backup_001",
+          payload: {
+            checksum: "sha256:backup",
+            completedAt: "2026-06-24T08:00:00.000Z",
+            encrypted: true,
+            evidence: ["Backup completed."],
+            id: "backup_001",
+            recordCount: 100,
+            retentionUntil: "2036-06-24T08:00:00.000Z",
+            rpoMinutes: 60,
+            scope: "tenant_state",
+            startedAt: "2026-06-24T07:55:00.000Z",
+            status: "completed",
+            storageRegion: "nyc3"
+          },
+          recordType: "continuity_backup",
+          status: "completed"
+        }),
+        operationalRow({
+          externalKey: "restore_001",
+          payload: {
+            backupRunId: "backup_001",
+            evidence: ["Restore drill passed."],
+            id: "restore_001",
+            recoveredRecords: 100,
+            rtoMinutes: 30,
+            status: "passed",
+            testedAt: "2026-06-24T09:00:00.000Z",
+            validationSummary: "Restore validation passed."
+          },
+          recordType: "restore_drill",
+          status: "passed"
+        }),
+        operationalRow({
+          externalKey: "support_001",
+          payload: {
+            category: "technical",
+            channel: "admin_portal",
+            createdAt: "2026-06-20T09:00:00.000Z",
+            description: "Resolved onboarding question.",
+            evidence: ["Support case resolved."],
+            firstRespondedAt: "2026-06-20T09:10:00.000Z",
+            firstResponseDueAt: "2026-06-20T10:00:00.000Z",
+            id: "support_001",
+            priority: "p3",
+            requesterName: "Aylin Demir",
+            requesterRole: "school_admin",
+            resolutionDueAt: "2026-06-21T09:00:00.000Z",
+            resolvedAt: "2026-06-20T11:00:00.000Z",
+            status: "resolved",
+            title: "Onboarding question"
+          },
+          recordType: "support_case",
+          status: "resolved",
+          title: "Onboarding question"
+        }),
+        operationalRow({
+          externalKey: "claim_mapping_staff",
+          payload: {
+            id: "claim_mapping_staff",
+            status: "enabled"
+          },
+          recordType: "sso_claim_mapping",
+          status: "enabled"
+        }),
+        operationalRow({
+          externalKey: "idp_sync_run_001",
+          payload: {
+            createdAt: "2026-06-24T10:00:00.000Z",
+            id: "idp_sync_run_001",
+            status: "completed"
+          },
+          recordType: "idp_directory_sync_run",
+          status: "completed"
+        }),
+        operationalRow({
+          externalKey: "policy_ai",
+          payload: {
+            status: "enabled"
+          },
+          recordType: "compliance_policy",
+          status: "enabled"
+        }),
+        operationalRow({
+          externalKey: "report_trust",
+          payload: {
+            completedAt: "2026-06-24T12:00:00.000Z",
+            createdAt: "2026-06-24T12:00:00.000Z",
+            reportType: "trust_evidence",
+            status: "completed"
+          },
+          recordType: "report_export",
+          status: "completed"
+        }),
+        ...legalRows,
+        ...accessibilityRows
+      ],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/trust-evidence", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      trustEvidencePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      packet: {
+        auditIntegrity: { valid: boolean };
+        controls: { id: string; status: string }[];
+        identitySummary: { enabledClaimMappings: number; enforcedForStaff: boolean };
+        launchReadiness: { ready: boolean };
+        score: number;
+        status: string;
+        tenantId: string;
+        tenantName: string;
+      };
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.packet).toMatchObject({
+      auditIntegrity: { valid: true },
+      identitySummary: {
+        enabledClaimMappings: 1,
+        enforcedForStaff: true
+      },
+      launchReadiness: { ready: true },
+      score: 100,
+      status: "ready",
+      tenantId: "tenant_northview",
+      tenantName: "Northview Learning Group"
+    });
+    expect(body.packet.controls.map((control) => control.id)).toEqual([
+      "audit_integrity",
+      "sso_claim_mapping",
+      "idp_directory_sync",
+      "roster_reconciliation",
+      "access_review",
+      "data_governance",
+      "legal_privacy_readiness",
+      "policy_remediation",
+      "incident_response",
+      "service_health",
+      "continuity",
+      "support_sla",
+      "accessibility",
+      "launch_operations"
+    ]);
+    expect(body.packet.controls.every((control) => control.status === "met")).toBe(true);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([expectedTenantUuid, ["owner"], "reports.export"]);
+    expect(fakeClient.calls[4]?.text).toContain("SELECT external_key, name, settings");
+    expect(fakeClient.calls[5]?.text).toContain("FROM enterprise_users users");
+    expect(fakeClient.calls[6]?.text).toContain("record_type = ANY($2::text[])");
     expect(fakeClient.calls[7]?.text).toContain("FROM enterprise_organization_units unit");
     expect(fakeClient.calls[8]?.text).toContain("SELECT settings");
     expect(fakeClient.calls[9]?.text).toContain("record_type = 'launch_work_order'");
@@ -9163,6 +12465,2748 @@ describe("Cloudflare API Worker", () => {
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the Worker progress analytics route disabled until the read-model flag is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/progress-analytics", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_progress_analytics_read_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before Worker progress analytics can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/progress-analytics", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      progressAnalyticsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when Worker progress analytics tenant Hyperdrive cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/progress-analytics", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      progressAnalyticsPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("builds Worker progress analytics from PostgreSQL with DB-backed session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      progressAnalyticsAssignmentRows: [
+        {
+          classroom_external_key: "classroom_001",
+          created_at: new Date("2026-06-22T10:00:00.000Z"),
+          delivery_status: "delivered",
+          due_at: new Date("2026-06-24T00:00:00.000Z"),
+          external_key: "assignment_001",
+          organization_unit_external_key: "school_north",
+          resource_content: {
+            sections: [{ body: "Explain the water cycle.", heading: "Prompt" }]
+          },
+          resource_created_at: new Date("2026-06-22T10:00:00.000Z"),
+          resource_external_key: "resource_assignment_001",
+          resource_governance: {},
+          resource_grade_level: "Grade 4",
+          resource_input: {
+            resourceType: "worksheet",
+            subject: "science",
+            topic: "Water cycle"
+          },
+          resource_subject: "science",
+          resource_title: "Water cycle worksheet",
+          resource_type: "worksheet",
+          settings: {
+            classroomId: "classroom_001",
+            deliveryReadiness: {
+              blockers: [],
+              recommendedActions: [],
+              status: "delivered",
+              warnings: []
+            },
+            lms: {
+              status: "failed"
+            },
+            standardIds: ["std_sci_4_earth_01"],
+            studentCompletionRate: 0.4,
+            studentVisible: true
+          },
+          status: "assigned",
+          title: "Water cycle worksheet"
+        }
+      ],
+      progressAnalyticsClassroomRows: [
+        {
+          classroom_external_key: "classroom_001",
+          grade_level: "Grade 4",
+          name: "4A Science",
+          student_count: 2,
+          subject_focus: ["science"],
+          teacher_external_key: "user_teacher",
+          teacher_name: "Ada Teacher"
+        }
+      ],
+      progressAnalyticsStandardRows: [
+        sealedCurriculumStandardRow({
+          externalKey: "std_sci_4_earth_01",
+          payload: {
+            code: "SCI.4.EARTH.1",
+            description: "Explain earth systems and cycles.",
+            gradeBand: "Grade 4",
+            id: "std_sci_4_earth_01",
+            subject: "science",
+            tenantId: "tenant_northview"
+          }
+        })
+      ],
+      progressAnalyticsStudentRows: [
+        {
+          classroom_external_key: "classroom_001",
+          classroom_grade_level: "Grade 4",
+          grade_level: "Grade 4",
+          student_external_key: "student_001",
+          student_name: "Student One"
+        },
+        {
+          classroom_external_key: "classroom_001",
+          classroom_grade_level: "Grade 4",
+          grade_level: "Grade 4",
+          student_external_key: "student_002",
+          student_name: "Student Two"
+        }
+      ],
+      progressAnalyticsSubmissionRows: [
+        {
+          assignment_external_key: "assignment_001",
+          assignment_settings: {
+            classroomId: "classroom_001"
+          },
+          feedback: {
+            maxScore: 4,
+            rubricScores: [
+              {
+                maxScore: 4,
+                score: 3,
+                standardIds: ["std_sci_4_earth_01"]
+              }
+            ],
+            score: 3
+          },
+          response: {
+            responseText: "Evaporation, condensation, precipitation."
+          },
+          reviewed_at: new Date("2026-06-24T12:00:00.000Z"),
+          reviewed_by_external_key: "user_teacher",
+          reviewed_by_name: "Ada Teacher",
+          status: "reviewed",
+          student_external_key: "student_001",
+          student_name: "Student One",
+          submitted_at: new Date("2026-06-24T10:00:00.000Z")
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T09:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/progress-analytics", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      progressAnalyticsPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      progress: {
+        averageCompletionRate: number;
+        classroomsAtRisk: number;
+        deliveredAssignments: number;
+        generatedAt: string;
+        overdueAssignments: number;
+        riskLevel: string;
+        standardSummaries: { averageScore: number; standardId: string }[];
+        studentSummaries: { riskLevel: string; studentId: string }[];
+        studentsAtRisk: number;
+        tenantId: string;
+        visibleAssignments: number;
+      };
+      success: boolean;
+    };
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      progress: {
+        averageCompletionRate: 0.4,
+        classroomsAtRisk: 1,
+        deliveredAssignments: 1,
+        generatedAt: "2026-06-25T09:00:00.000Z",
+        overdueAssignments: 1,
+        riskLevel: "high",
+        standardSummaries: [
+          {
+            averageScore: 0.75,
+            standardId: "std_sci_4_earth_01"
+          }
+        ],
+        studentsAtRisk: 2,
+        tenantId: "tenant_northview",
+        visibleAssignments: 1
+      },
+      success: true
+    });
+    expect(body.progress.studentSummaries.map((student) => student.studentId)).toEqual([
+      "student_002",
+      "student_001"
+    ]);
+    expect(body.progress.studentSummaries.map((student) => student.riskLevel)).toEqual([
+      "high",
+      "medium"
+    ]);
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "analytics.read"
+    ]);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_classrooms classrooms"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_users students"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_assignments assignments"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_student_submissions submissions"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("record_type = 'curriculum_standard'"))).toBe(true);
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker progress analytics SQL failures without leaking Hyperdrive secrets", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failProgressAnalyticsAssignmentsSelect: true,
+      progressAnalyticsClassroomRows: [
+        {
+          classroom_external_key: "classroom_001",
+          grade_level: "Grade 4",
+          name: "4A Science",
+          student_count: 1,
+          subject_focus: ["science"],
+          teacher_external_key: "user_teacher",
+          teacher_name: "Ada Teacher"
+        }
+      ],
+      progressAnalyticsStudentRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/progress-analytics", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      progressAnalyticsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "progress_analytics_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker progress analytics when curriculum standard digest is not authoritative", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      progressAnalyticsAssignmentRows: [],
+      progressAnalyticsClassroomRows: [],
+      progressAnalyticsStandardRows: [
+        sealedCurriculumStandardRow({
+          externalKey: "std_tampered",
+          payload: {
+            code: "SCI.4.BAD",
+            description: "Tampered standard.",
+            gradeBand: "Grade 4",
+            id: "std_tampered",
+            subject: "science",
+            tenantId: "tenant_northview"
+          },
+          tamperDigest: true
+        })
+      ],
+      progressAnalyticsStudentRows: [],
+      progressAnalyticsSubmissionRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/progress-analytics", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      progressAnalyticsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "progress_analytics_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker curriculum coverage production-disabled until cutover", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/curriculum/coverage", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_curriculum_coverage_read_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before Worker curriculum coverage can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/curriculum/coverage", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      curriculumCoveragePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when Worker curriculum coverage tenant Hyperdrive cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/curriculum/coverage", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      curriculumCoveragePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("builds Worker curriculum coverage from PostgreSQL with DB-backed session authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      curriculumCoverageAssignmentRows: [
+        {
+          external_key: "assignment_001",
+          settings: {
+            standardIds: ["std_sci_4_earth_01", "std_sci_4_vocab_02"]
+          }
+        }
+      ],
+      curriculumCoverageStandardRows: [
+        sealedCurriculumStandardRow({
+          externalKey: "std_sci_4_earth_01",
+          payload: {
+            code: "SCI.4.EARTH.1",
+            description: "Explain earth systems and cycles.",
+            gradeBand: "Grade 4",
+            id: "std_sci_4_earth_01",
+            subject: "science",
+            tenantId: "tenant_northview"
+          }
+        }),
+        sealedCurriculumStandardRow({
+          externalKey: "std_sci_4_vocab_02",
+          payload: {
+            code: "SCI.4.VOCAB.2",
+            description: "Use academic science vocabulary.",
+            gradeBand: "Grade 4",
+            id: "std_sci_4_vocab_02",
+            subject: "science",
+            tenantId: "tenant_northview"
+          }
+        }),
+        sealedCurriculumStandardRow({
+          externalKey: "std_ela_4_write_01",
+          payload: {
+            code: "ELA.4.W.1",
+            description: "Write explanatory responses.",
+            gradeBand: "Grade 4",
+            id: "std_ela_4_write_01",
+            subject: "english_language_arts",
+            tenantId: "tenant_northview"
+          }
+        })
+      ],
+      curriculumCoverageSubmissionRows: [
+        {
+          assignment_external_key: "assignment_001",
+          feedback: {
+            rubricScores: [
+              {
+                maxScore: 4,
+                score: 3,
+                standardIds: ["std_sci_4_earth_01"]
+              }
+            ]
+          }
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T09:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/curriculum/coverage", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      curriculumCoveragePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      coverage: {
+        assessedStandards: number;
+        coverageRate: number;
+        coveredStandards: number;
+        gapStandards: { id: string }[];
+        generatedAt: string;
+        masteryRate: number;
+        needsEvidenceStandards: { id: string }[];
+        standards: number;
+        subjectSummaries: {
+          assessedStandards: number;
+          coverageRate: number;
+          gapCount: number;
+          masteryRate: number;
+          standards: number;
+          subject: string;
+        }[];
+        tenantId: string;
+      };
+      success: boolean;
+    };
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      coverage: {
+        assessedStandards: 1,
+        coverageRate: 0.67,
+        coveredStandards: 2,
+        gapStandards: [
+          {
+            id: "std_ela_4_write_01"
+          }
+        ],
+        generatedAt: "2026-06-25T09:00:00.000Z",
+        masteryRate: 0.75,
+        needsEvidenceStandards: [
+          {
+            id: "std_sci_4_vocab_02"
+          }
+        ],
+        standards: 3,
+        subjectSummaries: [
+          {
+            assessedStandards: 0,
+            coveredStandards: 0,
+            coverageRate: 0,
+            gapCount: 1,
+            masteryRate: 0,
+            standards: 1,
+            subject: "english_language_arts"
+          },
+          {
+            assessedStandards: 1,
+            coveredStandards: 2,
+            coverageRate: 1,
+            gapCount: 0,
+            masteryRate: 0.75,
+            standards: 2,
+            subject: "science"
+          }
+        ],
+        tenantId: "tenant_northview"
+      },
+      success: true
+    });
+    expect(body.coverage.gapStandards.map((standard) => standard.id)).toEqual([
+      "std_ela_4_write_01"
+    ]);
+    expect(body.coverage.needsEvidenceStandards.map((standard) => standard.id)).toEqual([
+      "std_sci_4_vocab_02"
+    ]);
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "analytics.read"
+    ]);
+    expect(sql.some((entry) => entry.includes("SELECT assignments.external_key, assignments.settings"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_student_submissions submissions"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("record_type = 'curriculum_standard'"))).toBe(true);
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker curriculum coverage SQL failures without leaking Hyperdrive secrets", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failCurriculumCoverageAssignmentsSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/curriculum/coverage", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      curriculumCoveragePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "curriculum_coverage_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker curriculum coverage when curriculum standard digest is not authoritative", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      curriculumCoverageAssignmentRows: [],
+      curriculumCoverageStandardRows: [
+        sealedCurriculumStandardRow({
+          externalKey: "std_tampered",
+          payload: {
+            code: "SCI.4.BAD",
+            description: "Tampered standard.",
+            gradeBand: "Grade 4",
+            id: "std_tampered",
+            subject: "science",
+            tenantId: "tenant_northview"
+          },
+          tamperDigest: true
+        })
+      ],
+      curriculumCoverageSubmissionRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/curriculum/coverage", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      curriculumCoveragePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "curriculum_coverage_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker curriculum coverage when assignment standards are malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      curriculumCoverageAssignmentRows: [
+        {
+          external_key: "assignment_bad",
+          settings: {
+            standardIds: ["std_sci_4_earth_01", 42]
+          }
+        }
+      ],
+      curriculumCoverageStandardRows: [
+        sealedCurriculumStandardRow({
+          externalKey: "std_sci_4_earth_01",
+          payload: {
+            code: "SCI.4.EARTH.1",
+            description: "Explain earth systems and cycles.",
+            gradeBand: "Grade 4",
+            id: "std_sci_4_earth_01",
+            subject: "science",
+            tenantId: "tenant_northview"
+          }
+        })
+      ],
+      curriculumCoverageSubmissionRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/curriculum/coverage", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      curriculumCoveragePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "curriculum_coverage_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker risk register production-disabled until cutover", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/risk-register", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_risk_register_read_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before Worker risk register can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/risk-register", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      riskRegisterPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when Worker risk register tenant Hyperdrive cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/risk-register", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      riskRegisterPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("builds Worker risk register from PostgreSQL operational, tenant, and AI safety rows", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiSafetyEvaluationRows: [
+        {
+          completed_at: new Date("2026-06-25T11:00:00.000Z"),
+          created_at: new Date("2026-06-25T10:59:00.000Z"),
+          external_key: "eval_blocked",
+          id: "job_blocked",
+          input: {
+            sourceTopic: "Fractions"
+          },
+          output: {
+            flags: [
+              {
+                code: "ai_safety.high_risk",
+                message: "The generated resource requires human review before release.",
+                severity: "critical"
+              }
+            ],
+            gradeLevel: "Grade 5",
+            inputFingerprint: "fingerprint_blocked",
+            promptPolicyVersion: "digentra-resource-policy-2026-06",
+            resourceId: "resource_blocked",
+            resourceTitle: "Fractions intervention",
+            resourceType: "worksheet",
+            riskLevel: "high",
+            sourceTopic: "Fractions",
+            status: "blocked",
+            subject: "Mathematics",
+            teacherReviewRequired: true
+          },
+          prompt_hash: "fingerprint_blocked",
+          provider_key: "openai",
+          requester_external_key: "user_reviewer",
+          requester_name: "Curriculum Reviewer",
+          requested_by_user_id: "uuid_user_reviewer"
+        }
+      ],
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              dueSoonHours: 24,
+              escalateOverdueHours: 12
+            }
+          }
+        }
+      ],
+      riskRegisterOperationalRows: [
+        sealedUsageOperationalRow({
+          externalKey: "service_core_api",
+          payload: {
+            checkedAt: "2026-06-25T08:00:00.000Z",
+            evidence: ["Primary API health check failed."],
+            id: "service_core_api",
+            latencyMs: 2500,
+            name: "Core API",
+            ownerRole: "owner",
+            status: "down",
+            tenantId: "tenant_northview",
+            uptimePercent: 97.5
+          },
+          recordType: "service_health_check",
+          status: "down",
+          title: "Core API"
+        }),
+        sealedUsageOperationalRow({
+          externalKey: "backup_failed",
+          payload: {
+            completedAt: "2026-06-25T07:00:00.000Z",
+            encrypted: true,
+            failureReason: "Snapshot validation failed.",
+            id: "backup_failed",
+            recordCount: 1200,
+            retentionUntil: "2026-09-25T07:00:00.000Z",
+            rpoMinutes: 60,
+            scope: "tenant_state",
+            startedAt: "2026-06-25T06:55:00.000Z",
+            status: "failed",
+            storageRegion: "nyc3",
+            tenantId: "tenant_northview"
+          },
+          recordType: "continuity_backup",
+          status: "failed",
+          title: "Failed tenant backup"
+        }),
+        sealedUsageOperationalRow({
+          externalKey: "restore_failed",
+          payload: {
+            action: "Rerun restore validation.",
+            backupRunId: "backup_failed",
+            id: "restore_failed",
+            recoveredRecords: 0,
+            rtoMinutes: 120,
+            scheduledAt: "2026-06-25T07:30:00.000Z",
+            status: "failed",
+            tenantId: "tenant_northview",
+            testedAt: "2026-06-25T07:35:00.000Z",
+            testedByName: "Ops Lead",
+            validationSummary: "Restore validation failed."
+          },
+          recordType: "restore_drill",
+          status: "failed",
+          title: "Failed restore drill"
+        }),
+        sealedUsageOperationalRow({
+          externalKey: "support_p1",
+          payload: {
+            category: "technical",
+            createdAt: "2026-06-24T09:00:00.000Z",
+            description: "Teachers cannot access assignments.",
+            firstResponseDueAt: "2026-06-24T10:00:00.000Z",
+            id: "support_p1",
+            priority: "p1",
+            requesterName: "Northview Admin",
+            requesterRole: "school_admin",
+            resolutionDueAt: "2026-06-24T12:00:00.000Z",
+            slaStatus: "breached",
+            status: "open",
+            tenantId: "tenant_northview",
+            title: "Assignment access outage"
+          },
+          recordType: "support_case",
+          status: "open",
+          title: "Assignment access outage"
+        }),
+        sealedUsageOperationalRow({
+          externalKey: "accessibility_blocked",
+          payload: {
+            category: "wcag_ui",
+            dueAt: "2026-06-26T12:00:00.000Z",
+            id: "accessibility_blocked",
+            ownerRole: "school_admin",
+            standard: "WCAG 2.2 AA",
+            status: "blocked",
+            tenantId: "tenant_northview",
+            title: "Keyboard navigation blocker"
+          },
+          recordType: "accessibility_artifact",
+          status: "blocked",
+          title: "Keyboard navigation blocker"
+        }),
+        sealedUsageOperationalRow({
+          externalKey: "legal_expired",
+          payload: {
+            category: "dpa",
+            evidence: ["DPA acceptance archived."],
+            expiresAt: "2000-01-01T00:00:00.000Z",
+            id: "legal_expired",
+            ownerRole: "owner",
+            status: "accepted",
+            tenantId: "tenant_northview",
+            title: "District DPA",
+            version: "2026.1"
+          },
+          recordType: "legal_document",
+          status: "accepted",
+          title: "District DPA"
+        }),
+        sealedUsageOperationalRow({
+          externalKey: "launch_blocked",
+          payload: {
+            category: "unit_activation",
+            createdAt: "2026-06-24T09:00:00.000Z",
+            description: "Roster handoff is blocked.",
+            dueAt: "2026-06-25T09:00:00.000Z",
+            escalationLevel: 2,
+            id: "launch_blocked",
+            organizationUnitId: "school_north",
+            organizationUnitName: "Northview Elementary",
+            priority: "urgent",
+            slaStatus: "breached",
+            status: "blocked",
+            tenantId: "tenant_northview",
+            title: "Northview activation",
+            updatedAt: "2026-06-25T08:30:00.000Z"
+          },
+          recordType: "launch_work_order",
+          status: "blocked",
+          title: "Northview activation"
+        }),
+        sealedUsageOperationalRow({
+          externalKey: "incident_sev1",
+          payload: {
+            category: "availability",
+            createdAt: "2026-06-25T06:00:00.000Z",
+            description: "Production API is unavailable.",
+            dueAt: "2026-06-25T06:30:00.000Z",
+            id: "incident_sev1",
+            impact: "Teachers cannot generate or assign classroom resources.",
+            ownerRole: "owner",
+            runbookSteps: [
+              {
+                dueAt: "2026-06-25T06:15:00.000Z",
+                id: "step_ack",
+                ownerRole: "owner",
+                status: "blocked",
+                title: "Acknowledge incident"
+              }
+            ],
+            severity: "sev1",
+            slaStatus: "breached",
+            status: "open",
+            tenantId: "tenant_northview",
+            timeline: [
+              {
+                actorId: "user_admin",
+                actorName: "Admin Lead",
+                createdAt: "2026-06-25T06:00:00.000Z",
+                id: "timeline_created",
+                message: "Incident created.",
+                type: "created"
+              }
+            ],
+            title: "Production API outage",
+            updatedAt: "2026-06-25T06:10:00.000Z"
+          },
+          recordType: "enterprise_incident",
+          status: "open",
+          title: "Production API outage"
+        }),
+        sealedUsageOperationalRow({
+          externalKey: "policy_open",
+          payload: {
+            action: "resource.generate",
+            actorId: "user_teacher",
+            actorName: "Teacher Lead",
+            createdAt: "2026-06-25T10:00:00.000Z",
+            decisionId: "decision_policy_open",
+            entityId: "resource_unsafe",
+            entityType: "resource",
+            id: "policy_open",
+            reasons: ["Blocked topic requires administrator review."],
+            severity: "critical",
+            status: "open",
+            tenantId: "tenant_northview"
+          },
+          recordType: "policy_violation",
+          severity: "critical",
+          status: "open",
+          title: "Open policy violation"
+        }),
+        sealedUsageOperationalRow({
+          externalKey: "plan_limit_blocked",
+          payload: {
+            createdAt: "2026-06-25T10:15:00.000Z",
+            currentValue: 501,
+            id: "plan_limit_blocked",
+            limitValue: 500,
+            message: "Student roster import exceeded the plan limit.",
+            metric: "students",
+            organizationUnitId: "school_north",
+            organizationUnitName: "Northview Elementary",
+            status: "blocked",
+            tenantId: "tenant_northview"
+          },
+          recordType: "plan_limit_event",
+          status: "blocked",
+          title: "Student limit exceeded"
+        }),
+        sealedUsageOperationalRow({
+          externalKey: "data_request_open",
+          payload: {
+            createdAt: "2026-06-25T09:15:00.000Z",
+            id: "data_request_open",
+            requesterName: "Parent Guardian",
+            requestType: "export",
+            status: "open",
+            tenantId: "tenant_northview"
+          },
+          recordType: "data_subject_request",
+          status: "open",
+          title: "Open data request"
+        }),
+        sealedUsageOperationalRow({
+          externalKey: "tenant_health_at_risk",
+          payload: {
+            generatedAt: "2026-06-25T09:30:00.000Z",
+            recommendedActions: ["Assign a customer success remediation owner."],
+            score: 42,
+            status: "at_risk",
+            tenantId: "tenant_northview"
+          },
+          recordType: "tenant_health",
+          status: "at_risk",
+          title: "Tenant health at risk"
+        })
+      ],
+      riskRegisterTenantProfileRows: [
+        {
+          billing_status: "past_due",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            billing: {
+              billingEmail: "billing@northview.example",
+              renewalAt: "2026-08-01T00:00:00.000Z"
+            },
+            securityPolicy: {
+              allowedEmailDomains: [],
+              dataRetentionDays: 0
+            },
+            sso: {
+              enforcedForStaff: false,
+              enforcedForStudents: false,
+              provider: "google",
+              status: "configured"
+            }
+          }
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T12:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/risk-register", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      riskRegisterPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      register: {
+        critical: number;
+        generatedAt: string;
+        items: { category: string; severity: string; status: string; tenantId?: string; title: string }[];
+        open: number;
+        tenantId: string;
+        topRisks: { category: string; severity: string }[];
+        total: number;
+        warning: number;
+      };
+      success: boolean;
+    };
+    const sql = fakeClient.calls.map((call) => call.text);
+    const categories = new Set(body.register.items.map((item) => item.category));
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.register.tenantId).toBe("tenant_northview");
+    expect(body.register.generatedAt).toBe("2026-06-25T12:00:00.000Z");
+    expect(body.register.total).toBeGreaterThanOrEqual(10);
+    expect(body.register.critical).toBeGreaterThanOrEqual(6);
+    expect(body.register.warning).toBeGreaterThanOrEqual(2);
+    expect(body.register.open).toBeGreaterThanOrEqual(6);
+    expect([...categories]).toEqual(
+      expect.arrayContaining([
+        "accessibility",
+        "ai_safety",
+        "billing",
+        "capacity",
+        "continuity",
+        "customer_health",
+        "data_governance",
+        "incident_response",
+        "launch",
+        "legal_privacy",
+        "policy",
+        "security",
+        "service_health",
+        "support_sla"
+      ])
+    );
+    expect(body.register.topRisks.every((risk) => risk.severity === "critical")).toBe(true);
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "analytics.read"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("SELECT external_key, name, billing_status, settings");
+    expect(fakeClient.calls[5]?.text).toContain("SELECT settings");
+    expect(fakeClient.calls[6]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[6]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[6]?.values).toEqual([
+      expectedTenantUuid,
+      [
+        "accessibility_artifact",
+        "continuity_backup",
+        "data_subject_request",
+        "enterprise_incident",
+        "launch_work_order",
+        "legal_document",
+        "plan_limit_event",
+        "policy_violation",
+        "restore_drill",
+        "service_health_check",
+        "support_case",
+        "tenant_health"
+      ]
+    ]);
+    expect(fakeClient.calls[7]?.text).toContain("metadata ? 'aiSafetyEvaluationId'");
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker risk register SQL failures without leaking Hyperdrive secrets", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failRiskRegisterOperationalSelect: true,
+      launchOperationsPolicyRows: [{ settings: {} }],
+      riskRegisterTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              provider: "google",
+              status: "connected"
+            }
+          }
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/risk-register", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      riskRegisterPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "risk_register_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker risk register when operational payload digest is not authoritative", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      launchOperationsPolicyRows: [{ settings: {} }],
+      riskRegisterOperationalRows: [
+        sealedUsageOperationalRow({
+          externalKey: "tenant_health_tampered",
+          payload: {
+            generatedAt: "2026-06-25T09:30:00.000Z",
+            recommendedActions: ["Assign a remediation owner."],
+            score: 40,
+            status: "at_risk",
+            tenantId: "tenant_northview"
+          },
+          recordType: "tenant_health",
+          status: "at_risk",
+          tamperDigest: true,
+          title: "Tampered tenant health"
+        })
+      ],
+      riskRegisterTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              provider: "google",
+              status: "connected"
+            }
+          }
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/risk-register", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      riskRegisterPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "risk_register_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker implementation readiness production-disabled until cutover", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation-readiness", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_implementation_readiness_read_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before Worker implementation readiness can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation-readiness", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      implementationReadinessPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when Worker implementation readiness tenant Hyperdrive cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation-readiness", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      implementationReadinessPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("reads Worker implementation readiness from the PostgreSQL launch readiness singleton", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const readinessPayload = {
+      blockers: 1,
+      checks: [
+        {
+          blocking: true,
+          category: "tenant_setup",
+          evidence: "Import pilot roster",
+          id: "required_checklist",
+          message: "1 required implementation step still needs completion.",
+          status: "blocked",
+          title: "Required rollout checklist"
+        },
+        {
+          blocking: false,
+          category: "lms",
+          id: "lms_handoff",
+          message: "No LMS integration is connected yet.",
+          status: "warning",
+          title: "LMS handoff"
+        },
+        {
+          blocking: true,
+          category: "identity_security",
+          evidence: "google - connected; 1 mapping(s)",
+          id: "identity_security",
+          message: "Staff SSO is connected, enforced, and claim mappings are active.",
+          status: "passed",
+          title: "Staff identity security"
+        }
+      ],
+      completedRequiredSteps: 7,
+      generatedAt: "2026-06-25T12:00:00.000Z",
+      ready: false,
+      requiredSteps: 8,
+      warnings: 1
+    };
+    const fakeClient = fakePostgresClient({
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation-readiness", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      implementationReadinessPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      readiness: {
+        blockers: number;
+        checks: { category: string; id: string; status: string }[];
+        completedRequiredSteps: number;
+        generatedAt: string;
+        ready: boolean;
+        requiredSteps: number;
+        warnings: number;
+      };
+      success: boolean;
+    };
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      readiness: readinessPayload,
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "implementation.manage"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("record_type = 'launch_readiness'");
+    expect(fakeClient.calls[4]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid]);
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker implementation readiness SQL failures without leaking Hyperdrive secrets", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failImplementationReadinessSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation-readiness", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      implementationReadinessPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "implementation_readiness_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker implementation readiness when the singleton digest or counters are invalid", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: {
+            blockers: 0,
+            checks: [
+              {
+                blocking: true,
+                category: "tenant_setup",
+                id: "required_checklist",
+                message: "This counter lies about an active blocker.",
+                status: "blocked",
+                title: "Required rollout checklist"
+              }
+            ],
+            completedRequiredSteps: 8,
+            generatedAt: "2026-06-25T12:00:00.000Z",
+            ready: true,
+            requiredSteps: 8,
+            warnings: 0
+          },
+          recordType: "launch_readiness",
+          tamperDigest: true,
+          title: "Launch readiness"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation-readiness", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      implementationReadinessPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "implementation_readiness_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker launch evidence production-disabled until cutover", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-evidence", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_launch_evidence_read_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before Worker launch evidence can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-evidence", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      launchEvidencePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when Worker launch evidence tenant Hyperdrive cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-evidence", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      launchEvidencePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("reads Worker launch evidence from PostgreSQL readiness, audit, risk, and export evidence", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const readinessPayload = {
+      blockers: 0,
+      checks: [
+        {
+          blocking: true,
+          category: "tenant_setup",
+          evidence: "All required steps complete",
+          id: "required_checklist",
+          message: "Required implementation steps are complete.",
+          status: "passed",
+          title: "Required rollout checklist"
+        }
+      ],
+      completedRequiredSteps: 8,
+      generatedAt: "2026-06-25T12:00:00.000Z",
+      ready: true,
+      requiredSteps: 8,
+      warnings: 0
+    };
+    const activationAudit = await sealedAuditRow({
+      action: "tenant.launch.activated",
+      createdAt: "2026-06-25T12:10:00.000Z",
+      entityId: "tenant_northview",
+      entityType: "tenant",
+      externalKey: "audit_launch_activated",
+      metadata: {
+        warningsAcknowledged: true
+      },
+      previousHash: "GENESIS"
+    });
+    const signOffAudit = await sealedAuditRow({
+      action: "tenant.launch.signed_off",
+      actorExternalKey: "user_admin",
+      actorName: "Ada Admin",
+      createdAt: "2026-06-25T12:20:00.000Z",
+      entityId: "tenant_northview",
+      entityType: "tenant",
+      externalKey: "audit_launch_signed_off",
+      metadata: {
+        criticalRisksAcknowledged: true,
+        note: "Approved for launch.",
+        warningsAcknowledged: true
+      },
+      previousHash: String(activationAudit.hash)
+    });
+    const reportExportPayload = {
+      completedAt: "2026-06-25T12:30:00.000Z",
+      createdAt: "2026-06-25T12:25:00.000Z",
+      id: "report_launch_evidence",
+      reportType: "launch_evidence",
+      status: "completed",
+      tenantId: "tenant_northview"
+    };
+    const fakeClient = fakePostgresClient({
+      auditLogRows: [signOffAudit, activationAudit],
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      launchEvidenceOperationalRows: [
+        sealedUsageOperationalRow({
+          externalKey: "report_launch_evidence",
+          payload: reportExportPayload,
+          recordType: "report_export",
+          status: "completed",
+          title: "Launch evidence export"
+        })
+      ],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              enforcedForStudents: true,
+              provider: "google",
+              status: "connected"
+            }
+          },
+          status: "active"
+        }
+      ],
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              dueSoonHours: 24,
+              escalateOverdueHours: 48
+            }
+          }
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T12:40:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-evidence", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      launchEvidencePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      packet: {
+        activationStatus: string;
+        auditIntegrity: { valid: boolean };
+        exportSummary: { latestExportAt?: string; reportExports: number };
+        launchReadiness: typeof readinessPayload;
+        launchStatus: string;
+        ownerSignOff: { signedOffByName?: string; status: string };
+        tenantId: string;
+      };
+      success: boolean;
+    };
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.packet).toMatchObject({
+      activationStatus: "active",
+      auditIntegrity: {
+        valid: true
+      },
+      exportSummary: {
+        latestExportAt: "2026-06-25T12:30:00.000Z",
+        reportExports: 1
+      },
+      launchReadiness: readinessPayload,
+      launchStatus: "signed_off",
+      ownerSignOff: {
+        signedOffByName: "Ada Admin",
+        status: "signed_off"
+      },
+      tenantId: "tenant_northview"
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "implementation.manage"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("SELECT external_key, name, status, billing_status, settings");
+    expect(fakeClient.calls[5]?.text).toContain("SELECT settings");
+    expect(fakeClient.calls[6]?.text).toContain("record_type = 'launch_readiness'");
+    expect(fakeClient.calls[6]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[7]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[7]?.values).toEqual([
+      expectedTenantUuid,
+      expect.arrayContaining(["report_export", "tenant_health"])
+    ]);
+    expect(fakeClient.calls[8]?.text).toContain("record_type = 'launch_work_order'");
+    expect(fakeClient.calls[9]?.text).toContain("FROM enterprise_audit_log audit");
+    expect(fakeClient.calls[10]?.text).toContain("FROM enterprise_ai_generation_jobs");
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker launch evidence SQL failures without leaking Hyperdrive secrets", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failLaunchEvidenceOperationalSelect: true,
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              provider: "google",
+              status: "connected"
+            }
+          },
+          status: "active"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-evidence", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      launchEvidencePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "launch_evidence_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker district launch console production-disabled until cutover", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/district-launch-console", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_district_launch_console_read_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before Worker district launch console can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/district-launch-console", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      districtLaunchConsolePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when Worker district launch console tenant Hyperdrive cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/district-launch-console", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      districtLaunchConsolePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("reads Worker district launch console from PostgreSQL organization, usage, classroom, and assignment evidence", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const readinessPayload = {
+      blockers: 0,
+      checks: [
+        {
+          blocking: true,
+          category: "tenant_setup",
+          evidence: "All required steps complete",
+          id: "required_checklist",
+          message: "Required implementation steps are complete.",
+          status: "passed",
+          title: "Required rollout checklist"
+        }
+      ],
+      completedRequiredSteps: 8,
+      generatedAt: "2026-06-25T12:00:00.000Z",
+      ready: true,
+      requiredSteps: 8,
+      warnings: 0
+    };
+    const planUsagePayload = {
+      activeTeacherSeats: 3,
+      billingStatus: "active",
+      invitedTeacherSeats: 0,
+      organizationUsage: [
+        {
+          organizationUnitId: "unit_district",
+          organizationUnitName: "Northview District",
+          studentLimit: 1000,
+          studentsUsed: 300,
+          teacherSeatLimit: 80,
+          teacherSeatsUsed: 10
+        },
+        {
+          organizationUnitId: "unit_school",
+          organizationUnitName: "Northview High",
+          studentLimit: 400,
+          studentsUsed: 120,
+          teacherSeatLimit: 30,
+          teacherSeatsUsed: 3
+        }
+      ],
+      plan: "district",
+      studentLimit: 1000,
+      studentsUsed: 300,
+      teacherSeatLimit: 80,
+      teacherSeatsUsed: 10,
+      tenantId: "tenant_northview",
+      updatedAt: "2026-06-25T12:00:00.000Z"
+    };
+    const fakeClient = fakePostgresClient({
+      districtLaunchClassroomRows: [
+        {
+          external_key: "classroom_algebra",
+          organization_unit_external_key: "unit_school",
+          status: "active"
+        }
+      ],
+      districtLaunchOrganizationUnitRows: [
+        {
+          external_key: "unit_district",
+          name: "Northview District",
+          parent_external_key: null,
+          settings: {
+            studentLimit: 1000,
+            teacherSeatLimit: 80
+          },
+          status: "active",
+          type: "district"
+        },
+        {
+          external_key: "unit_school",
+          name: "Northview High",
+          parent_external_key: "unit_district",
+          settings: {
+            studentLimit: 400,
+            teacherSeatLimit: 30
+          },
+          status: "active",
+          type: "school"
+        }
+      ],
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              provider: "google",
+              status: "connected"
+            }
+          },
+          status: "active"
+        }
+      ],
+      progressAnalyticsAssignmentRows: [
+        {
+          classroom_external_key: "classroom_algebra",
+          created_at: new Date("2026-06-25T09:00:00.000Z"),
+          delivery_status: "delivered",
+          due_at: new Date("2026-07-01T09:00:00.000Z"),
+          external_key: "assignment_launch",
+          organization_unit_external_key: "unit_school",
+          resource_content: null,
+          resource_created_at: null,
+          resource_external_key: null,
+          resource_governance: null,
+          resource_grade_level: null,
+          resource_input: null,
+          resource_subject: null,
+          resource_title: null,
+          resource_type: null,
+          settings: {
+            classroomId: "classroom_algebra",
+            deliveryReadiness: {
+              blockers: [],
+              ready: true
+            },
+            studentCompletionRate: 0.75,
+            studentVisible: true
+          },
+          status: "assigned",
+          title: "Launch assignment"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      usageReportPlanUsageRows: [
+        sealedUsageOperationalRow({
+          externalKey: "plan_usage_snapshot",
+          payload: planUsagePayload,
+          recordType: "plan_usage_snapshot",
+          title: "Plan usage"
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T12:40:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/district-launch-console", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      districtLaunchConsolePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      console: {
+        activeSchools: number;
+        overallStatus: string;
+        schoolUnits: number;
+        tenantId: string;
+        totalUnits: number;
+        unitSummaries: {
+          activeAssignments: number;
+          deliveredAssignments: number;
+          launchStatus: string;
+          organizationUnitId: string;
+          studentsUsed: number;
+          teacherSeatsUsed: number;
+        }[];
+      };
+      success: boolean;
+    };
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      console: expect.objectContaining({
+        activeSchools: 1,
+        overallStatus: "launched",
+        schoolUnits: 1,
+        tenantId: "tenant_northview",
+        totalUnits: 2,
+        unitSummaries: expect.arrayContaining([
+          expect.objectContaining({
+            activeAssignments: 1,
+            deliveredAssignments: 1,
+            launchStatus: "launched",
+            organizationUnitId: "unit_school",
+            studentsUsed: 120,
+            teacherSeatsUsed: 3
+          })
+        ])
+      }),
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "implementation.manage"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("SELECT external_key, name, status, billing_status, settings");
+    expect(fakeClient.calls[5]?.text).toContain("record_type = 'launch_readiness'");
+    expect(fakeClient.calls[6]?.text).toContain("record_type = 'plan_usage_snapshot'");
+    expect(fakeClient.calls[7]?.text).toContain("unit.settings");
+    expect(fakeClient.calls[8]?.text).toContain("FROM enterprise_classrooms classrooms");
+    expect(fakeClient.calls[9]?.text).toContain("FROM enterprise_assignments assignments");
+    expect(fakeClient.calls[10]?.text).toContain("record_type = 'review_task'");
+    expect(fakeClient.calls[11]?.text).toContain("FROM enterprise_ai_generation_jobs");
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker district launch console SQL failures without leaking Hyperdrive secrets", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const readinessPayload = {
+      blockers: 0,
+      checks: [
+        {
+          blocking: true,
+          category: "tenant_setup",
+          id: "required_checklist",
+          message: "Required implementation steps are complete.",
+          status: "passed",
+          title: "Required rollout checklist"
+        }
+      ],
+      completedRequiredSteps: 8,
+      generatedAt: "2026-06-25T12:00:00.000Z",
+      ready: true,
+      requiredSteps: 8,
+      warnings: 0
+    };
+    const fakeClient = fakePostgresClient({
+      failDistrictLaunchOrganizationUnitsSelect: true,
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              provider: "google",
+              status: "connected"
+            }
+          },
+          status: "active"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      usageReportPlanUsageRows: [
+        sealedUsageOperationalRow({
+          externalKey: "plan_usage_snapshot",
+          payload: {
+            activeTeacherSeats: 1,
+            billingStatus: "active",
+            invitedTeacherSeats: 0,
+            organizationUsage: [],
+            plan: "district",
+            studentLimit: 100,
+            studentsUsed: 10,
+            teacherSeatLimit: 10,
+            teacherSeatsUsed: 1,
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-25T12:00:00.000Z"
+          },
+          recordType: "plan_usage_snapshot",
+          title: "Plan usage"
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/district-launch-console", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      districtLaunchConsolePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "district_launch_console_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker renewal evidence production-disabled until cutover", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/renewal-evidence", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_renewal_evidence_read_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before Worker renewal evidence can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/renewal-evidence", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      renewalEvidencePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when Worker renewal evidence tenant Hyperdrive cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/renewal-evidence", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      renewalEvidencePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("reads Worker renewal evidence from PostgreSQL usage, risk, audit, and customer-success evidence", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const periodStart = "2026-06-01T00:00:00.000Z";
+    const periodEnd = "2026-06-25T00:00:00.000Z";
+    const periodValues = [expectedTenantUuid, periodStart, periodEnd];
+    const sessionProof = createWorkerSessionProof();
+    const analyticsPayload = {
+      activeStudents: 360,
+      activeTeachers: 18,
+      approvalQueueCount: 7,
+      averageGenerationSeconds: 11.5,
+      byResourceType: [
+        { count: 90, resourceType: "worksheet" },
+        { count: 54, resourceType: "quiz" }
+      ],
+      pdfExportsThisMonth: 42,
+      resourcesGeneratedThisMonth: 144
+    };
+    const planUsagePayload = {
+      activeTeacherSeats: 18,
+      billingStatus: "active",
+      invitedTeacherSeats: 2,
+      organizationUsage: [
+        {
+          organizationUnitId: "org_northview_high",
+          organizationUnitName: "Northview High",
+          studentLimit: 1000,
+          studentsUsed: 240,
+          teacherSeatLimit: 40,
+          teacherSeatsUsed: 12
+        }
+      ],
+      plan: "district",
+      studentLimit: 2500,
+      studentsUsed: 360,
+      teacherSeatLimit: 120,
+      teacherSeatsUsed: 20,
+      tenantId: "tenant_northview",
+      updatedAt: "2026-06-25T09:00:00.000Z"
+    };
+    const readinessPayload = {
+      blockers: 0,
+      checks: [
+        {
+          blocking: true,
+          category: "tenant_setup",
+          evidence: "All required steps complete",
+          id: "required_checklist",
+          message: "Required implementation steps are complete.",
+          status: "passed",
+          title: "Required rollout checklist"
+        }
+      ],
+      completedRequiredSteps: 8,
+      generatedAt: "2026-06-25T12:00:00.000Z",
+      ready: true,
+      requiredSteps: 8,
+      warnings: 0
+    };
+    const customerSuccessPayload = {
+      goals: ["Renewal evidence ready"],
+      lifecycleStage: "renewal",
+      milestones: [
+        {
+          completedAt: "2026-06-24T12:00:00.000Z",
+          dueAt: "2026-06-30T00:00:00.000Z",
+          id: "success_renewal_packet",
+          ownerRole: "school_admin",
+          status: "completed",
+          title: "Prepare renewal evidence packet",
+          updatedAt: "2026-06-24T12:00:00.000Z"
+        },
+        {
+          completedAt: "2026-06-24T13:00:00.000Z",
+          dueAt: "2026-06-30T00:00:00.000Z",
+          id: "success_access_review",
+          ownerRole: "owner",
+          status: "completed",
+          title: "Complete access review",
+          updatedAt: "2026-06-24T13:00:00.000Z"
+        }
+      ],
+      ownerName: "Customer Success",
+      tenantId: "tenant_northview",
+      updatedAt: "2026-06-24T13:00:00.000Z"
+    };
+    const auditRow = sealedAuditRow({
+      action: "report.export.completed",
+      createdAt: "2026-06-24T12:00:00.000Z",
+      entityId: "report_renewal_evidence",
+      entityType: "report_export",
+      externalKey: "audit_renewal_export",
+      previousHash: "GENESIS"
+    });
+    const fakeClient = fakePostgresClient({
+      analyticsRows: [
+        sealedAnalyticsRow({
+          payload: analyticsPayload
+        })
+      ],
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      renewalEvidenceCustomerSuccessPlanRows: [
+        sealedUsageOperationalRow({
+          externalKey: "customer_success_plan",
+          payload: customerSuccessPayload,
+          recordType: "customer_success_plan",
+          title: "Customer success plan"
+        })
+      ],
+      renewalEvidenceOperationalRows: [],
+      riskRegisterTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            billing: {
+              billingEmail: "billing@northview.example",
+              renewalAt: "2026-08-01T00:00:00.000Z"
+            },
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              provider: "google",
+              status: "connected"
+            }
+          }
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      usageReportAuditActionActivityRows: [{ count: 1, label: "report.export.completed" }],
+      usageReportAuditCountRows: [{ audit_events: 1 }],
+      usageReportAuditRoleActivityRows: [{ count: 1, label: "owner" }],
+      usageReportBlockedPlanEventsCountRows: [{ blocked_plan_events: 0 }],
+      usageReportPlanUsageRows: [
+        sealedUsageOperationalRow({
+          externalKey: "plan_usage_snapshot",
+          payload: planUsagePayload,
+          recordType: "plan_usage_snapshot"
+        })
+      ],
+      usageReportPolicyViolationCountRows: [{ open_policy_violations: 0 }],
+      usageReportRecentAuditRows: [auditRow],
+      auditLogRows: [auditRow]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T12:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(
+        `https://api.digentra.example/api/enterprise/reports/renewal-evidence?periodStart=${encodeURIComponent(periodStart)}&periodEnd=${encodeURIComponent(periodEnd)}`,
+        {
+          headers: {
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          }
+        }
+      ),
+      renewalEvidencePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      packet: {
+        auditIntegrity: { valid: boolean };
+        customerSuccessPlan: { milestones: { id: string; status: string }[] };
+        daysToRenewal: number;
+        periodEnd: string;
+        periodStart: string;
+        readinessStatus: string;
+        renewalAt: string;
+        tenantHealth: { status: string };
+        tenantId: string;
+        usageSummary: { resourcesGenerated: number };
+      };
+      success: boolean;
+    };
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      packet: expect.objectContaining({
+        auditIntegrity: {
+          checkedAt: expect.any(String),
+          latestHash: auditRow.hash,
+          sealedEntries: 1,
+          totalEntries: 1,
+          valid: true
+        },
+        customerSuccessPlan: expect.objectContaining({
+          milestones: expect.arrayContaining([
+            expect.objectContaining({
+              id: "success_renewal_packet",
+              status: "completed"
+            })
+          ])
+        }),
+        daysToRenewal: 37,
+        periodEnd,
+        periodStart,
+        readinessStatus: "blocked",
+        renewalAt: "2026-08-01T00:00:00.000Z",
+        tenantHealth: expect.objectContaining({
+          status: "critical"
+        }),
+        tenantId: "tenant_northview",
+        usageSummary: expect.objectContaining({
+          resourcesGenerated: 144
+        })
+      }),
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "reports.export"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("SELECT external_key, name, billing_status, settings");
+    expect(fakeClient.calls[8]?.text).toContain("record_type = 'plan_usage_snapshot'");
+    expect(fakeClient.calls[9]?.values).toEqual(periodValues);
+    expect(fakeClient.calls[17]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[17]?.values).toEqual([
+      expectedTenantUuid,
+      expect.arrayContaining(["customer_success_plan", "report_export", "tenant_health"])
+    ]);
+    expect(fakeClient.calls[19]?.text).toContain("record_type = 'customer_success_plan'");
+    expect(fakeClient.calls[20]?.text).toContain("FROM enterprise_audit_log audit");
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker renewal evidence SQL failures without leaking Hyperdrive secrets", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failRenewalEvidenceOperationalSelect: true,
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: {
+            blockers: 0,
+            checks: [],
+            completedRequiredSteps: 1,
+            generatedAt: "2026-06-25T12:00:00.000Z",
+            ready: true,
+            requiredSteps: 1,
+            warnings: 0
+          },
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      riskRegisterTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            billing: {
+              billingEmail: "billing@northview.example",
+              renewalAt: "2026-08-01T00:00:00.000Z"
+            },
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              provider: "google",
+              status: "connected"
+            }
+          }
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/renewal-evidence", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      renewalEvidencePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "renewal_evidence_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -11290,6 +17334,737 @@ describe("Cloudflare API Worker", () => {
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the Worker template lineage route disabled until the read-model flag is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/lineage", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_template_lineage_read_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed template lineage ids before opening a Hyperdrive connection", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/%2E%2E%2Fsecret/lineage", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      templateLineagePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_path_parameter",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires DB-backed session authority for Worker template lineage", async () => {
+    const fakeClient = fakePostgresClient();
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/lineage", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      templateLineagePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(fakeClient.connect).not.toHaveBeenCalled();
+  });
+
+  it("fails closed when Hyperdrive tenant-data caching is enabled for template lineage", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/lineage", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      templateLineagePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("builds Worker template lineage from PostgreSQL template, audit, and assignment rows", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "school_north",
+          proof: sessionProof,
+          roles: ["teacher"]
+        })
+      ],
+      templateLineageTemplateRows: [
+        {
+          created_at: new Date("2026-06-20T09:00:00.000Z"),
+          current_version: 2,
+          external_key: "template_001",
+          governance: {
+            governanceStatus: "school_safe",
+            sourceApprovalId: "approval_001",
+            tags: ["science"]
+          },
+          id: legacyIdToUuid("enterprise_template", "template_001"),
+          lifecycle_status: "published",
+          name: "Ecosystem Investigation",
+          organization_unit_name: "Northview Elementary",
+          organization_unit_parent_external_key: "district_north",
+          owner_external_key: "user_admin",
+          owner_name: "Northview Admin",
+          owner_organization_unit_external_key: "school_north",
+          template: {
+            changeSummary: "Aligned for the spring inquiry unit.",
+            currentVersionId: "template_001_v2",
+            gradeBand: "Grade 5",
+            id: "template_001",
+            organizationUnitId: "school_north",
+            resource: {
+              createdAt: "2026-06-20T09:00:00.000Z",
+              gradeLevel: "Grade 5",
+              id: "resource_template_001",
+              input: {
+                resourceType: "worksheet",
+                subject: "Science",
+                topic: "Ecosystems"
+              },
+              resourceType: "worksheet",
+              sections: [{ heading: "Explore", body: "Compare two habitats." }],
+              subject: "Science",
+              title: "Ecosystem Investigation"
+            },
+            resourceType: "worksheet",
+            subject: "Science",
+            tags: ["legacy-tag"],
+            versionHistory: [
+              {
+                approved: true,
+                changeSummary: "Initial publication.",
+                createdAt: "2026-06-19T09:00:00.000Z",
+                governanceStatus: "school_safe",
+                gradeBand: "Grade 5",
+                id: "template_001_v1",
+                lifecycleStatus: "published",
+                resourceType: "worksheet",
+                subject: "Science",
+                tags: ["science"],
+                templateId: "template_001",
+                tenantId: "tenant_northview",
+                title: "Ecosystem Investigation",
+                version: 1,
+                visibility: "school"
+              }
+            ]
+          },
+          updated_at: new Date("2026-06-21T09:00:00.000Z"),
+          visibility: "school"
+        }
+      ],
+      templateLineageAuditRows: [
+        {
+          assignment_id: "assignment_001",
+          created_at: new Date("2026-06-22T10:30:00.000Z"),
+          entity_id: "template_001",
+          metadata: {
+            assignmentId: "assignment_001",
+            templateVersion: 2,
+            templateVersionId: "template_001_v2"
+          },
+          template_version: 2,
+          template_version_id: "template_001_v2"
+        }
+      ],
+      templateLineageAssignmentRows: [
+        {
+          classroom_external_key: "classroom_001",
+          classroom_name: "5A Science",
+          created_at: new Date("2026-06-22T10:00:00.000Z"),
+          delivery_status: "delivered",
+          due_at: new Date("2026-06-30T00:00:00.000Z"),
+          external_key: "assignment_001",
+          resource_content: {
+            sections: [{ heading: "Explore", body: "Compare two habitats." }]
+          },
+          resource_created_at: new Date("2026-06-22T10:00:00.000Z"),
+          resource_external_key: "resource_assignment_001",
+          resource_governance: {},
+          resource_grade_level: "Grade 5",
+          resource_input: {
+            resourceType: "worksheet",
+            subject: "Science",
+            topic: "Ecosystems"
+          },
+          resource_subject: "Science",
+          resource_title: "Ecosystem Investigation",
+          resource_type: "worksheet",
+          settings: {
+            classroomId: "classroom_001",
+            legacyAssignment: {
+              classroomId: "classroom_001",
+              sourceTemplateId: "template_001",
+              sourceTemplateVersion: 2,
+              sourceTemplateVersionId: "template_001_v2",
+              studentVisible: true
+            },
+            lms: {
+              status: "synced"
+            },
+            studentVisible: true
+          },
+          status: "assigned",
+          teacher_name: "Ms. Rivera",
+          title: "Ecosystem Investigation"
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T09:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/lineage", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      templateLineagePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      lineage: {
+        assignments: [
+          {
+            assignmentId: "assignment_001",
+            classroomName: "5A Science",
+            createdAt: "2026-06-22T10:30:00.000Z",
+            deliveryStatus: "delivered",
+            lmsSyncStatus: "synced",
+            sourceTemplateVersion: 2,
+            sourceTemplateVersionId: "template_001_v2",
+            status: "assigned",
+            studentVisible: true,
+            teacherName: "Ms. Rivera"
+          }
+        ],
+        generatedAt: "2026-06-25T09:00:00.000Z",
+        latestAssignmentAt: "2026-06-22T10:30:00.000Z",
+        rollbackAvailable: true,
+        template: {
+          createdById: "user_admin",
+          createdByName: "Northview Admin",
+          governanceStatus: "school_safe",
+          id: "template_001",
+          organizationUnitId: "school_north",
+          tags: ["science"],
+          title: "Ecosystem Investigation",
+          version: 2,
+          visibility: "school"
+        },
+        tenantId: "tenant_northview",
+        totalAssignments: 1,
+        versions: [
+          {
+            id: "template_001_v2",
+            version: 2
+          },
+          {
+            id: "template_001_v1",
+            version: 1
+          }
+        ]
+      },
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("BEGIN");
+    expect(sql).toContain("SELECT set_config('app.tenant_id', $1, true)");
+    expect(sql.some((entry) => entry.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("record_type = 'role_permission'"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_resource_templates templates"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("template.assignment.created"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_assignments assignments"))).toBe(true);
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker template lineage when the assignment read-model fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failTemplateLineageAssignmentsSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      templateLineageTemplateRows: [
+        {
+          created_at: new Date("2026-06-20T09:00:00.000Z"),
+          current_version: 1,
+          external_key: "template_001",
+          governance: {
+            governanceStatus: "school_safe"
+          },
+          id: legacyIdToUuid("enterprise_template", "template_001"),
+          lifecycle_status: "published",
+          name: "Ecosystem Investigation",
+          organization_unit_name: "Northview Elementary",
+          organization_unit_parent_external_key: "district_north",
+          owner_external_key: "user_admin",
+          owner_name: "Northview Admin",
+          owner_organization_unit_external_key: "school_north",
+          template: {
+            gradeBand: "Grade 5",
+            id: "template_001",
+            organizationUnitId: "school_north",
+            resourceType: "worksheet",
+            subject: "Science"
+          },
+          updated_at: new Date("2026-06-21T09:00:00.000Z"),
+          visibility: "school"
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/lineage", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      templateLineagePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "template_lineage_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the Worker student assignments route disabled until the read-model flag is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/students/student_001/assignments", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_student_assignments_read_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed student assignment ids before opening a Hyperdrive connection", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/students/%2E%2E%2Fsecret/assignments", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      studentAssignmentsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_path_parameter",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("denies Worker student assignment reads when a student targets another student", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "student_other"
+    });
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["student"] })],
+      studentAssignmentStudentRows: [
+        {
+          classroom_external_key: "classroom_001",
+          classroom_name: "5A Science",
+          organization_unit_external_key: "school_north",
+          status: "active",
+          student_external_key: "student_001",
+          student_name: "Student One",
+          teacher_external_key: "user_teacher"
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/students/student_001/assignments", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      studentAssignmentsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "student_assignments_scope_denied",
+      success: false
+    });
+    expect(sql).toContain("BEGIN");
+    expect(sql.some((entry) => entry.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_users students"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_assignments assignments"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("builds Worker student assignments from PostgreSQL with DB-backed session and scope authority", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "user_teacher"
+    });
+    const fakeClient = fakePostgresClient({
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "school_north",
+          proof: sessionProof,
+          roles: ["teacher"]
+        })
+      ],
+      studentAssignmentStudentRows: [
+        {
+          classroom_external_key: "classroom_001",
+          classroom_name: "5A Science",
+          organization_unit_external_key: "school_north",
+          status: "active",
+          student_external_key: "student_001",
+          student_name: "Student One",
+          teacher_external_key: "user_teacher"
+        }
+      ],
+      studentAssignmentRows: [
+        {
+          created_at: new Date("2026-06-22T10:00:00.000Z"),
+          delivery_status: "delivered",
+          due_at: new Date("2026-06-30T00:00:00.000Z"),
+          external_key: "assignment_001",
+          organization_unit_external_key: "school_north",
+          resource_content: {
+            sections: [{ heading: "Practice", body: "Solve five fraction problems." }]
+          },
+          resource_created_at: new Date("2026-06-22T10:00:00.000Z"),
+          resource_external_key: "resource_assignment_001",
+          resource_governance: {
+            status: "cleared"
+          },
+          resource_grade_level: "Grade 5",
+          resource_input: {
+            resourceType: "worksheet",
+            subject: "Mathematics",
+            topic: "Fractions"
+          },
+          resource_subject: "Mathematics",
+          resource_title: "Fractions practice",
+          resource_type: "worksheet",
+          settings: {
+            approvalId: "approval_001",
+            approvalStatus: "approved",
+            classroomId: "classroom_001",
+            deliveryReadiness: {
+              ready: true
+            },
+            lms: {
+              externalUrl: "https://lms.example/classes/5a/assignments/assignment_001",
+              integrationId: "canvas_northview",
+              name: "Canvas",
+              status: "synced",
+              syncedAt: "2026-06-22T10:05:00.000Z"
+            },
+            policyDecisionId: "policy_student_assignment_001",
+            standardIds: ["math.5.nf.a.1"],
+            studentCompletionRate: 42,
+            studentVisible: true
+          },
+          status: "assigned",
+          title: "Fractions practice"
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/students/student_001/assignments", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      studentAssignmentsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      assignments: [
+        {
+          approvalId: "approval_001",
+          approvalStatus: "approved",
+          classroomId: "classroom_001",
+          deliveryStatus: "delivered",
+          id: "assignment_001",
+          lmsExternalUrl: "https://lms.example/classes/5a/assignments/assignment_001",
+          lmsIntegrationId: "canvas_northview",
+          lmsName: "Canvas",
+          lmsSyncStatus: "synced",
+          lmsSyncedAt: "2026-06-22T10:05:00.000Z",
+          organizationUnitId: "school_north",
+          policyDecisionId: "policy_student_assignment_001",
+          resource: {
+            id: "resource_assignment_001",
+            title: "Fractions practice"
+          },
+          resourceType: "worksheet",
+          standardIds: ["math.5.nf.a.1"],
+          status: "assigned",
+          studentCompletionRate: 42,
+          studentVisible: true,
+          tenantId: "tenant_northview",
+          title: "Fractions practice"
+        }
+      ],
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("BEGIN");
+    expect(sql).toContain("SELECT set_config('app.tenant_id', $1, true)");
+    expect(sql.some((entry) => entry.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("record_type = 'role_permission'"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_users students"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_assignments assignments"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("assignments.settings->>'classroomId' = $2"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("SELECT hash") && entry.includes("FOR UPDATE"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_audit_log"))).toBe(true);
+    expect(fakeClient.calls.some((call) => call.values?.includes("student.assignments.read"))).toBe(true);
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker student assignments when the assignment read-model fails", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "user_teacher"
+    });
+    const fakeClient = fakePostgresClient({
+      failStudentAssignmentsSelect: true,
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "school_north",
+          proof: sessionProof,
+          roles: ["teacher"]
+        })
+      ],
+      studentAssignmentStudentRows: [
+        {
+          classroom_external_key: "classroom_001",
+          classroom_name: "5A Science",
+          organization_unit_external_key: "school_north",
+          status: "active",
+          student_external_key: "student_001",
+          student_name: "Student One",
+          teacher_external_key: "user_teacher"
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/students/student_001/assignments", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      studentAssignmentsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "student_assignments_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker student assignments when read audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "user_teacher"
+    });
+    const fakeClient = fakePostgresClient({
+      failStudentAssignmentsAuditInsert: true,
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "school_north",
+          proof: sessionProof,
+          roles: ["teacher"]
+        })
+      ],
+      studentAssignmentStudentRows: [
+        {
+          classroom_external_key: "classroom_001",
+          classroom_name: "5A Science",
+          organization_unit_external_key: "school_north",
+          status: "active",
+          student_external_key: "student_001",
+          student_name: "Student One",
+          teacher_external_key: "user_teacher"
+        }
+      ],
+      studentAssignmentRows: [
+        {
+          created_at: new Date("2026-06-22T10:00:00.000Z"),
+          delivery_status: "delivered",
+          due_at: new Date("2026-06-30T00:00:00.000Z"),
+          external_key: "assignment_001",
+          organization_unit_external_key: "school_north",
+          resource_content: {},
+          resource_created_at: new Date("2026-06-22T10:00:00.000Z"),
+          resource_external_key: "resource_assignment_001",
+          resource_governance: {},
+          resource_grade_level: "Grade 5",
+          resource_input: {
+            resourceType: "worksheet",
+            subject: "Mathematics"
+          },
+          resource_subject: "Mathematics",
+          resource_title: "Fractions practice",
+          resource_type: "worksheet",
+          settings: {
+            classroomId: "classroom_001",
+            studentVisible: true
+          },
+          status: "assigned",
+          title: "Fractions practice"
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T09:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/students/student_001/assignments", {
+        headers: {
+          "X-Digentra-Request-Id": "req_student_assignments_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      studentAssignmentsPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "student_assignments_unavailable",
+      requestId: "req_student_assignments_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_audit_log"))).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 });

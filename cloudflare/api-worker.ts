@@ -15,6 +15,9 @@ import {
   type QueueBindingLike,
   type QueueMessageLike
 } from "./api-worker/aiOutboxQueue";
+import {
+  readEnterpriseSnapshotCoreAuthorityFromPostgres
+} from "./api-worker/snapshotReadModel";
 
 type HyperdriveBinding = {
   connectionString: string;
@@ -36,6 +39,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL?: string;
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
   ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
+  ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL?: string;
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL?: string;
   ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL?: string;
@@ -58,14 +62,27 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL?: string;
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL?: string;
+  ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL?: string;
+  ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL?: string;
+  ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
+  ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL?: string;
+  ENABLE_WORKER_RISK_REGISTER_READ_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
+  ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_SNAPSHOT_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
+  ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL?: string;
+  ENABLE_WORKER_SSO_READINESS_READ_MODEL?: string;
+  ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL?: string;
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
+  ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL?: string;
+  ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_USAGE_REPORT_READ_MODEL?: string;
+  ENTERPRISE_METRICS_ACCESS_TOKEN?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
   ENTERPRISE_MEDIA_LOCAL_BASE_URL?: string;
   ENTERPRISE_MEDIA_STORAGE_ACCESS_KEY_ID?: string;
@@ -85,6 +102,11 @@ type ApiWorkerVariables = {
   startedAt: number;
 };
 
+type ApiWorkerHonoContext = Context<{
+  Bindings: ApiWorkerBindings;
+  Variables: ApiWorkerVariables;
+}>;
+
 type ApiWorkerConfig = {
   allowedHosts: Set<string>;
   allowedOrigins: Set<string>;
@@ -92,11 +114,13 @@ type ApiWorkerConfig = {
   frameAncestors: string;
   hstsMaxAge: string;
   isProduction: boolean;
+  metricsAccessToken?: string;
   releaseChannel: string;
   auditLogReadModelEnabled: boolean;
   auditLogIntegrityReadModelEnabled: boolean;
   accessibilityReadModelEnabled: boolean;
   analyticsReadModelEnabled: boolean;
+  curriculumCoverageReadModelEnabled: boolean;
   aiBudgetReadModelEnabled: boolean;
   aiEvaluationRegressionsReadModelEnabled: boolean;
   aiJobSubmissionWriteModelEnabled: boolean;
@@ -120,17 +144,29 @@ type ApiWorkerConfig = {
   continuityReadModelEnabled: boolean;
   generatedResourcesReadModelEnabled: boolean;
   incidentQueueReadModelEnabled: boolean;
+  implementationReadinessReadModelEnabled: boolean;
+  districtLaunchConsoleReadModelEnabled: boolean;
+  launchEvidenceReadModelEnabled: boolean;
   launchWorkOrderQueueReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
   lmsSyncQueueReadModelEnabled: boolean;
+  progressAnalyticsReadModelEnabled: boolean;
   procurementReadinessReadModelEnabled: boolean;
+  riskRegisterReadModelEnabled: boolean;
   reviewTaskQueueReadModelEnabled: boolean;
+  renewalEvidenceReadModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
+  snapshotReadModelEnabled: boolean;
   serviceHealthReadModelEnabled: boolean;
   sessionTokenAudience: string;
+  idpDirectoryReadinessReadModelEnabled: boolean;
+  ssoReadinessReadModelEnabled: boolean;
+  studentAssignmentsReadModelEnabled: boolean;
   supportSlaReadModelEnabled: boolean;
+  templateLineageReadModelEnabled: boolean;
   tenantDataHyperdriveCacheDisabled: boolean;
+  trustEvidenceReadModelEnabled: boolean;
   usageReportReadModelEnabled: boolean;
 };
 
@@ -196,6 +232,15 @@ type EnterpriseRole =
   | "teacher"
   | "student"
   | "reviewer";
+type TemplateVisibility = "private" | "school" | "district";
+type TemplateLifecycleStatus = "published" | "needs_review" | "archived";
+type TemplateGovernanceStatus = "school_safe" | "needs_review" | "blocked";
+type AssignmentStatus = "draft" | "assigned" | "in_progress" | "submitted" | "reviewed" | "closed";
+type AssignmentDeliveryStatus = "not_ready" | "ready" | "delivered" | "closed" | "blocked";
+type AssignmentLmsSyncStatus = "not_synced" | "synced" | "failed";
+type StudentSubmissionStatus = "not_started" | "submitted" | "reviewed" | "returned";
+type ProgressRiskLevel = "low" | "medium" | "high";
+type MasteryBand = "developing" | "approaching" | "secure" | "advanced";
 type ApprovalRequestType = "resource" | "template_version" | "session_policy_exception";
 type ReviewTaskStatus = "open" | "in_progress" | "completed" | "overdue" | "blocked";
 type ReviewTaskPriority = "low" | "normal" | "high" | "urgent";
@@ -326,7 +371,34 @@ type EnterpriseAiProviderSlaStatus =
   | "insufficient_data";
 type EnterpriseProcurementReadinessStatus = "ready" | "needs_attention" | "blocked";
 type EnterpriseTrustControlStatus = "met" | "needs_attention" | "blocked";
+type TrustEvidenceControlCategory =
+  | "identity"
+  | "security"
+  | "data"
+  | "governance"
+  | "operations"
+  | "accessibility"
+  | "content_safety";
+type LaunchReadinessCheckStatus = "passed" | "warning" | "blocked";
+type LaunchReadinessCheckCategory =
+  | "tenant_setup"
+  | "identity_security"
+  | "organization"
+  | "roster"
+  | "billing"
+  | "data_governance"
+  | "lms"
+  | "training"
+  | "capacity"
+  | "compliance"
+  | "branding"
+  | "ai_governance"
+  | "review_queue"
+  | "onboarding"
+  | "lms_sync"
+  | "policy";
 type EnterpriseTenantSsoStatus = "not_configured" | "configured" | "connected";
+type WorkerTenantStatus = "implementation" | "active" | "suspended";
 type WorkerTenantPlan = "pilot" | "school" | "district" | "enterprise";
 type WorkerBillingStatus = "trialing" | "active" | "past_due" | "paused";
 type WorkerPlanLimitMetric =
@@ -355,8 +427,55 @@ type EnterpriseTenantProcurementProfile = {
   legalHoldEnabled: boolean;
   name: string;
   ssoEnforcedForStaff: boolean;
+  ssoEnforcedForStudents: boolean;
   ssoProvider: string;
   ssoStatus: EnterpriseTenantSsoStatus;
+};
+type EnterpriseSsoReadinessStatus = "ready" | "needs_attention" | "blocked";
+type EnterpriseSsoReadinessSummary = {
+  activeStaffSessions: number;
+  adminMappings: number;
+  blockedSessionAttempts: number;
+  enabledMappings: number;
+  enforcedForStaff: boolean;
+  enforcedForStudents: boolean;
+  evidence: string[];
+  generatedAt: string;
+  latestEvaluationAt?: string;
+  latestSsoSessionAt?: string;
+  provider: string;
+  providerStatus: EnterpriseTenantSsoStatus;
+  recommendedActions: string[];
+  staffMappings: number;
+  status: EnterpriseSsoReadinessStatus;
+  tenantId: string;
+};
+type IdpDirectorySyncRunStatus = "completed" | "blocked" | "failed";
+type IdpDirectoryEventStatus =
+  | "queued"
+  | "processing"
+  | "completed"
+  | "retrying"
+  | "dead_letter";
+type IdpDirectorySyncMode = "dry_run" | "apply";
+type EnterpriseIdpDirectoryReadinessStatus = "ready" | "needs_attention" | "blocked";
+type EnterpriseIdpDirectoryReadinessSummary = {
+  blockedRuns: number;
+  completedRuns: number;
+  deadLetterEvents: number;
+  enabledJobs: number;
+  evidence: string[];
+  generatedAt: string;
+  jobsTotal: number;
+  latestRunAt?: string;
+  latestRunStatus?: IdpDirectorySyncRunStatus;
+  queuedEvents: number;
+  recommendedActions: string[];
+  retryingEvents: number;
+  status: EnterpriseIdpDirectoryReadinessStatus;
+  syncRunsTotal: number;
+  tenantId: string;
+  webhookConfigured: boolean;
 };
 
 type ProcurementOperationalCounts = {
@@ -370,6 +489,8 @@ type ProcurementOperationalCounts = {
   directoryEventsDeadLetter: number;
   directoryEventsQueued: number;
   directoryEventsRetrying: number;
+  directorySyncJobs: number;
+  directorySyncRuns: number;
   enabledClaimMappings: number;
   latestDirectorySyncAt?: string;
   latestDirectorySyncStatus?: string;
@@ -396,6 +517,128 @@ type ProcurementEvidenceItem = {
   label: string;
   ownerRole: EnterpriseRole;
   status: EnterpriseProcurementReadinessStatus;
+};
+
+type EnterpriseTrustEvidenceControl = {
+  action?: string;
+  category: TrustEvidenceControlCategory;
+  evidence: string[];
+  id: string;
+  label: string;
+  ownerRole: EnterpriseRole;
+  status: EnterpriseTrustControlStatus;
+};
+
+type EnterpriseTrustEvidenceSection = {
+  evidence: string[];
+  heading: string;
+  risks?: string[];
+  status: EnterpriseProcurementReadinessStatus;
+  summary: string;
+};
+
+type LaunchReadinessCheck = {
+  blocking: boolean;
+  category: LaunchReadinessCheckCategory;
+  evidence?: string;
+  id: string;
+  message: string;
+  status: LaunchReadinessCheckStatus;
+  title: string;
+};
+
+type LaunchReadinessReport = {
+  blockers: number;
+  checks: LaunchReadinessCheck[];
+  completedRequiredSteps: number;
+  generatedAt: string;
+  ready: boolean;
+  requiredSteps: number;
+  warnings: number;
+};
+
+type EnterpriseTrustEvidencePacket = {
+  accessibilitySummary: {
+    artifactsTotal: number;
+    blocked: number;
+    latestReviewAt?: string;
+    needsReview: number;
+    ready: number;
+    status: AccessibilityReadinessStatus;
+  };
+  auditIntegrity: AuditIntegrityReport;
+  controls: EnterpriseTrustEvidenceControl[];
+  dataGovernanceSummary: {
+    dataExports: number;
+    legalHoldEnabled: boolean;
+    latestRetentionRunAt?: string;
+    openDataSubjectRequests: number;
+    retentionDays: number;
+    retentionRuns: number;
+  };
+  executiveSummary: string[];
+  generatedAt: string;
+  identitySummary: {
+    directoryEventsDeadLetter: number;
+    directoryEventsQueued: number;
+    directoryEventsRetrying: number;
+    directorySyncJobs: number;
+    directorySyncRuns: number;
+    enabledClaimMappings: number;
+    enforcedForStaff: boolean;
+    latestDirectorySyncAt?: string;
+    latestDirectorySyncStatus?: string;
+    ssoProvider: string;
+    ssoStatus: EnterpriseTenantSsoStatus;
+    webhookConfigured: boolean;
+  };
+  launchReadiness: LaunchReadinessReport;
+  operationsSummary: {
+    activeIncidents: number;
+    averageServiceUptimePercent: number;
+    breachedIncidentSlas: number;
+    continuityStatus: ContinuityStatus;
+    degradedServices: number;
+    downServices: number;
+    failedBackups: number;
+    latestBackupAt?: string;
+    latestIncidentAt?: string;
+    latestRestoreDrillAt?: string;
+    latestSupportCaseAt?: string;
+    launchWorkOrdersBreached: number;
+    launchWorkOrdersOpen: number;
+    legalDocumentsExpired: number;
+    legalDocumentsPending: number;
+    legalPrivacyStatus: LegalPrivacyStatus;
+    postmortemRequired: number;
+    serviceHealthStatus: ServiceHealthStatus;
+    sev1Incidents: number;
+    sev2Incidents: number;
+    supportCasesActive: number;
+    supportCasesBreached: number;
+    supportCasesDueSoon: number;
+    supportSlaStatus: SupportSlaReadinessStatus;
+  };
+  policySummary: {
+    activeWorkOrders: number;
+    completedWorkOrders: number;
+    criticalOpenViolations: number;
+    enabledPolicies: number;
+    openViolations: number;
+  };
+  recommendedActions: string[];
+  rosterSummary: {
+    activeStudents: number;
+    activeTeachers: number;
+    deprovisionedTeachers: number;
+    openImportIssues: number;
+    rosterSyncRuns: number;
+  };
+  score: number;
+  sections: EnterpriseTrustEvidenceSection[];
+  status: EnterpriseProcurementReadinessStatus;
+  tenantId: string;
+  tenantName: string;
 };
 
 type AuditIntegrityReport = {
@@ -472,6 +715,400 @@ type GeneratedResourceRow = QueryResultRow & {
   tenant_external_key: string | null;
   title: string | null;
   updated_at: Date | string | null;
+};
+
+type WorkerTemplateLibraryItem = {
+  approved: boolean;
+  changeSummary?: string;
+  createdAt?: string;
+  createdById?: string;
+  createdByName?: string;
+  currentVersionApprovalId?: string;
+  currentVersionApprovalStatus?: string;
+  currentVersionId?: string;
+  gradeBand: string;
+  governanceNote?: string;
+  governanceStatus: TemplateGovernanceStatus;
+  id: string;
+  lastAssignedAt?: string;
+  lastAssignedByName?: string;
+  lastAssignedClassroomId?: string;
+  lastUsedAt?: string;
+  lastUsedByName?: string;
+  lifecycleStatus: TemplateLifecycleStatus;
+  organizationUnitId?: string;
+  organizationUnitName?: string;
+  provenanceSummary?: string;
+  resource?: GeneratedResource;
+  resourceType: string;
+  reviewDueAt?: string;
+  rollbackOfVersionId?: string;
+  rubric?: Record<string, unknown>;
+  sourceApprovalId?: string;
+  sourceApprovalStatus?: string;
+  sourceResourceId?: string;
+  sourceResourceTitle?: string;
+  standardIds?: string[];
+  subject: string;
+  tags: string[];
+  tenantId?: string;
+  title: string;
+  usageCount: number;
+  version: number;
+  versionCreatedAt?: string;
+  versionCreatedById?: string;
+  versionCreatedByName?: string;
+  versionHistory?: WorkerTemplateVersionSnapshot[];
+  visibility: TemplateVisibility;
+};
+
+type WorkerTemplateVersionSnapshot = {
+  approvalId?: string;
+  approvalStatus?: string;
+  approved: boolean;
+  changeSummary: string;
+  createdAt: string;
+  createdById?: string;
+  createdByName?: string;
+  governanceNote?: string;
+  governanceStatus: TemplateGovernanceStatus;
+  gradeBand: string;
+  id: string;
+  lifecycleStatus: TemplateLifecycleStatus;
+  organizationUnitId?: string;
+  organizationUnitName?: string;
+  provenanceSummary?: string;
+  resource?: GeneratedResource;
+  resourceType: string;
+  reviewDueAt?: string;
+  rollbackOfVersionId?: string;
+  rubric?: Record<string, unknown>;
+  sourceApprovalId?: string;
+  sourceApprovalStatus?: string;
+  sourceResourceId?: string;
+  sourceResourceTitle?: string;
+  standardIds?: string[];
+  subject: string;
+  tags: string[];
+  templateId: string;
+  tenantId?: string;
+  title: string;
+  version: number;
+  visibility: TemplateVisibility;
+};
+
+type WorkerTemplateAssignmentLineageItem = {
+  assignmentId: string;
+  classroomId: string;
+  classroomName?: string;
+  createdAt?: string;
+  deliveryStatus: AssignmentDeliveryStatus;
+  dueAt: string;
+  lmsSyncStatus?: AssignmentLmsSyncStatus;
+  sourceTemplateVersion?: number;
+  sourceTemplateVersionId?: string;
+  status: AssignmentStatus;
+  studentVisible: boolean;
+  teacherName?: string;
+  title: string;
+};
+
+type WorkerTemplateLineageReport = {
+  assignments: WorkerTemplateAssignmentLineageItem[];
+  generatedAt: string;
+  latestAssignmentAt?: string;
+  rollbackAvailable: boolean;
+  template: WorkerTemplateLibraryItem;
+  tenantId: string;
+  totalAssignments: number;
+  versions: WorkerTemplateVersionSnapshot[];
+};
+
+type WorkerStudentAssignment = Record<string, unknown> & {
+  classroomId: string;
+  deliveryReadiness: Record<string, unknown>;
+  deliveryStatus: AssignmentDeliveryStatus;
+  dueAt: string;
+  id: string;
+  resource?: GeneratedResource;
+  resourceType: string;
+  status: AssignmentStatus;
+  studentCompletionRate: number;
+  studentVisible: boolean;
+  tenantId: string;
+  title: string;
+};
+
+type WorkerProgressClassroom = {
+  classroomId: string;
+  classroomName: string;
+  gradeLevel: string;
+  studentCount: number;
+  subjectFocus: string[];
+  teacherId: string;
+  teacherName: string;
+};
+
+type WorkerProgressStudent = {
+  classroomId: string;
+  gradeLevel: string;
+  studentId: string;
+  studentName: string;
+};
+
+type WorkerProgressAssignment = {
+  classroomId: string;
+  deliveryReadiness: Record<string, unknown> & { blockers?: unknown[] };
+  deliveryStatus: AssignmentDeliveryStatus;
+  dueAt: string;
+  id: string;
+  lmsSyncStatus?: AssignmentLmsSyncStatus;
+  resource?: GeneratedResource;
+  standardIds?: string[];
+  status: AssignmentStatus;
+  studentCompletionRate: number;
+  studentVisible: boolean;
+};
+
+type WorkerProgressSubmission = {
+  assignmentId: string;
+  classroomId: string;
+  maxScore: number;
+  returnedAt?: string;
+  reviewedAt?: string;
+  rubricScores?: WorkerProgressRubricScore[];
+  score?: number;
+  status: StudentSubmissionStatus;
+  studentId: string;
+  submittedAt?: string;
+};
+
+type WorkerProgressRubricScore = {
+  maxScore: number;
+  score: number;
+  standardIds: string[];
+};
+
+type WorkerCurriculumStandard = {
+  code: string;
+  description: string;
+  gradeBand: string;
+  id: string;
+  subject: string;
+};
+
+type WorkerCurriculumCoverageReport = {
+  assessedStandards: number;
+  coverageRate: number;
+  coveredStandards: number;
+  gapStandards: WorkerCurriculumStandard[];
+  generatedAt: string;
+  masteryRate: number;
+  needsEvidenceStandards: WorkerCurriculumStandard[];
+  standards: number;
+  subjectSummaries: {
+    assessedStandards: number;
+    coverageRate: number;
+    coveredStandards: number;
+    gapCount: number;
+    masteryRate: number;
+    standards: number;
+    subject: string;
+  }[];
+  tenantId: string;
+};
+
+type WorkerProgressAnalytics = {
+  averageCompletionRate: number;
+  classroomsAtRisk: number;
+  classroomSummaries: {
+    activeAssignments: number;
+    averageCompletionRate: number;
+    classroomId: string;
+    classroomName: string;
+    deliveredAssignments: number;
+    gradeLevel: string;
+    interventionFlags: string[];
+    masteryBand: MasteryBand;
+    overdueAssignments: number;
+    riskLevel: ProgressRiskLevel;
+    studentCount: number;
+    subjectFocus: string[];
+    teacherId: string;
+    teacherName: string;
+  }[];
+  deliveredAssignments: number;
+  generatedAt: string;
+  interventionFlags: string[];
+  masteryBand: MasteryBand;
+  overdueAssignments: number;
+  riskLevel: ProgressRiskLevel;
+  standardSummaries: {
+    averageScore: number;
+    code: string;
+    description: string;
+    gradeBand: string;
+    masteryBand: MasteryBand;
+    reviewedSubmissions: number;
+    riskLevel: ProgressRiskLevel;
+    standardId: string;
+    subject: string;
+  }[];
+  studentSummaries: {
+    assignmentCount: number;
+    classroomId: string;
+    classroomName: string;
+    completionRate: number;
+    gradeLevel: string;
+    interventionFlags: string[];
+    lastActivityAt?: string;
+    masteryBand: MasteryBand;
+    overdueAssignments: number;
+    riskLevel: ProgressRiskLevel;
+    studentId: string;
+    studentName: string;
+    visibleAssignments: number;
+  }[];
+  studentsAtRisk: number;
+  subjectSummaries: {
+    assignmentCount: number;
+    averageCompletionRate: number;
+    deliveredAssignments: number;
+    masteryBand: MasteryBand;
+    riskLevel: ProgressRiskLevel;
+    subject: string;
+  }[];
+  tenantId: string;
+  visibleAssignments: number;
+};
+
+type TemplateLineageTemplateRow = QueryResultRow & {
+  created_at: Date | string | null;
+  current_version: number | string | null;
+  external_key: string | null;
+  governance: unknown;
+  id: string | null;
+  lifecycle_status: string | null;
+  name: string | null;
+  owner_external_key: string | null;
+  owner_name: string | null;
+  owner_organization_unit_external_key: string | null;
+  organization_unit_parent_external_key: string | null;
+  template: unknown;
+  updated_at: Date | string | null;
+  visibility: string | null;
+};
+
+type TemplateLineageAssignmentRow = QueryResultRow & {
+  classroom_external_key: string | null;
+  classroom_name: string | null;
+  created_at: Date | string | null;
+  delivery_status: string | null;
+  due_at: Date | string | null;
+  external_key: string | null;
+  resource_content: unknown;
+  resource_created_at: Date | string | null;
+  resource_external_key: string | null;
+  resource_governance: unknown;
+  resource_grade_level: string | null;
+  resource_input: unknown;
+  resource_subject: string | null;
+  resource_title: string | null;
+  resource_type: string | null;
+  settings: unknown;
+  status: string | null;
+  teacher_name: string | null;
+  title: string | null;
+};
+
+type TemplateLineageAuditRow = QueryResultRow & {
+  assignment_id: string | null;
+  created_at: Date | string | null;
+  entity_id: string | null;
+  metadata: unknown;
+  template_version: number | string | null;
+  template_version_id: string | null;
+};
+
+type StudentAssignmentsStudentRow = QueryResultRow & {
+  classroom_external_key: string | null;
+  classroom_name: string | null;
+  organization_unit_external_key: string | null;
+  status: string | null;
+  student_external_key: string | null;
+  student_name: string | null;
+  teacher_external_key: string | null;
+};
+
+type StudentAssignmentRow = QueryResultRow & {
+  created_at: Date | string | null;
+  delivery_status: string | null;
+  due_at: Date | string | null;
+  external_key: string | null;
+  organization_unit_external_key: string | null;
+  resource_content: unknown;
+  resource_created_at: Date | string | null;
+  resource_external_key: string | null;
+  resource_governance: unknown;
+  resource_grade_level: string | null;
+  resource_input: unknown;
+  resource_subject: string | null;
+  resource_title: string | null;
+  resource_type: string | null;
+  settings: unknown;
+  status: string | null;
+  title: string | null;
+};
+
+type ProgressClassroomRow = QueryResultRow & {
+  classroom_external_key: string | null;
+  grade_level: string | null;
+  name: string | null;
+  student_count: number | string | null;
+  subject_focus: unknown;
+  teacher_external_key: string | null;
+  teacher_name: string | null;
+};
+
+type ProgressStudentRow = QueryResultRow & {
+  classroom_external_key: string | null;
+  classroom_grade_level: string | null;
+  grade_level: string | null;
+  student_external_key: string | null;
+  student_name: string | null;
+};
+
+type ProgressAssignmentRow = StudentAssignmentRow & {
+  classroom_external_key: string | null;
+};
+
+type ProgressSubmissionRow = QueryResultRow & {
+  assignment_external_key: string | null;
+  assignment_settings: unknown;
+  feedback: unknown;
+  response: unknown;
+  reviewed_at: Date | string | null;
+  reviewed_by_external_key: string | null;
+  reviewed_by_name: string | null;
+  status: string | null;
+  student_external_key: string | null;
+  student_name: string | null;
+  submitted_at: Date | string | null;
+};
+
+type CurriculumStandardRow = OperationalRecordDigestRow & {
+  external_key: string | null;
+  payload: unknown;
+};
+
+type CurriculumCoverageAssignmentRow = QueryResultRow & {
+  external_key: string | null;
+  settings: unknown;
+};
+
+type CurriculumCoverageSubmissionRow = QueryResultRow & {
+  assignment_external_key: string | null;
+  feedback: unknown;
 };
 
 type EnterpriseAiBudgetSummary = {
@@ -705,6 +1342,246 @@ type WorkerPolicyViolation = {
   tenantId: string;
 };
 
+type WorkerPolicyRemediationEvidenceItem = {
+  action: PolicyAction;
+  actorName: string;
+  createdAt: string;
+  decisionId: string;
+  entityId?: string;
+  entityType: string;
+  reasons: string[];
+  resolutionNote?: string;
+  resolvedAt?: string;
+  resolvedBy?: string;
+  severity: PolicySeverity;
+  status: PolicyViolationStatus;
+  violationId: string;
+  workOrderCompletedAt?: string;
+  workOrderDueAt?: string;
+  workOrderId?: string;
+  workOrderOwnerName?: string;
+  workOrderPriority?: LaunchWorkOrderPriority;
+  workOrderStatus?: LaunchWorkOrderStatus;
+  workOrderTitle?: string;
+};
+
+type WorkerPolicyRemediationEvidence = {
+  activeWorkOrders: number;
+  completedWorkOrders: number;
+  criticalOpenViolations: number;
+  items: WorkerPolicyRemediationEvidenceItem[];
+  latestResolutionAt?: string;
+  openViolations: number;
+  resolvedViolations: number;
+  unresolvedWithoutWorkOrder: number;
+};
+
+type WorkerRiskSeverity = "info" | "warning" | "critical";
+type WorkerRiskStatus = "open" | "watch" | "resolved";
+type WorkerRiskCategory =
+  | "ai_safety"
+  | "policy"
+  | "launch"
+  | "security"
+  | "incident_response"
+  | "service_health"
+  | "continuity"
+  | "legal_privacy"
+  | "support_sla"
+  | "accessibility"
+  | "billing"
+  | "capacity"
+  | "data_governance"
+  | "customer_health";
+
+type WorkerRiskItem = {
+  category: WorkerRiskCategory;
+  detectedAt: string;
+  entityId?: string;
+  entityType?: string;
+  evidence?: string;
+  id: string;
+  message: string;
+  ownerRole?: EnterpriseRole;
+  recommendedAction: string;
+  severity: WorkerRiskSeverity;
+  status: WorkerRiskStatus;
+  title: string;
+};
+
+type WorkerRiskRegister = {
+  critical: number;
+  generatedAt: string;
+  info: number;
+  items: WorkerRiskItem[];
+  open: number;
+  resolved: number;
+  tenantId: string;
+  topRisks: WorkerRiskItem[];
+  total: number;
+  warning: number;
+  watch: number;
+};
+
+type RiskRegisterTenantProfile = EnterpriseTenantProcurementProfile & {
+  billingEmail?: string;
+  billingStatus: WorkerBillingStatus;
+  renewalAt?: string;
+  tenantHealth?: {
+    generatedAt?: string;
+    recommendedActions: string[];
+    score: number;
+    status: "healthy" | "watch" | "at_risk" | "critical";
+  };
+};
+
+type LaunchEvidenceTenantProfile = RiskRegisterTenantProfile & {
+  status: WorkerTenantStatus;
+};
+
+type WorkerImplementationChecklistSummary = {
+  blocked: number;
+  completed: number;
+  nextMilestone?: string;
+  percentComplete: number;
+  requiredRemaining: number;
+  total: number;
+};
+
+type WorkerLaunchEvidenceStatus =
+  | "blocked"
+  | "warning_ack_required"
+  | "ready_for_signoff"
+  | "signed_off";
+
+type WorkerLaunchApprovalGateRequirement = {
+  evidence?: string;
+  id: string;
+  label: string;
+  message: string;
+  ownerRole: EnterpriseRole;
+  status: "met" | "required" | "blocked";
+};
+
+type WorkerLaunchApprovalGate = {
+  criticalRisks: number;
+  launchBlockers: number;
+  recommendedActions: string[];
+  remediationActions: number;
+  requiredApproverRoles: EnterpriseRole[];
+  requirements: WorkerLaunchApprovalGateRequirement[];
+  status: "clear" | "approval_required" | "blocked";
+  warnings: number;
+};
+
+type WorkerLaunchEvidencePacket = {
+  activationStatus: WorkerTenantStatus;
+  aiSafetySummary: {
+    blocked: number;
+    highRisk: number;
+    needsReview: number;
+    total: number;
+  };
+  approvalGate: WorkerLaunchApprovalGate;
+  auditIntegrity: AuditIntegrityReport;
+  auditTrail: ReturnType<typeof auditEntryFromRow>[];
+  customerSuccessHandoff: {
+    lifecycleStage: string;
+    openMilestones: number;
+    blockedMilestones: number;
+    ownerName: string;
+    recommendedActions: string[];
+  };
+  evidenceItems: {
+    evidence?: string;
+    id: string;
+    label: string;
+    message: string;
+    status: LaunchReadinessCheckStatus | "complete" | "open";
+  }[];
+  exportSummary: {
+    latestExportAt?: string;
+    reportExports: number;
+  };
+  generatedAt: string;
+  implementationSummary: WorkerImplementationChecklistSummary;
+  launchReadiness: LaunchReadinessReport;
+  launchStatus: WorkerLaunchEvidenceStatus;
+  ownerSignOff: {
+    criticalRisksAcknowledged: boolean;
+    note?: string;
+    required: boolean;
+    signedOffAt?: string;
+    signedOffById?: string;
+    signedOffByName?: string;
+    status: "not_ready" | "ready" | "signed_off";
+    warningsAcknowledged: boolean;
+  };
+  policyRemediationEvidence: WorkerPolicyRemediationEvidence;
+  recommendedActions: string[];
+  reviewQueueSummary: {
+    open: number;
+    overdue: number;
+    urgent: number;
+  };
+  tenantId: string;
+  tenantName: string;
+};
+
+type WorkerDistrictLaunchUnitStatus = "implementation" | "active" | "paused" | "archived";
+type WorkerDistrictLaunchUnit = {
+  id: string;
+  name: string;
+  parentId?: string;
+  status: WorkerDistrictLaunchUnitStatus;
+  studentLimit: number;
+  teacherSeatLimit: number;
+  type: OrganizationUnitType;
+};
+
+type WorkerDistrictLaunchConsole = {
+  activeSchools: number;
+  aiSafetyBlocked: number;
+  aiSafetyNeedsReview: number;
+  blockedUnits: number;
+  capacityWarnings: number;
+  generatedAt: string;
+  launchBlockers: number;
+  launchedUnits: number;
+  needsAttentionUnits: number;
+  openReviewTasks: number;
+  overdueReviewTasks: number;
+  overallStatus: "blocked" | "needs_attention" | "ready" | "launched";
+  readyUnits: number;
+  recommendedActions: string[];
+  schoolUnits: number;
+  tenantId: string;
+  tenantName: string;
+  topRisks: string[];
+  totalUnits: number;
+  unitSummaries: {
+    activeAssignments: number;
+    aiSafetyNeedsReview: number;
+    averageCompletionRate: number;
+    blockers: string[];
+    classrooms: number;
+    deliveredAssignments: number;
+    launchStatus: "blocked" | "needs_attention" | "ready" | "launched";
+    openReviewTasks: number;
+    organizationStatus: WorkerDistrictLaunchUnitStatus;
+    organizationUnitId: string;
+    organizationUnitName: string;
+    overdueReviewTasks: number;
+    recommendedActions: string[];
+    studentLimit: number;
+    studentsUsed: number;
+    teacherSeatLimit: number;
+    teacherSeatsUsed: number;
+    type: OrganizationUnitType;
+    warnings: string[];
+  }[];
+};
+
 type WorkerReportBreakdownItem = {
   count: number;
   label: string;
@@ -733,6 +1610,116 @@ type WorkerUsageReport = {
     resourcesGenerated: number;
   };
   tenantId: string;
+};
+
+type WorkerCustomerSuccessMilestoneStatus =
+  | "not_started"
+  | "in_progress"
+  | "completed"
+  | "blocked";
+
+type WorkerCustomerSuccessLifecycleStage =
+  | "implementation"
+  | "launch"
+  | "adoption"
+  | "renewal";
+
+type WorkerCustomerSuccessMilestone = {
+  completedAt?: string;
+  dueAt?: string;
+  id: string;
+  note?: string;
+  ownerRole: EnterpriseRole;
+  status: WorkerCustomerSuccessMilestoneStatus;
+  title: string;
+  updatedAt?: string;
+};
+
+type WorkerCustomerSuccessPlan = {
+  goals: string[];
+  lifecycleStage: WorkerCustomerSuccessLifecycleStage;
+  milestones: WorkerCustomerSuccessMilestone[];
+  ownerName: string;
+  tenantId: string;
+  updatedAt: string;
+};
+
+type WorkerRiskRemediationPlan = {
+  actions: {
+    category: WorkerRiskCategory;
+    entityId?: string;
+    entityType?: string;
+    notificationId?: string;
+    ownerRole?: EnterpriseRole;
+    recommendedAction: string;
+    riskId: string;
+    severity: WorkerRiskSeverity;
+    status: WorkerRiskStatus;
+    title: string;
+  }[];
+  createdById: string;
+  createdByName: string;
+  critical: number;
+  generatedAt: string;
+  info: number;
+  note?: string;
+  notificationsCreated: number;
+  recommendedSequence: string[];
+  selectedRiskCount: number;
+  tenantId: string;
+  warning: number;
+};
+
+type WorkerTenantHealthSignal = {
+  evidence?: string;
+  id: string;
+  label: string;
+  message: string;
+  status: "positive" | "watch" | "risk";
+};
+
+type WorkerTenantHealthScore = {
+  daysToRenewal: number;
+  generatedAt: string;
+  recommendedActions: string[];
+  renewalAt: string;
+  score: number;
+  signals: WorkerTenantHealthSignal[];
+  status: "healthy" | "watch" | "at_risk" | "critical";
+};
+
+type WorkerRenewalEvidencePacket = {
+  auditIntegrity: AuditIntegrityReport;
+  capacity: WorkerPlanUsageSnapshot;
+  customerSuccessPlan: WorkerCustomerSuccessPlan;
+  daysToRenewal: number;
+  executiveSummary: string[];
+  generatedAt: string;
+  launchReadiness: LaunchReadinessReport;
+  periodEnd: string;
+  periodStart: string;
+  policyRemediationEvidence: WorkerPolicyRemediationEvidence;
+  proofPoints: string[];
+  readinessScore: number;
+  readinessStatus: "ready" | "needs_attention" | "blocked";
+  renewalAt: string;
+  requiredActions: string[];
+  riskRegister: WorkerRiskRegister;
+  riskRemediationPlan?: WorkerRiskRemediationPlan;
+  risks: {
+    evidence?: string;
+    id: string;
+    label: string;
+    message: string;
+    severity: WorkerRiskSeverity;
+  }[];
+  sections: {
+    heading: string;
+    items: string[];
+  }[];
+  tenantHealth: WorkerTenantHealthScore;
+  tenantId: string;
+  usageSummary: WorkerUsageReport["summary"];
 };
 
 type ProviderObservabilityPolicy = {
@@ -1319,6 +2306,11 @@ type OperationalRecordDigestRow = QueryResultRow & {
   payload_sha256: string | null;
   record_type: string | null;
 };
+type IdpDirectoryReadinessRow = OperationalRecordDigestRow & {
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
 
 type AnalyticsRow = OperationalRecordDigestRow & {
   record_type: string;
@@ -1407,6 +2399,7 @@ type WorkerSessionAuthorityRow = QueryResultRow & {
   user_organization_unit_name: string | null;
   user_external_key: string | null;
   user_id: string | null;
+  user_name: string | null;
   user_status: string | null;
 };
 
@@ -1417,6 +2410,7 @@ type WorkerSessionAuthority = {
   organizationUnitName?: string;
   roles: string[];
   userExternalKey: string;
+  userName: string;
   userUuid: string;
 };
 
@@ -1532,6 +2526,42 @@ const enterpriseRoles = new Set<EnterpriseRole>([
   "student",
   "reviewer"
 ]);
+const tenantWideTemplateRoles = new Set<EnterpriseRole>([
+  "owner",
+  "school_admin",
+  "curriculum_lead"
+]);
+const templateVisibilities = new Set<TemplateVisibility>(["private", "school", "district"]);
+const templateLifecycleStatuses = new Set<TemplateLifecycleStatus>([
+  "published",
+  "needs_review",
+  "archived"
+]);
+const templateGovernanceStatuses = new Set<TemplateGovernanceStatus>([
+  "school_safe",
+  "needs_review",
+  "blocked"
+]);
+const assignmentStatuses = new Set<AssignmentStatus>([
+  "draft",
+  "assigned",
+  "in_progress",
+  "submitted",
+  "reviewed",
+  "closed"
+]);
+const assignmentDeliveryStatuses = new Set<AssignmentDeliveryStatus>([
+  "not_ready",
+  "ready",
+  "delivered",
+  "closed",
+  "blocked"
+]);
+const assignmentLmsSyncStatuses = new Set<AssignmentLmsSyncStatus>([
+  "not_synced",
+  "synced",
+  "failed"
+]);
 const approvalRequestTypes = new Set<ApprovalRequestType>([
   "resource",
   "template_version",
@@ -1585,6 +2615,41 @@ const launchWorkOrderSlaEventTypes = new Set<LaunchWorkOrderSlaEventType>([
   "overdue",
   "breach_escalated",
   "due_date_changed"
+]);
+const customerSuccessMilestoneStatuses = new Set<WorkerCustomerSuccessMilestoneStatus>([
+  "not_started",
+  "in_progress",
+  "completed",
+  "blocked"
+]);
+const customerSuccessLifecycleStages = new Set<WorkerCustomerSuccessLifecycleStage>([
+  "implementation",
+  "launch",
+  "adoption",
+  "renewal"
+]);
+const launchReadinessCheckStatuses = new Set<LaunchReadinessCheckStatus>([
+  "passed",
+  "warning",
+  "blocked"
+]);
+const launchReadinessCheckCategories = new Set<LaunchReadinessCheckCategory>([
+  "tenant_setup",
+  "identity_security",
+  "organization",
+  "roster",
+  "billing",
+  "data_governance",
+  "lms",
+  "training",
+  "capacity",
+  "compliance",
+  "branding",
+  "ai_governance",
+  "review_queue",
+  "onboarding",
+  "lms_sync",
+  "policy"
 ]);
 const organizationUnitTypes = new Set<OrganizationUnitType>(["district", "school"]);
 const organizationUnitStatuses = new Set<OrganizationUnitStatus>([
@@ -1701,6 +2766,17 @@ const enterpriseTenantSsoStatuses = new Set<EnterpriseTenantSsoStatus>([
   "configured",
   "connected"
 ]);
+const workerTenantStatuses = new Set<WorkerTenantStatus>([
+  "implementation",
+  "active",
+  "suspended"
+]);
+const workerDistrictLaunchUnitStatuses = new Set<WorkerDistrictLaunchUnitStatus>([
+  "implementation",
+  "active",
+  "paused",
+  "archived"
+]);
 const workerTenantPlans = new Set<WorkerTenantPlan>([
   "pilot",
   "school",
@@ -1712,6 +2788,12 @@ const workerBillingStatuses = new Set<WorkerBillingStatus>([
   "active",
   "past_due",
   "paused"
+]);
+const tenantHealthStatuses = new Set<NonNullable<RiskRegisterTenantProfile["tenantHealth"]>["status"]>([
+  "healthy",
+  "watch",
+  "at_risk",
+  "critical"
 ]);
 const workerPlanLimitMetrics = new Set<WorkerPlanLimitMetric>([
   "teacher_seats",
@@ -1788,6 +2870,28 @@ const aiOperationsEvidenceExportProfiles = new Set<AiOperationsEvidenceExportPro
   "procurement"
 ]);
 const continuityRecordTypes = ["continuity_backup", "restore_drill"] as const;
+const riskRegisterOperationalRecordTypes = [
+  "accessibility_artifact",
+  "continuity_backup",
+  "data_subject_request",
+  "enterprise_incident",
+  "launch_work_order",
+  "legal_document",
+  "plan_limit_event",
+  "policy_violation",
+  "restore_drill",
+  "service_health_check",
+  "support_case",
+  "tenant_health"
+] as const;
+const launchEvidenceOperationalRecordTypes = [
+  ...riskRegisterOperationalRecordTypes,
+  "report_export"
+] as const;
+const renewalEvidenceOperationalRecordTypes = [
+  ...launchEvidenceOperationalRecordTypes,
+  "customer_success_plan"
+] as const;
 const procurementOperationalRecordTypes = [
   "accessibility_artifact",
   "compliance_policy",
@@ -1812,6 +2916,24 @@ const procurementOperationalRecordTypes = [
   "sso_claim_mapping",
   "support_case"
 ] as const;
+const idpDirectoryReadinessRecordTypes = [
+  "idp_directory_sync_job",
+  "idp_directory_sync_run",
+  "idp_directory_event"
+] as const;
+const idpDirectorySyncRunStatuses = new Set<IdpDirectorySyncRunStatus>([
+  "completed",
+  "blocked",
+  "failed"
+]);
+const idpDirectoryEventStatuses = new Set<IdpDirectoryEventStatus>([
+  "queued",
+  "processing",
+  "completed",
+  "retrying",
+  "dead_letter"
+]);
+const idpDirectorySyncModes = new Set<IdpDirectorySyncMode>(["dry_run", "apply"]);
 const serviceHealthReadModelSql = `
 SELECT external_key, status, title, payload, updated_at
 FROM enterprise_operational_records
@@ -1895,6 +3017,67 @@ FROM enterprise_tenants
 WHERE id = $1
   AND deleted_at IS NULL
 LIMIT 1
+`;
+const ssoReadinessClaimMappingsSql = `
+SELECT external_key, status, payload, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'sso_claim_mapping'
+  AND deleted_at IS NULL
+ORDER BY order_index ASC, updated_at DESC, external_key ASC
+`;
+const ssoReadinessActiveStaffSessionsSql = `
+SELECT COUNT(DISTINCT staff_sessions.id)::int AS active_staff_sessions
+FROM enterprise_sessions staff_sessions
+JOIN enterprise_users users
+  ON users.id = staff_sessions.user_id
+  AND users.tenant_id = staff_sessions.tenant_id
+  AND users.deleted_at IS NULL
+JOIN enterprise_user_roles roles
+  ON roles.user_id = users.id
+  AND roles.tenant_id = staff_sessions.tenant_id
+WHERE staff_sessions.tenant_id = $1
+  AND staff_sessions.status = 'active'
+  AND staff_sessions.revoked_at IS NULL
+  AND staff_sessions.expires_at > now()
+  AND users.status = 'active'
+  AND users.user_type = 'staff'
+  AND roles.role <> 'student'
+`;
+const ssoReadinessAuditSignalsSql = `
+SELECT
+  COUNT(*) FILTER (
+    WHERE audit.action = 'session.blocked'
+      AND (
+        audit.metadata->>'reason' ~* 'sso|identity provider|claim'
+        OR audit.metadata->>'blockReason' ~* 'sso|identity provider|claim'
+      )
+  )::int AS blocked_session_attempts,
+  MAX(audit.created_at) FILTER (
+    WHERE audit.action = 'sso.claims.evaluated'
+  ) AS latest_evaluation_at,
+  MAX(audit.created_at) FILTER (
+    WHERE audit.action = 'session.created'
+      AND audit.metadata->>'source' = 'sso'
+  ) AS latest_sso_session_at
+FROM enterprise_audit_log audit
+WHERE audit.tenant_id = $1
+`;
+const idpDirectoryReadinessSql = `
+SELECT external_key, record_type, status, title, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = ANY($2::text[])
+  AND deleted_at IS NULL
+ORDER BY
+  CASE record_type
+    WHEN 'idp_directory_sync_run' THEN 0
+    WHEN 'idp_directory_sync_job' THEN 1
+    ELSE 2
+  END,
+  updated_at DESC,
+  external_key ASC
 `;
 const procurementOperationalReadModelSql = `
 SELECT external_key, record_type, status, title, payload, updated_at
@@ -2291,6 +3474,63 @@ WHERE tenant_id = $1
 ORDER BY updated_at DESC, external_key ASC
 LIMIT 1
 `;
+const implementationReadinessReadModelSql = `
+SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'launch_readiness'
+  AND deleted_at IS NULL
+ORDER BY updated_at DESC, external_key ASC
+LIMIT 1
+`;
+const launchEvidenceTenantProfileSql = `
+SELECT external_key, name, status, billing_status, settings
+FROM enterprise_tenants
+WHERE id = $1
+  AND deleted_at IS NULL
+LIMIT 1
+`;
+const districtLaunchOrganizationUnitsSql = `
+SELECT unit.external_key, unit.name, parent.external_key AS parent_external_key,
+  unit.status, unit.type, unit.settings
+FROM enterprise_organization_units unit
+LEFT JOIN enterprise_organization_units parent
+  ON parent.id = unit.parent_id
+  AND parent.tenant_id = unit.tenant_id
+  AND parent.deleted_at IS NULL
+WHERE unit.tenant_id = $1
+  AND unit.deleted_at IS NULL
+  AND unit.type IN ('district', 'school')
+ORDER BY unit.type ASC, unit.name ASC, unit.external_key ASC
+`;
+const districtLaunchClassroomsSql = `
+SELECT classrooms.external_key, classrooms.status,
+  org.external_key AS organization_unit_external_key
+FROM enterprise_classrooms classrooms
+LEFT JOIN enterprise_organization_units org
+  ON org.id = classrooms.organization_unit_id
+  AND org.tenant_id = classrooms.tenant_id
+  AND org.deleted_at IS NULL
+WHERE classrooms.tenant_id = $1
+  AND classrooms.deleted_at IS NULL
+ORDER BY classrooms.name ASC, classrooms.external_key ASC
+`;
+const riskRegisterTenantProfileSql = `
+SELECT external_key, name, billing_status, settings
+FROM enterprise_tenants
+WHERE id = $1
+  AND deleted_at IS NULL
+LIMIT 1
+`;
+const riskRegisterOperationalReadModelSql = `
+SELECT external_key, record_type, status, title, severity, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = ANY($2::text[])
+  AND deleted_at IS NULL
+ORDER BY record_type ASC, order_index ASC, updated_at DESC, external_key ASC
+`;
 const generatedResourcesReadModelSql = `
 SELECT resources.id::text AS id,
   tenants.external_key AS tenant_external_key,
@@ -2319,6 +3559,15 @@ SELECT external_key, record_type, payload, payload_sha256, payload_integrity_ver
 FROM enterprise_operational_records
 WHERE tenant_id = $1
   AND record_type = 'plan_usage_snapshot'
+  AND deleted_at IS NULL
+ORDER BY updated_at DESC, external_key ASC
+LIMIT 1
+`;
+const renewalEvidenceCustomerSuccessPlanSql = `
+SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'customer_success_plan'
   AND deleted_at IS NULL
 ORDER BY updated_at DESC, external_key ASC
 LIMIT 1
@@ -2610,7 +3859,7 @@ RETURNING events.id::text AS id,
 `;
 const workerSessionAuthoritySql = `
 SELECT sessions.external_key, sessions.status, sessions.expires_at, sessions.revoked_at,
-  sessions.token_hash, users.id::text AS user_id,
+  sessions.token_hash, users.id::text AS user_id, users.name AS user_name,
   users.external_key AS user_external_key, users.status AS user_status,
   user_org.external_key AS user_organization_unit_external_key,
   user_org.name AS user_organization_unit_name,
@@ -2645,6 +3894,297 @@ SELECT EXISTS (
     AND permissions.external_key = ANY($2::text[])
     AND permissions.payload->'permissions' ? $3
 ) AS allowed
+`;
+const workerRoleAnyPermissionSql = `
+SELECT EXISTS (
+  SELECT 1
+  FROM enterprise_operational_records permissions
+  WHERE permissions.tenant_id = $1
+    AND permissions.record_type = 'role_permission'
+    AND permissions.deleted_at IS NULL
+    AND permissions.external_key = ANY($2::text[])
+    AND permissions.payload->'permissions' ?| $3::text[]
+) AS allowed
+`;
+const studentAssignmentsStudentReadModelSql = `
+SELECT students.external_key AS student_external_key,
+  students.name AS student_name,
+  students.status,
+  student_org.external_key AS organization_unit_external_key,
+  classrooms.external_key AS classroom_external_key,
+  classrooms.name AS classroom_name,
+  teachers.external_key AS teacher_external_key
+FROM enterprise_users students
+LEFT JOIN enterprise_organization_units student_org
+  ON student_org.id = students.organization_unit_id
+  AND student_org.tenant_id = students.tenant_id
+  AND student_org.deleted_at IS NULL
+LEFT JOIN enterprise_classrooms classrooms
+  ON classrooms.external_key = students.metadata->>'classroomId'
+  AND classrooms.tenant_id = students.tenant_id
+  AND classrooms.deleted_at IS NULL
+LEFT JOIN enterprise_users teachers
+  ON teachers.id = classrooms.teacher_user_id
+  AND teachers.tenant_id = students.tenant_id
+  AND teachers.deleted_at IS NULL
+WHERE students.tenant_id = $1
+  AND students.external_key = $2
+  AND students.user_type = 'student'
+  AND students.deleted_at IS NULL
+LIMIT 1
+`;
+const studentAssignmentsReadModelSql = `
+SELECT assignments.external_key, assignments.title, assignments.status,
+  assignments.delivery_status, assignments.due_at, assignments.settings,
+  assignments.created_at,
+  org.external_key AS organization_unit_external_key,
+  resources.external_key AS resource_external_key,
+  resources.title AS resource_title,
+  resources.resource_type AS resource_type,
+  resources.subject AS resource_subject,
+  resources.grade_level AS resource_grade_level,
+  resources.input AS resource_input,
+  resources.content AS resource_content,
+  resources.governance AS resource_governance,
+  resources.created_at AS resource_created_at
+FROM enterprise_assignments assignments
+LEFT JOIN enterprise_organization_units org
+  ON org.id = assignments.organization_unit_id
+  AND org.tenant_id = assignments.tenant_id
+  AND org.deleted_at IS NULL
+LEFT JOIN enterprise_resources resources
+  ON resources.id = assignments.resource_id
+  AND resources.tenant_id = assignments.tenant_id
+  AND resources.deleted_at IS NULL
+WHERE assignments.tenant_id = $1
+  AND assignments.deleted_at IS NULL
+  AND assignments.settings->>'classroomId' = $2
+  AND COALESCE((assignments.settings->>'studentVisible')::boolean, false) = true
+ORDER BY assignments.due_at ASC NULLS LAST, assignments.created_at DESC
+`;
+const progressAnalyticsClassroomsReadModelSql = `
+SELECT classrooms.external_key AS classroom_external_key,
+  classrooms.name,
+  classrooms.grade_level,
+  classrooms.student_count,
+  classrooms.subject_focus,
+  teachers.external_key AS teacher_external_key,
+  teachers.name AS teacher_name
+FROM enterprise_classrooms classrooms
+LEFT JOIN enterprise_users teachers
+  ON teachers.id = classrooms.teacher_user_id
+  AND teachers.tenant_id = classrooms.tenant_id
+  AND teachers.deleted_at IS NULL
+WHERE classrooms.tenant_id = $1
+  AND classrooms.deleted_at IS NULL
+  AND classrooms.status = 'active'
+ORDER BY classrooms.name ASC, classrooms.external_key ASC
+`;
+const progressAnalyticsStudentsReadModelSql = `
+SELECT students.external_key AS student_external_key,
+  students.name AS student_name,
+  students.metadata->>'classroomId' AS classroom_external_key,
+  students.metadata->>'gradeLevel' AS grade_level,
+  classrooms.grade_level AS classroom_grade_level
+FROM enterprise_users students
+LEFT JOIN enterprise_classrooms classrooms
+  ON classrooms.external_key = students.metadata->>'classroomId'
+  AND classrooms.tenant_id = students.tenant_id
+  AND classrooms.deleted_at IS NULL
+WHERE students.tenant_id = $1
+  AND students.user_type = 'student'
+  AND students.status = 'active'
+  AND students.deleted_at IS NULL
+ORDER BY students.name ASC, students.external_key ASC
+`;
+const progressAnalyticsAssignmentsReadModelSql = `
+SELECT assignments.external_key, assignments.title, assignments.status,
+  assignments.delivery_status, assignments.due_at, assignments.settings,
+  assignments.created_at,
+  assignments.settings->>'classroomId' AS classroom_external_key,
+  org.external_key AS organization_unit_external_key,
+  resources.external_key AS resource_external_key,
+  resources.title AS resource_title,
+  resources.resource_type AS resource_type,
+  resources.subject AS resource_subject,
+  resources.grade_level AS resource_grade_level,
+  resources.input AS resource_input,
+  resources.content AS resource_content,
+  resources.governance AS resource_governance,
+  resources.created_at AS resource_created_at
+FROM enterprise_assignments assignments
+LEFT JOIN enterprise_organization_units org
+  ON org.id = assignments.organization_unit_id
+  AND org.tenant_id = assignments.tenant_id
+  AND org.deleted_at IS NULL
+LEFT JOIN enterprise_resources resources
+  ON resources.id = assignments.resource_id
+  AND resources.tenant_id = assignments.tenant_id
+  AND resources.deleted_at IS NULL
+WHERE assignments.tenant_id = $1
+  AND assignments.deleted_at IS NULL
+ORDER BY assignments.due_at ASC NULLS LAST, assignments.created_at DESC
+`;
+const progressAnalyticsSubmissionsReadModelSql = `
+SELECT assignments.external_key AS assignment_external_key,
+  assignments.settings AS assignment_settings,
+  students.external_key AS student_external_key,
+  students.name AS student_name,
+  reviewers.external_key AS reviewed_by_external_key,
+  reviewers.name AS reviewed_by_name,
+  submissions.status,
+  submissions.response,
+  submissions.feedback,
+  submissions.submitted_at,
+  submissions.reviewed_at
+FROM enterprise_student_submissions submissions
+LEFT JOIN enterprise_assignments assignments
+  ON assignments.id = submissions.assignment_id
+  AND assignments.tenant_id = submissions.tenant_id
+  AND assignments.deleted_at IS NULL
+LEFT JOIN enterprise_users students
+  ON students.id = submissions.student_user_id
+  AND students.tenant_id = submissions.tenant_id
+  AND students.deleted_at IS NULL
+LEFT JOIN enterprise_users reviewers
+  ON reviewers.id = submissions.reviewed_by_user_id
+  AND reviewers.tenant_id = submissions.tenant_id
+  AND reviewers.deleted_at IS NULL
+WHERE submissions.tenant_id = $1
+  AND submissions.deleted_at IS NULL
+ORDER BY submissions.submitted_at DESC NULLS LAST, submissions.created_at DESC
+`;
+const progressAnalyticsCurriculumStandardsReadModelSql = `
+SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'curriculum_standard'
+  AND deleted_at IS NULL
+ORDER BY order_index ASC, external_key ASC
+`;
+const curriculumCoverageAssignmentsReadModelSql = `
+SELECT assignments.external_key, assignments.settings
+FROM enterprise_assignments assignments
+WHERE assignments.tenant_id = $1
+  AND assignments.deleted_at IS NULL
+ORDER BY assignments.created_at DESC, assignments.external_key ASC
+`;
+const curriculumCoverageSubmissionRubricScoresReadModelSql = `
+SELECT assignments.external_key AS assignment_external_key,
+  submissions.feedback
+FROM enterprise_student_submissions submissions
+LEFT JOIN enterprise_assignments assignments
+  ON assignments.id = submissions.assignment_id
+  AND assignments.tenant_id = submissions.tenant_id
+  AND assignments.deleted_at IS NULL
+WHERE submissions.tenant_id = $1
+  AND submissions.deleted_at IS NULL
+ORDER BY submissions.submitted_at DESC NULLS LAST, submissions.created_at DESC
+`;
+const curriculumCoverageCurriculumStandardsReadModelSql =
+  progressAnalyticsCurriculumStandardsReadModelSql;
+const latestAuditHashForUpdateSql = `
+SELECT hash
+FROM enterprise_audit_log
+WHERE tenant_id = $1
+ORDER BY created_at DESC, id DESC
+LIMIT 1
+FOR UPDATE
+`;
+const workerAuditLogInsertSql = `
+INSERT INTO enterprise_audit_log (
+  id, tenant_id, external_key, actor_user_id, request_id, action, entity_type, entity_id,
+  ip_address, user_agent, metadata, previous_hash, hash, created_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::inet, $10, $11, $12, $13, $14)
+ON CONFLICT (id) DO NOTHING
+`;
+const templateLineageTemplateReadModelSql = `
+SELECT templates.id::text, templates.external_key,
+  owners.external_key AS owner_external_key,
+  owners.name AS owner_name,
+  owner_org.external_key AS owner_organization_unit_external_key,
+  template_org.name AS organization_unit_name,
+  template_org_parent.external_key AS organization_unit_parent_external_key,
+  templates.name, templates.visibility, templates.lifecycle_status,
+  templates.current_version, templates.template, templates.governance,
+  templates.created_at, templates.updated_at
+FROM enterprise_resource_templates templates
+LEFT JOIN enterprise_users owners
+  ON owners.id = templates.owner_user_id
+  AND owners.tenant_id = templates.tenant_id
+  AND owners.deleted_at IS NULL
+LEFT JOIN enterprise_organization_units owner_org
+  ON owner_org.id = owners.organization_unit_id
+  AND owner_org.tenant_id = owners.tenant_id
+  AND owner_org.deleted_at IS NULL
+LEFT JOIN enterprise_organization_units template_org
+  ON template_org.tenant_id = templates.tenant_id
+  AND template_org.external_key = templates.template->>'organizationUnitId'
+  AND template_org.deleted_at IS NULL
+LEFT JOIN enterprise_organization_units template_org_parent
+  ON template_org_parent.id = template_org.parent_id
+  AND template_org_parent.tenant_id = template_org.tenant_id
+  AND template_org_parent.deleted_at IS NULL
+WHERE templates.tenant_id = $1
+  AND templates.external_key = $2
+  AND templates.deleted_at IS NULL
+LIMIT 1
+`;
+const templateLineageAssignmentsReadModelSql = `
+SELECT assignments.external_key, assignments.title, assignments.status,
+  assignments.delivery_status, assignments.due_at, assignments.settings,
+  assignments.created_at,
+  resources.external_key AS resource_external_key,
+  resources.title AS resource_title,
+  resources.resource_type AS resource_type,
+  resources.subject AS resource_subject,
+  resources.grade_level AS resource_grade_level,
+  resources.input AS resource_input,
+  resources.content AS resource_content,
+  resources.governance AS resource_governance,
+  resources.created_at AS resource_created_at,
+  classrooms.external_key AS classroom_external_key,
+  classrooms.name AS classroom_name,
+  teachers.name AS teacher_name
+FROM enterprise_assignments assignments
+LEFT JOIN enterprise_resources resources
+  ON resources.id = assignments.resource_id
+  AND resources.tenant_id = assignments.tenant_id
+  AND resources.deleted_at IS NULL
+LEFT JOIN enterprise_classrooms classrooms
+  ON classrooms.external_key = assignments.settings->>'classroomId'
+  AND classrooms.tenant_id = assignments.tenant_id
+  AND classrooms.deleted_at IS NULL
+LEFT JOIN enterprise_users teachers
+  ON teachers.id = classrooms.teacher_user_id
+  AND teachers.tenant_id = assignments.tenant_id
+  AND teachers.deleted_at IS NULL
+WHERE assignments.tenant_id = $1
+  AND assignments.deleted_at IS NULL
+  AND (
+    assignments.settings->'legacyAssignment'->>'sourceTemplateId' = $2
+    OR EXISTS (
+      SELECT 1
+      FROM enterprise_audit_log audit
+      WHERE audit.tenant_id = assignments.tenant_id
+        AND audit.action = 'template.assignment.created'
+        AND audit.entity_id = $2
+        AND audit.metadata->>'assignmentId' = assignments.external_key
+    )
+  )
+ORDER BY assignments.created_at DESC, assignments.external_key
+`;
+const templateLineageAuditReadModelSql = `
+SELECT audit.entity_id, audit.metadata, audit.created_at,
+  audit.metadata->>'assignmentId' AS assignment_id,
+  audit.metadata->>'templateVersion' AS template_version,
+  audit.metadata->>'templateVersionId' AS template_version_id
+FROM enterprise_audit_log audit
+WHERE audit.tenant_id = $1
+  AND audit.action = 'template.assignment.created'
+  AND audit.entity_id = $2
+ORDER BY audit.created_at DESC
 `;
 const auditLogIntegrityReadModelSql = `
 SELECT audit.external_key, tenants.external_key AS tenant_external_key,
@@ -2786,6 +4326,7 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     frameAncestors: headerValue(env.API_WORKER_FRAME_ANCESTORS, "'none'"),
     hstsMaxAge: headerValue(env.API_WORKER_HSTS_MAX_AGE, "63072000"),
     isProduction,
+    metricsAccessToken: nonEmptyString(env.ENTERPRISE_METRICS_ACCESS_TOKEN),
     releaseChannel: headerValue(env.API_WORKER_RELEASE_CHANNEL, "local"),
     auditLogReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AUDIT_LOG_READ_MODEL,
@@ -2797,6 +4338,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     accessibilityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL, false),
     analyticsReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ANALYTICS_READ_MODEL, false),
+    curriculumCoverageReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL,
+      false
+    ),
     aiBudgetReadModelEnabled: boolEnabled(env.ENABLE_WORKER_AI_BUDGET_READ_MODEL, false),
     aiEvaluationRegressionsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL,
@@ -2886,18 +4431,46 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL,
       false
     ),
+    implementationReadinessReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL,
+      false
+    ),
+    districtLaunchConsoleReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL,
+      false
+    ),
+    launchEvidenceReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL,
+      false
+    ),
     launchWorkOrderQueueReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL,
       false
     ),
     legalPrivacyReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL, false),
     lmsSyncQueueReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL, false),
+    progressAnalyticsReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL,
+      false
+    ),
     procurementReadinessReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL,
       false
     ),
+    riskRegisterReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_RISK_REGISTER_READ_MODEL,
+      false
+    ),
     reviewTaskQueueReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL,
+      false
+    ),
+    renewalEvidenceReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL,
+      false
+    ),
+    snapshotReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_SNAPSHOT_READ_MODEL,
       false
     ),
     requireHyperdrive: boolEnabled(env.REQUIRE_HYPERDRIVE, isProduction),
@@ -2907,10 +4480,30 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       false
     ),
     sessionTokenAudience: sessionTokenAudienceFor(env, isProduction),
+    idpDirectoryReadinessReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL,
+      false
+    ),
+    ssoReadinessReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_SSO_READINESS_READ_MODEL,
+      false
+    ),
+    studentAssignmentsReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL,
+      false
+    ),
     supportSlaReadModelEnabled: boolEnabled(env.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL, false),
+    templateLineageReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL,
+      false
+    ),
     tenantDataHyperdriveCacheDisabled: boolEnabled(
       env.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA,
       true
+    ),
+    trustEvidenceReadModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL,
+      false
     ),
     usageReportReadModelEnabled: boolEnabled(env.ENABLE_WORKER_USAGE_REPORT_READ_MODEL, false)
   };
@@ -3539,6 +5132,80 @@ function requestSessionProof(request: Request): string | undefined {
   return sanitizedEnterpriseSessionProof(bearerMatch?.[1]);
 }
 
+function requestMetricsToken(request: Request): string | undefined {
+  const authorization = request.headers.get("Authorization")?.trim();
+  const bearerMatch = authorization?.match(/^Bearer\s+(.+)$/i);
+
+  return nonEmptyString(bearerMatch?.[1]) ??
+    nonEmptyString(request.headers.get("X-Digentra-Metrics-Token"));
+}
+
+async function timingSafeTokenMatch(
+  provided: string | undefined,
+  expected: string | undefined
+): Promise<boolean> {
+  if (!provided || !expected) {
+    return false;
+  }
+
+  const encoder = new TextEncoder();
+  const providedDigest = encoder.encode(await sha256Hex(provided));
+  const expectedDigest = encoder.encode(await sha256Hex(expected));
+  const subtle = crypto.subtle as SubtleCrypto & {
+    timingSafeEqual?(
+      left: ArrayBuffer | ArrayBufferView,
+      right: ArrayBuffer | ArrayBufferView
+    ): boolean;
+  };
+
+  if (typeof subtle.timingSafeEqual === "function") {
+    return subtle.timingSafeEqual(providedDigest, expectedDigest);
+  }
+
+  let diff = providedDigest.length ^ expectedDigest.length;
+
+  for (let index = 0; index < Math.max(providedDigest.length, expectedDigest.length); index += 1) {
+    diff |= (providedDigest[index] ?? 0) ^ (expectedDigest[index] ?? 0);
+  }
+
+  return diff === 0;
+}
+
+async function unauthorizedMetricsResponse(
+  c: ApiWorkerHonoContext
+): Promise<Response | undefined> {
+  const config = c.get("config");
+
+  if (!config.isProduction) {
+    return undefined;
+  }
+
+  if (!config.metricsAccessToken) {
+    return c.json(
+      {
+        error: "metrics_access_token_not_configured",
+        ok: false,
+        service: serviceName
+      },
+      503
+    );
+  }
+
+  if (await timingSafeTokenMatch(requestMetricsToken(c.req.raw), config.metricsAccessToken)) {
+    return undefined;
+  }
+
+  c.header("WWW-Authenticate", 'Bearer realm="digentra-metrics"');
+
+  return c.json(
+    {
+      error: "Metrics access token is required.",
+      ok: false
+    },
+    401
+  );
+}
+
 function base64UrlJsonPayload(value: string): unknown {
   const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
   const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
@@ -3614,6 +5281,7 @@ function sessionAuthorityFromQueryRow(row: QueryResultRow): WorkerSessionAuthori
   const organizationUnitId = nonEmptyString(authority.user_organization_unit_external_key);
   const organizationUnitName = nonEmptyString(authority.user_organization_unit_name);
   const userExternalKey = nonEmptyString(authority.user_external_key);
+  const userName = nonEmptyString(authority.user_name);
   const userUuid = nonEmptyString(authority.user_id);
 
   if (
@@ -3623,6 +5291,7 @@ function sessionAuthorityFromQueryRow(row: QueryResultRow): WorkerSessionAuthori
     !authority.token_hash ||
     !externalKey ||
     !userExternalKey ||
+    !userName ||
     !userUuid ||
     !expiresAt ||
     roles.length === 0 ||
@@ -3638,6 +5307,7 @@ function sessionAuthorityFromQueryRow(row: QueryResultRow): WorkerSessionAuthori
     ...(organizationUnitName ? { organizationUnitName } : {}),
     roles,
     userExternalKey,
+    userName,
     userUuid
   };
 }
@@ -3694,6 +5364,24 @@ async function assertWorkerPermission(input: {
     input.tenantUuid,
     input.roles,
     input.permission
+  ]);
+  const allowed = result.rows[0]?.allowed === true;
+
+  if (!allowed) {
+    throw new WorkerAuthorizationError(403, "enterprise_permission_denied");
+  }
+}
+
+async function assertWorkerAnyPermission(input: {
+  client: PostgresClientLike;
+  permissions: string[];
+  roles: string[];
+  tenantUuid: string;
+}): Promise<void> {
+  const result = await input.client.query(workerRoleAnyPermissionSql, [
+    input.tenantUuid,
+    input.roles,
+    input.permissions
   ]);
   const allowed = result.rows[0]?.allowed === true;
 
@@ -4523,8 +6211,283 @@ function procurementTenantProfileFromRow(
     legalHoldEnabled: booleanValue(securityPolicy.legalHoldEnabled, false),
     name: nonEmptyString(row.name) ?? tenantExternalKey,
     ssoEnforcedForStaff: booleanValue(sso.enforcedForStaff, false),
+    ssoEnforcedForStudents: booleanValue(sso.enforcedForStudents, false),
     ssoProvider: nonEmptyString(sso.provider) ?? "unconfigured",
     ssoStatus: tenantSsoStatus(sso.status)
+  };
+}
+
+function ssoMappingRoles(row: QueryResultRow): EnterpriseRole[] {
+  const payload = isRecord(row.payload) ? row.payload : {};
+
+  return stringArray(payload.assignedRoles).filter((role): role is EnterpriseRole =>
+    enterpriseRoles.has(role as EnterpriseRole)
+  );
+}
+
+function ssoMappingStatus(row: QueryResultRow): string {
+  const payload = isRecord(row.payload) ? row.payload : {};
+
+  return nonEmptyString(payload.status) ?? nonEmptyString(row.status) ?? "disabled";
+}
+
+function buildSsoReadinessSummaryFromPostgres(input: {
+  activeStaffSessions: number;
+  auditSignalsRow?: QueryResultRow;
+  mappingRows: QueryResultRow[];
+  tenantExternalKey: string;
+  tenantProfile: EnterpriseTenantProcurementProfile;
+}): EnterpriseSsoReadinessSummary {
+  const enabledMappings = input.mappingRows.filter((row) => ssoMappingStatus(row) === "enabled");
+  const staffMappings = enabledMappings.filter((row) =>
+    ssoMappingRoles(row).some((role) => role !== "student")
+  );
+  const adminMappings = enabledMappings.filter((row) =>
+    ssoMappingRoles(row).some((role) =>
+      ["owner", "school_admin", "curriculum_lead"].includes(role)
+    )
+  );
+  const blockedSessionAttempts = nonNegativeInteger(
+    input.auditSignalsRow?.blocked_session_attempts,
+    0
+  );
+  const latestEvaluationAt = isoTimestamp(input.auditSignalsRow?.latest_evaluation_at);
+  const latestSsoSessionAt = isoTimestamp(input.auditSignalsRow?.latest_sso_session_at);
+  const providerConnected = input.tenantProfile.ssoStatus === "connected";
+  const hasStaffMapping = staffMappings.length > 0;
+  const staffEnforcementReady =
+    input.tenantProfile.ssoEnforcedForStaff &&
+    providerConnected &&
+    hasStaffMapping;
+  const status: EnterpriseSsoReadinessStatus =
+    input.tenantProfile.ssoEnforcedForStaff && (!providerConnected || !hasStaffMapping)
+      ? "blocked"
+      : !input.tenantProfile.ssoEnforcedForStaff || !adminMappings.length
+        ? "needs_attention"
+        : "ready";
+
+  return {
+    activeStaffSessions: input.activeStaffSessions,
+    adminMappings: adminMappings.length,
+    blockedSessionAttempts,
+    enabledMappings: enabledMappings.length,
+    enforcedForStaff: input.tenantProfile.ssoEnforcedForStaff,
+    enforcedForStudents: input.tenantProfile.ssoEnforcedForStudents,
+    evidence: [
+      `${input.tenantProfile.ssoProvider} is ${input.tenantProfile.ssoStatus}`,
+      input.tenantProfile.ssoEnforcedForStaff ? "Staff SSO enforced" : "Staff SSO optional",
+      `${staffMappings.length} enabled staff mapping(s)`,
+      `${adminMappings.length} privileged admin mapping(s)`,
+      `${input.activeStaffSessions} active staff session(s)`
+    ],
+    generatedAt: new Date().toISOString(),
+    ...(latestEvaluationAt ? { latestEvaluationAt } : {}),
+    ...(latestSsoSessionAt ? { latestSsoSessionAt } : {}),
+    provider: input.tenantProfile.ssoProvider,
+    providerStatus: input.tenantProfile.ssoStatus,
+    recommendedActions: [
+      ...(!providerConnected ? ["Connect the identity provider before procurement sign-off."] : []),
+      ...(!input.tenantProfile.ssoEnforcedForStaff
+        ? ["Require SSO for staff before district launch."]
+        : []),
+      ...(!hasStaffMapping ? ["Enable at least one staff SSO claim mapping."] : []),
+      ...(!adminMappings.length ? ["Enable an admin SSO claim mapping for district operators."] : []),
+      ...(blockedSessionAttempts ? ["Review blocked SSO/session attempts in the audit log."] : []),
+      ...(staffEnforcementReady && !latestSsoSessionAt
+        ? ["Run an SSO session smoke test before procurement review."]
+        : [])
+    ].slice(0, 6),
+    staffMappings: staffMappings.length,
+    status,
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function idpDirectoryReadinessRowFromQueryRow(row: QueryResultRow): IdpDirectoryReadinessRow {
+  return {
+    external_key: nonEmptyString(row.external_key) ?? "",
+    payload: row.payload,
+    payload_integrity_version: nonEmptyString(row.payload_integrity_version) ?? null,
+    payload_sha256: nonEmptyString(row.payload_sha256) ?? null,
+    record_type: nonEmptyString(row.record_type) ?? null,
+    status: nonEmptyString(row.status) ?? null,
+    title: nonEmptyString(row.title) ?? null,
+    updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
+      ? row.updated_at
+      : null
+  };
+}
+
+async function idpDirectoryPayloadFromRow(
+  row: IdpDirectoryReadinessRow
+): Promise<Record<string, unknown>> {
+  await assertOperationalRecordPayloadDigest(row);
+
+  if (!isRecord(row.payload)) {
+    throw new Error("invalid_idp_directory_readiness_payload");
+  }
+
+  return row.payload;
+}
+
+function requiredSetValue<T extends string>(
+  value: unknown,
+  allowed: Set<T>,
+  errorCode: string
+): T {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !allowed.has(candidate as T)) {
+    throw new Error(errorCode);
+  }
+
+  return candidate as T;
+}
+
+function idpDirectorySummaryMetrics(payload: Record<string, unknown>) {
+  const summary = isRecord(payload.summary) ? payload.summary : {};
+
+  return {
+    errors: nonNegativeInteger(summary.errors, 0),
+    staffToCreate: nonNegativeInteger(summary.staffToCreate, 0),
+    staffToDeprovision: nonNegativeInteger(summary.staffToDeprovision, 0),
+    staffToUpdate: nonNegativeInteger(summary.staffToUpdate, 0),
+    warnings: nonNegativeInteger(summary.warnings, 0)
+  };
+}
+
+async function buildIdpDirectoryReadinessSummaryFromPostgres(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): Promise<EnterpriseIdpDirectoryReadinessSummary> {
+  const jobs: { enabled: boolean; webhookConfigured: boolean }[] = [];
+  const runs: {
+    appliedAt?: string;
+    createdAt?: string;
+    mode: IdpDirectorySyncMode;
+    providerName: string;
+    status: IdpDirectorySyncRunStatus;
+    summary: ReturnType<typeof idpDirectorySummaryMetrics>;
+    updatedAt?: string;
+  }[] = [];
+  const eventStatuses: IdpDirectoryEventStatus[] = [];
+
+  for (const queryRow of input.rows) {
+    const row = idpDirectoryReadinessRowFromQueryRow(queryRow);
+    const payload = await idpDirectoryPayloadFromRow(row);
+    const recordType = requiredSetValue(
+      row.record_type,
+      new Set(idpDirectoryReadinessRecordTypes),
+      "invalid_idp_directory_readiness_record_type"
+    );
+
+    if (recordType === "idp_directory_sync_job") {
+      jobs.push({
+        enabled: booleanValue(payload.enabled, false),
+        webhookConfigured:
+          booleanValue(payload.webhookEnabled, false) &&
+          booleanValue(payload.webhookSecretConfigured, false)
+      });
+      continue;
+    }
+
+    if (recordType === "idp_directory_sync_run") {
+      runs.push({
+        appliedAt: isoTimestamp(payload.appliedAt),
+        createdAt: isoTimestamp(payload.createdAt),
+        mode: requiredSetValue(
+          payload.mode,
+          idpDirectorySyncModes,
+          "invalid_idp_directory_sync_run_mode"
+        ),
+        providerName:
+          nonEmptyString(payload.providerName) ??
+          nonEmptyString(row.title) ??
+          nonEmptyString(row.external_key) ??
+          "Unknown provider",
+        status: requiredSetValue(
+          payload.status ?? row.status,
+          idpDirectorySyncRunStatuses,
+          "invalid_idp_directory_sync_run_status"
+        ),
+        summary: idpDirectorySummaryMetrics(payload),
+        updatedAt: isoTimestamp(row.updated_at)
+      });
+      continue;
+    }
+
+    eventStatuses.push(
+      requiredSetValue(
+        payload.status ?? row.status,
+        idpDirectoryEventStatuses,
+        "invalid_idp_directory_event_status"
+      )
+    );
+  }
+
+  runs.sort((left, right) => {
+    const leftTimestamp = Date.parse(left.appliedAt ?? left.createdAt ?? left.updatedAt ?? "");
+    const rightTimestamp = Date.parse(right.appliedAt ?? right.createdAt ?? right.updatedAt ?? "");
+
+    return (Number.isFinite(rightTimestamp) ? rightTimestamp : 0) -
+      (Number.isFinite(leftTimestamp) ? leftTimestamp : 0);
+  });
+
+  const latestRun = runs[0];
+  const completedRuns = runs.filter((run) => run.status === "completed").length;
+  const blockedRuns = runs.filter((run) => run.status === "blocked").length;
+  const enabledJobs = jobs.filter((job) => job.enabled).length;
+  const queuedEvents = eventStatuses.filter(
+    (status) => status === "queued" || status === "processing"
+  ).length;
+  const retryingEvents = eventStatuses.filter((status) => status === "retrying").length;
+  const deadLetterEvents = eventStatuses.filter((status) => status === "dead_letter").length;
+  const webhookConfigured = jobs.some((job) => job.webhookConfigured);
+  const status: EnterpriseIdpDirectoryReadinessStatus =
+    deadLetterEvents > 0 || latestRun?.status === "blocked"
+      ? "blocked"
+      : latestRun?.status === "completed" || enabledJobs > 0
+        ? "ready"
+        : "needs_attention";
+  const latestRunAt = latestRun?.appliedAt ?? latestRun?.createdAt ?? latestRun?.updatedAt;
+
+  return {
+    blockedRuns,
+    completedRuns,
+    deadLetterEvents,
+    enabledJobs,
+    evidence: latestRun
+      ? [
+          `${latestRun.providerName} ${latestRun.mode} run ${latestRun.status}`,
+          `${latestRun.summary.staffToCreate} create, ${latestRun.summary.staffToUpdate} update, ${latestRun.summary.staffToDeprovision} deprovision`,
+          `${latestRun.summary.errors} error(s), ${latestRun.summary.warnings} warning(s)`,
+          `${queuedEvents} queued, ${retryingEvents} retrying, ${deadLetterEvents} dead-lettered event(s)`
+        ]
+      : [
+          "No IdP directory sync run has been recorded.",
+          `${enabledJobs} enabled scheduled job(s)`,
+          `${queuedEvents} queued, ${retryingEvents} retrying, ${deadLetterEvents} dead-lettered event(s)`
+    ],
+    generatedAt: new Date().toISOString(),
+    jobsTotal: jobs.length,
+    ...(latestRunAt ? { latestRunAt } : {}),
+    ...(latestRun ? { latestRunStatus: latestRun.status } : {}),
+    queuedEvents,
+    recommendedActions: [
+      ...(deadLetterEvents ? ["Resolve dead-lettered IdP directory events."] : []),
+      ...(latestRun?.status === "blocked"
+        ? ["Fix blocked IdP directory sync issues and rerun reconciliation."]
+        : []),
+      ...(!latestRun && !enabledJobs
+        ? ["Run an IdP directory dry-run and apply clean reconciliation results."]
+        : []),
+      ...(!webhookConfigured ? ["Configure a signed IdP webhook before automated rollout."] : [])
+    ].slice(0, 6),
+    retryingEvents,
+    status,
+    syncRunsTotal: runs.length,
+    tenantId: input.tenantExternalKey,
+    webhookConfigured
   };
 }
 
@@ -4555,6 +6518,8 @@ function procurementOperationalCountsFromRows(
     directoryEventsDeadLetter: 0,
     directoryEventsQueued: 0,
     directoryEventsRetrying: 0,
+    directorySyncJobs: 0,
+    directorySyncRuns: 0,
     enabledClaimMappings: 0,
     openDataSubjectRequests: 0,
     openImportIssues: 0,
@@ -4626,7 +6591,12 @@ function procurementOperationalCountsFromRows(
         }
         break;
       }
+      case "idp_directory_sync_job": {
+        counts.directorySyncJobs += 1;
+        break;
+      }
       case "idp_directory_sync_run": {
+        counts.directorySyncRuns += 1;
         counts.latestDirectorySyncStatus =
           counts.latestDirectorySyncStatus ??
           nonEmptyString(payload.status) ??
@@ -5115,6 +7085,550 @@ function buildProcurementReadinessPacket(input: {
     tenantId: input.tenantExternalKey,
     tenantName: input.tenantProfile.name,
     trustEvidenceScore
+  };
+}
+
+function trustEvidenceStatusFromControls(
+  controls: readonly EnterpriseTrustEvidenceControl[]
+): EnterpriseProcurementReadinessStatus {
+  if (controls.some((control) => control.status === "blocked")) {
+    return "blocked";
+  }
+
+  return controls.some((control) => control.status === "needs_attention")
+    ? "needs_attention"
+    : "ready";
+}
+
+function launchCheckStatus(status: EnterpriseTrustControlStatus): LaunchReadinessCheckStatus {
+  if (status === "blocked") {
+    return "blocked";
+  }
+
+  return status === "needs_attention" ? "warning" : "passed";
+}
+
+function buildTrustEvidenceLaunchReadiness(
+  controls: readonly EnterpriseTrustEvidenceControl[]
+): LaunchReadinessReport {
+  const launchControlIds = new Set([
+    "sso_claim_mapping",
+    "data_governance",
+    "policy_remediation",
+    "incident_response",
+    "service_health",
+    "continuity",
+    "support_sla",
+    "accessibility",
+    "launch_operations"
+  ]);
+  const checks: LaunchReadinessCheck[] = controls
+    .filter((control) => launchControlIds.has(control.id))
+    .map((control) => ({
+      blocking: control.status === "blocked",
+      category: control.id === "support_sla"
+        ? "onboarding"
+        : control.id === "launch_operations"
+          ? "capacity"
+          : control.id === "policy_remediation"
+            ? "policy"
+            : control.id === "data_governance"
+              ? "compliance"
+              : control.id === "accessibility"
+                ? "compliance"
+                : "ai_governance",
+      evidence: control.evidence.join(" | "),
+      id: `trust_${control.id}`,
+      message: control.action ?? control.evidence[0] ?? control.label,
+      status: launchCheckStatus(control.status),
+      title: control.label
+    }));
+  const blockers = checks.filter((check) => check.status === "blocked").length;
+  const warnings = checks.filter((check) => check.status === "warning").length;
+
+  return {
+    blockers,
+    checks,
+    completedRequiredSteps: checks.filter((check) => check.status === "passed").length,
+    generatedAt: new Date().toISOString(),
+    ready: blockers === 0 && warnings === 0,
+    requiredSteps: checks.length,
+    warnings
+  };
+}
+
+function buildEnterpriseTrustEvidencePacketFromPostgres(input: {
+  accessibility: ReturnType<typeof buildAccessibilitySummary>;
+  auditIntegrity: AuditIntegrityReport;
+  continuity: ReturnType<typeof buildContinuitySummary>;
+  counts: ProcurementOperationalCounts;
+  incidentQueue: EnterpriseIncidentQueueSummary;
+  launchWorkOrders: LaunchWorkOrderQueueSummary;
+  legalPrivacy: ReturnType<typeof buildLegalPrivacySummary>;
+  serviceHealth: ReturnType<typeof buildServiceHealthSummary>;
+  supportSla: ReturnType<typeof buildSupportSlaSummary>;
+  tenantExternalKey: string;
+  tenantProfile: EnterpriseTenantProcurementProfile;
+}): EnterpriseTrustEvidencePacket {
+  const ssoReady =
+    input.tenantProfile.ssoStatus === "connected" &&
+    input.tenantProfile.ssoEnforcedForStaff;
+  const dataReady =
+    input.tenantProfile.dataRetentionDays > 0 &&
+    input.tenantProfile.allowedEmailDomains.length > 0;
+  const controls: EnterpriseTrustEvidenceControl[] = [
+    {
+      action: input.auditIntegrity.valid
+        ? undefined
+        : input.auditIntegrity.firstInvalidReason ?? "Review audit integrity.",
+      category: "security",
+      evidence: [
+        `${input.auditIntegrity.sealedEntries}/${input.auditIntegrity.totalEntries} audit event(s) sealed`,
+        input.auditIntegrity.latestHash
+          ? `latest hash ${input.auditIntegrity.latestHash.slice(0, 16)}`
+          : "no audit hash yet"
+      ],
+      id: "audit_integrity",
+      label: "Tamper-evident audit chain",
+      ownerRole: "owner",
+      status: input.auditIntegrity.valid ? "met" : "blocked"
+    },
+    {
+      action:
+        ssoReady && input.counts.enabledClaimMappings > 0
+          ? undefined
+          : "Connect SSO, enforce staff SSO, and enable claim mappings before district rollout.",
+      category: "identity",
+      evidence: [
+        `${input.tenantProfile.ssoProvider} is ${input.tenantProfile.ssoStatus}`,
+        input.tenantProfile.ssoEnforcedForStaff ? "staff SSO enforced" : "staff SSO not enforced",
+        `${input.counts.enabledClaimMappings} enabled claim mapping(s)`
+      ],
+      id: "sso_claim_mapping",
+      label: "SSO claim mapping",
+      ownerRole: "school_admin",
+      status:
+        ssoReady && input.counts.enabledClaimMappings > 0
+          ? "met"
+          : input.tenantProfile.ssoStatus === "connected"
+            ? "needs_attention"
+            : "blocked"
+    },
+    {
+      action:
+        input.counts.directoryEventsDeadLetter > 0
+          ? "Resolve dead-lettered IdP directory events before rollout expansion."
+          : input.counts.directorySyncRuns || input.counts.directorySyncJobs
+            ? undefined
+            : "Run an IdP directory dry-run and attach reconciliation evidence.",
+      category: "identity",
+      evidence: [
+        `${input.counts.directorySyncJobs} directory sync job(s)`,
+        `${input.counts.directorySyncRuns} directory sync run(s)`,
+        `${input.counts.directoryEventsQueued} queued, ${input.counts.directoryEventsRetrying} retrying, ${input.counts.directoryEventsDeadLetter} dead-lettered event(s)`
+      ],
+      id: "idp_directory_sync",
+      label: "IdP directory reconciliation",
+      ownerRole: "school_admin",
+      status:
+        input.counts.directoryEventsDeadLetter > 0
+          ? "blocked"
+          : input.counts.directorySyncRuns || input.counts.directorySyncJobs
+            ? "met"
+            : "needs_attention"
+    },
+    {
+      action: input.counts.openImportIssues
+        ? "Resolve roster import issues before rollout expansion."
+        : undefined,
+      category: "governance",
+      evidence: [
+        `${input.counts.activeTeachers} active teacher(s)`,
+        `${input.counts.activeStudents} active student(s)`,
+        `${input.counts.rosterSyncRuns} roster sync run(s)`,
+        `${input.counts.openImportIssues} open roster import issue(s)`
+      ],
+      id: "roster_reconciliation",
+      label: "Roster reconciliation",
+      ownerRole: "school_admin",
+      status: input.counts.openImportIssues > 0 ? "needs_attention" : "met"
+    },
+    {
+      action: input.counts.completedAccessReviews
+        ? undefined
+        : "Complete an access review before renewal evidence export.",
+      category: "security",
+      evidence: [
+        `${input.counts.completedAccessReviews} completed access review(s)`,
+        `${input.counts.activeSessions} active session(s)`,
+        `${input.counts.revokedSessions} revoked session(s)`
+      ],
+      id: "access_review",
+      label: "Access review recertification",
+      ownerRole: "owner",
+      status: input.counts.completedAccessReviews ? "met" : "needs_attention"
+    },
+    {
+      action:
+        dataReady && input.counts.openDataSubjectRequests === 0
+          ? undefined
+          : "Set retention/domain controls and close open data subject requests.",
+      category: "data",
+      evidence: [
+        `${input.tenantProfile.dataRetentionDays} day retention policy`,
+        `${input.counts.retentionRuns} retention run(s)`,
+        `${input.counts.dataExports} data export(s)`,
+        `${input.counts.openDataSubjectRequests} open data subject request(s)`
+      ],
+      id: "data_governance",
+      label: "Data governance and retention",
+      ownerRole: "school_admin",
+      status:
+        dataReady && input.counts.openDataSubjectRequests === 0
+          ? "met"
+          : "needs_attention"
+    },
+    {
+      action:
+        input.legalPrivacy.status === "ready"
+          ? undefined
+          : input.legalPrivacy.recommendedActions[0] ??
+            "Complete legal/privacy evidence before district rollout.",
+      category: "data",
+      evidence: [
+        `${input.legalPrivacy.accepted}/${input.legalPrivacy.documentsTotal} document(s) accepted`,
+        `${input.legalPrivacy.pending} pending, ${input.legalPrivacy.expired} expired`,
+        input.legalPrivacy.latestAcceptedAt
+          ? `latest acceptance ${input.legalPrivacy.latestAcceptedAt}`
+          : "no legal acceptance evidence"
+      ],
+      id: "legal_privacy_readiness",
+      label: "Legal and privacy readiness",
+      ownerRole: "owner",
+      status: input.legalPrivacy.status === "ready" ? "met" : input.legalPrivacy.status
+    },
+    {
+      action:
+        input.counts.criticalOpenPolicyViolations > 0
+          ? "Resolve critical policy violations or attach remediation work orders."
+          : input.counts.openPolicyViolations > 0
+            ? "Resolve or acknowledge open policy violations before trust export."
+            : undefined,
+      category: "governance",
+      evidence: [
+        `${input.counts.totalCompliancePolicies} compliance policie(s)`,
+        `${input.counts.openPolicyViolations} open policy violation(s)`,
+        `${input.counts.completedPolicyWorkOrders} completed policy work order(s)`
+      ],
+      id: "policy_remediation",
+      label: "Policy remediation evidence",
+      ownerRole: "owner",
+      status:
+        input.counts.criticalOpenPolicyViolations > 0
+          ? "blocked"
+          : input.counts.openPolicyViolations > 0
+            ? "needs_attention"
+            : "met"
+    },
+    {
+      action:
+        input.incidentQueue.sev1 > 0 || input.incidentQueue.breached > 0
+          ? "Resolve SEV1 or breached incident SLAs before launch expansion."
+          : input.incidentQueue.active > 0 || input.incidentQueue.postmortemRequired > 0
+            ? "Confirm owners and postmortems for active incidents."
+            : undefined,
+      category: "operations",
+      evidence: [
+        `${input.incidentQueue.active} active incident(s)`,
+        `${input.incidentQueue.sev1} SEV1, ${input.incidentQueue.sev2} SEV2`,
+        `${input.incidentQueue.breached} breached SLA(s), ${input.incidentQueue.postmortemRequired} postmortem required`
+      ],
+      id: "incident_response",
+      label: "Incident response readiness",
+      ownerRole: "owner",
+      status:
+        input.incidentQueue.sev1 > 0 || input.incidentQueue.breached > 0
+          ? "blocked"
+          : input.incidentQueue.active > 0 || input.incidentQueue.postmortemRequired > 0
+            ? "needs_attention"
+            : "met"
+    },
+    {
+      action:
+        input.serviceHealth.status === "operational"
+          ? undefined
+          : input.serviceHealth.recommendedActions[0] ?? "Review service health evidence.",
+      category: "operations",
+      evidence: [
+        `${input.serviceHealth.operational}/${input.serviceHealth.servicesTotal} service(s) operational`,
+        `${input.serviceHealth.degraded} degraded, ${input.serviceHealth.down} down`,
+        `${input.serviceHealth.averageUptimePercent}% average uptime`
+      ],
+      id: "service_health",
+      label: "Platform service health",
+      ownerRole: "owner",
+      status:
+        input.serviceHealth.down > 0
+          ? "blocked"
+          : input.serviceHealth.degraded > 0
+            ? "needs_attention"
+            : "met"
+    },
+    {
+      action:
+        input.continuity.status === "ready"
+          ? undefined
+          : input.continuity.recommendedActions[0] ??
+            "Run a restore drill and attach backup evidence before launch expansion.",
+      category: "operations",
+      evidence: [
+        `${input.continuity.completedBackups}/${input.continuity.backupRuns} backup run(s) completed`,
+        `${input.continuity.failedBackups} failed backup run(s)`,
+        `latest restore drill ${input.continuity.latestRestoreDrillStatus ?? "missing"}`
+      ],
+      id: "continuity",
+      label: "Backup and restore continuity",
+      ownerRole: "owner",
+      status: input.continuity.status === "ready" ? "met" : input.continuity.status
+    },
+    {
+      action:
+        input.supportSla.status === "ready"
+          ? undefined
+          : input.supportSla.recommendedActions[0] ?? "Review support SLA evidence.",
+      category: "operations",
+      evidence: [
+        `${input.supportSla.active} active support case(s)`,
+        `${input.supportSla.breached} breached, ${input.supportSla.dueSoon} due soon`,
+        `${input.supportSla.p1} P1, ${input.supportSla.p2} P2`
+      ],
+      id: "support_sla",
+      label: "Support SLA readiness",
+      ownerRole: "school_admin",
+      status: input.supportSla.status === "ready" ? "met" : input.supportSla.status
+    },
+    {
+      action:
+        input.accessibility.status === "ready"
+          ? undefined
+          : input.accessibility.recommendedActions[0] ??
+            "Complete accessibility evidence before procurement review.",
+      category: "accessibility",
+      evidence: [
+        `${input.accessibility.ready}/${input.accessibility.artifactsTotal} accessibility artifact(s) ready`,
+        `${input.accessibility.blocked} blocked, ${input.accessibility.needsReview} needs review`
+      ],
+      id: "accessibility",
+      label: "Accessibility and inclusion evidence",
+      ownerRole: "school_admin",
+      status: input.accessibility.status === "ready" ? "met" : input.accessibility.status
+    },
+    {
+      action:
+        input.launchWorkOrders.blocked > 0 || input.launchWorkOrders.breached > 0
+          ? "Resolve blocked or breached launch work orders before expansion."
+          : input.launchWorkOrders.open > 0 || input.launchWorkOrders.dueSoon > 0
+            ? "Review open launch work orders and upcoming SLA deadlines."
+            : undefined,
+      category: "operations",
+      evidence: [
+        `${input.launchWorkOrders.open} open launch work order(s)`,
+        `${input.launchWorkOrders.blocked} blocked, ${input.launchWorkOrders.breached} breached`,
+        `${input.launchWorkOrders.dueSoon} due soon, ${input.launchWorkOrders.completed} completed`
+      ],
+      id: "launch_operations",
+      label: "Launch operations queue",
+      ownerRole: "owner",
+      status:
+        input.launchWorkOrders.blocked > 0 || input.launchWorkOrders.breached > 0
+          ? "blocked"
+          : input.launchWorkOrders.open > 0 || input.launchWorkOrders.dueSoon > 0
+            ? "needs_attention"
+            : "met"
+    }
+  ];
+  const status = trustEvidenceStatusFromControls(controls);
+  const blocked = controls.filter((control) => control.status === "blocked").length;
+  const needsAttention = controls.filter((control) => control.status === "needs_attention").length;
+  const met = controls.length - blocked - needsAttention;
+  const score = Math.max(
+    0,
+    Math.min(
+      100,
+      100 -
+        blocked * 12 -
+        needsAttention * 5 -
+        Math.min(input.counts.openPolicyViolations * 2, 10) -
+        Math.min(input.counts.openImportIssues * 2, 8) -
+        input.serviceHealth.down * 10 -
+        input.serviceHealth.degraded * 4
+    )
+  );
+  const launchReadiness = buildTrustEvidenceLaunchReadiness(controls);
+  const recommendedActions = [
+    ...controls
+      .map((control) => control.action)
+      .filter((action): action is string => Boolean(action)),
+    ...input.legalPrivacy.recommendedActions,
+    ...input.accessibility.recommendedActions,
+    ...input.supportSla.recommendedActions,
+    ...input.continuity.recommendedActions,
+    ...input.serviceHealth.recommendedActions
+  ].slice(0, 10);
+
+  return {
+    accessibilitySummary: {
+      artifactsTotal: input.accessibility.artifactsTotal,
+      blocked: input.accessibility.blocked,
+      latestReviewAt: input.accessibility.latestReviewAt,
+      needsReview: input.accessibility.needsReview,
+      ready: input.accessibility.ready,
+      status: input.accessibility.status
+    },
+    auditIntegrity: input.auditIntegrity,
+    controls,
+    dataGovernanceSummary: {
+      dataExports: input.counts.dataExports,
+      legalHoldEnabled: input.tenantProfile.legalHoldEnabled,
+      latestRetentionRunAt: input.counts.latestRetentionRunAt,
+      openDataSubjectRequests: input.counts.openDataSubjectRequests,
+      retentionDays: input.tenantProfile.dataRetentionDays,
+      retentionRuns: input.counts.retentionRuns
+    },
+    executiveSummary: [
+      `${input.tenantProfile.name} trust evidence is ${status.replace(/_/g, " ")} with a score of ${score}.`,
+      `${met}/${controls.length} enterprise control(s) are met; ${blocked} blocked and ${needsAttention} need attention.`,
+      `${input.auditIntegrity.sealedEntries}/${input.auditIntegrity.totalEntries} audit event(s) are sealed and ${input.serviceHealth.operational}/${input.serviceHealth.servicesTotal} service(s) are operational.`
+    ],
+    generatedAt: new Date().toISOString(),
+    identitySummary: {
+      directoryEventsDeadLetter: input.counts.directoryEventsDeadLetter,
+      directoryEventsQueued: input.counts.directoryEventsQueued,
+      directoryEventsRetrying: input.counts.directoryEventsRetrying,
+      directorySyncJobs: input.counts.directorySyncJobs,
+      directorySyncRuns: input.counts.directorySyncRuns,
+      enabledClaimMappings: input.counts.enabledClaimMappings,
+      enforcedForStaff: input.tenantProfile.ssoEnforcedForStaff,
+      latestDirectorySyncAt: input.counts.latestDirectorySyncAt,
+      latestDirectorySyncStatus: input.counts.latestDirectorySyncStatus,
+      ssoProvider: input.tenantProfile.ssoProvider,
+      ssoStatus: input.tenantProfile.ssoStatus,
+      webhookConfigured:
+        input.counts.directoryEventsQueued > 0 ||
+        input.counts.directoryEventsRetrying > 0 ||
+        input.counts.directoryEventsDeadLetter > 0
+    },
+    launchReadiness,
+    operationsSummary: {
+      activeIncidents: input.incidentQueue.active,
+      averageServiceUptimePercent: input.serviceHealth.averageUptimePercent,
+      breachedIncidentSlas: input.incidentQueue.breached,
+      continuityStatus: input.continuity.status,
+      degradedServices: input.serviceHealth.degraded,
+      downServices: input.serviceHealth.down,
+      failedBackups: input.continuity.failedBackups,
+      latestBackupAt: input.continuity.latestBackupAt,
+      latestIncidentAt: input.incidentQueue.incidents[0]?.createdAt,
+      latestRestoreDrillAt: input.continuity.latestRestoreDrillAt,
+      latestSupportCaseAt: input.supportSla.latestCaseAt,
+      launchWorkOrdersBreached: input.launchWorkOrders.breached,
+      launchWorkOrdersOpen: input.launchWorkOrders.open,
+      legalDocumentsExpired: input.legalPrivacy.expired,
+      legalDocumentsPending: input.legalPrivacy.pending,
+      legalPrivacyStatus: input.legalPrivacy.status,
+      postmortemRequired: input.incidentQueue.postmortemRequired,
+      serviceHealthStatus: input.serviceHealth.status,
+      sev1Incidents: input.incidentQueue.sev1,
+      sev2Incidents: input.incidentQueue.sev2,
+      supportCasesActive: input.supportSla.active,
+      supportCasesBreached: input.supportSla.breached,
+      supportCasesDueSoon: input.supportSla.dueSoon,
+      supportSlaStatus: input.supportSla.status
+    },
+    policySummary: {
+      activeWorkOrders: input.counts.policyWorkOrdersActive,
+      completedWorkOrders: input.counts.completedPolicyWorkOrders,
+      criticalOpenViolations: input.counts.criticalOpenPolicyViolations,
+      enabledPolicies: input.counts.totalCompliancePolicies,
+      openViolations: input.counts.openPolicyViolations
+    },
+    recommendedActions,
+    rosterSummary: {
+      activeStudents: input.counts.activeStudents,
+      activeTeachers: input.counts.activeTeachers,
+      deprovisionedTeachers: input.counts.deprovisionedTeachers,
+      openImportIssues: input.counts.openImportIssues,
+      rosterSyncRuns: input.counts.rosterSyncRuns
+    },
+    score,
+    sections: [
+      {
+        evidence: [
+          `${input.tenantProfile.ssoProvider} ${input.tenantProfile.ssoStatus}`,
+          `${input.counts.completedAccessReviews} completed access review(s)`,
+          `${input.counts.directoryEventsDeadLetter} dead-lettered directory event(s)`
+        ],
+        heading: "Identity and access",
+        risks: controls
+          .filter((control) => control.category === "identity" || control.id === "access_review")
+          .flatMap((control) => control.action ? [control.action] : [])
+          .slice(0, 4),
+        status: trustEvidenceStatusFromControls(
+          controls.filter((control) => control.category === "identity" || control.id === "access_review")
+        ),
+        summary: `${input.counts.enabledClaimMappings} claim mapping(s), ${input.counts.activeSessions} active session(s).`
+      },
+      {
+        evidence: [
+          `${input.tenantProfile.dataRetentionDays} day retention`,
+          `${input.counts.openDataSubjectRequests} open data subject request(s)`,
+          `${input.legalPrivacy.accepted}/${input.legalPrivacy.documentsTotal} legal document(s) accepted`
+        ],
+        heading: "Data governance",
+        risks: controls
+          .filter((control) => control.category === "data")
+          .flatMap((control) => control.action ? [control.action] : [])
+          .slice(0, 4),
+        status: trustEvidenceStatusFromControls(
+          controls.filter((control) => control.category === "data")
+        ),
+        summary: `${input.counts.retentionRuns} retention run(s), ${input.counts.dataExports} data export(s).`
+      },
+      {
+        evidence: [
+          `${input.counts.openPolicyViolations} open policy violation(s)`,
+          `${input.incidentQueue.active} active incident(s)`,
+          `${input.launchWorkOrders.open} open launch work order(s)`
+        ],
+        heading: "Governance and operations",
+        risks: controls
+          .filter((control) => control.category === "governance" || control.category === "operations")
+          .flatMap((control) => control.action ? [control.action] : [])
+          .slice(0, 4),
+        status: trustEvidenceStatusFromControls(
+          controls.filter((control) => control.category === "governance" || control.category === "operations")
+        ),
+        summary: `${input.serviceHealth.status} service posture, ${input.continuity.status} continuity posture.`
+      },
+      {
+        evidence: [
+          `${input.accessibility.ready}/${input.accessibility.artifactsTotal} accessibility artifact(s) ready`,
+          `${input.supportSla.breached} breached support SLA(s)`
+        ],
+        heading: "Accessibility and support",
+        risks: controls
+          .filter((control) => control.category === "accessibility" || control.id === "support_sla")
+          .flatMap((control) => control.action ? [control.action] : [])
+          .slice(0, 4),
+        status: trustEvidenceStatusFromControls(
+          controls.filter((control) => control.category === "accessibility" || control.id === "support_sla")
+        ),
+        summary: `${input.accessibility.status} accessibility posture, ${input.supportSla.status} support posture.`
+      }
+    ],
+    status,
+    tenantId: input.tenantExternalKey,
+    tenantName: input.tenantProfile.name
   };
 }
 
@@ -6678,6 +9192,16 @@ function analyticsRowFromQueryRow(row: QueryResultRow): AnalyticsRow {
   };
 }
 
+function implementationReadinessRowFromQueryRow(row: QueryResultRow): OperationalRecordDigestRow {
+  return {
+    external_key: nonEmptyString(row.external_key) ?? "launch_readiness",
+    payload: row.payload,
+    payload_integrity_version: nonEmptyString(row.payload_integrity_version) ?? null,
+    payload_sha256: nonEmptyString(row.payload_sha256) ?? null,
+    record_type: nonEmptyString(row.record_type) ?? "launch_readiness"
+  };
+}
+
 function requiredNonNegativeNumber(value: unknown): number | undefined {
   return typeof value === "number" && Number.isFinite(value) && value >= 0
     ? value
@@ -6688,6 +9212,910 @@ function requiredNonNegativeIntegerMetric(value: unknown): number | undefined {
   const numberValue = requiredNonNegativeNumber(value);
 
   return numberValue === undefined ? undefined : Math.round(numberValue);
+}
+
+function implementationReadinessCheckFromPayload(
+  value: unknown,
+  index: number
+): LaunchReadinessCheck {
+  if (!isRecord(value)) {
+    throw new Error("invalid_launch_readiness_check");
+  }
+
+  const id = nonEmptyString(value.id);
+  const title = nonEmptyString(value.title);
+  const message = nonEmptyString(value.message);
+
+  if (!id || !title || !message || typeof value.blocking !== "boolean") {
+    throw new Error("invalid_launch_readiness_check");
+  }
+
+  return {
+    blocking: value.blocking,
+    category: enumValue(
+      launchReadinessCheckCategories,
+      value.category,
+      `launch_readiness_check_category_${index}`
+    ),
+    evidence: nonEmptyString(value.evidence),
+    id,
+    message,
+    status: enumValue(
+      launchReadinessCheckStatuses,
+      value.status,
+      `launch_readiness_check_status_${index}`
+    ),
+    title
+  };
+}
+
+async function implementationReadinessFromRow(
+  row: OperationalRecordDigestRow | undefined
+): Promise<LaunchReadinessReport> {
+  if (!row) {
+    throw new Error("launch_readiness_read_model_missing");
+  }
+
+  await assertOperationalRecordPayloadDigest(row);
+
+  const payload = isRecord(row.payload) ? row.payload : undefined;
+
+  if (!payload || row.record_type !== "launch_readiness") {
+    throw new Error("invalid_launch_readiness_payload");
+  }
+
+  const checks = Array.isArray(payload.checks)
+    ? payload.checks.map(implementationReadinessCheckFromPayload)
+    : undefined;
+
+  if (!checks || typeof payload.ready !== "boolean") {
+    throw new Error("invalid_launch_readiness_payload");
+  }
+
+  const blockers = requiredNonNegativeInteger(payload.blockers, "launch_readiness_blockers");
+  const warnings = requiredNonNegativeInteger(payload.warnings, "launch_readiness_warnings");
+  const requiredSteps = requiredNonNegativeInteger(
+    payload.requiredSteps,
+    "launch_readiness_required_steps"
+  );
+  const completedRequiredSteps = requiredNonNegativeInteger(
+    payload.completedRequiredSteps,
+    "launch_readiness_completed_required_steps"
+  );
+  const actualBlockers = checks.filter(
+    (check) => check.blocking && check.status === "blocked"
+  ).length;
+  const actualWarnings = checks.filter((check) => check.status === "warning").length;
+
+  if (
+    blockers !== actualBlockers ||
+    warnings !== actualWarnings ||
+    completedRequiredSteps > requiredSteps ||
+    payload.ready !== (blockers === 0)
+  ) {
+    throw new Error("inconsistent_launch_readiness_payload");
+  }
+
+  return {
+    blockers,
+    checks,
+    completedRequiredSteps,
+    generatedAt: requiredIsoTimestamp(
+      payload.generatedAt,
+      "launch_readiness_generated_at"
+    ),
+    ready: payload.ready,
+    requiredSteps,
+    warnings
+  };
+}
+
+function uniqueNonEmptyStrings(items: (string | undefined)[]): string[] {
+  return Array.from(new Set(items.filter((item): item is string => Boolean(item?.trim()))));
+}
+
+function launchEvidenceTenantProfileFromRow(
+  row: QueryResultRow | undefined,
+  tenantExternalKey: string
+): LaunchEvidenceTenantProfile {
+  if (nonEmptyString(row?.external_key) !== tenantExternalKey) {
+    throw new Error("launch_evidence_tenant_profile_mismatch");
+  }
+
+  return {
+    ...riskRegisterTenantProfileFromRow(row, tenantExternalKey),
+    status: enumValue(workerTenantStatuses, row?.status, "launch_evidence_tenant_status")
+  };
+}
+
+function launchEvidenceImplementationSummary(
+  readiness: LaunchReadinessReport
+): WorkerImplementationChecklistSummary {
+  const percentComplete = readiness.requiredSteps
+    ? Math.round((readiness.completedRequiredSteps / readiness.requiredSteps) * 100)
+    : readiness.ready
+      ? 100
+      : 0;
+  const nextMilestone = readiness.checks.find((check) => check.status !== "passed")?.title;
+
+  return {
+    blocked: readiness.blockers,
+    completed: readiness.completedRequiredSteps,
+    nextMilestone,
+    percentComplete: Math.max(0, Math.min(100, percentComplete)),
+    requiredRemaining: Math.max(0, readiness.requiredSteps - readiness.completedRequiredSteps),
+    total: readiness.requiredSteps
+  };
+}
+
+function launchEvidenceBooleanMetadata(
+  entry: ReturnType<typeof auditEntryFromRow> | undefined,
+  key: string
+): boolean {
+  return entry?.metadata?.[key] === true;
+}
+
+function buildWorkerPolicyRemediationEvidence(
+  violations: WorkerPolicyViolation[],
+  workOrders: LaunchWorkOrder[]
+): WorkerPolicyRemediationEvidence {
+  const workOrderByViolation = new Map(
+    workOrders
+      .filter((workOrder) => workOrder.sourcePolicyViolationId)
+      .map((workOrder) => [workOrder.sourcePolicyViolationId, workOrder])
+  );
+  const policyWorkOrders = workOrders.filter(
+    (workOrder) => workOrder.category === "policy_remediation"
+  );
+  const openViolations = violations.filter((violation) => violation.status !== "resolved");
+  const latestResolutionAt = violations
+    .map((violation) => violation.resolvedAt)
+    .filter((value): value is string => Boolean(value))
+    .sort((left, right) => (timestampMs(right) ?? 0) - (timestampMs(left) ?? 0))[0];
+
+  return {
+    activeWorkOrders: policyWorkOrders.filter((workOrder) => workOrder.status !== "completed").length,
+    completedWorkOrders: policyWorkOrders.filter((workOrder) => workOrder.status === "completed").length,
+    criticalOpenViolations: openViolations.filter((violation) => violation.severity === "critical").length,
+    items: violations.map((violation) => {
+      const workOrder = workOrderByViolation.get(violation.id);
+
+      return {
+        action: violation.action,
+        actorName: violation.actorName,
+        createdAt: violation.createdAt,
+        decisionId: violation.decisionId,
+        entityId: violation.entityId,
+        entityType: violation.entityType,
+        reasons: violation.reasons,
+        resolutionNote: violation.resolutionNote,
+        resolvedAt: violation.resolvedAt,
+        resolvedBy: violation.resolvedBy,
+        severity: violation.severity,
+        status: violation.status,
+        violationId: violation.id,
+        workOrderCompletedAt: workOrder?.completedAt,
+        workOrderDueAt: workOrder?.dueAt,
+        workOrderId: workOrder?.id,
+        workOrderOwnerName: workOrder?.ownerName,
+        workOrderPriority: workOrder?.priority,
+        workOrderStatus: workOrder?.status,
+        workOrderTitle: workOrder?.title
+      };
+    }),
+    latestResolutionAt,
+    openViolations: openViolations.length,
+    resolvedViolations: violations.filter((violation) => violation.status === "resolved").length,
+    unresolvedWithoutWorkOrder: openViolations.filter(
+      (violation) => !workOrderByViolation.has(violation.id)
+    ).length
+  };
+}
+
+function buildWorkerLaunchApprovalGate(input: {
+  auditIntegrity: AuditIntegrityReport;
+  auditLog: ReturnType<typeof auditEntryFromRow>[];
+  policyRemediationEvidence: WorkerPolicyRemediationEvidence;
+  readiness: LaunchReadinessReport;
+  riskRegister: WorkerRiskRegister;
+  tenantProfile: LaunchEvidenceTenantProfile;
+}): WorkerLaunchApprovalGate {
+  const signOffAudit = input.auditLog.find((entry) => entry.action === "tenant.launch.signed_off");
+  const activationAudit = input.auditLog.find((entry) => entry.action === "tenant.launch.activated");
+  const criticalRisksAcknowledged = launchEvidenceBooleanMetadata(
+    signOffAudit,
+    "criticalRisksAcknowledged"
+  );
+  const warningsAcknowledged =
+    launchEvidenceBooleanMetadata(signOffAudit, "warningsAcknowledged") ||
+    launchEvidenceBooleanMetadata(activationAudit, "warningsAcknowledged");
+  const remediationActions =
+    input.policyRemediationEvidence.activeWorkOrders +
+    input.policyRemediationEvidence.completedWorkOrders;
+  const requirements: WorkerLaunchApprovalGateRequirement[] = [
+    {
+      evidence: activationAudit?.createdAt,
+      id: "tenant_activation",
+      label: "Tenant activation",
+      message:
+        input.tenantProfile.status === "active"
+          ? "Tenant is active for school rollout."
+          : "Tenant must be activated before owner launch sign-off.",
+      ownerRole: "owner",
+      status: input.tenantProfile.status === "active" ? "met" : "blocked"
+    },
+    {
+      evidence: input.readiness.checks
+        .filter((check) => check.blocking && check.status === "blocked")
+        .map((check) => check.title)
+        .slice(0, 3)
+        .join("; ") || undefined,
+      id: "launch_blockers_clear",
+      label: "Launch blockers clear",
+      message: input.readiness.blockers
+        ? `Resolve ${input.readiness.blockers} blocking launch readiness gate(s).`
+        : "No blocking launch readiness gates remain.",
+      ownerRole: "school_admin",
+      status: input.readiness.blockers ? "blocked" : "met"
+    },
+    {
+      evidence: input.riskRegister.topRisks[0]?.evidence,
+      id: "risk_remediation_plan",
+      label: "Critical risk remediation",
+      message:
+        input.riskRegister.critical === 0
+          ? "No critical enterprise risks are open."
+          : remediationActions
+            ? `${remediationActions} remediation action(s) are attached to open evidence.`
+            : "Create remediation evidence before launch sign-off can proceed.",
+      ownerRole: "owner",
+      status:
+        input.riskRegister.critical === 0 || remediationActions
+          ? "met"
+          : "blocked"
+    },
+    {
+      evidence: signOffAudit?.createdAt,
+      id: "critical_risk_owner_acknowledgement",
+      label: "Critical risk owner approval",
+      message:
+        input.riskRegister.critical === 0
+          ? "Owner critical-risk approval is not required."
+          : criticalRisksAcknowledged
+            ? "Owner acknowledged critical enterprise risks during sign-off."
+            : "Owner must acknowledge critical enterprise risks and remediation evidence.",
+      ownerRole: "owner",
+      status:
+        input.riskRegister.critical === 0 || criticalRisksAcknowledged
+          ? "met"
+          : remediationActions
+            ? "required"
+            : "blocked"
+    },
+    {
+      evidence: [
+        `${input.policyRemediationEvidence.activeWorkOrders} active work order(s)`,
+        `${input.policyRemediationEvidence.completedWorkOrders} completed work order(s)`,
+        input.policyRemediationEvidence.latestResolutionAt
+          ? `latest resolution ${input.policyRemediationEvidence.latestResolutionAt}`
+          : undefined
+      ].filter((item): item is string => Boolean(item)).join("; "),
+      id: "policy_remediation_evidence",
+      label: "Policy remediation evidence",
+      message: input.policyRemediationEvidence.openViolations
+        ? `${input.policyRemediationEvidence.openViolations} open policy violation(s) require resolution before launch sign-off.`
+        : "No open policy violations remain for launch sign-off.",
+      ownerRole: "school_admin",
+      status: input.policyRemediationEvidence.openViolations ? "blocked" : "met"
+    },
+    {
+      evidence: input.auditIntegrity.latestHash,
+      id: "audit_integrity_chain",
+      label: "Audit integrity chain",
+      message: input.auditIntegrity.valid
+        ? `${input.auditIntegrity.sealedEntries}/${input.auditIntegrity.totalEntries} audit event(s) are sealed in the integrity chain.`
+        : `Audit integrity failed: ${input.auditIntegrity.firstInvalidReason ?? "invalid chain"}.`,
+      ownerRole: "owner",
+      status: input.auditIntegrity.valid ? "met" : "blocked"
+    },
+    {
+      evidence: input.readiness.checks
+        .filter((check) => check.status === "warning")
+        .map((check) => check.title)
+        .slice(0, 3)
+        .join("; ") || undefined,
+      id: "warning_acknowledgement",
+      label: "Warning gate acknowledgement",
+      message:
+        input.readiness.warnings === 0
+          ? "No launch warning gates need acknowledgement."
+          : warningsAcknowledged
+            ? "Launch warning gates were acknowledged."
+            : `Acknowledge ${input.readiness.warnings} launch warning gate(s).`,
+      ownerRole: "owner",
+      status: input.readiness.warnings === 0 || warningsAcknowledged ? "met" : "required"
+    },
+    {
+      evidence: signOffAudit?.createdAt,
+      id: "owner_signoff",
+      label: "Owner launch sign-off",
+      message: signOffAudit
+        ? `Signed off by ${signOffAudit.actorName}.`
+        : "Owner sign-off is required before rollout can move to adoption.",
+      ownerRole: "owner",
+      status: signOffAudit
+        ? "met"
+        : input.tenantProfile.status !== "active" ||
+            input.readiness.blockers ||
+            (input.riskRegister.critical > 0 && remediationActions === 0)
+          ? "blocked"
+          : "required"
+    }
+  ];
+  const status = requirements.some((requirement) => requirement.status === "blocked")
+    ? "blocked"
+    : requirements.some((requirement) => requirement.status === "required")
+      ? "approval_required"
+      : "clear";
+
+  return {
+    criticalRisks: input.riskRegister.critical,
+    launchBlockers: input.readiness.blockers,
+    recommendedActions: uniqueNonEmptyStrings([
+      ...requirements
+        .filter((requirement) => requirement.status !== "met")
+        .map((requirement) => requirement.message),
+      ...input.riskRegister.topRisks.map((risk) => risk.recommendedAction),
+      input.policyRemediationEvidence.unresolvedWithoutWorkOrder
+        ? "Create remediation work orders for open policy violations without owners."
+        : undefined
+    ]).slice(0, 8),
+    remediationActions,
+    requiredApproverRoles: Array.from(
+      new Set(requirements
+        .filter((requirement) => requirement.status !== "met")
+        .map((requirement) => requirement.ownerRole))
+    ),
+    requirements,
+    status,
+    warnings: input.readiness.warnings
+  };
+}
+
+async function launchEvidenceReportExportSummary(
+  rows: UsageOperationalRecordRow[],
+  tenantExternalKey: string
+): Promise<WorkerLaunchEvidencePacket["exportSummary"]> {
+  const reportExports = rows.filter((row) => row.record_type === "report_export");
+  const timestamps: string[] = [];
+
+  for (const row of reportExports) {
+    const payload = await verifiedOperationalPayload(row, {
+      recordType: "report_export",
+      tenantExternalKey
+    });
+    const status = enumValue(reportExportStatuses, payload.status ?? row.status, "report_export_status");
+
+    timestamps.push(
+      requiredIsoTimestamp(
+        status === "completed"
+          ? payload.completedAt ?? payload.createdAt ?? row.updated_at
+          : payload.createdAt ?? row.updated_at,
+        "report_export_timestamp"
+      )
+    );
+  }
+
+  return {
+    latestExportAt: timestamps.sort((left, right) => (timestampMs(right) ?? 0) - (timestampMs(left) ?? 0))[0],
+    reportExports: reportExports.length
+  };
+}
+
+async function buildWorkerLaunchEvidencePacket(input: {
+  aiSafetyEvaluations: AiSafetyEvaluation[];
+  auditIntegrity: AuditIntegrityReport;
+  auditLog: ReturnType<typeof auditEntryFromRow>[];
+  generatedAt: string;
+  launchWorkOrders: LaunchWorkOrder[];
+  operationalRows: UsageOperationalRecordRow[];
+  readiness: LaunchReadinessReport;
+  riskRegister: WorkerRiskRegister;
+  tenantExternalKey: string;
+  tenantProfile: LaunchEvidenceTenantProfile;
+}): Promise<WorkerLaunchEvidencePacket> {
+  const signOffAudit = input.auditLog.find((entry) => entry.action === "tenant.launch.signed_off");
+  const activationAudit = input.auditLog.find((entry) => entry.action === "tenant.launch.activated");
+  const warningsAcknowledged =
+    launchEvidenceBooleanMetadata(signOffAudit, "warningsAcknowledged") ||
+    launchEvidenceBooleanMetadata(activationAudit, "warningsAcknowledged");
+  const criticalRisksAcknowledged = launchEvidenceBooleanMetadata(
+    signOffAudit,
+    "criticalRisksAcknowledged"
+  );
+  const policyViolations = await Promise.all(
+    input.operationalRows
+      .filter((row) => row.record_type === "policy_violation")
+      .map((row) => policyViolationFromRow(row, input.tenantExternalKey))
+  );
+  const policyRemediationEvidence = buildWorkerPolicyRemediationEvidence(
+    policyViolations,
+    input.launchWorkOrders
+  );
+  const approvalGate = buildWorkerLaunchApprovalGate({
+    auditIntegrity: input.auditIntegrity,
+    auditLog: input.auditLog,
+    policyRemediationEvidence,
+    readiness: input.readiness,
+    riskRegister: input.riskRegister,
+    tenantProfile: input.tenantProfile
+  });
+  const launchStatus: WorkerLaunchEvidenceStatus = signOffAudit
+    ? "signed_off"
+    : approvalGate.status === "blocked"
+      ? "blocked"
+      : input.readiness.warnings > 0 && !warningsAcknowledged
+        ? "warning_ack_required"
+        : "ready_for_signoff";
+  const ownerSignOffStatus = signOffAudit
+    ? "signed_off"
+    : launchStatus === "ready_for_signoff"
+      ? "ready"
+      : "not_ready";
+  const blockedWorkOrders = input.launchWorkOrders.filter(
+    (workOrder) => workOrder.status === "blocked"
+  );
+  const activeWorkOrders = input.launchWorkOrders.filter(
+    (workOrder) => workOrder.status !== "completed"
+  );
+  const overdueWorkOrders = activeWorkOrders.filter(
+    (workOrder) => (timestampMs(workOrder.dueAt) ?? Number.POSITIVE_INFINITY) < (timestampMs(input.generatedAt) ?? Date.now())
+  );
+
+  return {
+    activationStatus: input.tenantProfile.status,
+    aiSafetySummary: {
+      blocked: input.aiSafetyEvaluations.filter((evaluation) => evaluation.status === "blocked").length,
+      highRisk: input.aiSafetyEvaluations.filter((evaluation) => evaluation.riskLevel === "high").length,
+      needsReview: input.aiSafetyEvaluations.filter((evaluation) => evaluation.status === "needs_review").length,
+      total: input.aiSafetyEvaluations.length
+    },
+    approvalGate,
+    auditIntegrity: input.auditIntegrity,
+    auditTrail: input.auditLog
+      .filter((entry) =>
+        [
+          "tenant.launch.blocked",
+          "tenant.launch.warning_acknowledgement_required",
+          "tenant.launch.activated",
+          "tenant.launch.signed_off",
+          "implementation.step.updated",
+          "policy.violation.work_orders.created",
+          "launch.work_order.created",
+          "launch.work_order.updated",
+          "policy.violation.resolved"
+        ].includes(entry.action)
+      )
+      .slice(0, 12),
+    customerSuccessHandoff: {
+      blockedMilestones: blockedWorkOrders.length,
+      lifecycleStage: launchStatus === "signed_off" ? "adoption" : "implementation",
+      openMilestones: activeWorkOrders.length,
+      ownerName: input.launchWorkOrders.find((workOrder) => workOrder.ownerName)?.ownerName ?? "Customer Success",
+      recommendedActions: uniqueNonEmptyStrings([
+        ...input.riskRegister.topRisks.map((risk) => risk.recommendedAction),
+        ...input.launchWorkOrders
+          .filter((workOrder) => workOrder.status !== "completed")
+          .map((workOrder) => workOrder.title)
+      ]).slice(0, 6)
+    },
+    evidenceItems: [
+      ...input.readiness.checks.map((check) => ({
+        evidence: check.evidence,
+        id: `readiness_${check.id}`,
+        label: check.title,
+        message: check.message,
+        status: check.status
+      })),
+      {
+        evidence: activationAudit?.createdAt,
+        id: "activation_status",
+        label: "Tenant activation",
+        message:
+          input.tenantProfile.status === "active"
+            ? "Tenant is active for school rollout."
+            : "Tenant is still in implementation mode.",
+        status: input.tenantProfile.status === "active" ? "complete" as const : "open" as const
+      },
+      {
+        evidence: signOffAudit?.createdAt,
+        id: "owner_signoff",
+        label: "Launch owner sign-off",
+        message: signOffAudit
+          ? `Signed off by ${signOffAudit.actorName}.`
+          : "Launch owner sign-off is still pending.",
+        status: signOffAudit ? "complete" as const : "open" as const
+      },
+      {
+        evidence: `${policyRemediationEvidence.activeWorkOrders} active work order(s); ${policyRemediationEvidence.completedWorkOrders} completed; ${policyRemediationEvidence.resolvedViolations} resolved violation(s)`,
+        id: "policy_remediation_evidence",
+        label: "Policy remediation evidence",
+        message: policyRemediationEvidence.openViolations
+          ? `${policyRemediationEvidence.openViolations} open policy violation(s) require resolution before launch sign-off.`
+          : "All recorded policy violations are resolved for launch sign-off.",
+        status: policyRemediationEvidence.openViolations ? "open" as const : "complete" as const
+      },
+      {
+        evidence: input.auditIntegrity.latestHash,
+        id: "audit_integrity_chain",
+        label: "Audit integrity chain",
+        message: input.auditIntegrity.valid
+          ? `${input.auditIntegrity.sealedEntries}/${input.auditIntegrity.totalEntries} audit event(s) are sealed.`
+          : `Audit integrity failed: ${input.auditIntegrity.firstInvalidReason ?? "invalid chain"}.`,
+        status: input.auditIntegrity.valid ? "complete" as const : "open" as const
+      }
+    ],
+    exportSummary: await launchEvidenceReportExportSummary(
+      input.operationalRows,
+      input.tenantExternalKey
+    ),
+    generatedAt: input.generatedAt,
+    implementationSummary: launchEvidenceImplementationSummary(input.readiness),
+    launchReadiness: input.readiness,
+    launchStatus,
+    ownerSignOff: {
+      criticalRisksAcknowledged,
+      note: nonEmptyString(signOffAudit?.metadata?.note),
+      required: true,
+      signedOffAt: signOffAudit?.createdAt,
+      signedOffById: signOffAudit?.actorId,
+      signedOffByName: signOffAudit?.actorName,
+      status: ownerSignOffStatus,
+      warningsAcknowledged
+    },
+    policyRemediationEvidence,
+    recommendedActions: uniqueNonEmptyStrings([
+      ...(!input.readiness.ready
+        ? input.readiness.checks
+            .filter((check) => check.status === "blocked")
+            .map((check) => check.message)
+        : []),
+      input.tenantProfile.status !== "active"
+        ? "Activate the tenant after launch gates are clear."
+        : undefined,
+      input.readiness.warnings > 0 && !warningsAcknowledged
+        ? "Acknowledge launch warning gates before owner sign-off."
+        : undefined,
+      policyRemediationEvidence.openViolations
+        ? "Resolve open policy remediation evidence before owner launch sign-off."
+        : undefined,
+      !input.auditIntegrity.valid
+        ? "Resolve audit integrity failure before owner launch sign-off."
+        : undefined,
+      ...approvalGate.recommendedActions,
+      ...overdueWorkOrders.map((workOrder) => `Update overdue launch work order: ${workOrder.title}.`)
+    ]).slice(0, 8),
+    reviewQueueSummary: {
+      open: activeWorkOrders.length,
+      overdue: overdueWorkOrders.length,
+      urgent: activeWorkOrders.filter((workOrder) => workOrder.priority === "urgent").length
+    },
+    tenantId: input.tenantExternalKey,
+    tenantName: input.tenantProfile.name
+  };
+}
+
+function districtLaunchUnitFromRow(row: QueryResultRow): WorkerDistrictLaunchUnit {
+  const id = nonEmptyString(row.external_key);
+  const name = nonEmptyString(row.name);
+  const type = nonEmptyString(row.type);
+  const status = nonEmptyString(row.status);
+  const settings = isRecord(row.settings) ? row.settings : {};
+
+  if (
+    !id ||
+    !name ||
+    !type ||
+    !organizationUnitTypes.has(type as OrganizationUnitType) ||
+    !status ||
+    !workerDistrictLaunchUnitStatuses.has(status as WorkerDistrictLaunchUnitStatus)
+  ) {
+    throw new Error("invalid_district_launch_unit_row");
+  }
+
+  return {
+    id,
+    name,
+    parentId: nonEmptyString(row.parent_external_key),
+    status: status as WorkerDistrictLaunchUnitStatus,
+    studentLimit: nonNegativeInteger(settings.studentLimit, 0),
+    teacherSeatLimit: nonNegativeInteger(settings.teacherSeatLimit, 0),
+    type: type as OrganizationUnitType
+  };
+}
+
+function districtLaunchClassroomFromRow(row: QueryResultRow): {
+  id: string;
+  organizationUnitId?: string;
+  status: "active" | "archived";
+} {
+  const id = nonEmptyString(row.external_key);
+  const status = nonEmptyString(row.status);
+
+  if (!id || (status !== "active" && status !== "archived")) {
+    throw new Error("invalid_district_launch_classroom_row");
+  }
+
+  return {
+    id,
+    organizationUnitId: nonEmptyString(row.organization_unit_external_key),
+    status
+  };
+}
+
+function districtLaunchAssignmentFromRow(
+  row: QueryResultRow,
+  classroomOrganizationUnitById: Map<string, string | undefined>
+): {
+  deliveryStatus: AssignmentDeliveryStatus;
+  organizationUnitId?: string;
+  status: AssignmentStatus;
+  studentCompletionRate: number;
+  studentVisible: boolean;
+} {
+  const assignmentRow = row as ProgressAssignmentRow;
+  const settings = isRecord(assignmentRow.settings) ? assignmentRow.settings : {};
+  const legacyAssignment = isRecord(settings.legacyAssignment) ? settings.legacyAssignment : {};
+  const classroomId = nonEmptyString(assignmentRow.classroom_external_key) ??
+    nonEmptyString(settings.classroomId) ??
+    nonEmptyString(legacyAssignment.classroomId);
+  const organizationUnitId = nonEmptyString(assignmentRow.organization_unit_external_key) ??
+    (classroomId ? classroomOrganizationUnitById.get(classroomId) : undefined);
+
+  return {
+    deliveryStatus: requiredSetValue(
+      assignmentRow.delivery_status,
+      assignmentDeliveryStatuses,
+      "invalid_district_launch_assignment_delivery_status"
+    ),
+    organizationUnitId,
+    status: requiredSetValue(
+      assignmentRow.status,
+      assignmentStatuses,
+      "invalid_district_launch_assignment_status"
+    ),
+    studentCompletionRate: progressRateValue(
+      settings.studentCompletionRate ?? legacyAssignment.studentCompletionRate,
+      "district_launch_assignment_completion_rate"
+    ),
+    studentVisible: booleanValue(settings.studentVisible ?? legacyAssignment.studentVisible, false)
+  };
+}
+
+function districtLaunchScopeIds(
+  units: WorkerDistrictLaunchUnit[],
+  unit: WorkerDistrictLaunchUnit
+): Set<string> {
+  if (unit.type !== "district") {
+    return new Set([unit.id]);
+  }
+
+  return new Set([
+    unit.id,
+    ...units.filter((candidate) => candidate.parentId === unit.id).map((candidate) => candidate.id)
+  ]);
+}
+
+function averageDistrictLaunchCompletion(
+  assignments: ReturnType<typeof districtLaunchAssignmentFromRow>[]
+): number {
+  const visible = assignments.filter((assignment) => assignment.studentVisible);
+
+  if (!visible.length) {
+    return 0;
+  }
+
+  const total = visible.reduce((sum, assignment) => sum + assignment.studentCompletionRate, 0);
+
+  return roundProgressRate(total / visible.length);
+}
+
+function buildWorkerDistrictLaunchConsole(input: {
+  aiSafetyEvaluations: AiSafetyEvaluation[];
+  assignments: ReturnType<typeof districtLaunchAssignmentFromRow>[];
+  classrooms: ReturnType<typeof districtLaunchClassroomFromRow>[];
+  generatedAt: string;
+  planUsage: WorkerPlanUsageSnapshot;
+  readiness: LaunchReadinessReport;
+  reviewTasks: ReviewTask[];
+  tenantExternalKey: string;
+  tenantProfile: LaunchEvidenceTenantProfile;
+  units: WorkerDistrictLaunchUnit[];
+}): WorkerDistrictLaunchConsole {
+  const planUsageByUnit = new Map(
+    input.planUsage.organizationUsage.map((usage) => [usage.organizationUnitId, usage])
+  );
+  const activeReviewTasks = input.reviewTasks.filter(
+    (task) => task.status !== "completed" && task.status !== "blocked"
+  );
+  const aiNeedsReview = input.aiSafetyEvaluations.filter(
+    (evaluation) => evaluation.status === "needs_review"
+  ).length;
+  const aiBlocked = input.aiSafetyEvaluations.filter(
+    (evaluation) => evaluation.status === "blocked" || evaluation.riskLevel === "high"
+  ).length;
+  const unitSummaries = input.units
+    .filter((unit) => unit.status !== "archived")
+    .map((unit) => {
+      const scopeIds = districtLaunchScopeIds(input.units, unit);
+      const usageRows = [...scopeIds].map((scopeId) => planUsageByUnit.get(scopeId));
+      const teacherSeatsUsed = usageRows.reduce(
+        (sum, usage) => sum + (usage?.teacherSeatsUsed ?? 0),
+        0
+      );
+      const teacherSeatLimit = usageRows.reduce(
+        (sum, usage) => sum + (usage?.teacherSeatLimit ?? 0),
+        0
+      ) || unit.teacherSeatLimit;
+      const studentsUsed = usageRows.reduce(
+        (sum, usage) => sum + (usage?.studentsUsed ?? 0),
+        0
+      );
+      const studentLimit = usageRows.reduce(
+        (sum, usage) => sum + (usage?.studentLimit ?? 0),
+        0
+      ) || unit.studentLimit;
+      const classrooms = input.classrooms.filter(
+        (classroom) => classroom.organizationUnitId && scopeIds.has(classroom.organizationUnitId)
+      );
+      const activeClassrooms = classrooms.filter((classroom) => classroom.status === "active");
+      const assignments = input.assignments.filter(
+        (assignment) => assignment.organizationUnitId && scopeIds.has(assignment.organizationUnitId)
+      );
+      const activeAssignments = assignments.filter((assignment) => assignment.status !== "closed");
+      const deliveredAssignments = assignments.filter(
+        (assignment) => assignment.deliveryStatus === "delivered" || assignment.studentVisible
+      );
+      const unitReviewTasks = activeReviewTasks.filter(
+        (task) => task.organizationUnitId && scopeIds.has(task.organizationUnitId)
+      );
+      const overdueReviewTasks = unitReviewTasks.filter((task) => task.status === "overdue");
+      const teacherCapacityRate = teacherSeatLimit ? teacherSeatsUsed / teacherSeatLimit : 0;
+      const studentCapacityRate = studentLimit ? studentsUsed / studentLimit : 0;
+      const unitAiNeedsReview = unit.type === "district" ? aiNeedsReview + aiBlocked : 0;
+      const blockers = uniqueNonEmptyStrings([
+        unit.status !== "active" ? "Organization unit is not active." : undefined,
+        !teacherSeatsUsed ? "No active teacher seats are assigned." : undefined,
+        !studentsUsed ? "No student accounts are assigned." : undefined,
+        !activeClassrooms.length ? "No classrooms are configured." : undefined,
+        teacherSeatLimit && teacherSeatsUsed > teacherSeatLimit
+          ? "Teacher seat usage exceeds the organization limit."
+          : undefined,
+        studentLimit && studentsUsed > studentLimit
+          ? "Student usage exceeds the organization limit."
+          : undefined,
+        overdueReviewTasks.length
+          ? `${overdueReviewTasks.length} review task(s) are overdue.`
+          : undefined,
+        unit.type === "district" && input.readiness.blockers
+          ? `${input.readiness.blockers} tenant launch blocker(s) remain.`
+          : undefined
+      ]);
+      const warnings = uniqueNonEmptyStrings([
+        teacherCapacityRate >= 0.85 && teacherSeatsUsed <= teacherSeatLimit
+          ? "Teacher seat capacity is above 85%."
+          : undefined,
+        studentCapacityRate >= 0.85 && studentsUsed <= studentLimit
+          ? "Student capacity is above 85%."
+          : undefined,
+        !activeAssignments.length ? "No active assignments are staged for rollout." : undefined,
+        !deliveredAssignments.length
+          ? "No assignments have been delivered to students."
+          : undefined,
+        unitReviewTasks.length && !overdueReviewTasks.length
+          ? `${unitReviewTasks.length} review task(s) are still open.`
+          : undefined,
+        unitAiNeedsReview ? `${unitAiNeedsReview} AI safety item(s) need attention.` : undefined,
+        unit.type === "district" && input.readiness.warnings
+          ? `${input.readiness.warnings} tenant launch warning(s) need acknowledgement.`
+          : undefined
+      ]);
+      const launchStatus: WorkerDistrictLaunchConsole["unitSummaries"][number]["launchStatus"] =
+        blockers.length
+        ? "blocked"
+        : warnings.length
+          ? "needs_attention"
+          : input.tenantProfile.status === "active" &&
+              unit.status === "active" &&
+              deliveredAssignments.length
+            ? "launched"
+            : "ready";
+
+      return {
+        activeAssignments: activeAssignments.length,
+        aiSafetyNeedsReview: unitAiNeedsReview,
+        averageCompletionRate: averageDistrictLaunchCompletion(deliveredAssignments),
+        blockers: blockers.slice(0, 6),
+        classrooms: activeClassrooms.length,
+        deliveredAssignments: deliveredAssignments.length,
+        launchStatus,
+        openReviewTasks: unitReviewTasks.length,
+        organizationStatus: unit.status,
+        organizationUnitId: unit.id,
+        organizationUnitName: unit.name,
+        overdueReviewTasks: overdueReviewTasks.length,
+        recommendedActions: uniqueNonEmptyStrings([
+          ...blockers,
+          ...warnings,
+          !activeAssignments.length
+            ? "Stage at least one classroom assignment for launch."
+            : undefined,
+          !deliveredAssignments.length
+            ? "Deliver a pilot assignment before marking launch complete."
+            : undefined
+        ]).slice(0, 6),
+        studentLimit,
+        studentsUsed,
+        teacherSeatLimit,
+        teacherSeatsUsed,
+        type: unit.type,
+        warnings: warnings.slice(0, 6)
+      };
+    });
+  const blockedUnits = unitSummaries.filter((unit) => unit.launchStatus === "blocked").length;
+  const needsAttentionUnits = unitSummaries.filter(
+    (unit) => unit.launchStatus === "needs_attention"
+  ).length;
+  const readyUnits = unitSummaries.filter((unit) => unit.launchStatus === "ready").length;
+  const launchedUnits = unitSummaries.filter((unit) => unit.launchStatus === "launched").length;
+  const schoolUnits = unitSummaries.filter((unit) => unit.type === "school").length;
+  const capacityWarnings = unitSummaries.filter(
+    (unit) =>
+      unit.teacherSeatsUsed > unit.teacherSeatLimit ||
+      unit.studentsUsed > unit.studentLimit ||
+      unit.warnings.some((warning) => warning.includes("capacity"))
+  ).length;
+  const overallStatus = blockedUnits
+    ? "blocked"
+    : needsAttentionUnits
+      ? "needs_attention"
+      : launchedUnits >= Math.max(1, schoolUnits)
+        ? "launched"
+        : "ready";
+  const topRisks = uniqueNonEmptyStrings(
+    unitSummaries.flatMap((unit) => [
+      ...unit.blockers.map((risk) => `${unit.organizationUnitName}: ${risk}`),
+      ...unit.warnings.map((risk) => `${unit.organizationUnitName}: ${risk}`)
+    ])
+  ).slice(0, 8);
+
+  return {
+    activeSchools: input.units.filter(
+      (unit) => unit.type === "school" && unit.status === "active"
+    ).length,
+    aiSafetyBlocked: aiBlocked,
+    aiSafetyNeedsReview: aiNeedsReview,
+    blockedUnits,
+    capacityWarnings,
+    generatedAt: input.generatedAt,
+    launchBlockers: input.readiness.blockers,
+    launchedUnits,
+    needsAttentionUnits,
+    openReviewTasks: activeReviewTasks.length,
+    overdueReviewTasks: activeReviewTasks.filter((task) => task.status === "overdue").length,
+    overallStatus,
+    readyUnits,
+    recommendedActions: uniqueNonEmptyStrings([
+      ...topRisks,
+      ...unitSummaries.flatMap((unit) => unit.recommendedActions)
+    ]).slice(0, 10),
+    schoolUnits,
+    tenantId: input.tenantExternalKey,
+    tenantName: input.tenantProfile.name,
+    topRisks,
+    totalUnits: unitSummaries.length,
+    unitSummaries
+  };
 }
 
 async function analyticsFromRow(row: AnalyticsRow): Promise<UsageAnalytics> {
@@ -6935,6 +10363,2134 @@ function generatedResourceFromRow(
   };
 }
 
+function optionalSetValue<T extends string>(
+  value: unknown,
+  allowed: Set<T>,
+  errorCode: string
+): T | undefined {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate) {
+    return undefined;
+  }
+
+  if (!allowed.has(candidate as T)) {
+    throw new Error(errorCode);
+  }
+
+  return candidate as T;
+}
+
+function positiveIntegerValue(value: unknown, context: string): number {
+  const parsed = typeof value === "number"
+    ? value
+    : typeof value === "string" && value.trim()
+      ? Number(value)
+      : Number.NaN;
+
+  if (!Number.isSafeInteger(parsed) || parsed < 1) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return parsed;
+}
+
+function storedGeneratedResource(value: unknown): GeneratedResource | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  const governance = isRecord(value.governance) ? value.governance : undefined;
+  const input = isRecord(value.input) ? value.input : {};
+
+  return {
+    id: requiredGeneratedResourceText(value.id, "template_resource_id"),
+    title: requiredGeneratedResourceText(value.title, "template_resource_title"),
+    ...(nonEmptyString(value.subtitle) ? { subtitle: nonEmptyString(value.subtitle) } : {}),
+    gradeLevel: requiredGeneratedResourceText(value.gradeLevel, "template_resource_grade_level"),
+    subject: requiredGeneratedResourceText(value.subject, "template_resource_subject"),
+    resourceType: requiredGeneratedResourceText(value.resourceType, "template_resource_type"),
+    ...(nonEmptyString(value.teacherNote)
+      ? { teacherNote: nonEmptyString(value.teacherNote) }
+      : {}),
+    ...(nonEmptyString(value.studentInstructions)
+      ? { studentInstructions: nonEmptyString(value.studentInstructions) }
+      : {}),
+    sections: resourceRecordArray(value.sections),
+    ...(resourceRecordArray(value.questions).length
+      ? { questions: resourceRecordArray(value.questions) }
+      : {}),
+    ...(resourceRecordArray(value.vocabulary).length
+      ? { vocabulary: resourceRecordArray(value.vocabulary) }
+      : {}),
+    ...(resourceRecordArray(value.answerKey).length
+      ? { answerKey: resourceRecordArray(value.answerKey) }
+      : {}),
+    ...(governance ? { governance } : {}),
+    createdAt: requiredIsoTimestamp(value.createdAt, "template resource created_at"),
+    input
+  };
+}
+
+function templateVersionSnapshotFromRecord(
+  value: unknown,
+  fallback: {
+    templateId: string;
+    tenantExternalKey: string;
+  }
+): WorkerTemplateVersionSnapshot | undefined {
+  if (!isRecord(value)) {
+    return undefined;
+  }
+
+  return {
+    id: requiredGeneratedResourceText(value.id, "template_version_id"),
+    tenantId: nonEmptyString(value.tenantId) ?? fallback.tenantExternalKey,
+    templateId: nonEmptyString(value.templateId) ?? fallback.templateId,
+    version: positiveIntegerValue(value.version, "template_version_number"),
+    title: requiredGeneratedResourceText(value.title, "template_version_title"),
+    resourceType: requiredGeneratedResourceText(value.resourceType, "template_version_resource_type"),
+    subject: requiredGeneratedResourceText(value.subject, "template_version_subject"),
+    gradeBand: requiredGeneratedResourceText(value.gradeBand, "template_version_grade_band"),
+    visibility: requiredSetValue(
+      value.visibility,
+      templateVisibilities,
+      "invalid_template_version_visibility"
+    ),
+    lifecycleStatus: requiredSetValue(
+      value.lifecycleStatus,
+      templateLifecycleStatuses,
+      "invalid_template_version_lifecycle_status"
+    ),
+    governanceStatus: requiredSetValue(
+      value.governanceStatus,
+      templateGovernanceStatuses,
+      "invalid_template_version_governance_status"
+    ),
+    approved: booleanValue(value.approved, false),
+    sourceApprovalId: nonEmptyString(value.sourceApprovalId),
+    sourceApprovalStatus: nonEmptyString(value.sourceApprovalStatus),
+    approvalId: nonEmptyString(value.approvalId),
+    approvalStatus: nonEmptyString(value.approvalStatus),
+    sourceResourceId: nonEmptyString(value.sourceResourceId),
+    sourceResourceTitle: nonEmptyString(value.sourceResourceTitle),
+    organizationUnitId: nonEmptyString(value.organizationUnitId),
+    organizationUnitName: nonEmptyString(value.organizationUnitName),
+    tags: stringArray(value.tags),
+    governanceNote: nonEmptyString(value.governanceNote),
+    reviewDueAt: isoTimestamp(value.reviewDueAt),
+    provenanceSummary: nonEmptyString(value.provenanceSummary),
+    resource: storedGeneratedResource(value.resource),
+    standardIds: stringArray(value.standardIds),
+    rubric: isRecord(value.rubric) ? value.rubric : undefined,
+    changeSummary: requiredGeneratedResourceText(value.changeSummary, "template_version_change_summary"),
+    createdAt: requiredIsoTimestamp(value.createdAt, "template_version_created_at"),
+    createdById: nonEmptyString(value.createdById),
+    createdByName: nonEmptyString(value.createdByName),
+    rollbackOfVersionId: nonEmptyString(value.rollbackOfVersionId)
+  };
+}
+
+function currentTemplateVersionSnapshot(
+  template: WorkerTemplateLibraryItem,
+  now: string
+): WorkerTemplateVersionSnapshot {
+  const standardIds = Array.from(new Set([
+    ...(template.standardIds ?? []),
+    ...stringArray(template.rubric?.standardIds)
+  ]));
+
+  return {
+    id: template.currentVersionId ?? `${template.id}_v${template.version}`,
+    tenantId: template.tenantId,
+    templateId: template.id,
+    version: template.version,
+    title: template.title,
+    resourceType: template.resourceType,
+    subject: template.subject,
+    gradeBand: template.gradeBand,
+    visibility: template.visibility,
+    lifecycleStatus: template.lifecycleStatus,
+    governanceStatus: template.governanceStatus,
+    approved: template.approved,
+    sourceApprovalId: template.sourceApprovalId,
+    sourceApprovalStatus: template.sourceApprovalStatus,
+    approvalId: template.currentVersionApprovalId,
+    approvalStatus: template.currentVersionApprovalStatus,
+    sourceResourceId: template.sourceResourceId,
+    sourceResourceTitle: template.sourceResourceTitle,
+    organizationUnitId: template.organizationUnitId,
+    organizationUnitName: template.organizationUnitName,
+    tags: template.tags,
+    governanceNote: template.governanceNote,
+    reviewDueAt: template.reviewDueAt,
+    provenanceSummary: template.provenanceSummary,
+    resource: template.resource,
+    standardIds,
+    rubric: template.rubric,
+    changeSummary: template.changeSummary ?? `Current version ${template.version}.`,
+    createdAt: template.versionCreatedAt ?? template.createdAt ?? now,
+    createdById: template.versionCreatedById ?? template.createdById,
+    createdByName: template.versionCreatedByName ?? template.createdByName,
+    rollbackOfVersionId: template.rollbackOfVersionId
+  };
+}
+
+function templateLineageTemplateFromRow(
+  row: QueryResultRow,
+  tenantExternalKey: string
+): WorkerTemplateLibraryItem & { organizationUnitParentId?: string } {
+  const templateRow = row as TemplateLineageTemplateRow;
+  const storedTemplate = isRecord(templateRow.template) ? templateRow.template : {};
+  const governance = isRecord(templateRow.governance) ? templateRow.governance : {};
+  const resource = storedGeneratedResource(storedTemplate.resource);
+  const id = requiredGeneratedResourceText(
+    templateRow.external_key ?? templateRow.id,
+    "template_lineage_template_id"
+  );
+  const resourceType = nonEmptyString(storedTemplate.resourceType) ?? resource?.resourceType;
+  const subject = nonEmptyString(storedTemplate.subject) ?? resource?.subject;
+  const gradeBand = nonEmptyString(storedTemplate.gradeBand) ?? resource?.gradeLevel;
+  const visibility = requiredSetValue(
+    templateRow.visibility,
+    templateVisibilities,
+    "invalid_template_lineage_visibility"
+  );
+  const lifecycleStatus = requiredSetValue(
+    templateRow.lifecycle_status,
+    templateLifecycleStatuses,
+    "invalid_template_lineage_lifecycle_status"
+  );
+  const governanceStatus = requiredSetValue(
+    governance.governanceStatus ?? storedTemplate.governanceStatus,
+    templateGovernanceStatuses,
+    "invalid_template_lineage_governance_status"
+  );
+  const versionHistory = Array.isArray(storedTemplate.versionHistory)
+    ? storedTemplate.versionHistory
+        .map((version) =>
+          templateVersionSnapshotFromRecord(version, {
+            templateId: id,
+            tenantExternalKey
+          })
+        )
+        .filter((version): version is WorkerTemplateVersionSnapshot => Boolean(version))
+    : undefined;
+
+  if (!resourceType || !subject || !gradeBand) {
+    throw new Error("invalid_template_lineage_learning_authority");
+  }
+
+  return {
+    id,
+    tenantId: tenantExternalKey,
+    title: requiredGeneratedResourceText(templateRow.name, "template_lineage_title"),
+    version: positiveIntegerValue(templateRow.current_version, "template_lineage_version"),
+    currentVersionId: nonEmptyString(storedTemplate.currentVersionId),
+    resourceType,
+    subject,
+    gradeBand,
+    visibility,
+    lifecycleStatus,
+    governanceStatus,
+    approved: lifecycleStatus === "published",
+    sourceApprovalId: nonEmptyString(governance.sourceApprovalId ?? storedTemplate.sourceApprovalId),
+    sourceApprovalStatus: nonEmptyString(storedTemplate.sourceApprovalStatus),
+    currentVersionApprovalId: nonEmptyString(storedTemplate.currentVersionApprovalId),
+    currentVersionApprovalStatus: nonEmptyString(storedTemplate.currentVersionApprovalStatus),
+    sourceResourceId: nonEmptyString(storedTemplate.sourceResourceId),
+    sourceResourceTitle: nonEmptyString(storedTemplate.sourceResourceTitle),
+    usageCount: nonNegativeInteger(storedTemplate.usageCount, 0),
+    lastUsedAt: isoTimestamp(storedTemplate.lastUsedAt),
+    lastUsedByName: nonEmptyString(storedTemplate.lastUsedByName),
+    lastAssignedAt: isoTimestamp(storedTemplate.lastAssignedAt),
+    lastAssignedClassroomId: nonEmptyString(storedTemplate.lastAssignedClassroomId),
+    lastAssignedByName: nonEmptyString(storedTemplate.lastAssignedByName),
+    tags: stringArray(governance.tags).length
+      ? stringArray(governance.tags)
+      : stringArray(storedTemplate.tags),
+    governanceNote: nonEmptyString(storedTemplate.governanceNote),
+    reviewDueAt: isoTimestamp(storedTemplate.reviewDueAt),
+    provenanceSummary: nonEmptyString(storedTemplate.provenanceSummary),
+    resource,
+    standardIds: stringArray(storedTemplate.standardIds),
+    rubric: isRecord(storedTemplate.rubric) ? storedTemplate.rubric : undefined,
+    versionHistory,
+    changeSummary: nonEmptyString(storedTemplate.changeSummary),
+    versionCreatedAt: isoTimestamp(storedTemplate.versionCreatedAt),
+    versionCreatedById: nonEmptyString(storedTemplate.versionCreatedById),
+    versionCreatedByName: nonEmptyString(storedTemplate.versionCreatedByName),
+    rollbackOfVersionId: nonEmptyString(storedTemplate.rollbackOfVersionId),
+    createdAt: requiredIsoTimestamp(templateRow.created_at, "template_lineage_created_at"),
+    createdById: requiredGeneratedResourceText(
+      templateRow.owner_external_key,
+      "template_lineage_owner"
+    ),
+    createdByName: requiredGeneratedResourceText(
+      templateRow.owner_name,
+      "template_lineage_owner_name"
+    ),
+    organizationUnitId: nonEmptyString(storedTemplate.organizationUnitId),
+    organizationUnitName:
+      nonEmptyString(storedTemplate.organizationUnitName) ??
+      nonEmptyString(row.organization_unit_name),
+    organizationUnitParentId: nonEmptyString(templateRow.organization_unit_parent_external_key)
+  };
+}
+
+function workerTemplateVisibleToAuthority(input: {
+  authority: WorkerSessionAuthority;
+  template: WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+}): boolean {
+  if (input.authority.roles.some((role) => tenantWideTemplateRoles.has(role as EnterpriseRole))) {
+    return true;
+  }
+
+  if (
+    input.template.visibility === "private" &&
+    (
+      input.template.createdById === input.authority.userExternalKey ||
+      input.template.createdByName === input.authority.userName
+    )
+  ) {
+    return true;
+  }
+
+  if (input.template.visibility === "private") {
+    return false;
+  }
+
+  if (input.template.visibility === "district") {
+    return true;
+  }
+
+  if (!input.template.organizationUnitId) {
+    return true;
+  }
+
+  if (input.authority.organizationUnitId === input.template.organizationUnitId) {
+    return true;
+  }
+
+  return Boolean(
+    input.template.organizationUnitParentId &&
+    input.template.organizationUnitParentId === input.authority.organizationUnitId
+  );
+}
+
+function templateLineageAuditByAssignment(rows: QueryResultRow[]) {
+  const byAssignment = new Map<string, {
+    createdAt: string;
+    sourceTemplateVersion?: number;
+    sourceTemplateVersionId?: string;
+    templateId: string;
+  }>();
+
+  for (const row of rows) {
+    const audit = row as TemplateLineageAuditRow;
+    const assignmentId = nonEmptyString(audit.assignment_id);
+    const templateId = nonEmptyString(audit.entity_id);
+    const createdAt = isoTimestamp(audit.created_at);
+    const templateVersion = positiveIntegerFromOptional(audit.template_version);
+
+    if (!assignmentId || !templateId || !createdAt) {
+      continue;
+    }
+
+    byAssignment.set(assignmentId, {
+      createdAt,
+      ...(templateVersion ? { sourceTemplateVersion: templateVersion } : {}),
+      ...(nonEmptyString(audit.template_version_id)
+        ? { sourceTemplateVersionId: nonEmptyString(audit.template_version_id) }
+        : {}),
+      templateId
+    });
+  }
+
+  return byAssignment;
+}
+
+function positiveIntegerFromOptional(value: unknown): number | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  return positiveIntegerValue(value, "template_lineage_optional_positive_integer");
+}
+
+function generatedResourceFromTemplateAssignmentRow(
+  row: TemplateLineageAssignmentRow,
+  tenantExternalKey: string
+): GeneratedResource | undefined {
+  if (!nonEmptyString(row.resource_external_key)) {
+    return undefined;
+  }
+
+  return generatedResourceFromRow(
+    {
+      content: row.resource_content,
+      created_at: row.resource_created_at,
+      external_key: row.resource_external_key,
+      governance: row.resource_governance,
+      grade_level: row.resource_grade_level,
+      input: row.resource_input,
+      resource_type: row.resource_type,
+      subject: row.resource_subject,
+      tenant_external_key: tenantExternalKey,
+      title: row.resource_title,
+      updated_at: row.resource_created_at
+    },
+    tenantExternalKey
+  );
+}
+
+function templateAssignmentLineageItemFromRow(input: {
+  auditByAssignment: Map<string, {
+    createdAt: string;
+    sourceTemplateVersion?: number;
+    sourceTemplateVersionId?: string;
+    templateId: string;
+  }>;
+  row: QueryResultRow;
+  tenantExternalKey: string;
+  templateId: string;
+}): WorkerTemplateAssignmentLineageItem | undefined {
+  const row = input.row as TemplateLineageAssignmentRow;
+  const settings = isRecord(row.settings) ? row.settings : {};
+  const legacyAssignment = isRecord(settings.legacyAssignment) ? settings.legacyAssignment : {};
+  const assignmentId = requiredGeneratedResourceText(
+    row.external_key,
+    "template_lineage_assignment_id"
+  );
+  const auditLineage = input.auditByAssignment.get(assignmentId);
+  const sourceTemplateId = nonEmptyString(legacyAssignment.sourceTemplateId);
+
+  if (sourceTemplateId !== input.templateId && auditLineage?.templateId !== input.templateId) {
+    return undefined;
+  }
+
+  const resource = generatedResourceFromTemplateAssignmentRow(row, input.tenantExternalKey);
+  const lms = isRecord(settings.lms) ? settings.lms : {};
+  const lmsSyncStatus = optionalSetValue(
+    lms.status ?? legacyAssignment.lmsSyncStatus,
+    assignmentLmsSyncStatuses,
+    "invalid_template_lineage_lms_sync_status"
+  );
+  const sourceTemplateVersion =
+    positiveIntegerFromOptional(legacyAssignment.sourceTemplateVersion) ??
+    auditLineage?.sourceTemplateVersion;
+  const sourceTemplateVersionId =
+    nonEmptyString(legacyAssignment.sourceTemplateVersionId) ??
+    auditLineage?.sourceTemplateVersionId;
+
+  return {
+    assignmentId,
+    title: requiredGeneratedResourceText(row.title, "template_lineage_assignment_title"),
+    classroomId: requiredGeneratedResourceText(
+      settings.classroomId ?? legacyAssignment.classroomId ?? row.classroom_external_key,
+      "template_lineage_assignment_classroom"
+    ),
+    classroomName: nonEmptyString(row.classroom_name),
+    teacherName: nonEmptyString(row.teacher_name),
+    dueAt: requiredIsoTimestamp(row.due_at, "template_lineage_assignment_due_at"),
+    status: requiredSetValue(
+      row.status,
+      assignmentStatuses,
+      "invalid_template_lineage_assignment_status"
+    ),
+    deliveryStatus: requiredSetValue(
+      row.delivery_status,
+      assignmentDeliveryStatuses,
+      "invalid_template_lineage_assignment_delivery_status"
+    ),
+    studentVisible: booleanValue(settings.studentVisible ?? legacyAssignment.studentVisible, false),
+    ...(sourceTemplateVersion ? { sourceTemplateVersion } : {}),
+    ...(sourceTemplateVersionId ? { sourceTemplateVersionId } : {}),
+    ...(lmsSyncStatus ? { lmsSyncStatus } : {}),
+    createdAt: auditLineage?.createdAt ?? resource?.createdAt ?? isoTimestamp(row.created_at)
+  };
+}
+
+function buildWorkerTemplateLineageReport(input: {
+  assignmentRows: QueryResultRow[];
+  auditRows: QueryResultRow[];
+  generatedAt: string;
+  template: WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+  tenantExternalKey: string;
+}): WorkerTemplateLineageReport {
+  const auditByAssignment = templateLineageAuditByAssignment(input.auditRows);
+  const assignments = input.assignmentRows
+    .map((row) =>
+      templateAssignmentLineageItemFromRow({
+        auditByAssignment,
+        row,
+        tenantExternalKey: input.tenantExternalKey,
+        templateId: input.template.id
+      })
+    )
+    .filter((item): item is WorkerTemplateAssignmentLineageItem => Boolean(item))
+    .sort((first, second) => {
+      const firstTime = first.createdAt ? Date.parse(first.createdAt) : 0;
+      const secondTime = second.createdAt ? Date.parse(second.createdAt) : 0;
+
+      return secondTime - firstTime;
+    });
+  const versionMap = new Map<string, WorkerTemplateVersionSnapshot>();
+
+  [
+    currentTemplateVersionSnapshot(input.template, input.generatedAt),
+    ...(input.template.versionHistory ?? [])
+  ].forEach((version) => {
+    versionMap.set(version.id, version);
+  });
+
+  const versions = Array.from(versionMap.values()).sort(
+    (first, second) => second.version - first.version
+  );
+  const latestAssignmentAt = assignments
+    .map((assignment) => assignment.createdAt)
+    .filter((value): value is string => Boolean(value))
+    .sort()
+    .at(-1);
+  const { organizationUnitParentId: _organizationUnitParentId, ...template } = input.template;
+
+  return {
+    tenantId: input.tenantExternalKey,
+    generatedAt: input.generatedAt,
+    template,
+    versions,
+    assignments,
+    totalAssignments: assignments.length,
+    latestAssignmentAt,
+    rollbackAvailable: Boolean(input.template.versionHistory?.length)
+  };
+}
+
+function studentRowFromQueryRow(row: QueryResultRow): StudentAssignmentsStudentRow {
+  const student = row as StudentAssignmentsStudentRow;
+
+  return {
+    classroom_external_key: nonEmptyString(student.classroom_external_key) ?? null,
+    classroom_name: nonEmptyString(student.classroom_name) ?? null,
+    organization_unit_external_key: nonEmptyString(student.organization_unit_external_key) ?? null,
+    status: nonEmptyString(student.status) ?? null,
+    student_external_key: nonEmptyString(student.student_external_key) ?? null,
+    student_name: nonEmptyString(student.student_name) ?? null,
+    teacher_external_key: nonEmptyString(student.teacher_external_key) ?? null
+  };
+}
+
+function assertWorkerStudentAssignmentScope(input: {
+  authority: WorkerSessionAuthority;
+  student: StudentAssignmentsStudentRow;
+  studentId: string;
+}) {
+  if (input.authority.roles.includes("student") && input.authority.userExternalKey !== input.studentId) {
+    throw new WorkerAuthorizationError(403, "student_assignments_scope_denied");
+  }
+
+  if (input.authority.roles.some((role) => tenantWideTemplateRoles.has(role as EnterpriseRole))) {
+    return;
+  }
+
+  if (input.authority.roles.includes("student")) {
+    return;
+  }
+
+  if (input.student.teacher_external_key === input.authority.userExternalKey) {
+    return;
+  }
+
+  if (
+    input.authority.organizationUnitId &&
+    input.student.organization_unit_external_key === input.authority.organizationUnitId
+  ) {
+    return;
+  }
+
+  throw new WorkerAuthorizationError(403, "student_assignments_scope_denied");
+}
+
+function generatedResourceFromStudentAssignmentRow(
+  row: StudentAssignmentRow,
+  tenantExternalKey: string
+): GeneratedResource | undefined {
+  if (!nonEmptyString(row.resource_external_key)) {
+    return undefined;
+  }
+
+  return generatedResourceFromRow(
+    {
+      content: row.resource_content,
+      created_at: row.resource_created_at,
+      external_key: row.resource_external_key,
+      governance: row.resource_governance,
+      grade_level: row.resource_grade_level,
+      input: row.resource_input,
+      resource_type: row.resource_type,
+      subject: row.resource_subject,
+      tenant_external_key: tenantExternalKey,
+      title: row.resource_title,
+      updated_at: row.resource_created_at
+    },
+    tenantExternalKey
+  );
+}
+
+function workerAuditActorRoles(roles: string[]): string[] {
+  return roles
+    .filter((role): role is EnterpriseRole => enterpriseRoles.has(role as EnterpriseRole))
+    .sort((left, right) => left.localeCompare(right));
+}
+
+function boundedAuditRequestId(requestId: string): string {
+  return requestId.trim().slice(0, 160) || crypto.randomUUID();
+}
+
+function requestIpAddressForAudit(request: Request): string | null {
+  const candidate =
+    request.headers.get("CF-Connecting-IP") ??
+    request.headers.get("X-Real-IP") ??
+    request.headers.get("X-Forwarded-For")?.split(",")[0];
+  const trimmed = candidate?.trim();
+
+  return trimmed && trimmed.length <= 64 ? trimmed : null;
+}
+
+function requestUserAgentForAudit(request: Request): string | null {
+  const userAgent = request.headers.get("User-Agent")?.trim();
+
+  return userAgent ? userAgent.slice(0, 512) : null;
+}
+
+async function appendWorkerAuditLogEntry(input: {
+  action: string;
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  createdAt: Date;
+  entityId: string;
+  entityType: string;
+  metadata: Record<string, string | number | boolean | null>;
+  request: Request;
+  requestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<void> {
+  const metadata = sortAuditMetadata(input.metadata) ?? {};
+  const requestId = boundedAuditRequestId(input.requestId);
+  const externalKeyHash = await sha256Hex([
+    input.tenantExternalKey,
+    input.entityType,
+    input.entityId,
+    input.action,
+    requestId
+  ].join(":"));
+  const externalKey = `worker_audit_${input.action.replaceAll(".", "_")}_${externalKeyHash.slice(0, 32)}`;
+  const previousHashResult = await input.client.query(latestAuditHashForUpdateSql, [
+    input.tenantUuid
+  ]);
+  const previousHash = nonEmptyString(previousHashResult.rows[0]?.hash) ?? "GENESIS";
+  const createdAt = input.createdAt.toISOString();
+  const auditEntry = {
+    id: externalKey,
+    tenantId: input.tenantExternalKey,
+    requestId,
+    actorId: input.authority.userExternalKey,
+    actorName: input.authority.userName,
+    actorRoles: workerAuditActorRoles(input.authority.roles),
+    action: input.action,
+    entityType: input.entityType,
+    entityId: input.entityId,
+    createdAt,
+    ipAddress: requestIpAddressForAudit(input.request) ?? undefined,
+    userAgent: requestUserAgentForAudit(input.request) ?? undefined,
+    metadata,
+    previousHash
+  };
+  const hash = await sha256Hex(JSON.stringify(auditEntry));
+
+  await input.client.query(workerAuditLogInsertSql, [
+    await workerLegacyIdToUuid("enterprise_audit_log", externalKey),
+    input.tenantUuid,
+    externalKey,
+    input.authority.userUuid,
+    requestId,
+    input.action,
+    input.entityType,
+    input.entityId,
+    auditEntry.ipAddress ?? null,
+    auditEntry.userAgent ?? null,
+    metadata,
+    previousHash,
+    hash,
+    createdAt
+  ]);
+}
+
+function studentAssignmentFromRow(
+  row: QueryResultRow,
+  input: {
+    classroomId: string;
+    tenantExternalKey: string;
+  }
+): WorkerStudentAssignment {
+  const assignmentRow = row as StudentAssignmentRow;
+  const settings = isRecord(assignmentRow.settings) ? assignmentRow.settings : {};
+  const legacyAssignment = isRecord(settings.legacyAssignment) ? settings.legacyAssignment : {};
+  const lms = isRecord(settings.lms) ? settings.lms : {};
+  const resource = generatedResourceFromStudentAssignmentRow(
+    assignmentRow,
+    input.tenantExternalKey
+  ) ?? storedGeneratedResource(legacyAssignment.resource);
+  const deliveryReadiness = isRecord(settings.deliveryReadiness)
+    ? settings.deliveryReadiness
+    : isRecord(legacyAssignment.deliveryReadiness)
+      ? legacyAssignment.deliveryReadiness
+      : {};
+  const lmsSyncStatus = optionalSetValue(
+    lms.status ?? legacyAssignment.lmsSyncStatus,
+    assignmentLmsSyncStatuses,
+    "invalid_student_assignment_lms_sync_status"
+  );
+  const standardIds = stringArray(settings.standardIds).length
+    ? stringArray(settings.standardIds)
+    : stringArray(legacyAssignment.standardIds);
+
+  return {
+    ...legacyAssignment,
+    id: requiredGeneratedResourceText(assignmentRow.external_key, "student_assignment_id"),
+    tenantId: input.tenantExternalKey,
+    title: requiredGeneratedResourceText(assignmentRow.title, "student_assignment_title"),
+    classroomId: input.classroomId,
+    resourceType: requiredGeneratedResourceText(
+      assignmentRow.resource_type ?? legacyAssignment.resourceType,
+      "student_assignment_resource_type"
+    ),
+    dueAt: requiredIsoTimestamp(assignmentRow.due_at, "student_assignment_due_at"),
+    status: requiredSetValue(
+      assignmentRow.status,
+      assignmentStatuses,
+      "invalid_student_assignment_status"
+    ),
+    deliveryStatus: requiredSetValue(
+      assignmentRow.delivery_status,
+      assignmentDeliveryStatuses,
+      "invalid_student_assignment_delivery_status"
+    ),
+    studentVisible: booleanValue(settings.studentVisible ?? legacyAssignment.studentVisible, false),
+    deliveryReadiness,
+    studentCompletionRate: boundedNumber(
+      settings.studentCompletionRate ?? legacyAssignment.studentCompletionRate,
+      0,
+      0,
+      100
+    ),
+    ...(resource ? { resource } : {}),
+    ...(nonEmptyString(assignmentRow.organization_unit_external_key)
+      ? { organizationUnitId: nonEmptyString(assignmentRow.organization_unit_external_key) }
+      : {}),
+    ...(nonEmptyString(settings.approvalId ?? legacyAssignment.approvalId)
+      ? { approvalId: nonEmptyString(settings.approvalId ?? legacyAssignment.approvalId) }
+      : {}),
+    ...(nonEmptyString(settings.approvalStatus ?? legacyAssignment.approvalStatus)
+      ? { approvalStatus: nonEmptyString(settings.approvalStatus ?? legacyAssignment.approvalStatus) }
+      : {}),
+    ...(nonEmptyString(settings.policyDecisionId ?? legacyAssignment.policyDecisionId)
+      ? { policyDecisionId: nonEmptyString(settings.policyDecisionId ?? legacyAssignment.policyDecisionId) }
+      : {}),
+    ...(standardIds.length ? { standardIds } : {}),
+    ...(isRecord(settings.rubric)
+      ? { rubric: settings.rubric }
+      : isRecord(legacyAssignment.rubric)
+        ? { rubric: legacyAssignment.rubric }
+        : {}),
+    ...(lmsSyncStatus ? { lmsSyncStatus } : {}),
+    ...(nonEmptyString(lms.integrationId ?? legacyAssignment.lmsIntegrationId)
+      ? { lmsIntegrationId: nonEmptyString(lms.integrationId ?? legacyAssignment.lmsIntegrationId) }
+      : {}),
+    ...(nonEmptyString(lms.name ?? legacyAssignment.lmsName)
+      ? { lmsName: nonEmptyString(lms.name ?? legacyAssignment.lmsName) }
+      : {}),
+    ...(isoTimestamp(lms.syncedAt ?? legacyAssignment.lmsSyncedAt)
+      ? { lmsSyncedAt: isoTimestamp(lms.syncedAt ?? legacyAssignment.lmsSyncedAt) }
+      : {}),
+    ...(nonEmptyString(lms.externalUrl ?? legacyAssignment.lmsExternalUrl)
+      ? { lmsExternalUrl: nonEmptyString(lms.externalUrl ?? legacyAssignment.lmsExternalUrl) }
+      : {})
+  };
+}
+
+function progressRateValue(value: unknown, context: string): number {
+  const parsed = typeof value === "number"
+    ? value
+    : typeof value === "string" && value.trim()
+      ? Number(value)
+      : Number.NaN;
+
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return parsed;
+}
+
+function roundProgressRate(value: number): number {
+  return Math.round(Math.max(0, Math.min(1, value)) * 100) / 100;
+}
+
+function averageProgressAssignmentCompletion(assignments: WorkerProgressAssignment[]): number {
+  if (!assignments.length) {
+    return 0;
+  }
+
+  const total = assignments.reduce((sum, assignment) => sum + assignment.studentCompletionRate, 0);
+
+  return roundProgressRate(total / assignments.length);
+}
+
+function progressMasteryBandForRate(rate: number, assignmentCount: number): MasteryBand {
+  if (!assignmentCount) {
+    return "developing";
+  }
+
+  if (rate >= 0.9) {
+    return "advanced";
+  }
+
+  if (rate >= 0.75) {
+    return "secure";
+  }
+
+  if (rate >= 0.5) {
+    return "approaching";
+  }
+
+  return "developing";
+}
+
+function progressRiskLevelFor(
+  completionRate: number,
+  visibleAssignmentCount: number,
+  overdueAssignmentCount: number,
+  blockedAssignmentCount = 0
+): ProgressRiskLevel {
+  if (!visibleAssignmentCount) {
+    return "medium";
+  }
+
+  if ((overdueAssignmentCount > 0 && completionRate < 0.6) || completionRate < 0.5) {
+    return "high";
+  }
+
+  if (overdueAssignmentCount > 0 || completionRate < 0.7 || blockedAssignmentCount > 0) {
+    return "medium";
+  }
+
+  return "low";
+}
+
+function progressAssignmentBlockers(assignment: WorkerProgressAssignment): unknown[] {
+  const blockers = assignment.deliveryReadiness.blockers;
+
+  return Array.isArray(blockers) ? blockers : [];
+}
+
+function progressAssignmentOverdue(
+  assignment: WorkerProgressAssignment,
+  nowTime: number
+): boolean {
+  const dueTime = new Date(assignment.dueAt).getTime();
+
+  return Boolean(
+    assignment.studentVisible &&
+      assignment.status !== "closed" &&
+      assignment.status !== "reviewed" &&
+      Number.isFinite(dueTime) &&
+      dueTime < nowTime
+  );
+}
+
+function progressLatestIso(values: unknown[]): string | undefined {
+  const latestTime = Math.max(
+    ...values
+      .map((value) => (value ? new Date(String(value)).getTime() : NaN))
+      .filter(Number.isFinite)
+  );
+
+  return Number.isFinite(latestTime) ? new Date(latestTime).toISOString() : undefined;
+}
+
+function progressInterventionFlags(input: {
+  blockedAssignments?: number;
+  completionRate: number;
+  lmsUnsyncedAssignments?: number;
+  overdueAssignments: number;
+  visibleAssignments: number;
+}): string[] {
+  const flags: string[] = [];
+
+  if (!input.visibleAssignments) {
+    flags.push("No published assignments are currently visible to students.");
+  }
+
+  if (input.completionRate < 0.5 && input.visibleAssignments > 0) {
+    flags.push("Completion is below the intervention threshold.");
+  }
+
+  if (input.overdueAssignments > 0) {
+    flags.push("One or more student-visible assignments are overdue.");
+  }
+
+  if ((input.blockedAssignments ?? 0) > 0) {
+    flags.push("Some assignments still have delivery blockers.");
+  }
+
+  if ((input.lmsUnsyncedAssignments ?? 0) > 0) {
+    flags.push("Some delivered assignments are not synced to the LMS.");
+  }
+
+  return flags.slice(0, 5);
+}
+
+function progressClassroomFromRow(row: QueryResultRow): WorkerProgressClassroom {
+  const classroomRow = row as ProgressClassroomRow;
+  const classroomId = requiredGeneratedResourceText(
+    classroomRow.classroom_external_key,
+    "progress_classroom_id"
+  );
+  const subjectFocus = stringArray(classroomRow.subject_focus);
+
+  return {
+    classroomId,
+    classroomName: requiredGeneratedResourceText(classroomRow.name, "progress_classroom_name"),
+    gradeLevel: requiredGeneratedResourceText(classroomRow.grade_level, "progress_classroom_grade"),
+    studentCount: nonNegativeInteger(classroomRow.student_count, 0),
+    subjectFocus,
+    teacherId: nonEmptyString(classroomRow.teacher_external_key) ?? "unassigned_teacher",
+    teacherName: nonEmptyString(classroomRow.teacher_name) ?? "Unassigned teacher"
+  };
+}
+
+function progressStudentFromRow(row: QueryResultRow): WorkerProgressStudent {
+  const studentRow = row as ProgressStudentRow;
+  const gradeLevel = nonEmptyString(studentRow.grade_level) ??
+    nonEmptyString(studentRow.classroom_grade_level);
+
+  if (!gradeLevel) {
+    throw new Error("invalid_progress_student_grade_level");
+  }
+
+  return {
+    classroomId: requiredGeneratedResourceText(
+      studentRow.classroom_external_key,
+      "progress_student_classroom"
+    ),
+    gradeLevel,
+    studentId: requiredGeneratedResourceText(
+      studentRow.student_external_key,
+      "progress_student_id"
+    ),
+    studentName: requiredGeneratedResourceText(
+      studentRow.student_name,
+      "progress_student_name"
+    )
+  };
+}
+
+function progressAssignmentFromRow(
+  row: QueryResultRow,
+  tenantExternalKey: string
+): WorkerProgressAssignment {
+  const assignmentRow = row as ProgressAssignmentRow;
+  const settings = isRecord(assignmentRow.settings) ? assignmentRow.settings : {};
+  const legacyAssignment = isRecord(settings.legacyAssignment) ? settings.legacyAssignment : {};
+  const lms = isRecord(settings.lms) ? settings.lms : {};
+  const deliveryReadiness = isRecord(settings.deliveryReadiness)
+    ? settings.deliveryReadiness
+    : isRecord(legacyAssignment.deliveryReadiness)
+      ? legacyAssignment.deliveryReadiness
+      : undefined;
+
+  if (!deliveryReadiness) {
+    throw new Error("invalid_progress_assignment_delivery_readiness");
+  }
+
+  const classroomId = requiredGeneratedResourceText(
+    assignmentRow.classroom_external_key ?? settings.classroomId ?? legacyAssignment.classroomId,
+    "progress_assignment_classroom"
+  );
+  const lmsSyncStatus = optionalSetValue(
+    lms.status ?? legacyAssignment.lmsSyncStatus,
+    assignmentLmsSyncStatuses,
+    "invalid_progress_assignment_lms_sync_status"
+  );
+  const resource = generatedResourceFromStudentAssignmentRow(
+    assignmentRow,
+    tenantExternalKey
+  ) ?? storedGeneratedResource(legacyAssignment.resource);
+  const standardIds = stringArray(settings.standardIds).length
+    ? stringArray(settings.standardIds)
+    : stringArray(legacyAssignment.standardIds);
+
+  return {
+    classroomId,
+    deliveryReadiness,
+    deliveryStatus: requiredSetValue(
+      assignmentRow.delivery_status,
+      assignmentDeliveryStatuses,
+      "invalid_progress_assignment_delivery_status"
+    ),
+    dueAt: requiredIsoTimestamp(assignmentRow.due_at, "progress_assignment_due_at"),
+    id: requiredGeneratedResourceText(assignmentRow.external_key, "progress_assignment_id"),
+    ...(lmsSyncStatus ? { lmsSyncStatus } : {}),
+    ...(resource ? { resource } : {}),
+    ...(standardIds.length ? { standardIds } : {}),
+    status: requiredSetValue(
+      assignmentRow.status,
+      assignmentStatuses,
+      "invalid_progress_assignment_status"
+    ),
+    studentCompletionRate: progressRateValue(
+      settings.studentCompletionRate ?? legacyAssignment.studentCompletionRate,
+      "progress_assignment_completion_rate"
+    ),
+    studentVisible: booleanValue(settings.studentVisible ?? legacyAssignment.studentVisible, false)
+  };
+}
+
+function progressRubricScores(value: unknown): WorkerProgressRubricScore[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (!Array.isArray(value)) {
+    throw new Error("invalid_progress_submission_rubric_scores");
+  }
+
+  return value.map((item) => {
+    if (!isRecord(item)) {
+      throw new Error("invalid_progress_submission_rubric_score");
+    }
+
+    const score = progressNonNegativeNumber(item.score, "progress_submission_rubric_score");
+    const maxScore = progressPositiveNumber(item.maxScore, "progress_submission_rubric_max_score");
+
+    if (score > maxScore) {
+      throw new Error("invalid_progress_submission_rubric_score_range");
+    }
+
+    return {
+      maxScore,
+      score,
+      standardIds: stringArray(item.standardIds)
+    };
+  });
+}
+
+function progressNonNegativeNumber(value: unknown, context: string): number {
+  const parsed = typeof value === "number"
+    ? value
+    : typeof value === "string" && value.trim()
+      ? Number(value)
+      : Number.NaN;
+
+  if (!Number.isFinite(parsed) || parsed < 0) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return parsed;
+}
+
+function progressPositiveNumber(value: unknown, context: string): number {
+  const parsed = progressNonNegativeNumber(value, context);
+
+  if (parsed <= 0) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return parsed;
+}
+
+function progressSubmissionFromRow(row: QueryResultRow): WorkerProgressSubmission {
+  const submissionRow = row as ProgressSubmissionRow;
+  const feedback = isRecord(submissionRow.feedback) ? submissionRow.feedback : {};
+  const assignmentSettings = isRecord(submissionRow.assignment_settings)
+    ? submissionRow.assignment_settings
+    : {};
+  const status = requiredSetValue(
+    submissionRow.status,
+    new Set<StudentSubmissionStatus>(["not_started", "submitted", "reviewed", "returned"]),
+    "invalid_progress_submission_status"
+  );
+  const score = feedback.score === undefined || feedback.score === null
+    ? undefined
+    : progressNonNegativeNumber(feedback.score, "progress_submission_score");
+  const maxScore = feedback.maxScore === undefined || feedback.maxScore === null
+    ? 1
+    : progressPositiveNumber(feedback.maxScore, "progress_submission_max_score");
+  const rubricScores = progressRubricScores(feedback.rubricScores);
+
+  if (score !== undefined && score > maxScore) {
+    throw new Error("invalid_progress_submission_score_range");
+  }
+
+  const reviewedAt = isoTimestamp(submissionRow.reviewed_at);
+
+  return {
+    assignmentId: requiredGeneratedResourceText(
+      submissionRow.assignment_external_key,
+      "progress_submission_assignment"
+    ),
+    classroomId: requiredGeneratedResourceText(
+      assignmentSettings.classroomId,
+      "progress_submission_classroom"
+    ),
+    maxScore,
+    ...(status === "returned" && reviewedAt ? { returnedAt: reviewedAt } : {}),
+    ...(reviewedAt ? { reviewedAt } : {}),
+    ...(rubricScores?.length ? { rubricScores } : {}),
+    ...(score !== undefined ? { score } : {}),
+    status,
+    studentId: requiredGeneratedResourceText(
+      submissionRow.student_external_key,
+      "progress_submission_student"
+    ),
+    ...(isoTimestamp(submissionRow.submitted_at)
+      ? { submittedAt: isoTimestamp(submissionRow.submitted_at) }
+      : {})
+  };
+}
+
+function strictStringArrayValue(value: unknown, context: string): string[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+
+  if (!Array.isArray(value)) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return value.map((item) => {
+    const text = nonEmptyString(item);
+
+    if (!text) {
+      throw new Error(`invalid_${context}`);
+    }
+
+    return text;
+  });
+}
+
+function curriculumCoverageAssignmentStandardIdsFromRow(row: QueryResultRow): string[] {
+  const assignmentRow = row as CurriculumCoverageAssignmentRow;
+  const settings = isRecord(assignmentRow.settings) ? assignmentRow.settings : undefined;
+
+  if (!settings) {
+    throw new Error("invalid_curriculum_coverage_assignment_settings");
+  }
+
+  requiredGeneratedResourceText(assignmentRow.external_key, "curriculum_coverage_assignment_id");
+
+  return strictStringArrayValue(
+    settings.standardIds,
+    "curriculum_coverage_assignment_standard_ids"
+  );
+}
+
+function curriculumCoverageRubricScoresFromRow(
+  row: QueryResultRow
+): WorkerProgressRubricScore[] {
+  const submissionRow = row as CurriculumCoverageSubmissionRow;
+
+  requiredGeneratedResourceText(
+    submissionRow.assignment_external_key,
+    "curriculum_coverage_submission_assignment"
+  );
+
+  if (!isRecord(submissionRow.feedback)) {
+    throw new Error("invalid_curriculum_coverage_submission_feedback");
+  }
+
+  return progressRubricScores(submissionRow.feedback.rubricScores) ?? [];
+}
+
+async function curriculumStandardFromRow(
+  row: QueryResultRow,
+  tenantExternalKey: string
+): Promise<WorkerCurriculumStandard> {
+  const standardRow = row as CurriculumStandardRow;
+
+  await assertOperationalRecordPayloadDigest({
+    external_key: nonEmptyString(standardRow.external_key) ?? "curriculum_standard",
+    payload: standardRow.payload,
+    payload_integrity_version: nonEmptyString(standardRow.payload_integrity_version) ?? null,
+    payload_sha256: nonEmptyString(standardRow.payload_sha256) ?? null,
+    record_type: "curriculum_standard"
+  });
+
+  if (!isRecord(standardRow.payload)) {
+    throw new Error("invalid_progress_curriculum_standard_payload");
+  }
+
+  const tenantId = nonEmptyString(standardRow.payload.tenantId);
+
+  if (tenantId && tenantId !== tenantExternalKey) {
+    throw new Error("progress_curriculum_standard_cross_tenant_payload");
+  }
+
+  return {
+    code: requiredGeneratedResourceText(
+      standardRow.payload.code,
+      "progress_curriculum_standard_code"
+    ),
+    description: requiredGeneratedResourceText(
+      standardRow.payload.description,
+      "progress_curriculum_standard_description"
+    ),
+    gradeBand: requiredGeneratedResourceText(
+      standardRow.payload.gradeBand,
+      "progress_curriculum_standard_grade_band"
+    ),
+    id: requiredGeneratedResourceText(
+      standardRow.payload.id ?? standardRow.external_key,
+      "progress_curriculum_standard_id"
+    ),
+    subject: requiredGeneratedResourceText(
+      standardRow.payload.subject,
+      "progress_curriculum_standard_subject"
+    )
+  };
+}
+
+function progressRubricRate(submission: WorkerProgressSubmission): number | undefined {
+  if (submission.rubricScores?.length) {
+    const total = submission.rubricScores.reduce(
+      (sum, score) => ({
+        maxScore: sum.maxScore + score.maxScore,
+        score: sum.score + score.score
+      }),
+      { maxScore: 0, score: 0 }
+    );
+
+    return total.maxScore ? roundProgressRate(total.score / total.maxScore) : undefined;
+  }
+
+  if (
+    submission.status === "reviewed" &&
+    Number.isFinite(submission.score) &&
+    submission.maxScore > 0
+  ) {
+    return roundProgressRate((submission.score ?? 0) / submission.maxScore);
+  }
+
+  return undefined;
+}
+
+function buildWorkerCurriculumCoverageReport(input: {
+  assignmentStandardIds: string[][];
+  generatedAt: string;
+  standards: WorkerCurriculumStandard[];
+  submissionRubricScores: WorkerProgressRubricScore[][];
+  tenantExternalKey: string;
+}): WorkerCurriculumCoverageReport {
+  const coveredStandardIds = new Set(input.assignmentStandardIds.flat());
+  const standardScoreRates = new Map<string, number[]>();
+
+  for (const score of input.submissionRubricScores.flat()) {
+    for (const standardId of score.standardIds) {
+      const rates = standardScoreRates.get(standardId) ?? [];
+      rates.push(score.score / score.maxScore);
+      standardScoreRates.set(standardId, rates);
+    }
+  }
+
+  const assessedStandardIds = new Set(standardScoreRates.keys());
+  const gapStandards = input.standards.filter(
+    (standard) => !coveredStandardIds.has(standard.id)
+  );
+  const needsEvidenceStandards = input.standards.filter(
+    (standard) => coveredStandardIds.has(standard.id) && !assessedStandardIds.has(standard.id)
+  );
+  const scoredRates = Array.from(standardScoreRates.values()).flat();
+  const masteryRate = scoredRates.length
+    ? roundProgressRate(scoredRates.reduce((sum, rate) => sum + rate, 0) / scoredRates.length)
+    : 0;
+  const subjectSummaries = Array.from(new Set(input.standards.map((standard) => standard.subject)))
+    .sort((left, right) => left.localeCompare(right))
+    .map((subject) => {
+      const standards = input.standards.filter((standard) => standard.subject === subject);
+      const coveredCount = standards.filter((standard) => coveredStandardIds.has(standard.id)).length;
+      const assessedCount = standards.filter((standard) => assessedStandardIds.has(standard.id)).length;
+      const subjectRates = standards.flatMap((standard) => standardScoreRates.get(standard.id) ?? []);
+
+      return {
+        assessedStandards: assessedCount,
+        coverageRate: standards.length ? roundProgressRate(coveredCount / standards.length) : 0,
+        coveredStandards: coveredCount,
+        gapCount: standards.length - coveredCount,
+        masteryRate: subjectRates.length
+          ? roundProgressRate(subjectRates.reduce((sum, rate) => sum + rate, 0) / subjectRates.length)
+          : 0,
+        standards: standards.length,
+        subject
+      };
+    });
+
+  return {
+    assessedStandards: assessedStandardIds.size,
+    coverageRate: input.standards.length
+      ? roundProgressRate(coveredStandardIds.size / input.standards.length)
+      : 0,
+    coveredStandards: coveredStandardIds.size,
+    gapStandards,
+    generatedAt: input.generatedAt,
+    masteryRate,
+    needsEvidenceStandards,
+    standards: input.standards.length,
+    subjectSummaries,
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function averageProgressReviewedScore(
+  submissions: WorkerProgressSubmission[]
+): number | undefined {
+  const reviewed = submissions.filter(
+    (submission) =>
+      submission.status === "reviewed" &&
+      Number.isFinite(submission.score) &&
+      submission.maxScore > 0
+  );
+
+  if (!reviewed.length) {
+    return undefined;
+  }
+
+  const total = reviewed.reduce(
+    (sum, submission) => sum + (submission.score ?? 0) / submission.maxScore,
+    0
+  );
+
+  return roundProgressRate(total / reviewed.length);
+}
+
+function buildWorkerProgressAnalytics(input: {
+  assignments: WorkerProgressAssignment[];
+  classrooms: WorkerProgressClassroom[];
+  generatedAt: string;
+  standards: WorkerCurriculumStandard[];
+  students: WorkerProgressStudent[];
+  submissions: WorkerProgressSubmission[];
+  tenantExternalKey: string;
+}): WorkerProgressAnalytics {
+  const riskRank: Record<ProgressRiskLevel, number> = { high: 3, medium: 2, low: 1 };
+  const nowTime = new Date(input.generatedAt).getTime();
+  const classroomsById = new Map(
+    input.classrooms.map((classroom) => [classroom.classroomId, classroom])
+  );
+  const assignmentsByClassroom = new Map<string, WorkerProgressAssignment[]>();
+
+  for (const assignment of input.assignments) {
+    if (!classroomsById.has(assignment.classroomId)) {
+      throw new Error("progress_assignment_classroom_reference_missing");
+    }
+
+    const assignments = assignmentsByClassroom.get(assignment.classroomId) ?? [];
+    assignments.push(assignment);
+    assignmentsByClassroom.set(assignment.classroomId, assignments);
+  }
+
+  const visibleAssignments = input.assignments.filter((assignment) => assignment.studentVisible);
+  const deliveredAssignments = input.assignments.filter(
+    (assignment) => assignment.deliveryStatus === "delivered"
+  );
+  const overdueAssignments = visibleAssignments.filter((assignment) =>
+    progressAssignmentOverdue(assignment, nowTime)
+  );
+  const blockedAssignments = input.assignments.filter(
+    (assignment) => progressAssignmentBlockers(assignment).length > 0
+  );
+  const lmsUnsyncedAssignments = deliveredAssignments.filter(
+    (assignment) => assignment.lmsSyncStatus !== "synced"
+  );
+  const averageCompletionRate = averageProgressAssignmentCompletion(visibleAssignments);
+
+  const classroomSummaries = input.classrooms.map((classroom) => {
+    const classroomAssignments = assignmentsByClassroom.get(classroom.classroomId) ?? [];
+    const activeAssignments = classroomAssignments.filter(
+      (assignment) => assignment.status !== "draft" && assignment.status !== "closed"
+    );
+    const studentVisibleAssignments = classroomAssignments.filter(
+      (assignment) => assignment.studentVisible
+    );
+    const classroomOverdueAssignments = studentVisibleAssignments.filter((assignment) =>
+      progressAssignmentOverdue(assignment, nowTime)
+    );
+    const classroomBlockedAssignments = classroomAssignments.filter(
+      (assignment) => progressAssignmentBlockers(assignment).length > 0
+    );
+    const classroomLmsUnsyncedAssignments = classroomAssignments.filter(
+      (assignment) =>
+        assignment.deliveryStatus === "delivered" && assignment.lmsSyncStatus !== "synced"
+    );
+    const completionRate = averageProgressAssignmentCompletion(studentVisibleAssignments);
+
+    return {
+      activeAssignments: activeAssignments.length,
+      averageCompletionRate: completionRate,
+      classroomId: classroom.classroomId,
+      classroomName: classroom.classroomName,
+      deliveredAssignments: classroomAssignments.filter(
+        (assignment) => assignment.deliveryStatus === "delivered"
+      ).length,
+      gradeLevel: classroom.gradeLevel,
+      interventionFlags: progressInterventionFlags({
+        blockedAssignments: classroomBlockedAssignments.length,
+        completionRate,
+        lmsUnsyncedAssignments: classroomLmsUnsyncedAssignments.length,
+        overdueAssignments: classroomOverdueAssignments.length,
+        visibleAssignments: studentVisibleAssignments.length
+      }),
+      masteryBand: progressMasteryBandForRate(completionRate, studentVisibleAssignments.length),
+      overdueAssignments: classroomOverdueAssignments.length,
+      riskLevel: progressRiskLevelFor(
+        completionRate,
+        studentVisibleAssignments.length,
+        classroomOverdueAssignments.length,
+        classroomBlockedAssignments.length
+      ),
+      studentCount: classroom.studentCount,
+      subjectFocus: classroom.subjectFocus,
+      teacherId: classroom.teacherId,
+      teacherName: classroom.teacherName
+    };
+  });
+
+  const studentSummaries = input.students.map((student) => {
+    const classroom = classroomsById.get(student.classroomId);
+
+    if (!classroom) {
+      throw new Error("progress_student_classroom_reference_missing");
+    }
+
+    const classroomAssignments = assignmentsByClassroom.get(student.classroomId) ?? [];
+    const studentVisibleAssignments = classroomAssignments.filter(
+      (assignment) => assignment.studentVisible
+    );
+    const visibleAssignmentIds = new Set(studentVisibleAssignments.map((assignment) => assignment.id));
+    const studentSubmissions = input.submissions.filter(
+      (submission) =>
+        submission.studentId === student.studentId &&
+        visibleAssignmentIds.has(submission.assignmentId)
+    );
+    const studentOverdueAssignments = studentVisibleAssignments.filter((assignment) =>
+      progressAssignmentOverdue(assignment, nowTime)
+    );
+    const blockedClassroomAssignments = classroomAssignments.filter(
+      (assignment) => progressAssignmentBlockers(assignment).length > 0
+    );
+    const completionRate = studentVisibleAssignments.length
+      ? roundProgressRate(studentSubmissions.length / studentVisibleAssignments.length)
+      : 0;
+    const rubricRates = studentSubmissions
+      .map((submission) => progressRubricRate(submission))
+      .filter((rate): rate is number => Number.isFinite(rate));
+    const reviewedScoreRate = rubricRates.length
+      ? roundProgressRate(rubricRates.reduce((sum, rate) => sum + rate, 0) / rubricRates.length)
+      : averageProgressReviewedScore(studentSubmissions);
+    const masteryRate = reviewedScoreRate ?? completionRate;
+
+    return {
+      assignmentCount: classroomAssignments.length,
+      classroomId: student.classroomId,
+      classroomName: classroom.classroomName,
+      completionRate,
+      gradeLevel: student.gradeLevel,
+      interventionFlags: progressInterventionFlags({
+        blockedAssignments: blockedClassroomAssignments.length,
+        completionRate,
+        overdueAssignments: studentOverdueAssignments.length,
+        visibleAssignments: studentVisibleAssignments.length
+      }),
+      lastActivityAt:
+        progressLatestIso(
+          studentSubmissions.flatMap((submission) => [
+            submission.submittedAt,
+            submission.reviewedAt,
+            submission.returnedAt
+          ])
+        ) ??
+        progressLatestIso(
+          studentVisibleAssignments.flatMap((assignment) => [
+            assignment.resource?.createdAt
+          ])
+        ),
+      masteryBand: progressMasteryBandForRate(masteryRate, studentSubmissions.length),
+      overdueAssignments: studentOverdueAssignments.length,
+      riskLevel: progressRiskLevelFor(
+        completionRate,
+        studentVisibleAssignments.length,
+        studentOverdueAssignments.length,
+        blockedClassroomAssignments.length
+      ),
+      studentId: student.studentId,
+      studentName: student.studentName,
+      visibleAssignments: studentVisibleAssignments.length
+    };
+  });
+
+  const subjectAssignments = new Map<string, WorkerProgressAssignment[]>();
+
+  for (const assignment of input.assignments) {
+    const classroom = classroomsById.get(assignment.classroomId);
+    const subject = nonEmptyString(assignment.resource?.input.subject) ??
+      nonEmptyString(assignment.resource?.subject) ??
+      classroom?.subjectFocus[0] ??
+      "general";
+    const assignments = subjectAssignments.get(subject) ?? [];
+    assignments.push(assignment);
+    subjectAssignments.set(subject, assignments);
+  }
+
+  const subjectSummaries = Array.from(subjectAssignments.entries()).map(([subject, assignments]) => {
+    const subjectVisibleAssignments = assignments.filter((assignment) => assignment.studentVisible);
+    const subjectOverdueAssignments = subjectVisibleAssignments.filter((assignment) =>
+      progressAssignmentOverdue(assignment, nowTime)
+    );
+    const completionRate = averageProgressAssignmentCompletion(subjectVisibleAssignments);
+
+    return {
+      assignmentCount: assignments.length,
+      averageCompletionRate: completionRate,
+      deliveredAssignments: assignments.filter(
+        (assignment) => assignment.deliveryStatus === "delivered"
+      ).length,
+      masteryBand: progressMasteryBandForRate(completionRate, subjectVisibleAssignments.length),
+      riskLevel: progressRiskLevelFor(
+        completionRate,
+        subjectVisibleAssignments.length,
+        subjectOverdueAssignments.length,
+        assignments.filter((assignment) => progressAssignmentBlockers(assignment).length > 0).length
+      ),
+      subject
+    };
+  });
+
+  const standardSummaries = input.standards
+    .map((standard) => {
+      const matchingScores = input.submissions.flatMap((submission) =>
+        (submission.rubricScores ?? []).filter((score) =>
+          score.standardIds.includes(standard.id)
+        )
+      );
+      const averageScore = matchingScores.length
+        ? roundProgressRate(
+            matchingScores.reduce((sum, score) => sum + score.score / score.maxScore, 0) /
+              matchingScores.length
+          )
+        : 0;
+
+      return {
+        averageScore,
+        code: standard.code,
+        description: standard.description,
+        gradeBand: standard.gradeBand,
+        masteryBand: progressMasteryBandForRate(averageScore, matchingScores.length),
+        reviewedSubmissions: matchingScores.length,
+        riskLevel: progressRiskLevelFor(averageScore, matchingScores.length, 0),
+        standardId: standard.id,
+        subject: standard.subject
+      };
+    })
+    .filter(
+      (summary) =>
+        summary.reviewedSubmissions > 0 ||
+        input.assignments.some((assignment) => assignment.standardIds?.includes(summary.standardId))
+    );
+
+  const studentsAtRisk = studentSummaries.filter((student) => student.riskLevel !== "low").length;
+  const classroomsAtRisk = classroomSummaries.filter(
+    (classroom) => classroom.riskLevel !== "low"
+  ).length;
+
+  return {
+    averageCompletionRate,
+    classroomsAtRisk,
+    classroomSummaries,
+    deliveredAssignments: deliveredAssignments.length,
+    generatedAt: input.generatedAt,
+    interventionFlags: progressInterventionFlags({
+      blockedAssignments: blockedAssignments.length,
+      completionRate: averageCompletionRate,
+      lmsUnsyncedAssignments: lmsUnsyncedAssignments.length,
+      overdueAssignments: overdueAssignments.length,
+      visibleAssignments: visibleAssignments.length
+    }),
+    masteryBand: progressMasteryBandForRate(averageCompletionRate, visibleAssignments.length),
+    overdueAssignments: overdueAssignments.length,
+    riskLevel: progressRiskLevelFor(
+      averageCompletionRate,
+      visibleAssignments.length,
+      overdueAssignments.length,
+      blockedAssignments.length
+    ),
+    standardSummaries,
+    studentSummaries: studentSummaries
+      .sort(
+        (first, second) =>
+          riskRank[second.riskLevel] - riskRank[first.riskLevel] ||
+          first.completionRate - second.completionRate ||
+          first.studentName.localeCompare(second.studentName)
+      )
+      .slice(0, 20),
+    studentsAtRisk,
+    subjectSummaries,
+    tenantId: input.tenantExternalKey,
+    visibleAssignments: visibleAssignments.length
+  };
+}
+
+async function readCurriculumCoverageFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  generatedAt: Date;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<WorkerCurriculumCoverageReport> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "analytics.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const assignmentResult = await client.query(curriculumCoverageAssignmentsReadModelSql, [
+      tenantUuid
+    ]);
+    const submissionResult = await client.query(curriculumCoverageSubmissionRubricScoresReadModelSql, [
+      tenantUuid
+    ]);
+    const standardResult = await client.query(curriculumCoverageCurriculumStandardsReadModelSql, [
+      tenantUuid
+    ]);
+    const standards = await Promise.all(
+      standardResult.rows.map((row) => curriculumStandardFromRow(row, input.tenantExternalKey))
+    );
+    const coverage = buildWorkerCurriculumCoverageReport({
+      assignmentStandardIds: assignmentResult.rows.map(curriculumCoverageAssignmentStandardIdsFromRow),
+      generatedAt: input.generatedAt.toISOString(),
+      standards,
+      submissionRubricScores: submissionResult.rows.map(curriculumCoverageRubricScoresFromRow),
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return coverage;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "curriculum_coverage_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "curriculum_coverage_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readRiskRegisterFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  generatedAt: Date;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<WorkerRiskRegister> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "analytics.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantProfileResult = await client.query(riskRegisterTenantProfileSql, [tenantUuid]);
+    const launchPolicyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
+    const operationalResult = await client.query(riskRegisterOperationalReadModelSql, [
+      tenantUuid,
+      [...riskRegisterOperationalRecordTypes]
+    ]);
+    const aiSafetyResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
+    const operationalRows = await riskRegisterVerifiedOperationalRows(
+      operationalResult.rows,
+      input.tenantExternalKey
+    );
+    const riskRegister = await buildWorkerRiskRegister({
+      aiSafetyEvaluations: aiSafetyResult.rows.map((row) =>
+        aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
+      ),
+      generatedAt: input.generatedAt.toISOString(),
+      operationalRows,
+      policy: launchOperationsPolicyFromRow(launchPolicyResult.rows[0]),
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile: riskRegisterTenantProfileFromRow(
+        tenantProfileResult.rows[0],
+        input.tenantExternalKey
+      )
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return riskRegister;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "risk_register_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "risk_register_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readProgressAnalyticsFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  generatedAt: Date;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<WorkerProgressAnalytics> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "analytics.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const classroomResult = await client.query(progressAnalyticsClassroomsReadModelSql, [
+      tenantUuid
+    ]);
+    const studentResult = await client.query(progressAnalyticsStudentsReadModelSql, [tenantUuid]);
+    const assignmentResult = await client.query(progressAnalyticsAssignmentsReadModelSql, [
+      tenantUuid
+    ]);
+    const submissionResult = await client.query(progressAnalyticsSubmissionsReadModelSql, [
+      tenantUuid
+    ]);
+    const standardResult = await client.query(progressAnalyticsCurriculumStandardsReadModelSql, [
+      tenantUuid
+    ]);
+    const standards = await Promise.all(
+      standardResult.rows.map((row) => curriculumStandardFromRow(row, input.tenantExternalKey))
+    );
+    const analytics = buildWorkerProgressAnalytics({
+      assignments: assignmentResult.rows.map((row) =>
+        progressAssignmentFromRow(row, input.tenantExternalKey)
+      ),
+      classrooms: classroomResult.rows.map(progressClassroomFromRow),
+      generatedAt: input.generatedAt.toISOString(),
+      standards,
+      students: studentResult.rows.map(progressStudentFromRow),
+      submissions: submissionResult.rows.map(progressSubmissionFromRow),
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return analytics;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "progress_analytics_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "progress_analytics_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readStudentAssignmentsFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestId: string;
+  studentId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerStudentAssignment[]> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerAnyPermission({
+      client,
+      permissions: ["student.access", "assignment.review"],
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const studentResult = await client.query(studentAssignmentsStudentReadModelSql, [
+      tenantUuid,
+      input.studentId
+    ]);
+    const student = studentResult.rows[0]
+      ? studentRowFromQueryRow(studentResult.rows[0])
+      : undefined;
+
+    if (!student?.student_external_key) {
+      throw new WorkerAuthorizationError(404, "student_not_found");
+    }
+
+    if (student.status !== "active") {
+      throw new WorkerAuthorizationError(403, "student_account_inactive");
+    }
+
+    if (!student.classroom_external_key) {
+      throw new WorkerAuthorizationError(503, "student_classroom_reference_invalid");
+    }
+
+    const classroomId = student.classroom_external_key;
+
+    assertWorkerStudentAssignmentScope({
+      authority,
+      student,
+      studentId: input.studentId
+    });
+
+    const assignmentsResult = await client.query(studentAssignmentsReadModelSql, [
+      tenantUuid,
+      classroomId
+    ]);
+    const assignments = assignmentsResult.rows.map((row) =>
+      studentAssignmentFromRow(row, {
+        classroomId,
+        tenantExternalKey: input.tenantExternalKey
+      })
+    );
+
+    await appendWorkerAuditLogEntry({
+      action: "student.assignments.read",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.studentId,
+      entityType: "student",
+      metadata: {
+        assignmentCount: assignments.length,
+        classroomId,
+        organizationUnitId: student.organization_unit_external_key,
+        sessionId: authority.externalKey
+      },
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return assignments;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "student_assignments_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "student_assignments_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readTemplateLineageFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  generatedAt: string;
+  request: Request;
+  templateId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerTemplateLineageReport> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "enterprise.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const templateResult = await client.query(templateLineageTemplateReadModelSql, [
+      tenantUuid,
+      input.templateId
+    ]);
+    const templateRow = templateResult.rows[0];
+
+    if (!templateRow) {
+      throw new WorkerAuthorizationError(404, "template_not_found");
+    }
+
+    const template = templateLineageTemplateFromRow(templateRow, input.tenantExternalKey);
+
+    if (!workerTemplateVisibleToAuthority({ authority, template })) {
+      throw new WorkerAuthorizationError(403, "template_not_visible");
+    }
+
+    const auditResult = await client.query(templateLineageAuditReadModelSql, [
+      tenantUuid,
+      input.templateId
+    ]);
+    const assignmentResult = await client.query(templateLineageAssignmentsReadModelSql, [
+      tenantUuid,
+      input.templateId
+    ]);
+    const lineage = buildWorkerTemplateLineageReport({
+      assignmentRows: assignmentResult.rows,
+      auditRows: auditResult.rows,
+      generatedAt: input.generatedAt,
+      template,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return lineage;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "template_lineage_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "template_lineage_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function verifiedOperationalPayload(
   row: UsageOperationalRecordRow,
   input: {
@@ -7137,6 +12693,1125 @@ async function policyViolationFromRow(
     severity: enumValue(policySeverities, payload.severity ?? row.severity, "policy_severity"),
     status: enumValue(policyViolationStatuses, payload.status ?? row.status, "policy_status"),
     tenantId: tenantExternalKey
+  };
+}
+
+async function customerSuccessPlanFromRow(
+  row: UsageOperationalRecordRow,
+  tenantExternalKey: string
+): Promise<WorkerCustomerSuccessPlan> {
+  const payload = await verifiedOperationalPayload(row, {
+    recordType: "customer_success_plan",
+    tenantExternalKey
+  });
+  const milestones = Array.isArray(payload.milestones) ? payload.milestones : undefined;
+
+  if (!milestones) {
+    throw new Error("invalid_customer_success_plan_payload");
+  }
+
+  return {
+    goals: stringArray(payload.goals),
+    lifecycleStage: enumValue(
+      customerSuccessLifecycleStages,
+      payload.lifecycleStage,
+      "customer_success_lifecycle_stage"
+    ),
+    milestones: milestones.map((item) => {
+      if (!isRecord(item)) {
+        throw new Error("invalid_customer_success_milestone");
+      }
+
+      return {
+        completedAt: isoTimestamp(item.completedAt),
+        dueAt: isoTimestamp(item.dueAt),
+        id: nonEmptyString(item.id) ?? "unknown_customer_success_milestone",
+        note: nonEmptyString(item.note),
+        ownerRole: safeEnterpriseRole(item.ownerRole, "school_admin"),
+        status: enumValue(
+          customerSuccessMilestoneStatuses,
+          item.status,
+          "customer_success_milestone_status"
+        ),
+        title: nonEmptyString(item.title) ?? "Customer success milestone",
+        updatedAt: isoTimestamp(item.updatedAt)
+      };
+    }),
+    ownerName: nonEmptyString(payload.ownerName) ?? "Customer Success",
+    tenantId: tenantExternalKey,
+    updatedAt: requiredIsoTimestamp(payload.updatedAt ?? row.updated_at, "customer_success_plan_updated_at")
+  };
+}
+
+function buildWorkerRiskRemediationPlan(input: {
+  auditLog: ReturnType<typeof auditEntryFromRow>[];
+  generatedAt: string;
+  riskRegister: WorkerRiskRegister;
+  tenantExternalKey: string;
+}): WorkerRiskRemediationPlan | undefined {
+  const selectedRisks = input.riskRegister.topRisks
+    .filter((risk) => risk.status !== "resolved")
+    .slice(0, 8);
+
+  if (!selectedRisks.length) {
+    return undefined;
+  }
+
+  const creationAudit = input.auditLog.find((entry) =>
+    [
+      "risk.remediation.plan.created",
+      "risk.remediation.created",
+      "policy.violation.work_orders.created"
+    ].includes(entry.action)
+  );
+
+  return {
+    actions: selectedRisks.map((risk) => ({
+      category: risk.category,
+      entityId: risk.entityId,
+      entityType: risk.entityType,
+      ownerRole: risk.ownerRole,
+      recommendedAction: risk.recommendedAction,
+      riskId: risk.id,
+      severity: risk.severity,
+      status: risk.status,
+      title: risk.title
+    })),
+    createdById: creationAudit?.actorId ?? "system",
+    createdByName: creationAudit?.actorName ?? "System",
+    critical: selectedRisks.filter((risk) => risk.severity === "critical").length,
+    generatedAt: creationAudit?.createdAt ?? input.generatedAt,
+    info: selectedRisks.filter((risk) => risk.severity === "info").length,
+    notificationsCreated: selectedRisks.filter((risk) => risk.ownerRole).length,
+    recommendedSequence: uniqueNonEmptyStrings(
+      selectedRisks.map((risk) => risk.recommendedAction)
+    ).slice(0, 8),
+    selectedRiskCount: selectedRisks.length,
+    tenantId: input.tenantExternalKey,
+    warning: selectedRisks.filter((risk) => risk.severity === "warning").length
+  };
+}
+
+function buildWorkerTenantHealthScore(input: {
+  auditIntegrity: AuditIntegrityReport;
+  customerSuccessPlan: WorkerCustomerSuccessPlan;
+  generatedAt: string;
+  launchReadiness: LaunchReadinessReport;
+  policyRemediationEvidence: WorkerPolicyRemediationEvidence;
+  renewalAt: string;
+  riskRegister: WorkerRiskRegister;
+  usageReport: WorkerUsageReport;
+}): WorkerTenantHealthScore {
+  const generatedAtMs = timestampMs(input.generatedAt) ?? Date.now();
+  const renewalAtMs = timestampMs(input.renewalAt) ?? generatedAtMs;
+  const daysToRenewal = Math.ceil((renewalAtMs - generatedAtMs) / (24 * 60 * 60 * 1000));
+  const blockedMilestones = input.customerSuccessPlan.milestones.filter(
+    (milestone) => milestone.status === "blocked"
+  ).length;
+  const completedMilestones = input.customerSuccessPlan.milestones.filter(
+    (milestone) => milestone.status === "completed"
+  ).length;
+  const openMilestones = input.customerSuccessPlan.milestones.length - completedMilestones;
+  const teacherOverage =
+    input.usageReport.capacity.teacherSeatLimit > 0 &&
+    input.usageReport.capacity.teacherSeatsUsed > input.usageReport.capacity.teacherSeatLimit;
+  const studentOverage =
+    input.usageReport.capacity.studentLimit > 0 &&
+    input.usageReport.capacity.studentsUsed > input.usageReport.capacity.studentLimit;
+  const signals: WorkerTenantHealthSignal[] = [
+    {
+      evidence: `${daysToRenewal} day(s) to renewal`,
+      id: "renewal_window",
+      label: "Renewal window",
+      message:
+        daysToRenewal < 0
+          ? "Renewal date has passed."
+          : daysToRenewal < 30
+            ? "Renewal is inside the 30 day window."
+            : "Renewal window is healthy.",
+      status: daysToRenewal < 0 ? "risk" : daysToRenewal < 30 ? "watch" : "positive"
+    },
+    {
+      evidence: `${input.usageReport.summary.activeTeachers} active teacher(s), ${input.usageReport.summary.activeStudents} active student(s)`,
+      id: "adoption",
+      label: "Classroom adoption",
+      message:
+        input.usageReport.summary.activeTeachers && input.usageReport.summary.activeStudents
+          ? "Teacher and student adoption evidence is present."
+          : "Teacher or student adoption evidence is missing.",
+      status:
+        input.usageReport.summary.activeTeachers && input.usageReport.summary.activeStudents
+          ? "positive"
+          : "watch"
+    },
+    {
+      evidence: `${input.launchReadiness.completedRequiredSteps}/${input.launchReadiness.requiredSteps} launch step(s) complete`,
+      id: "launch_readiness",
+      label: "Launch readiness",
+      message: input.launchReadiness.ready
+        ? "Launch readiness gates are clear."
+        : `${input.launchReadiness.blockers} launch blocker(s) remain.`,
+      status: input.launchReadiness.blockers ? "risk" : input.launchReadiness.warnings ? "watch" : "positive"
+    },
+    {
+      evidence: `${input.riskRegister.critical} critical, ${input.riskRegister.open} open risk(s)`,
+      id: "enterprise_risk",
+      label: "Enterprise risk",
+      message: input.riskRegister.critical
+        ? "Critical enterprise risk remains open."
+        : "Critical enterprise risk is clear.",
+      status: input.riskRegister.critical ? "risk" : input.riskRegister.open ? "watch" : "positive"
+    },
+    {
+      evidence: `${input.policyRemediationEvidence.openViolations} open policy violation(s)`,
+      id: "policy_remediation",
+      label: "Policy remediation",
+      message: input.policyRemediationEvidence.openViolations
+        ? "Policy remediation evidence is still open."
+        : "Policy remediation evidence is clear.",
+      status: input.policyRemediationEvidence.criticalOpenViolations
+        ? "risk"
+        : input.policyRemediationEvidence.openViolations
+          ? "watch"
+          : "positive"
+    },
+    {
+      evidence: `${completedMilestones}/${input.customerSuccessPlan.milestones.length} milestone(s) complete`,
+      id: "customer_success",
+      label: "Customer success",
+      message: blockedMilestones
+        ? "A customer success milestone is blocked."
+        : "Customer success milestones are progressing.",
+      status: blockedMilestones ? "risk" : openMilestones ? "watch" : "positive"
+    },
+    {
+      evidence: `${input.auditIntegrity.sealedEntries}/${input.auditIntegrity.totalEntries} audit event(s) sealed`,
+      id: "audit_integrity",
+      label: "Audit integrity",
+      message: input.auditIntegrity.valid
+        ? "Audit evidence is sealed."
+        : input.auditIntegrity.firstInvalidReason ?? "Audit evidence needs review.",
+      status: input.auditIntegrity.valid ? "positive" : "risk"
+    },
+    {
+      evidence: `${input.usageReport.capacity.teacherSeatsUsed}/${input.usageReport.capacity.teacherSeatLimit} teacher seats, ${input.usageReport.capacity.studentsUsed}/${input.usageReport.capacity.studentLimit} students`,
+      id: "capacity",
+      label: "Capacity",
+      message: teacherOverage || studentOverage
+        ? "Plan capacity is over limit."
+        : "Plan capacity is within limits.",
+      status: teacherOverage || studentOverage ? "risk" : "positive"
+    }
+  ];
+  const penalty =
+    (daysToRenewal < 0 ? 25 : daysToRenewal < 30 ? 10 : daysToRenewal < 90 ? 4 : 0) +
+    input.launchReadiness.blockers * 8 +
+    input.launchReadiness.warnings * 3 +
+    input.riskRegister.critical * 8 +
+    input.riskRegister.warning * 2 +
+    input.policyRemediationEvidence.criticalOpenViolations * 8 +
+    input.policyRemediationEvidence.openViolations * 3 +
+    input.policyRemediationEvidence.unresolvedWithoutWorkOrder * 4 +
+    (input.auditIntegrity.valid ? 0 : 25) +
+    input.usageReport.summary.blockedPlanEvents * 5 +
+    blockedMilestones * 8 +
+    openMilestones * 2 +
+    (teacherOverage || studentOverage ? 12 : 0);
+  const score = Math.max(0, Math.min(100, 100 - penalty));
+  const status = !input.auditIntegrity.valid ||
+    input.riskRegister.critical > 0 ||
+    input.launchReadiness.blockers > 0 ||
+    score < 60
+    ? "critical"
+    : score < 75 || signals.some((signal) => signal.status === "risk")
+      ? "at_risk"
+      : score < 88 || signals.some((signal) => signal.status === "watch")
+        ? "watch"
+        : "healthy";
+
+  return {
+    daysToRenewal,
+    generatedAt: input.generatedAt,
+    recommendedActions: uniqueNonEmptyStrings(
+      signals
+        .filter((signal) => signal.status !== "positive")
+        .map((signal) => signal.message)
+    ).slice(0, 8),
+    renewalAt: input.renewalAt,
+    score,
+    signals,
+    status
+  };
+}
+
+function buildWorkerRenewalEvidencePacket(input: {
+  auditIntegrity: AuditIntegrityReport;
+  auditLog: ReturnType<typeof auditEntryFromRow>[];
+  customerSuccessPlan: WorkerCustomerSuccessPlan;
+  generatedAt: string;
+  launchReadiness: LaunchReadinessReport;
+  policyRemediationEvidence: WorkerPolicyRemediationEvidence;
+  riskRegister: WorkerRiskRegister;
+  tenantExternalKey: string;
+  tenantProfile: RiskRegisterTenantProfile;
+  usageReport: WorkerUsageReport;
+}): WorkerRenewalEvidencePacket {
+  const renewalAt = requiredIsoTimestamp(input.tenantProfile.renewalAt, "renewal_evidence_renewal_at");
+  const tenantHealth = buildWorkerTenantHealthScore({
+    auditIntegrity: input.auditIntegrity,
+    customerSuccessPlan: input.customerSuccessPlan,
+    generatedAt: input.generatedAt,
+    launchReadiness: input.launchReadiness,
+    policyRemediationEvidence: input.policyRemediationEvidence,
+    renewalAt,
+    riskRegister: input.riskRegister,
+    usageReport: input.usageReport
+  });
+  const riskRemediationPlan = buildWorkerRiskRemediationPlan({
+    auditLog: input.auditLog,
+    generatedAt: input.generatedAt,
+    riskRegister: input.riskRegister,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const launchBlockers = input.launchReadiness.checks.filter(
+    (check) => check.blocking && check.status === "blocked"
+  );
+  const openPolicyViolations = input.policyRemediationEvidence.items.filter(
+    (violation) => violation.status !== "resolved"
+  );
+  const blockedLimitEvents = input.usageReport.recentLimitEvents.filter(
+    (event) => event.status === "blocked"
+  );
+  const incompleteMilestones = input.customerSuccessPlan.milestones.filter(
+    (milestone) => milestone.status !== "completed"
+  );
+  const risks = [
+    ...input.riskRegister.topRisks.map((risk) => ({
+      evidence: risk.evidence ?? risk.recommendedAction,
+      id: `enterprise_${risk.id}`,
+      label: risk.title,
+      message: risk.message,
+      severity: risk.severity
+    })),
+    ...tenantHealth.signals
+      .filter((signal) => signal.status !== "positive")
+      .map((signal) => ({
+        evidence: signal.evidence,
+        id: `health_${signal.id}`,
+        label: signal.label,
+        message: signal.message,
+        severity: signal.status === "risk" ? "critical" as const : "warning" as const
+      })),
+    ...launchBlockers.map((check) => ({
+      evidence: check.evidence,
+      id: `launch_${check.id}`,
+      label: check.title,
+      message: check.message,
+      severity: "critical" as const
+    })),
+    ...openPolicyViolations.slice(0, 5).map((violation) => ({
+      evidence: violation.resolutionNote,
+      id: `policy_${violation.violationId}`,
+      label: "Policy violation",
+      message: violation.reasons.join(" "),
+      severity: violation.severity
+    })),
+    ...blockedLimitEvents.slice(0, 5).map((event) => ({
+      evidence: `${event.currentValue}/${event.limitValue}`,
+      id: `capacity_${event.id}`,
+      label: event.metric.replace(/_/g, " "),
+      message: event.message,
+      severity: "critical" as const
+    }))
+  ];
+  const uniqueRisks = Array.from(new Map(risks.map((risk) => [risk.id, risk])).values())
+    .slice(0, 16);
+  const criticalRiskCount = Math.max(
+    input.riskRegister.critical,
+    uniqueRisks.filter((risk) => risk.severity === "critical").length
+  );
+  const readinessScore = Math.max(
+    0,
+    Math.min(
+      100,
+      Math.round(
+        tenantHealth.score +
+          (input.launchReadiness.ready ? 6 : -launchBlockers.length * 6) -
+          input.riskRegister.critical * 3 -
+          openPolicyViolations.length * 4 -
+          input.policyRemediationEvidence.criticalOpenViolations * 8 -
+          input.policyRemediationEvidence.unresolvedWithoutWorkOrder * 4 -
+          (input.auditIntegrity.valid ? 0 : 25) -
+          blockedLimitEvents.length * 5 -
+          incompleteMilestones.filter((milestone) => milestone.status === "blocked").length * 8
+      )
+    )
+  );
+  const readinessStatus =
+    !input.auditIntegrity.valid || criticalRiskCount || readinessScore < 60
+      ? "blocked"
+      : uniqueRisks.length || readinessScore < 82
+        ? "needs_attention"
+        : "ready";
+  const completedMilestones =
+    input.customerSuccessPlan.milestones.length - incompleteMilestones.length;
+  const proofPoints = [
+    `${input.usageReport.summary.resourcesGenerated} classroom resources generated in the current usage window.`,
+    `${input.usageReport.summary.pdfExports} printable PDF exports created for classroom delivery.`,
+    `${input.usageReport.summary.activeTeachers} active teachers and ${input.usageReport.summary.activeStudents} active students represented in the tenant.`,
+    `${input.usageReport.summary.auditEvents} audit events captured for governance evidence.`,
+    input.auditIntegrity.valid
+      ? `${input.auditIntegrity.sealedEntries}/${input.auditIntegrity.totalEntries} audit event(s) sealed in the integrity chain.`
+      : `Audit integrity failed: ${input.auditIntegrity.firstInvalidReason ?? "invalid chain"}.`,
+    `${input.policyRemediationEvidence.resolvedViolations} policy violation(s) resolved; ${input.policyRemediationEvidence.completedWorkOrders} remediation work order(s) completed.`,
+    `${completedMilestones}/${input.customerSuccessPlan.milestones.length} customer success milestones completed.`
+  ];
+  const requiredActions = uniqueNonEmptyStrings([
+    ...tenantHealth.recommendedActions,
+    ...input.riskRegister.topRisks.map((risk) => risk.recommendedAction),
+    ...(riskRemediationPlan?.recommendedSequence ?? []),
+    input.policyRemediationEvidence.openViolations
+      ? "Resolve open policy remediation evidence before renewal sign-off."
+      : undefined,
+    input.policyRemediationEvidence.unresolvedWithoutWorkOrder
+      ? "Create remediation work orders for open policy violations without owners."
+      : undefined,
+    !input.auditIntegrity.valid
+      ? "Resolve audit integrity failure before renewal evidence can be approved."
+      : undefined,
+    ...launchBlockers.map((check) => check.message),
+    ...incompleteMilestones.map((milestone) => `Complete success milestone: ${milestone.title}.`),
+    ...openPolicyViolations.slice(0, 3).map((violation) => violation.reasons.join(" "))
+  ]).slice(0, 8);
+
+  return {
+    auditIntegrity: input.auditIntegrity,
+    capacity: input.usageReport.capacity,
+    customerSuccessPlan: input.customerSuccessPlan,
+    daysToRenewal: tenantHealth.daysToRenewal,
+    executiveSummary: [
+      `${input.tenantProfile.name} is ${readinessStatus.replace(/_/g, " ")} for renewal with a health score of ${tenantHealth.score}.`,
+      `${input.usageReport.summary.resourcesGenerated} resources and ${input.usageReport.summary.pdfExports} PDF exports show classroom adoption this month.`,
+      input.launchReadiness.ready
+        ? "Launch readiness gates are clear for district-wide rollout evidence."
+        : `${input.launchReadiness.blockers} launch blocker(s) must be resolved before renewal review.`,
+      `${completedMilestones}/${input.customerSuccessPlan.milestones.length} customer success milestones are complete.`
+    ],
+    generatedAt: input.generatedAt,
+    launchReadiness: input.launchReadiness,
+    periodEnd: input.usageReport.periodEnd,
+    periodStart: input.usageReport.periodStart,
+    policyRemediationEvidence: input.policyRemediationEvidence,
+    proofPoints,
+    readinessScore,
+    readinessStatus,
+    renewalAt,
+    requiredActions,
+    riskRegister: input.riskRegister,
+    riskRemediationPlan,
+    risks: uniqueRisks,
+    sections: [
+      {
+        heading: "Enterprise Risk Register",
+        items: [
+          `${input.riskRegister.total} total enterprise risk item(s)`,
+          `${input.riskRegister.critical} critical risk item(s)`,
+          `${input.riskRegister.open} open risk item(s)`,
+          `${input.riskRegister.watch} watch risk item(s)`
+        ]
+      },
+      {
+        heading: "Risk Remediation Evidence",
+        items: riskRemediationPlan
+          ? [
+              `${riskRemediationPlan.selectedRiskCount} risk item(s) selected in the latest remediation plan`,
+              `${riskRemediationPlan.notificationsCreated} owner notification(s) created`,
+              `${riskRemediationPlan.actions.length} remediation action(s) tracked`
+            ]
+          : ["No risk remediation plan has been created yet."]
+      },
+      {
+        heading: "Adoption Evidence",
+        items: [
+          `${input.usageReport.summary.activeTeachers} active teachers`,
+          `${input.usageReport.summary.resourcesGenerated} generated resources`,
+          `${input.usageReport.summary.pdfExports} exported PDFs`
+        ]
+      },
+      {
+        heading: "Governance Evidence",
+        items: [
+          `${input.usageReport.summary.auditEvents} audit events in period`,
+          `${input.auditIntegrity.sealedEntries}/${input.auditIntegrity.totalEntries} audit event(s) sealed`,
+          input.auditIntegrity.latestHash
+            ? `Latest audit hash ${input.auditIntegrity.latestHash}`
+            : "No audit hash yet",
+          `${input.usageReport.summary.openPolicyViolations} open policy violation(s)`,
+          `${input.policyRemediationEvidence.activeWorkOrders} active policy remediation work order(s)`,
+          `${input.policyRemediationEvidence.completedWorkOrders} completed policy remediation work order(s)`,
+          `${input.policyRemediationEvidence.unresolvedWithoutWorkOrder} open policy violation(s) without an active work order`,
+          `${input.usageReport.summary.blockedPlanEvents} blocked plan event(s)`
+        ]
+      },
+      {
+        heading: "Implementation Evidence",
+        items: [
+          `${input.launchReadiness.completedRequiredSteps}/${input.launchReadiness.requiredSteps} required launch steps complete`,
+          `${input.launchReadiness.blockers} launch blocker(s)`,
+          `${launchEvidenceImplementationSummary(input.launchReadiness).percentComplete}% implementation checklist complete`
+        ]
+      },
+      {
+        heading: "Customer Success Evidence",
+        items: [
+          `${input.customerSuccessPlan.ownerName} owns the success plan`,
+          `${completedMilestones}/${input.customerSuccessPlan.milestones.length} milestones complete`,
+          `${incompleteMilestones.length} milestone(s) still open`
+        ]
+      }
+    ],
+    tenantHealth,
+    tenantId: input.tenantExternalKey,
+    usageSummary: input.usageReport.summary
+  };
+}
+
+function workerRiskSeverityScore(severity: WorkerRiskSeverity): number {
+  if (severity === "critical") {
+    return 3;
+  }
+
+  return severity === "warning" ? 2 : 1;
+}
+
+function workerRiskStatusScore(status: WorkerRiskStatus): number {
+  if (status === "open") {
+    return 3;
+  }
+
+  return status === "watch" ? 2 : 1;
+}
+
+function workerRiskTimestamp(value: string): number {
+  return timestampMs(value) ?? 0;
+}
+
+function workerRiskIdFor(input: {
+  category: WorkerRiskCategory;
+  entityId?: string;
+  entityType?: string;
+  title: string;
+}): string {
+  return [
+    "risk",
+    input.category,
+    input.entityType ?? "tenant",
+    input.entityId ?? input.title
+  ]
+    .join("_")
+    .toLowerCase()
+    .replace(/[^a-z0-9_:-]+/g, "_")
+    .replace(/_+/g, "_")
+    .replace(/^_|_$/g, "");
+}
+
+function safeEnterpriseRole(value: unknown, fallback: EnterpriseRole): EnterpriseRole {
+  const candidate = nonEmptyString(value);
+
+  return candidate && enterpriseRoles.has(candidate as EnterpriseRole)
+    ? (candidate as EnterpriseRole)
+    : fallback;
+}
+
+function riskRegisterTenantProfileFromRow(
+  row: QueryResultRow | undefined,
+  tenantExternalKey: string
+): RiskRegisterTenantProfile {
+  const baseProfile = procurementTenantProfileFromRow(row, tenantExternalKey);
+  const settings = isRecord(row?.settings) ? row.settings : {};
+  const billing = isRecord(settings.billing) ? settings.billing : settings;
+
+  return {
+    ...baseProfile,
+    billingEmail: nonEmptyString(billing.billingEmail),
+    billingStatus: enumValue(workerBillingStatuses, row?.billing_status, "risk_register_billing_status"),
+    renewalAt: isoTimestamp(billing.renewalAt)
+  };
+}
+
+async function riskRegisterVerifiedOperationalRows(
+  rows: QueryResultRow[],
+  tenantExternalKey: string
+): Promise<UsageOperationalRecordRow[]> {
+  const operationalRows = rows.map((row) =>
+    usageOperationalRecordRowFromQueryRow(
+      row,
+      nonEmptyString(row.record_type) ?? "unknown_operational_record"
+    )
+  );
+
+  await Promise.all(
+    operationalRows.map(async (row) => {
+      await assertOperationalRecordPayloadDigest(row);
+      const payload = row.payload;
+
+      if (!isRecord(payload)) {
+        throw new Error("invalid_risk_register_operational_payload");
+      }
+      if (nonEmptyString(payload.tenantId) !== tenantExternalKey) {
+        throw new Error("invalid_risk_register_operational_tenant");
+      }
+    })
+  );
+
+  return operationalRows;
+}
+
+function riskRegisterRowsForType(rows: UsageOperationalRecordRow[], recordType: string) {
+  return rows.filter((row) => row.record_type === recordType);
+}
+
+async function riskRegisterTenantHealthFromRows(
+  rows: UsageOperationalRecordRow[],
+  tenantExternalKey: string
+): Promise<RiskRegisterTenantProfile["tenantHealth"]> {
+  const row = rows[0];
+
+  if (!row) {
+    return undefined;
+  }
+
+  const payload = await verifiedOperationalPayload(row, {
+    recordType: "tenant_health",
+    tenantExternalKey
+  });
+  const status = enumValue(tenantHealthStatuses, payload.status, "tenant_health_status");
+
+  return {
+    generatedAt: isoTimestamp(payload.generatedAt ?? row.updated_at),
+    recommendedActions: stringArray(payload.recommendedActions),
+    score: boundedNumber(payload.score, 0, 0, 100),
+    status
+  };
+}
+
+async function dataSubjectRequestRiskFromRow(
+  row: UsageOperationalRecordRow,
+  tenantExternalKey: string
+): Promise<WorkerRiskItem | undefined> {
+  const payload = await verifiedOperationalPayload(row, {
+    recordType: "data_subject_request",
+    tenantExternalKey
+  });
+  const status = enumValue(dataSubjectRequestStatuses, payload.status ?? row.status, "data_subject_request_status");
+
+  if (status !== "open" && status !== "in_review") {
+    return undefined;
+  }
+
+  const requestType = nonEmptyString(payload.requestType) ?? "data request";
+  const requesterName = nonEmptyString(payload.requesterName) ?? "Unknown requester";
+  const createdAt = requiredIsoTimestamp(payload.createdAt ?? row.updated_at, "data_subject_request_created_at");
+  const title = `Data request: ${requestType.replace(/_/g, " ")}`;
+
+  return {
+    category: "data_governance",
+    detectedAt: createdAt,
+    entityId: nonEmptyString(payload.id) ?? row.external_key,
+    entityType: "data_subject_request",
+    evidence: `${requesterName} - ${status.replace(/_/g, " ")}`,
+    id: workerRiskIdFor({
+      category: "data_governance",
+      entityId: nonEmptyString(payload.id) ?? row.external_key,
+      entityType: "data_subject_request",
+      title
+    }),
+    message: "A data subject request is still active and should stay inside SLA.",
+    ownerRole: "school_admin",
+    recommendedAction: "Review the request, complete required export/deletion steps, and record the outcome.",
+    severity: status === "open" ? "warning" : "info",
+    status: status === "open" ? "open" : "watch",
+    title
+  };
+}
+
+async function buildWorkerRiskRegister(input: {
+  aiSafetyEvaluations: AiSafetyEvaluation[];
+  generatedAt: string;
+  operationalRows: UsageOperationalRecordRow[];
+  policy: LaunchOperationsPolicy;
+  tenantExternalKey: string;
+  tenantProfile: RiskRegisterTenantProfile;
+}): Promise<WorkerRiskRegister> {
+  const now = Date.parse(input.generatedAt);
+  const items: WorkerRiskItem[] = [];
+  const addRisk = (
+    risk: Omit<WorkerRiskItem, "detectedAt" | "id" | "status"> &
+      Partial<Pick<WorkerRiskItem, "detectedAt" | "id" | "status">>
+  ) => {
+    items.push({
+      ...risk,
+      detectedAt: risk.detectedAt ?? input.generatedAt,
+      id:
+        risk.id ??
+        workerRiskIdFor({
+          category: risk.category,
+          entityId: risk.entityId,
+          entityType: risk.entityType,
+          title: risk.title
+        }),
+      status: risk.status ?? (risk.severity === "info" ? "watch" : "open")
+    });
+  };
+  const serviceHealthChecks = riskRegisterRowsForType(input.operationalRows, "service_health_check")
+    .map((row) =>
+      checkFromServiceHealthRow(
+        serviceHealthRowFromQueryRow(row),
+        input.tenantExternalKey
+      )
+    );
+  const continuityRows = [
+    ...riskRegisterRowsForType(input.operationalRows, "continuity_backup"),
+    ...riskRegisterRowsForType(input.operationalRows, "restore_drill")
+  ];
+  const continuitySummary = buildContinuitySummary({
+    backups: continuityRows
+      .filter((row) => row.record_type === "continuity_backup")
+      .map((row) => continuityBackupFromRow(row, input.tenantExternalKey)),
+    restoreDrills: continuityRows
+      .filter((row) => row.record_type === "restore_drill")
+      .map((row) => restoreDrillFromRow(row, input.tenantExternalKey)),
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const supportSummary = buildSupportSlaSummary(
+    riskRegisterRowsForType(input.operationalRows, "support_case")
+      .map((row) =>
+        supportCaseFromRow(supportCaseRowFromQueryRow(row), input.tenantExternalKey)
+      ),
+    input.tenantExternalKey
+  );
+  const accessibilitySummary = buildAccessibilitySummary(
+    riskRegisterRowsForType(input.operationalRows, "accessibility_artifact")
+      .map((row) =>
+        accessibilityArtifactFromRow(
+          accessibilityArtifactRowFromQueryRow(row),
+          input.tenantExternalKey
+        )
+      ),
+    input.tenantExternalKey
+  );
+  const legalPrivacySummary = buildLegalPrivacySummary(
+    riskRegisterRowsForType(input.operationalRows, "legal_document")
+      .map((row) =>
+        legalDocumentFromRow(legalDocumentRowFromQueryRow(row), input.tenantExternalKey)
+      ),
+    input.tenantExternalKey
+  );
+  const launchWorkOrders = riskRegisterRowsForType(input.operationalRows, "launch_work_order")
+    .map((row) => {
+      const workOrder = launchWorkOrderFromRow(
+        {
+          external_key: row.external_key,
+          organization_unit_external_key: null,
+          organization_unit_name: null,
+          payload: row.payload,
+          status: row.status,
+          title: row.title,
+          updated_at: row.updated_at
+        },
+        input.tenantExternalKey
+      );
+
+      return {
+        ...workOrder,
+        slaStatus: launchWorkOrderSlaStatusFor({
+          now,
+          policy: input.policy,
+          workOrder
+        })
+      };
+    });
+  const incidents = riskRegisterRowsForType(input.operationalRows, "enterprise_incident")
+    .map((row) => enterpriseIncidentFromRow(row as EnterpriseIncidentRow, input.tenantExternalKey));
+  const policyViolations = await Promise.all(
+    riskRegisterRowsForType(input.operationalRows, "policy_violation")
+      .map((row) => policyViolationFromRow(row, input.tenantExternalKey))
+  );
+  const planLimitEvents = await Promise.all(
+    riskRegisterRowsForType(input.operationalRows, "plan_limit_event")
+      .map((row) => planLimitEventFromRow(row, input.tenantExternalKey))
+  );
+  const dataSubjectRisks = (
+    await Promise.all(
+      riskRegisterRowsForType(input.operationalRows, "data_subject_request")
+        .slice(0, 5)
+        .map((row) => dataSubjectRequestRiskFromRow(row, input.tenantExternalKey))
+    )
+  ).filter((risk): risk is WorkerRiskItem => Boolean(risk));
+  const tenantHealth = await riskRegisterTenantHealthFromRows(
+    riskRegisterRowsForType(input.operationalRows, "tenant_health"),
+    input.tenantExternalKey
+  );
+
+  input.aiSafetyEvaluations
+    .filter(
+      (evaluation) =>
+        evaluation.status === "blocked" ||
+        evaluation.status === "needs_review" ||
+        evaluation.riskLevel === "high" ||
+        evaluation.riskLevel === "medium"
+    )
+    .slice(0, 8)
+    .forEach((evaluation) => {
+      const severity =
+        evaluation.status === "blocked" || evaluation.riskLevel === "high"
+          ? "critical"
+          : "warning";
+
+      addRisk({
+        category: "ai_safety",
+        detectedAt: evaluation.checkedAt,
+        entityId: evaluation.id,
+        entityType: "ai_safety_evaluation",
+        evidence: evaluation.flags.length
+          ? evaluation.flags.slice(0, 3).map((flag) => flag.message).join(", ")
+          : `${evaluation.resourceType} - ${evaluation.gradeLevel}`,
+        message:
+          severity === "critical"
+            ? "A resource is blocked or high risk and should not move to classroom use."
+            : "A resource needs curriculum review before broad classroom use.",
+        ownerRole: "curriculum_lead",
+        recommendedAction:
+          "Review the generated resource, resolve the approval decision, or keep it blocked from assignment.",
+        severity,
+        status: severity === "critical" ? "open" : "watch",
+        title: `AI safety review: ${evaluation.resourceTitle}`
+      });
+    });
+
+  policyViolations
+    .filter((violation) => violation.status !== "resolved")
+    .slice(0, 8)
+    .forEach((violation) => {
+      addRisk({
+        category: "policy",
+        detectedAt: violation.createdAt,
+        entityId: violation.id,
+        entityType: "policy_violation",
+        evidence: violation.reasons.slice(0, 3).join(" "),
+        message: violation.reasons[0] ?? "A tenant policy violation needs administrator review.",
+        ownerRole: "school_admin",
+        recommendedAction:
+          violation.status === "open"
+            ? "Acknowledge the violation, assign an owner, and document the resolution path."
+            : "Confirm the acknowledged violation has a resolution note and close it when remediated.",
+        severity: violation.severity,
+        status: violation.status === "open" ? "open" : "watch",
+        title: `Policy violation: ${violation.entityType}`
+      });
+    });
+
+  launchWorkOrders
+    .filter((workOrder) => workOrder.status !== "completed")
+    .forEach((workOrder) => {
+      const dueTime = timestampMs(workOrder.dueAt);
+      const isOverdue = dueTime !== undefined && dueTime < now;
+      const slaStatus = workOrder.slaStatus ?? (isOverdue ? "overdue" : "on_track");
+      const shouldInclude =
+        workOrder.status === "blocked" ||
+        slaStatus === "due_soon" ||
+        slaStatus === "overdue" ||
+        slaStatus === "breached" ||
+        isOverdue;
+
+      if (!shouldInclude) {
+        return;
+      }
+
+      const severity =
+        workOrder.status === "blocked" ||
+        slaStatus === "breached" ||
+        (workOrder.escalationLevel ?? 0) >= 2
+          ? "critical"
+          : "warning";
+
+      addRisk({
+        category: "launch",
+        detectedAt: workOrder.updatedAt ?? workOrder.createdAt,
+        entityId: workOrder.id,
+        entityType: "launch_work_order",
+        evidence: `${workOrder.organizationUnitName} - ${slaStatus.replace(/_/g, " ")} - due ${workOrder.dueAt}`,
+        message:
+          severity === "critical"
+            ? "A launch work order is blocked, breached, or escalated."
+            : "A launch work order is due soon or overdue.",
+        ownerRole: "school_admin",
+        recommendedAction:
+          "Assign an owner, update the status, and run the SLA monitor after remediation.",
+        severity,
+        title: `Launch work order: ${workOrder.title}`
+      });
+    });
+
+  incidents
+    .filter((incident) => incident.status !== "resolved")
+    .slice(0, 8)
+    .forEach((incident) => {
+      const slaStatus = incident.slaStatus ?? "on_track";
+      const severity =
+        incident.severity === "sev1" || slaStatus === "breached"
+          ? "critical"
+          : incident.severity === "sev2"
+            ? "warning"
+            : "info";
+
+      addRisk({
+        category: "incident_response",
+        detectedAt: incident.updatedAt ?? incident.createdAt,
+        entityId: incident.id,
+        entityType: "enterprise_incident",
+        evidence: `${incident.severity.toUpperCase()} - ${slaStatus.replace(/_/g, " ")} - due ${incident.dueAt}`,
+        message: `${incident.impact} Incident status is ${incident.status.replace(/_/g, " ")}.`,
+        ownerRole: safeEnterpriseRole(incident.ownerRole, "school_admin"),
+        recommendedAction:
+          "Run the incident runbook, keep the remediation work order current, and capture postmortem evidence.",
+        severity,
+        status: severity === "critical" ? "open" : "watch",
+        title: `Incident response: ${incident.title}`
+      });
+    });
+
+  serviceHealthChecks
+    .filter((check) => check.status === "down" || check.status === "degraded")
+    .slice(0, 8)
+    .forEach((check) => {
+      addRisk({
+        category: "service_health",
+        detectedAt: check.checkedAt,
+        entityId: check.id,
+        entityType: "service_health",
+        evidence: check.evidence.slice(0, check.id === "enterprise_storage" ? 3 : 1).join(" ") || undefined,
+        message: `${check.name} is ${check.status}; observed latency is ${check.latencyMs}ms with ${check.uptimePercent}% uptime.`,
+        ownerRole: safeEnterpriseRole(check.ownerRole, "owner"),
+        recommendedAction:
+          check.action ??
+          (check.status === "down"
+            ? "Open an incident and route remediation to the service owner."
+            : "Monitor service health and attach remediation evidence if degradation persists."),
+        severity: check.status === "down" ? "critical" : "warning",
+        status: check.status === "down" ? "open" : "watch",
+        title: `${check.name} service health is ${check.status}`
+      });
+    });
+
+  if (continuitySummary.status !== "ready") {
+    addRisk({
+      category: "continuity",
+      detectedAt: continuitySummary.generatedAt,
+      entityId: input.tenantExternalKey,
+      entityType: "enterprise",
+      evidence:
+        continuitySummary.recommendedActions[0] ??
+        "Continuity evidence requires a recent successful backup and restore drill.",
+      message: `${continuitySummary.completedBackups} completed backup(s), ${continuitySummary.failedBackups} failed backup(s), latest restore drill ${continuitySummary.latestRestoreDrillStatus ?? "missing"}.`,
+      ownerRole: "owner",
+      recommendedAction:
+        continuitySummary.recommendedActions[0] ??
+        "Complete continuity backup and restore validation before rollout expansion.",
+      severity: continuitySummary.status === "blocked" ? "critical" : "warning",
+      status: continuitySummary.status === "blocked" ? "open" : "watch",
+      title: "Backup and restore continuity needs evidence"
+    });
+  }
+
+  if (legalPrivacySummary.status !== "ready") {
+    addRisk({
+      category: "legal_privacy",
+      detectedAt: legalPrivacySummary.generatedAt,
+      entityId: input.tenantExternalKey,
+      entityType: "enterprise",
+      evidence:
+        legalPrivacySummary.recommendedActions[0] ??
+        "Legal/privacy evidence must be complete before district expansion.",
+      message: `${legalPrivacySummary.accepted}/${legalPrivacySummary.documentsTotal} legal document(s) accepted; ${legalPrivacySummary.expired} expired, ${legalPrivacySummary.pending} pending.`,
+      ownerRole: "owner",
+      recommendedAction:
+        legalPrivacySummary.recommendedActions[0] ??
+        "Complete legal/privacy review and attach acceptance evidence.",
+      severity: legalPrivacySummary.status === "blocked" ? "critical" : "warning",
+      status: legalPrivacySummary.status === "blocked" ? "open" : "watch",
+      title: "Legal and privacy readiness needs evidence"
+    });
+  }
+
+  if (supportSummary.status !== "ready") {
+    addRisk({
+      category: "support_sla",
+      detectedAt: supportSummary.generatedAt,
+      entityId: supportSummary.cases.find((caseItem) => caseItem.slaStatus === "breached")?.id,
+      entityType: "support_case",
+      evidence:
+        supportSummary.recommendedActions[0] ??
+        "Support coverage evidence must be ready before district expansion.",
+      message: `${supportSummary.active} active support case(s), ${supportSummary.breached} breached, ${supportSummary.dueSoon} due soon.`,
+      ownerRole: "school_admin",
+      recommendedAction:
+        supportSummary.recommendedActions[0] ??
+        "Resolve support SLA issues and attach response evidence.",
+      severity: supportSummary.status === "blocked" ? "critical" : "warning",
+      status: supportSummary.status === "blocked" ? "open" : "watch",
+      title: "Support SLA readiness needs attention"
+    });
+  }
+
+  if (accessibilitySummary.status !== "ready") {
+    addRisk({
+      category: "accessibility",
+      detectedAt: accessibilitySummary.generatedAt,
+      entityId: accessibilitySummary.artifacts.find((artifact) => artifact.status !== "ready")?.id,
+      entityType: "accessibility_artifact",
+      evidence:
+        accessibilitySummary.recommendedActions[0] ??
+        "Accessibility evidence must be complete before district procurement review.",
+      message: `${accessibilitySummary.ready}/${accessibilitySummary.artifactsTotal} accessibility artifact(s) ready; ${accessibilitySummary.blocked} blocked, ${accessibilitySummary.needsReview} need review.`,
+      ownerRole: "school_admin",
+      recommendedAction:
+        accessibilitySummary.recommendedActions[0] ??
+        "Complete accessibility review and attach evidence.",
+      severity: accessibilitySummary.status === "blocked" ? "critical" : "warning",
+      status: accessibilitySummary.status === "blocked" ? "open" : "watch",
+      title: "Accessibility readiness needs evidence"
+    });
+  }
+
+  if (input.tenantProfile.ssoStatus !== "connected" || !input.tenantProfile.ssoEnforcedForStaff) {
+    addRisk({
+      category: "security",
+      entityId: "tenant_sso",
+      entityType: "sso_configuration",
+      evidence: `${input.tenantProfile.ssoProvider} - ${input.tenantProfile.ssoStatus} - staff enforcement ${
+        input.tenantProfile.ssoEnforcedForStaff ? "on" : "off"
+      }`,
+      message: "Enterprise launch requires connected and enforced staff identity controls.",
+      ownerRole: "owner",
+      recommendedAction: "Connect the identity provider and enforce SSO for staff before launch.",
+      severity: "critical",
+      title: "Staff SSO is not launch-ready"
+    });
+  }
+
+  if (
+    input.tenantProfile.dataRetentionDays <= 0 ||
+    !input.tenantProfile.allowedEmailDomains.length
+  ) {
+    addRisk({
+      category: "security",
+      detectedAt: input.generatedAt,
+      entityId: "tenant_security_policy",
+      entityType: "security_policy",
+      evidence: `${input.tenantProfile.dataRetentionDays} retention days, ${input.tenantProfile.allowedEmailDomains.length} domain(s)`,
+      message: "Allowed email domains and data retention days must be explicit for school rollout.",
+      ownerRole: "owner",
+      recommendedAction: "Set allowed email domains and a positive retention period.",
+      severity: "warning",
+      status: "watch",
+      title: "Security policy is incomplete"
+    });
+  }
+
+  if (input.tenantProfile.billingStatus !== "active") {
+    const severity = input.tenantProfile.billingStatus === "trialing" ? "warning" : "critical";
+
+    addRisk({
+      category: "billing",
+      detectedAt: input.tenantProfile.renewalAt ?? input.generatedAt,
+      entityId: input.tenantExternalKey,
+      entityType: "tenant_account",
+      evidence: input.tenantProfile.billingEmail,
+      message: `Tenant billing is ${input.tenantProfile.billingStatus.replace(/_/g, " ")}.`,
+      ownerRole: "owner",
+      recommendedAction:
+        severity === "critical"
+          ? "Resolve billing before school-wide launch or renewal workflows."
+          : "Confirm billing owner and conversion timeline before pilot expansion.",
+      severity,
+      status: severity === "critical" ? "open" : "watch",
+      title: "Billing status needs attention"
+    });
+  }
+
+  planLimitEvents
+    .filter((event) => event.status !== "resolved")
+    .slice(0, 8)
+    .forEach((event) => {
+      addRisk({
+        category: "capacity",
+        detectedAt: event.createdAt,
+        entityId: event.id,
+        entityType: "plan_limit_event",
+        evidence: `${event.currentValue}/${event.limitValue}${
+          event.organizationUnitName ? ` - ${event.organizationUnitName}` : ""
+        }`,
+        message: event.message,
+        ownerRole: "owner",
+        recommendedAction: "Increase the relevant plan limit or reduce pending roster changes.",
+        severity: event.status === "blocked" ? "critical" : "warning",
+        status: event.status === "blocked" ? "open" : "watch",
+        title: `Capacity limit: ${event.metric.replace(/_/g, " ")}`
+      });
+    });
+
+  items.push(...dataSubjectRisks);
+
+  if (tenantHealth?.status === "at_risk" || tenantHealth?.status === "critical") {
+    addRisk({
+      category: "customer_health",
+      detectedAt: tenantHealth.generatedAt ?? input.generatedAt,
+      entityId: input.tenantExternalKey,
+      entityType: "tenant_health",
+      evidence: tenantHealth.recommendedActions[0],
+      message: `Tenant health is ${tenantHealth.status.replace(/_/g, " ")} with a score of ${tenantHealth.score}.`,
+      ownerRole: "school_admin",
+      recommendedAction:
+        tenantHealth.recommendedActions[0] ??
+        "Run customer success review and assign success-plan remediation owners.",
+      severity: tenantHealth.status === "critical" ? "critical" : "warning",
+      status: tenantHealth.status === "critical" ? "open" : "watch",
+      title: "Tenant health is below target"
+    });
+  }
+
+  const sortedItems = Array.from(new Map(items.map((item) => [item.id, item])).values())
+    .sort((first, second) => {
+      const severityDelta =
+        workerRiskSeverityScore(second.severity) - workerRiskSeverityScore(first.severity);
+
+      if (severityDelta !== 0) {
+        return severityDelta;
+      }
+
+      const statusDelta = workerRiskStatusScore(second.status) - workerRiskStatusScore(first.status);
+
+      if (statusDelta !== 0) {
+        return statusDelta;
+      }
+
+      return workerRiskTimestamp(second.detectedAt) - workerRiskTimestamp(first.detectedAt);
+    })
+    .slice(0, 50);
+
+  return {
+    critical: sortedItems.filter((item) => item.severity === "critical").length,
+    generatedAt: input.generatedAt,
+    info: sortedItems.filter((item) => item.severity === "info").length,
+    items: sortedItems,
+    open: sortedItems.filter((item) => item.status === "open").length,
+    resolved: sortedItems.filter((item) => item.status === "resolved").length,
+    tenantId: input.tenantExternalKey,
+    topRisks: sortedItems.slice(0, 5),
+    total: sortedItems.length,
+    warning: sortedItems.filter((item) => item.severity === "warning").length,
+    watch: sortedItems.filter((item) => item.status === "watch").length
   };
 }
 
@@ -9982,6 +16657,382 @@ async function readProcurementReadinessFromPostgres(input: {
   }
 }
 
+async function readSsoReadinessFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<EnterpriseSsoReadinessSummary> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "enterprise.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantResult = await client.query(procurementTenantProfileSql, [tenantUuid]);
+    const mappingsResult = await client.query(ssoReadinessClaimMappingsSql, [tenantUuid]);
+    const activeStaffSessionsResult = await client.query(
+      ssoReadinessActiveStaffSessionsSql,
+      [tenantUuid]
+    );
+    const auditSignalsResult = await client.query(ssoReadinessAuditSignalsSql, [tenantUuid]);
+    const tenantProfile = procurementTenantProfileFromRow(
+      tenantResult.rows[0],
+      input.tenantExternalKey
+    );
+    const summary = buildSsoReadinessSummaryFromPostgres({
+      activeStaffSessions: nonNegativeInteger(
+        activeStaffSessionsResult.rows[0]?.active_staff_sessions,
+        0
+      ),
+      auditSignalsRow: auditSignalsResult.rows[0],
+      mappingRows: mappingsResult.rows,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return summary;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "sso_readiness_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "sso_readiness_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readWorkerDatabaseReadinessFromPostgres(input: {
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+}): Promise<{
+  latencyMs: number;
+  status: "pass";
+}> {
+  const startedAt = Date.now();
+  const client = input.createPostgresClient(input.connectionString);
+
+  try {
+    await client.connect();
+    const result = await client.query("SELECT 1::int AS ok");
+    const ok = result.rows[0]?.ok;
+
+    if (ok !== 1 && ok !== "1") {
+      throw new Error("worker_database_readiness_query_failed");
+    }
+
+    return {
+      latencyMs: Math.max(0, Date.now() - startedAt),
+      status: "pass"
+    };
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "worker_database_readiness_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readIdpDirectoryReadinessFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<EnterpriseIdpDirectoryReadinessSummary> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "enterprise.read",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const idpDirectoryResult = await client.query(idpDirectoryReadinessSql, [
+      tenantUuid,
+      [...idpDirectoryReadinessRecordTypes]
+    ]);
+    const summary = await buildIdpDirectoryReadinessSummaryFromPostgres({
+      rows: idpDirectoryResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return summary;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "idp_directory_readiness_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "idp_directory_readiness_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readTrustEvidenceFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "reports.export",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantResult = await client.query(procurementTenantProfileSql, [tenantUuid]);
+    const identityCountsResult = await client.query(procurementIdentityCountsSql, [tenantUuid]);
+    const operationalResult = await client.query(procurementOperationalReadModelSql, [
+      tenantUuid,
+      [...procurementOperationalRecordTypes]
+    ]);
+    const organizationUnitsResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
+      tenantUuid
+    ]);
+    const launchPolicyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
+    const launchWorkOrderResult = await client.query(launchWorkOrderQueueReadModelSql, [tenantUuid]);
+    const auditResult = await client.query(procurementAuditLogReadModelSql, [tenantUuid]);
+    const operationalRows = operationalResult.rows.map(continuityRowFromQueryRow);
+    const tenantProfile = procurementTenantProfileFromRow(
+      tenantResult.rows[0],
+      input.tenantExternalKey
+    );
+    const serviceHealth = buildServiceHealthSummary(
+      operationalRows
+        .filter((row) => row.record_type === "service_health_check")
+        .map((row) => checkFromServiceHealthRow(row, input.tenantExternalKey)),
+      input.tenantExternalKey
+    );
+    const continuity = buildContinuitySummary({
+      backups: operationalRows
+        .filter((row) => row.record_type === "continuity_backup")
+        .map((row) => continuityBackupFromRow(row, input.tenantExternalKey)),
+      restoreDrills: operationalRows
+        .filter((row) => row.record_type === "restore_drill")
+        .map((row) => restoreDrillFromRow(row, input.tenantExternalKey)),
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const supportSla = buildSupportSlaSummary(
+      operationalRows
+        .filter((row) => row.record_type === "support_case")
+        .map((row) => supportCaseFromRow(row, input.tenantExternalKey)),
+      input.tenantExternalKey
+    );
+    const accessibility = buildAccessibilitySummary(
+      operationalRows
+        .filter((row) => row.record_type === "accessibility_artifact")
+        .map((row) => accessibilityArtifactFromRow(row, input.tenantExternalKey)),
+      input.tenantExternalKey
+    );
+    const legalPrivacy = buildLegalPrivacySummary(
+      operationalRows
+        .filter((row) => row.record_type === "legal_document")
+        .map((row) => legalDocumentFromRow(row, input.tenantExternalKey)),
+      input.tenantExternalKey
+    );
+    const organizationUnits = organizationUnitsResult.rows.map(workerOrganizationUnitFromRow);
+    const launchWorkOrders = buildLaunchWorkOrderQueueSummary({
+      authority,
+      organizationUnits,
+      policy: launchOperationsPolicyFromRow(launchPolicyResult.rows[0]),
+      tenantExternalKey: input.tenantExternalKey,
+      workOrders: launchWorkOrderResult.rows.map((row) =>
+        launchWorkOrderFromRow(launchWorkOrderRowFromQueryRow(row), input.tenantExternalKey)
+      )
+    });
+    const incidentQueue = buildEnterpriseIncidentQueueSummary(
+      operationalRows
+        .filter((row) => row.record_type === "enterprise_incident")
+        .map((row) => enterpriseIncidentFromRow(row, input.tenantExternalKey)),
+      input.tenantExternalKey
+    );
+    const auditIntegrity = await buildAuditIntegrityReportFromRows(
+      auditResult.rows,
+      input.tenantExternalKey
+    );
+    const packet = buildEnterpriseTrustEvidencePacketFromPostgres({
+      accessibility,
+      auditIntegrity,
+      continuity,
+      counts: procurementOperationalCountsFromRows(
+        operationalRows,
+        identityCountsResult.rows[0]
+      ),
+      incidentQueue,
+      launchWorkOrders,
+      legalPrivacy,
+      serviceHealth,
+      supportSla,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return packet;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "trust_evidence_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "trust_evidence_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readLmsSyncQueueFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -11880,6 +18931,542 @@ async function readAnalyticsFromPostgres(input: {
   }
 }
 
+async function readImplementationReadinessFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<LaunchReadinessReport> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const result = await client.query(implementationReadinessReadModelSql, [tenantUuid]);
+    const row = result.rows[0]
+      ? implementationReadinessRowFromQueryRow(result.rows[0])
+      : undefined;
+    const readiness = await implementationReadinessFromRow(row);
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return readiness;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "implementation_readiness_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "implementation_readiness_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readLaunchEvidenceFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  generatedAt: Date;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<WorkerLaunchEvidencePacket> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantProfileResult = await client.query(launchEvidenceTenantProfileSql, [tenantUuid]);
+    const launchPolicyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
+    const readinessResult = await client.query(implementationReadinessReadModelSql, [tenantUuid]);
+    const operationalResult = await client.query(riskRegisterOperationalReadModelSql, [
+      tenantUuid,
+      [...launchEvidenceOperationalRecordTypes]
+    ]);
+    const launchWorkOrderResult = await client.query(launchWorkOrderQueueReadModelSql, [
+      tenantUuid
+    ]);
+    const auditResult = await client.query(auditLogIntegrityReadModelSql, [tenantUuid]);
+    const aiSafetyResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
+    const generatedAt = input.generatedAt.toISOString();
+    const tenantProfile = launchEvidenceTenantProfileFromRow(
+      tenantProfileResult.rows[0],
+      input.tenantExternalKey
+    );
+    const readiness = await implementationReadinessFromRow(
+      readinessResult.rows[0]
+        ? implementationReadinessRowFromQueryRow(readinessResult.rows[0])
+        : undefined
+    );
+    const operationalRows = await riskRegisterVerifiedOperationalRows(
+      operationalResult.rows,
+      input.tenantExternalKey
+    );
+    const launchWorkOrders = launchWorkOrderResult.rows.map((row) =>
+      launchWorkOrderFromRow(launchWorkOrderRowFromQueryRow(row), input.tenantExternalKey)
+    );
+    const auditIntegrity = await buildAuditIntegrityReportFromRows(
+      auditResult.rows,
+      input.tenantExternalKey
+    );
+    const auditLog = auditLogEntriesFromRows(auditResult.rows, input.tenantExternalKey);
+    const aiSafetyEvaluations = aiSafetyResult.rows.map((row) =>
+      aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
+    );
+    const riskRegister = await buildWorkerRiskRegister({
+      aiSafetyEvaluations,
+      generatedAt,
+      operationalRows,
+      policy: launchOperationsPolicyFromRow(launchPolicyResult.rows[0]),
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile
+    });
+    const packet = await buildWorkerLaunchEvidencePacket({
+      aiSafetyEvaluations,
+      auditIntegrity,
+      auditLog,
+      generatedAt,
+      launchWorkOrders,
+      operationalRows,
+      readiness,
+      riskRegister,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return packet;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "launch_evidence_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "launch_evidence_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readDistrictLaunchConsoleFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  generatedAt: Date;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<WorkerDistrictLaunchConsole> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantProfileResult = await client.query(launchEvidenceTenantProfileSql, [tenantUuid]);
+    const readinessResult = await client.query(implementationReadinessReadModelSql, [tenantUuid]);
+    const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
+    const organizationUnitResult = await client.query(districtLaunchOrganizationUnitsSql, [
+      tenantUuid
+    ]);
+    const classroomResult = await client.query(districtLaunchClassroomsSql, [tenantUuid]);
+    const assignmentResult = await client.query(progressAnalyticsAssignmentsReadModelSql, [
+      tenantUuid
+    ]);
+    const reviewTaskResult = await client.query(reviewTaskQueueReadModelSql, [tenantUuid]);
+    const aiSafetyResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
+    const classrooms = classroomResult.rows.map(districtLaunchClassroomFromRow);
+    const classroomOrganizationUnitById = new Map(
+      classrooms.map((classroom) => [classroom.id, classroom.organizationUnitId])
+    );
+    const console = buildWorkerDistrictLaunchConsole({
+      aiSafetyEvaluations: aiSafetyResult.rows.map((row) =>
+        aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
+      ),
+      assignments: assignmentResult.rows.map((row) =>
+        districtLaunchAssignmentFromRow(row, classroomOrganizationUnitById)
+      ),
+      classrooms,
+      generatedAt: input.generatedAt.toISOString(),
+      planUsage: await planUsageFromRow(
+        usageOperationalRecordRowFromQueryRow(
+          planUsageResult.rows[0] ?? {},
+          "plan_usage_snapshot"
+        ),
+        input.tenantExternalKey
+      ),
+      readiness: await implementationReadinessFromRow(
+        readinessResult.rows[0]
+          ? implementationReadinessRowFromQueryRow(readinessResult.rows[0])
+          : undefined
+      ),
+      reviewTasks: reviewTaskResult.rows.map((row) =>
+        reviewTaskFromRow(reviewTaskRowFromQueryRow(row), input.tenantExternalKey)
+      ),
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile: launchEvidenceTenantProfileFromRow(
+        tenantProfileResult.rows[0],
+        input.tenantExternalKey
+      ),
+      units: organizationUnitResult.rows.map(districtLaunchUnitFromRow)
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return console;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "district_launch_console_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "district_launch_console_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function readRenewalEvidenceFromPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  generatedAt: Date;
+  periodEnd: string;
+  periodStart: string;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<WorkerRenewalEvidencePacket> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "reports.export",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const periodValues = [tenantUuid, input.periodStart, input.periodEnd] as const;
+    const tenantProfileResult = await client.query(riskRegisterTenantProfileSql, [tenantUuid]);
+    const launchPolicyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
+    const readinessResult = await client.query(implementationReadinessReadModelSql, [tenantUuid]);
+    const analyticsResult = await client.query(analyticsReadModelSql, [tenantUuid]);
+    const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
+    const auditCountResult = await client.query(usageReportAuditCountSql, periodValues);
+    const actionActivityResult = await client.query(
+      usageReportAuditActionActivitySql,
+      periodValues
+    );
+    const roleActivityResult = await client.query(
+      usageReportAuditRoleActivitySql,
+      periodValues
+    );
+    const recentAuditResult = await client.query(usageReportRecentAuditSql, periodValues);
+    const blockedPlanEventsCountResult = await client.query(
+      usageReportBlockedPlanEventsCountSql,
+      periodValues
+    );
+    const planLimitResult = await client.query(
+      usageReportRecentPlanLimitEventsSql,
+      periodValues
+    );
+    const openPolicyViolationsCountResult = await client.query(
+      usageReportOpenPolicyViolationsCountSql,
+      periodValues
+    );
+    const policyViolationResult = await client.query(
+      usageReportRecentPolicyViolationsSql,
+      periodValues
+    );
+    const operationalResult = await client.query(riskRegisterOperationalReadModelSql, [
+      tenantUuid,
+      [...renewalEvidenceOperationalRecordTypes]
+    ]);
+    const launchWorkOrderResult = await client.query(launchWorkOrderQueueReadModelSql, [
+      tenantUuid
+    ]);
+    const customerSuccessPlanResult = await client.query(renewalEvidenceCustomerSuccessPlanSql, [
+      tenantUuid
+    ]);
+    const auditIntegrityResult = await client.query(auditLogIntegrityReadModelSql, [tenantUuid]);
+    const aiSafetyResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
+    const operationalRows = await riskRegisterVerifiedOperationalRows(
+      operationalResult.rows,
+      input.tenantExternalKey
+    );
+    const readiness = await implementationReadinessFromRow(
+      readinessResult.rows[0]
+        ? implementationReadinessRowFromQueryRow(readinessResult.rows[0])
+        : undefined
+    );
+    const usageReport = await usageReportFromRows({
+      actionActivityRows: actionActivityResult.rows,
+      analyticsRow: analyticsResult.rows[0],
+      auditCountRow: auditCountResult.rows[0],
+      blockedPlanEventsCountRow: blockedPlanEventsCountResult.rows[0],
+      openPolicyViolationsCountRow: openPolicyViolationsCountResult.rows[0],
+      periodEnd: input.periodEnd,
+      periodStart: input.periodStart,
+      planLimitRows: planLimitResult.rows,
+      planUsageRow: planUsageResult.rows[0],
+      policyViolationRows: policyViolationResult.rows,
+      recentAuditRows: recentAuditResult.rows,
+      roleActivityRows: roleActivityResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const launchWorkOrders = launchWorkOrderResult.rows.map((row) =>
+      launchWorkOrderFromRow(row as LaunchWorkOrderRow, input.tenantExternalKey)
+    );
+    const policyViolations = await Promise.all(
+      operationalRows
+        .filter((row) => row.record_type === "policy_violation")
+        .map((row) => policyViolationFromRow(row, input.tenantExternalKey))
+    );
+    const auditLog = auditLogEntriesFromRows(
+      auditIntegrityResult.rows,
+      input.tenantExternalKey
+    );
+    const auditIntegrity = await buildAuditIntegrityReportFromRows(
+      auditIntegrityResult.rows,
+      input.tenantExternalKey
+    );
+    const riskRegister = await buildWorkerRiskRegister({
+      aiSafetyEvaluations: aiSafetyResult.rows.map((row) =>
+        aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
+      ),
+      generatedAt: input.generatedAt.toISOString(),
+      operationalRows,
+      policy: launchOperationsPolicyFromRow(launchPolicyResult.rows[0]),
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile: riskRegisterTenantProfileFromRow(
+        tenantProfileResult.rows[0],
+        input.tenantExternalKey
+      )
+    });
+    const customerSuccessPlan = await customerSuccessPlanFromRow(
+      usageOperationalRecordRowFromQueryRow(
+        customerSuccessPlanResult.rows[0] ?? {},
+        "customer_success_plan"
+      ),
+      input.tenantExternalKey
+    );
+    const packet = buildWorkerRenewalEvidencePacket({
+      auditIntegrity,
+      auditLog,
+      customerSuccessPlan,
+      generatedAt: input.generatedAt.toISOString(),
+      launchReadiness: readiness,
+      policyRemediationEvidence: buildWorkerPolicyRemediationEvidence(
+        policyViolations,
+        launchWorkOrders
+      ),
+      riskRegister,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile: riskRegisterTenantProfileFromRow(
+        tenantProfileResult.rows[0],
+        input.tenantExternalKey
+      ),
+      usageReport
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return packet;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "renewal_evidence_read_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "renewal_evidence_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readGeneratedResourcesFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -12744,61 +20331,308 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     })
   );
 
-  const healthPaths = ["/healthz", "/api/healthz", "/api/enterprise/health"];
+  const handleWorkerHealth = (c: ApiWorkerHonoContext) => {
+    const config = c.get("config");
 
-  for (const path of healthPaths) {
-    app.get(path, (c) => {
-      const config = c.get("config");
-
-      return c.json({
-        edge: "cloudflare-workers",
-        hyperdriveConfigured: hyperdriveConfigured(c.env),
-        ok: true,
-        releaseChannel: config.releaseChannel,
-        runtime: "cloudflare-workers",
-        service: serviceName,
-        tenantDataQueryCache: config.tenantDataHyperdriveCacheDisabled ? "disabled" : "enabled"
-      });
+    return c.json({
+      edge: "cloudflare-workers",
+      hyperdriveConfigured: hyperdriveConfigured(c.env),
+      ok: true,
+      releaseChannel: config.releaseChannel,
+      runtime: "cloudflare-workers",
+      service: serviceName,
+      tenantDataQueryCache: config.tenantDataHyperdriveCacheDisabled ? "disabled" : "enabled"
     });
+  };
+
+  app.get("/health", handleWorkerHealth);
+
+  for (const path of ["/healthz", "/api/healthz", "/api/enterprise/health"]) {
+    app.get(path, handleWorkerHealth);
   }
 
-  const readinessPaths = ["/readyz", "/api/readyz"];
+  const handleWorkerReadiness = async (c: ApiWorkerHonoContext) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+    const hasHyperdrive = hyperdriveConfigured(c.env);
+    const checks: {
+      details?: Record<string, unknown>;
+      name: string;
+      required: boolean;
+      status: "pass" | "fail" | "warn";
+    }[] = [
+      {
+        name: "runtime-config",
+        required: true,
+        status: "pass"
+      },
+      {
+        details: {
+          configured: hasHyperdrive
+        },
+        name: "hyperdrive-binding",
+        required: config.requireHyperdrive,
+        status: hasHyperdrive || !config.requireHyperdrive ? "pass" : "fail"
+      },
+      {
+        details: {
+          tenantDataQueryCache: config.tenantDataHyperdriveCacheDisabled ? "disabled" : "enabled"
+        },
+        name: "tenant-data-hyperdrive-cache",
+        required: true,
+        status: config.tenantDataHyperdriveCacheDisabled ? "pass" : "fail"
+      }
+    ];
 
-  for (const path of readinessPaths) {
-    app.get(path, (c) => {
-      const config = c.get("config");
-      const hasHyperdrive = hyperdriveConfigured(c.env);
+    if (config.requireHyperdrive && !hasHyperdrive) {
+      return c.json(
+        {
+          checks,
+          error: "hyperdrive_binding_required",
+          ok: false,
+          service: serviceName
+        },
+        503
+      );
+    }
 
-      if (config.requireHyperdrive && !hasHyperdrive) {
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          checks,
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          ok: false,
+          service: serviceName
+        },
+        503
+      );
+    }
+
+    if (hasHyperdrive) {
+      try {
+        const database = await readWorkerDatabaseReadinessFromPostgres({
+          connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+          createPostgresClient: dependencies.createPostgresClient
+        });
+
+        checks.push({
+          details: {
+            latencyMs: database.latencyMs
+          },
+          name: "database",
+          required: true,
+          status: database.status
+        });
+      } catch (error) {
+        checks.push({
+          name: "database",
+          required: true,
+          status: "fail"
+        });
+        console.error(
+          JSON.stringify({
+            error: "worker_database_readiness_failed",
+            errorType: safeErrorType(error),
+            requestId,
+            service: serviceName
+          })
+        );
+
         return c.json(
           {
-            error: "hyperdrive_binding_required",
+            checks,
+            error: "worker_database_readiness_unavailable",
             ok: false,
+            requestId,
             service: serviceName
           },
           503
         );
       }
+    }
 
-      if (!config.tenantDataHyperdriveCacheDisabled) {
+    return c.json({
+      checks,
+      environment: config.isProduction ? "production" : "development",
+      generatedAt: new Date().toISOString(),
+      hyperdriveConfigured: hasHyperdrive,
+      ok: checks.every((check) => check.status === "pass" || !check.required),
+      releaseChannel: config.releaseChannel,
+      service: serviceName,
+      tenantDataQueryCache: "disabled"
+    });
+  };
+
+  app.get("/ready", handleWorkerReadiness);
+
+  for (const path of ["/readyz", "/api/readyz"]) {
+    app.get(path, handleWorkerReadiness);
+  }
+
+  app.get("/metrics", async (c) => {
+    const unauthorizedResponse = await unauthorizedMetricsResponse(c);
+
+    if (unauthorizedResponse) {
+      return unauthorizedResponse;
+    }
+
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+    const hasHyperdrive = hyperdriveConfigured(c.env);
+    let database: Record<string, unknown> = {
+      configured: hasHyperdrive,
+      required: config.requireHyperdrive,
+      status: hasHyperdrive || !config.requireHyperdrive ? "pass" : "fail"
+    };
+
+    if (hasHyperdrive) {
+      try {
+        database = {
+          ...database,
+          ...(await readWorkerDatabaseReadinessFromPostgres({
+            connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+            createPostgresClient: dependencies.createPostgresClient
+          }))
+        };
+      } catch (error) {
+        database = {
+          configured: true,
+          required: true,
+          status: "fail"
+        };
+        console.error(
+          JSON.stringify({
+            error: "worker_metrics_database_readiness_failed",
+            errorType: safeErrorType(error),
+            requestId,
+            service: serviceName
+          })
+        );
+      }
+    }
+
+    return c.json({
+      database,
+      edge: "cloudflare-workers",
+      generatedAt: new Date().toISOString(),
+      ok: true,
+      releaseChannel: config.releaseChannel,
+      requestId,
+      service: serviceName,
+      tenantDataQueryCache: config.tenantDataHyperdriveCacheDisabled ? "disabled" : "enabled"
+    });
+  });
+
+  app.get("/api/enterprise/snapshot", async (c) => {
+    const config = c.get("config");
+
+    if (!config.snapshotReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_snapshot_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      await readEnterpriseSnapshotCoreAuthorityFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies: {
+          assertPermission: assertWorkerPermission,
+          assertTokenMatchesSessionAuthority,
+          createAuthorizationError(
+            status: 400 | 401 | 403 | 404 | 409 | 503,
+            code: string
+          ) {
+            return new WorkerAuthorizationError(status, code);
+          },
+          createPostgresClient: dependencies.createPostgresClient,
+          errorType: safeErrorType,
+          logError(entry) {
+            console.error(JSON.stringify(entry));
+          },
+          readSessionAuthority: readWorkerSessionAuthority,
+          requestSessionProof,
+          serviceName,
+          sessionTokenHash: workerSessionTokenHash,
+          sessionTokenPayload: workerSessionTokenPayload,
+          tenantExternalKeyToUuid: workerLegacyIdToUuid
+        },
+        request: c.req.raw,
+        tenantExternalKey
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
         return c.json(
           {
-            error: "tenant_data_hyperdrive_cache_must_be_disabled",
-            ok: false,
-            service: serviceName
+            error: error.code,
+            success: false
           },
-          503
+          error.status
         );
       }
 
-      return c.json({
-        hyperdriveConfigured: hasHyperdrive,
-        ok: true,
-        service: serviceName,
-        tenantDataQueryCache: "disabled"
-      });
-    });
-  }
+      console.error(
+        JSON.stringify({
+          error: "worker_snapshot_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId: c.get("requestId"),
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "worker_snapshot_read_model_unavailable",
+          success: false
+        },
+        503
+      );
+    }
+
+    return c.json(
+      {
+        error: "worker_snapshot_read_model_not_migrated",
+        success: false
+      },
+      503
+    );
+  });
 
   app.get("/api/enterprise/analytics", async (c) => {
     const config = c.get("config");
@@ -12890,6 +20724,551 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
+  app.get("/api/enterprise/risk-register", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.riskRegisterReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_risk_register_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const register = await readRiskRegisterFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        generatedAt: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        register,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "risk_register_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "risk_register_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/implementation-readiness", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.implementationReadinessReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_implementation_readiness_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const readiness = await readImplementationReadinessFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        readiness,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "implementation_readiness_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "implementation_readiness_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/implementation/launch-evidence", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.launchEvidenceReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_launch_evidence_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const packet = await readLaunchEvidenceFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        generatedAt: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        packet,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "launch_evidence_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "launch_evidence_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/district-launch-console", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.districtLaunchConsoleReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_district_launch_console_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const districtConsole = await readDistrictLaunchConsoleFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        generatedAt: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        console: districtConsole,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "district_launch_console_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "district_launch_console_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/progress-analytics", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.progressAnalyticsReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_progress_analytics_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const progress = await readProgressAnalyticsFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        generatedAt: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        progress,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "progress_analytics_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "progress_analytics_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/curriculum/coverage", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.curriculumCoverageReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_curriculum_coverage_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const coverage = await readCurriculumCoverageFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        generatedAt: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        coverage,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "curriculum_coverage_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "curriculum_coverage_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
   app.get("/api/enterprise/resources/generated", async (c) => {
     const config = c.get("config");
     const requestId = c.get("requestId");
@@ -12973,6 +21352,191 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "generated_resources_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/templates/:id/lineage", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.templateLineageReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_template_lineage_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const lineage = await readTemplateLineageFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        generatedAt: (dependencies.now?.() ?? new Date()).toISOString(),
+        request: c.req.raw,
+        templateId: workerPathParam(c.req.param("id")),
+        tenantExternalKey
+      });
+
+      return c.json({
+        lineage,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "template_lineage_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "template_lineage_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/students/:studentId/assignments", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.studentAssignmentsReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_student_assignments_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const assignments = await readStudentAssignmentsFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestId,
+        studentId: workerPathParam(c.req.param("studentId")),
+        tenantExternalKey
+      });
+
+      return c.json({
+        assignments,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "student_assignments_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "student_assignments_unavailable",
           requestId,
           success: false
         },
@@ -13082,6 +21646,386 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "usage_report_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/reports/renewal-evidence", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+    let period: { periodEnd: string; periodStart: string };
+
+    try {
+      period = usageReportPeriodFromRequest(c.req.raw);
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      throw error;
+    }
+
+    if (!config.renewalEvidenceReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_renewal_evidence_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const packet = await readRenewalEvidenceFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        generatedAt: dependencies.now?.() ?? new Date(),
+        periodEnd: period.periodEnd,
+        periodStart: period.periodStart,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        packet,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "renewal_evidence_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "renewal_evidence_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/reports/trust-evidence", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.trustEvidenceReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_trust_evidence_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const packet = await readTrustEvidenceFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        packet,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "trust_evidence_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "trust_evidence_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/security/idp-directory-readiness", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.idpDirectoryReadinessReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_idp_directory_readiness_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const summary = await readIdpDirectoryReadinessFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        success: true,
+        summary
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "idp_directory_readiness_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "idp_directory_readiness_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.get("/api/enterprise/security/sso-readiness", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.ssoReadinessReadModelEnabled) {
+      return c.json(
+        {
+          error: "worker_sso_readiness_read_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const summary = await readSsoReadinessFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        success: true,
+        summary
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "sso_readiness_read_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "sso_readiness_unavailable",
           requestId,
           success: false
         },

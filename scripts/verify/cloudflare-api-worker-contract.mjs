@@ -6,6 +6,12 @@ const reportPath = path.join(rootDir, "work", "cloudflare-api-worker-contract-re
 const wranglerApiConfigPath = path.join(rootDir, "wrangler.api.jsonc");
 const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 const apiWorkerQueuePath = path.join(rootDir, "cloudflare", "api-worker", "aiOutboxQueue.ts");
+const apiWorkerSnapshotReadModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "snapshotReadModel.ts"
+);
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
 const apiWorkerQueueTestPath = path.join(
   rootDir,
@@ -182,13 +188,25 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_CONTINUITY_READ_MODEL",
     "ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL",
     "ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL",
+    "ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL",
+    "ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL",
+    "ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL",
     "ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL",
     "ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL",
+    "ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL",
+    "ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL",
     "ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL",
+    "ENABLE_WORKER_RISK_REGISTER_READ_MODEL",
     "ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL",
+    "ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL",
+    "ENABLE_WORKER_SNAPSHOT_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
+    "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
+    "ENABLE_WORKER_SSO_READINESS_READ_MODEL",
+    "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
+    "ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL",
     "ENABLE_WORKER_USAGE_REPORT_READ_MODEL",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
     "REQUIRE_HYPERDRIVE",
@@ -250,15 +268,28 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_RISK_REGISTER_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_SSO_READINESS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_USAGE_REPORT_READ_MODEL !== "false"
     || productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE !== "digentra-classroom-api"
+    || productionVars.ENTERPRISE_METRICS_ACCESS_TOKEN !== undefined
     || productionVars.WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS !== "300"
     || !hasOnlyHttpsOrigins(productionVars.ALLOWED_ORIGINS)
     || !productionHasHyperdrive
@@ -322,17 +353,39 @@ function checkWranglerApiConfig(config) {
       generatedResourcesReadModelEnabled:
         productionVars.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL,
       incidentQueueReadModelEnabled: productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL,
+      implementationReadinessReadModelEnabled:
+        productionVars.ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL,
+      districtLaunchConsoleReadModelEnabled:
+        productionVars.ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL,
+      launchEvidenceReadModelEnabled:
+        productionVars.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL,
       launchWorkOrderQueueReadModelEnabled:
         productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL,
       legalPrivacyReadModelEnabled: productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL,
       lmsSyncQueueReadModelEnabled: productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL,
+      curriculumCoverageReadModelEnabled:
+        productionVars.ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL,
+      progressAnalyticsReadModelEnabled:
+        productionVars.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL,
       procurementReadinessReadModelEnabled:
         productionVars.ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL,
+      riskRegisterReadModelEnabled:
+        productionVars.ENABLE_WORKER_RISK_REGISTER_READ_MODEL,
       reviewTaskQueueReadModelEnabled:
         productionVars.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL,
+      renewalEvidenceReadModelEnabled:
+        productionVars.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL,
+      snapshotReadModelEnabled: productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL,
       sessionTokenAudience: productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE,
+      metricsTokenInPlainVars: productionVars.ENTERPRISE_METRICS_ACCESS_TOKEN !== undefined,
       serviceHealthReadModelEnabled: productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL,
+      idpDirectoryReadinessReadModelEnabled:
+        productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL,
+      ssoReadinessReadModelEnabled: productionVars.ENABLE_WORKER_SSO_READINESS_READ_MODEL,
+      studentAssignmentsReadModelEnabled:
+        productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL,
       supportSlaReadModelEnabled: productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL,
+      templateLineageReadModelEnabled: productionVars.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL,
       tenantDataCacheDisabled: productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA,
       usageReportReadModelEnabled: productionVars.ENABLE_WORKER_USAGE_REPORT_READ_MODEL,
       workerAiOutboxDispatchQueueRetryDelaySeconds:
@@ -362,11 +415,27 @@ function checkApiWorkerSource(source) {
     "DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA",
     "c.executionCtx",
     "waitUntil",
+    "/health",
+    "/ready",
+    "/metrics",
     "/api/enterprise/health",
     "/api/enterprise/audit-log",
     "/api/enterprise/audit-log/integrity",
     "/api/enterprise/analytics",
+    "/api/enterprise/snapshot",
+    "/api/enterprise/risk-register",
+    "/api/enterprise/implementation-readiness",
+    "/api/enterprise/district-launch-console",
+    "/api/enterprise/implementation/launch-evidence",
+    "/api/enterprise/curriculum/coverage",
+    "/api/enterprise/progress-analytics",
+    "/api/enterprise/templates/:id/lineage",
+    "/api/enterprise/students/:studentId/assignments",
     "/api/enterprise/reports/usage",
+    "/api/enterprise/reports/renewal-evidence",
+    "/api/enterprise/reports/trust-evidence",
+    "/api/enterprise/security/idp-directory-readiness",
+    "/api/enterprise/security/sso-readiness",
     "/api/enterprise/ai/budget",
     "/api/enterprise/ai/jobs",
     "/api/enterprise/ai/jobs/:id",
@@ -456,8 +525,74 @@ function checkApiWorkerSource(source) {
     "enterprise_ai_provider_credentials",
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
+    "ENABLE_WORKER_RISK_REGISTER_READ_MODEL",
+    "riskRegisterTenantProfileSql",
+    "riskRegisterOperationalReadModelSql",
+    "riskRegisterOperationalRecordTypes",
+    "buildWorkerRiskRegister",
+    "worker_risk_register_read_model_route_disabled",
+    "risk_register_unavailable",
+    "ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL",
+    "implementationReadinessReadModelSql",
+    "implementationReadinessFromRow",
+    "worker_implementation_readiness_read_model_route_disabled",
+    "implementation_readiness_unavailable",
+    "record_type = 'launch_readiness'",
+    "ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL",
+    "districtLaunchOrganizationUnitsSql",
+    "districtLaunchClassroomsSql",
+    "buildWorkerDistrictLaunchConsole",
+    "readDistrictLaunchConsoleFromPostgres",
+    "worker_district_launch_console_read_model_route_disabled",
+    "district_launch_console_unavailable",
+    "ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL",
+    "launchEvidenceTenantProfileSql",
+    "launchEvidenceOperationalRecordTypes",
+    "buildWorkerLaunchEvidencePacket",
+    "readLaunchEvidenceFromPostgres",
+    "worker_launch_evidence_read_model_route_disabled",
+    "launch_evidence_unavailable",
+    "report_export",
+    "ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL",
+    "ENABLE_WORKER_SNAPSHOT_READ_MODEL",
+    "./api-worker/snapshotReadModel",
+    "readEnterpriseSnapshotCoreAuthorityFromPostgres",
+    "worker_snapshot_read_model_failed",
+    "worker_snapshot_read_model_unavailable",
+    "worker_snapshot_read_model_route_disabled",
+    "worker_snapshot_read_model_not_migrated",
+    "renewalEvidenceOperationalRecordTypes",
+    "renewalEvidenceCustomerSuccessPlanSql",
+    "buildWorkerRenewalEvidencePacket",
+    "readRenewalEvidenceFromPostgres",
+    "worker_renewal_evidence_read_model_route_disabled",
+    "renewal_evidence_unavailable",
+    "customer_success_plan",
+    "ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL",
+    "curriculumCoverageAssignmentsReadModelSql",
+    "curriculumCoverageSubmissionRubricScoresReadModelSql",
+    "curriculumCoverageCurriculumStandardsReadModelSql",
+    "progressAnalyticsClassroomsReadModelSql",
+    "progressAnalyticsStudentsReadModelSql",
+    "progressAnalyticsAssignmentsReadModelSql",
+    "progressAnalyticsSubmissionsReadModelSql",
+    "progressAnalyticsCurriculumStandardsReadModelSql",
+    "record_type = 'curriculum_standard'",
+    "worker_progress_analytics_read_model_route_disabled",
+    "progress_analytics_unavailable",
+    "worker_curriculum_coverage_read_model_route_disabled",
+    "curriculum_coverage_unavailable",
     "FROM enterprise_resources resources",
     "content->>'source' = 'runtime:generation'",
+    "FROM enterprise_resource_templates templates",
+    "FROM enterprise_assignments assignments",
+    "template.assignment.created",
+    "studentAssignmentsStudentReadModelSql",
+    "studentAssignmentsReadModelSql",
+    "FROM enterprise_users students",
+    "assignments.settings->>'classroomId' = $2",
+    "INSERT INTO enterprise_audit_log",
+    "student.assignments.read",
     "record_type = 'plan_usage_snapshot'",
     "record_type = 'plan_limit_event'",
     "record_type = 'policy_violation'",
@@ -473,6 +608,9 @@ function checkApiWorkerSource(source) {
     "ai_provider_failover_evidence",
     "record_type = 'lms_sync_run'",
     "record_type = 'service_health_check'",
+    "record_type = 'sso_claim_mapping'",
+    "ssoReadinessActiveStaffSessionsSql",
+    "ssoReadinessAuditSignalsSql",
     "record_type = ANY($2::text[])",
     "record_type = 'support_case'",
     "record_type = 'accessibility_artifact'",
@@ -489,6 +627,10 @@ function checkApiWorkerSource(source) {
     "worker_analytics_read_model_route_disabled",
     "worker_generated_resources_read_model_route_disabled",
     "worker_usage_report_read_model_route_disabled",
+    "worker_student_assignments_read_model_route_disabled",
+    "worker_template_lineage_read_model_route_disabled",
+    "student_assignments_unavailable",
+    "template_lineage_unavailable",
     "generated_resources_unavailable",
     "usage_report_unavailable",
     "worker_ai_budget_read_model_route_disabled",
@@ -516,8 +658,31 @@ function checkApiWorkerSource(source) {
     "worker_legal_privacy_read_model_route_disabled",
     "worker_lms_sync_queue_read_model_route_disabled",
     "worker_procurement_readiness_read_model_route_disabled",
+    "worker_risk_register_read_model_route_disabled",
+    "worker_implementation_readiness_read_model_route_disabled",
     "worker_review_task_queue_read_model_route_disabled",
+    "worker_idp_directory_readiness_read_model_route_disabled",
+    "worker_sso_readiness_read_model_route_disabled",
+    "worker_trust_evidence_read_model_route_disabled",
+    "ENTERPRISE_METRICS_ACCESS_TOKEN",
+    "metrics_access_token_not_configured",
+    "WWW-Authenticate",
+    "SELECT 1::int AS ok",
+    "worker_database_readiness_unavailable",
+    "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
+    "ENABLE_WORKER_SSO_READINESS_READ_MODEL",
+    "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
+    "ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL",
+    "ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL",
     "FROM enterprise_operational_records",
+    "idp_directory_sync_job",
+    "enterprise.read",
+    "student.access",
+    "assignment.review",
+    "reports.export",
+    "idp_directory_readiness_unavailable",
+    "trust_evidence_unavailable",
+    "sso_readiness_unavailable",
     "audit_log_unavailable",
     "host_not_allowed",
     "Strict-Transport-Security"
@@ -608,6 +773,126 @@ function checkApiWorkerQueueBoundary(apiWorkerSource, queueSource, queueTestSour
   });
 }
 
+function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
+  const requiredWorkerFragments = [
+    "./api-worker/snapshotReadModel",
+    "readEnterpriseSnapshotCoreAuthorityFromPostgres",
+    "createAuthorizationError",
+    "sessionTokenHash: workerSessionTokenHash",
+    "tenantExternalKeyToUuid: workerLegacyIdToUuid"
+  ];
+  const requiredSnapshotFragments = [
+    "export const snapshotTenantCoreReadModelSql",
+    "export const snapshotOrganizationUnitsCoreReadModelSql",
+    "export const snapshotUsersCoreReadModelSql",
+    "export const snapshotSessionsCoreReadModelSql",
+    "export const snapshotClassroomsCoreReadModelSql",
+    "export const snapshotInvitationsCoreReadModelSql",
+    "export const snapshotAccessReviewsCoreReadModelSql",
+    "export const snapshotResourcesCoreReadModelSql",
+    "export const snapshotTemplatesCoreReadModelSql",
+    "export const snapshotAssignmentsCoreReadModelSql",
+    "export const snapshotStudentSubmissionsCoreReadModelSql",
+    "export const snapshotApprovalsOperationalReadModelSql",
+    "export const snapshotIntegrationsCoreReadModelSql",
+    "FROM enterprise_tenants",
+    "FROM enterprise_organization_units unit",
+    "FROM enterprise_users users",
+    "FROM enterprise_sessions sessions",
+    "FROM enterprise_classrooms classrooms",
+    "FROM enterprise_invitations invitations",
+    "FROM enterprise_access_reviews reviews",
+    "FROM enterprise_resources resources",
+    "FROM enterprise_resource_templates templates",
+    "FROM enterprise_assignments assignments",
+    "FROM enterprise_student_submissions submissions",
+    "FROM enterprise_operational_records",
+    "FROM enterprise_integrations",
+    "record_type = 'approval_request'",
+    "integration_type = 'lms'",
+    "owners.external_key AS owner_external_key",
+    "resources.external_key AS resource_external_key",
+    "assignments.external_key AS assignment_external_key",
+    "payload_sha256",
+    "canonical-json-sha256-v1",
+    "has_created_by_reference",
+    "has_reviewer_reference",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "permission: \"enterprise.read\"",
+    "snapshot_tenant_core_authority_invalid",
+    "snapshot_organization_unit_core_authority_missing",
+    "snapshot_organization_unit_core_authority_invalid",
+    "snapshot_root_user_authority_missing",
+    "snapshotOrganizationUnitsFromRows",
+    "snapshotRootUserFromUserRows",
+    "snapshotTeacherSeatsFromUserRows",
+    "snapshotStudentAccountsFromUserRows",
+    "snapshotSessionsFromRows",
+    "snapshotClassroomsFromRows",
+    "snapshotInvitationsFromRows",
+    "snapshotAccessReviewsFromRows",
+    "snapshotResourcesFromRows",
+    "snapshotTemplatesFromRows",
+    "snapshotAssignmentsFromRows",
+    "snapshotStudentSubmissionsFromRows",
+    "snapshotApprovalsFromRows",
+    "snapshotIntegrationsFromRows",
+    "snapshot_classroom_teacher_id",
+    "snapshot_invitation_inviter_id",
+    "snapshot_access_review_reviewer_id",
+    "snapshot_resource_subject",
+    "snapshot_template_owner_id",
+    "snapshot_template_resource_type",
+    "snapshot_assignment_resource_authority_missing",
+    "snapshot_assignment_delivery_readiness",
+    "snapshot_assignment_student_completion_rate",
+    "snapshot_submission_assignment_authority_missing",
+    "snapshot_submission_student_id",
+    "snapshot_submission_score_authority_invalid",
+    "snapshot_approval_external_key_authority_mismatch",
+    "snapshot_approval_resource_type",
+    "snapshot_operational_record_payload_digest_authority_invalid",
+    "snapshot_integration_status_authority_mismatch",
+    "snapshot_integration_name",
+    "snapshot_read_model_rollback_failed",
+    "snapshot_read_model_client_end_failed",
+    "createAuthorizationError(401, \"enterprise_session_required\")",
+    "readSessionAuthority",
+    "assertTokenMatchesSessionAuthority",
+    "assertPermission"
+  ];
+  const forbiddenWorkerFragments = [
+    "const snapshotTenantCoreReadModelSql",
+    "function snapshotTenantCoreRowFromQueryRow",
+    "function snapshotOrganizationUnitRowsFromQueryRows"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingSnapshotFragments = requiredSnapshotFragments.filter(
+    (fragment) => !snapshotSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingSnapshotFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-snapshot-boundary", {
+      missingSnapshotFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-snapshot-boundary", {
+    boundary: path.relative(rootDir, apiWorkerSnapshotReadModelPath)
+  });
+}
+
 function checkApiWorkerTests(source) {
   const requiredFragments = [
     "forbidden_worker_secret_binding",
@@ -617,6 +902,10 @@ function checkApiWorkerTests(source) {
     "worker_audit_log_read_model_route_disabled",
     "worker_audit_log_integrity_read_model_route_disabled",
     "worker_analytics_read_model_route_disabled",
+    "worker_curriculum_coverage_read_model_route_disabled",
+    "worker_progress_analytics_read_model_route_disabled",
+    "worker_risk_register_read_model_route_disabled",
+    "worker_implementation_readiness_read_model_route_disabled",
     "worker_usage_report_read_model_route_disabled",
     "worker_ai_budget_read_model_route_disabled",
     "worker_ai_evaluation_regressions_read_model_route_disabled",
@@ -641,6 +930,8 @@ function checkApiWorkerTests(source) {
     "worker_lms_sync_queue_read_model_route_disabled",
     "worker_procurement_readiness_read_model_route_disabled",
     "worker_review_task_queue_read_model_route_disabled",
+    "worker_sso_readiness_read_model_route_disabled",
+    "worker_student_assignments_read_model_route_disabled",
     "enterprise_session_required",
     "enterprise_session_invalid",
     "enterprise_permission_denied",
@@ -690,6 +981,61 @@ function checkApiWorkerTests(source) {
     "enterprise_ai_provider_credentials",
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
+    "record_type = 'curriculum_standard'",
+    "risk_register_unavailable",
+    "simulated risk register operational read-model failure",
+    "riskRegisterOperationalRows",
+    "implementation_readiness_unavailable",
+    "simulated implementation readiness read-model failure",
+    "implementationReadinessRows",
+    "worker_district_launch_console_read_model_route_disabled",
+    "district_launch_console_unavailable",
+    "simulated district launch organization-unit read-model failure",
+    "districtLaunchOrganizationUnitRows",
+    "districtLaunchClassroomRows",
+    "worker_launch_evidence_read_model_route_disabled",
+    "launch_evidence_unavailable",
+    "simulated launch evidence operational read-model failure",
+    "launchEvidenceOperationalRows",
+    "launchEvidenceTenantProfileRows",
+    "worker_renewal_evidence_read_model_route_disabled",
+    "renewal_evidence_unavailable",
+    "simulated renewal evidence operational read-model failure",
+    "renewalEvidenceOperationalRows",
+    "renewalEvidenceCustomerSuccessPlanRows",
+    "requires enterprise.read permission before enterprise snapshot hydration can proceed",
+    "rolls back enterprise snapshot core hydration when PostgreSQL tenant authority is missing",
+    "rolls back enterprise snapshot core hydration when PostgreSQL root user authority is missing",
+    "snapshotTenantCoreRows",
+    "snapshotOrganizationUnitRows",
+    "snapshotUserRows",
+    "snapshotSessionRows",
+    "snapshotClassroomRows",
+    "snapshotInvitationRows",
+    "snapshotAccessReviewRows",
+    "snapshotResourceRows",
+    "snapshotTemplateRows",
+    "snapshotAssignmentRows",
+    "snapshotStudentSubmissionRows",
+    "snapshotIntegrationRows",
+    "rolls back enterprise snapshot roster hydration when PostgreSQL classroom authority is malformed",
+    "rolls back enterprise snapshot access hydration when PostgreSQL reviewer authority is malformed",
+    "rolls back enterprise snapshot resource hydration when PostgreSQL resource authority is malformed",
+    "rolls back enterprise snapshot template hydration when PostgreSQL template owner authority is malformed",
+    "rolls back enterprise snapshot assignment hydration when PostgreSQL resource authority is missing",
+    "rolls back enterprise snapshot assignment hydration when PostgreSQL readiness authority is malformed",
+    "rolls back enterprise snapshot submission hydration when PostgreSQL student authority is missing",
+    "rolls back enterprise snapshot submission hydration when PostgreSQL score authority is malformed",
+    "rolls back enterprise snapshot integration hydration when PostgreSQL status authority conflicts with config",
+    "permissionAllowed: false",
+    "worker_snapshot_read_model_route_disabled",
+    "worker_snapshot_read_model_not_migrated",
+    "curriculum_coverage_unavailable",
+    "simulated curriculum coverage assignment read-model failure",
+    "rolls back Worker curriculum coverage when assignment standards are malformed",
+    "SELECT assignments.external_key, assignments.settings",
+    "progress_analytics_unavailable",
+    "simulated progress analytics assignment read-model failure",
     "FROM enterprise_resources resources",
     "content->>'source' = 'runtime:generation'",
     "record_type = 'plan_usage_snapshot'",
@@ -705,6 +1051,11 @@ function checkApiWorkerTests(source) {
     "ai_provider_failover_evidence",
     "record_type = 'lms_sync_run'",
     "record_type = 'service_health_check'",
+    "record_type = 'sso_claim_mapping'",
+    "FROM enterprise_users students",
+    "student_assignments_scope_denied",
+    "student.assignments.read",
+    "simulated student assignments audit insert failure",
     "record_type = 'support_case'",
     "record_type = 'accessibility_artifact'",
     "record_type = 'legal_document'",
@@ -725,6 +1076,8 @@ function checkApiWorkerTests(source) {
     "ai_outbox_events_unavailable",
     "ai_provider_credentials_unavailable",
     "procurement_readiness_unavailable",
+    "sso_readiness_unavailable",
+    "student_assignments_unavailable",
     "continuity_backup",
     "restore_drill",
     "ROLLBACK",
@@ -771,6 +1124,7 @@ async function main() {
     wranglerSource,
     apiWorkerSource,
     apiWorkerQueueSource,
+    apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
     packageJsonSource
@@ -779,6 +1133,7 @@ async function main() {
       fs.readFile(wranglerApiConfigPath, "utf8"),
       fs.readFile(apiWorkerPath, "utf8"),
       fs.readFile(apiWorkerQueuePath, "utf8"),
+      fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
@@ -789,6 +1144,7 @@ async function main() {
     checkWranglerApiConfig(config),
     checkApiWorkerSource(apiWorkerSource),
     checkApiWorkerQueueBoundary(apiWorkerSource, apiWorkerQueueSource, apiWorkerQueueTestSource),
+    checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerTests(apiWorkerTestSource),
     checkPackageScripts(packageJson)
   ];
