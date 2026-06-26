@@ -10591,3 +10591,28 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 324/324;
   `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
   7/7; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/ai/model-configs/:id/rollback`. The route is
+  production disabled by
+  `ENABLE_WORKER_AI_MODEL_CONFIGS_ROLLBACK_WRITE_MODEL=false`, rejects unsafe
+  tenant-data Hyperdrive cache mode, missing Hyperdrive binding, missing tenant
+  header, missing session proof, invalid path ids, and invalid/extra request
+  body fields before unsafe work, and keeps model policy rollback payloads on
+  the same recursive secret/binary rejection boundary as Express. The Worker
+  transaction now sets `app.tenant_id`, validates the presented token hash
+  against `enterprise_sessions`, requires `security.manage`, reads the current
+  model config `FOR UPDATE`, writes rollback metadata with actor, reason,
+  ticket, target status, and previous capabilities/safety/cost policy snapshots
+  into the updated policy blobs, reads the updated row back, and commits only
+  after the tenant-scoped readback maps to the requested tenant. SQL/update
+  failures roll back without leaking the Hyperdrive connection string. Focused
+  Worker tests now cover default-disabled production config, secret-shaped
+  rollback payload rejection, happy-path security authority/query order, and
+  rollback failure rollback. Route inventory after this slice: Express API 141
+  total (`GET` 44, write 97); Worker/Hono declarations 56 total;
+  Express-equivalent routes moved 52 total (`GET` 44, write 8); Express
+  remaining 89 total (`GET` 0, write 89). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 328/328;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  7/7; `npm run lint` passed; and scoped `git diff --check` passed.

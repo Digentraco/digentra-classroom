@@ -48,6 +48,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL?: string;
   ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL?: string;
+  ENABLE_WORKER_AI_MODEL_CONFIGS_ROLLBACK_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_MODEL_CONFIGS_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL?: string;
@@ -133,6 +134,7 @@ type ApiWorkerConfig = {
   aiMediaAssetAccessReadModelEnabled: boolean;
   aiMediaAssetLifecycleWriteModelEnabled: boolean;
   aiMediaAssetsReadModelEnabled: boolean;
+  aiModelConfigsRollbackWriteModelEnabled: boolean;
   aiModelConfigsWriteModelEnabled: boolean;
   aiModelConfigsReadModelEnabled: boolean;
   aiOperationsEvidenceReadModelEnabled: boolean;
@@ -1169,6 +1171,26 @@ type AiModelConfigWriteInput = {
   providerKey: EnterpriseAiProviderKey;
   safetyPolicy?: Record<string, unknown>;
   status?: EnterpriseAiModelConfigStatus;
+};
+type AiModelConfigPolicyRollbackInput = {
+  capabilities?: Record<string, unknown>;
+  costPolicy?: Record<string, unknown>;
+  rollbackReason: string;
+  rollbackTicket?: string;
+  safetyPolicy?: Record<string, unknown>;
+  status?: EnterpriseAiModelConfigStatus;
+};
+type EnterpriseAiModelPolicyRollbackResult = {
+  modelConfig: EnterpriseAiModelConfig;
+  rollback: {
+    modelConfigId: string;
+    previousStatus: EnterpriseAiModelConfigStatus;
+    rollbackAt: string;
+    rollbackReason: string;
+    rollbackTicket?: string;
+    rolledBackByExternalKey: string;
+    targetStatus: EnterpriseAiModelConfigStatus;
+  };
 };
 
 type EnterpriseAiJob = {
@@ -3887,6 +3909,44 @@ WHERE configs.tenant_id = $1
   AND configs.modality = $4
 LIMIT 1
 `;
+const aiModelConfigByIdForUpdateSql = `
+SELECT configs.id, tenants.external_key AS tenant_external_key,
+  configs.provider_key, configs.model_id, configs.display_name,
+  configs.modality, configs.status, configs.capabilities,
+  configs.safety_policy, configs.cost_policy,
+  configs.created_at, configs.updated_at
+FROM enterprise_ai_model_configs configs
+JOIN enterprise_tenants tenants
+  ON tenants.id = configs.tenant_id
+  AND tenants.deleted_at IS NULL
+WHERE configs.tenant_id = $1
+  AND configs.id::text = $2
+FOR UPDATE
+`;
+const aiModelConfigPolicyRollbackUpdateSql = `
+UPDATE enterprise_ai_model_configs
+SET status = $3,
+  capabilities = $4::jsonb,
+  safety_policy = $5::jsonb,
+  cost_policy = $6::jsonb,
+  updated_at = now()
+WHERE tenant_id = $1
+  AND id::text = $2
+`;
+const aiModelConfigByIdReadbackSql = `
+SELECT configs.id, tenants.external_key AS tenant_external_key,
+  configs.provider_key, configs.model_id, configs.display_name,
+  configs.modality, configs.status, configs.capabilities,
+  configs.safety_policy, configs.cost_policy,
+  configs.created_at, configs.updated_at
+FROM enterprise_ai_model_configs configs
+JOIN enterprise_tenants tenants
+  ON tenants.id = configs.tenant_id
+  AND tenants.deleted_at IS NULL
+WHERE configs.tenant_id = $1
+  AND configs.id::text = $2
+LIMIT 1
+`;
 const aiProviderObservabilityJobsSql = `
 SELECT jobs.id, tenants.external_key AS tenant_external_key,
   requesters.external_key AS requested_by_external_key,
@@ -4560,6 +4620,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     aiMediaAssetsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL,
+      false
+    ),
+    aiModelConfigsRollbackWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_MODEL_CONFIGS_ROLLBACK_WRITE_MODEL,
       false
     ),
     aiModelConfigsWriteModelEnabled: boolEnabled(
@@ -5268,6 +5332,109 @@ async function aiModelConfigWriteInputFromRequest(
     modality,
     modelId: aiModelConfigWriteString(parsed, "modelId", 240),
     providerKey,
+    safetyPolicy: aiModelConfigPolicyInputObject(parsed.safetyPolicy),
+    ...(status ? { status } : {})
+  };
+}
+
+function aiModelConfigOptionalWriteString(
+  body: Record<string, unknown>,
+  key: string,
+  maxLength: number
+): string | undefined {
+  const value = body[key];
+
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const trimmed = value.trim();
+
+  if (!trimmed || trimmed.length > maxLength) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return trimmed;
+}
+
+function aiModelConfigWriteStatus(value: unknown): EnterpriseAiModelConfigStatus {
+  const candidate = nonEmptyString(value);
+
+  if (
+    !candidate ||
+    !enterpriseAiModelConfigStatuses.has(candidate as EnterpriseAiModelConfigStatus)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return candidate as EnterpriseAiModelConfigStatus;
+}
+
+async function aiModelConfigPolicyRollbackInputFromRequest(
+  request: Request
+): Promise<AiModelConfigPolicyRollbackInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 16_384) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!request.body) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (!rawBody.trim() || rawBody.length > 16_384) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (
+    keys.some((key) =>
+      key !== "capabilities" &&
+      key !== "costPolicy" &&
+      key !== "rollbackReason" &&
+      key !== "rollbackTicket" &&
+      key !== "safetyPolicy" &&
+      key !== "status"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rollbackReason = aiModelConfigWriteString(parsed, "rollbackReason", 500);
+  const rollbackTicket = aiModelConfigOptionalWriteString(parsed, "rollbackTicket", 160);
+  const status = parsed.status === undefined ? undefined : aiModelConfigWriteStatus(parsed.status);
+
+  return {
+    capabilities: aiModelConfigPolicyInputObject(parsed.capabilities),
+    costPolicy: aiModelConfigPolicyInputObject(parsed.costPolicy),
+    rollbackReason,
+    ...(rollbackTicket ? { rollbackTicket } : {}),
     safetyPolicy: aiModelConfigPolicyInputObject(parsed.safetyPolicy),
     ...(status ? { status } : {})
   };
@@ -20604,6 +20771,156 @@ async function upsertAiModelConfigInPostgres(input: {
   }
 }
 
+async function rollbackAiModelConfigPolicyInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  modelConfigId: string;
+  now: Date;
+  request: Request;
+  rollback: AiModelConfigPolicyRollbackInput;
+  tenantExternalKey: string;
+}): Promise<EnterpriseAiModelPolicyRollbackResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const currentResult = await client.query(aiModelConfigByIdForUpdateSql, [
+      tenantUuid,
+      input.modelConfigId
+    ]);
+    const currentRow = currentResult.rows[0];
+
+    if (!currentRow) {
+      throw new WorkerAuthorizationError(404, "ai_model_config_not_found");
+    }
+
+    const current = aiModelConfigFromRow(
+      currentRow as AiModelConfigRow,
+      input.tenantExternalKey
+    );
+    const rollbackAt = input.now.toISOString();
+    const targetStatus = input.rollback.status ?? current.status;
+    const rollbackMetadata = {
+      modelConfigId: current.id,
+      previousStatus: current.status,
+      rollbackAt,
+      rollbackReason: input.rollback.rollbackReason,
+      ...(input.rollback.rollbackTicket
+        ? { rollbackTicket: input.rollback.rollbackTicket }
+        : {}),
+      rolledBackByExternalKey: authority.userExternalKey,
+      targetStatus
+    };
+    const capabilities = {
+      ...(input.rollback.capabilities ?? current.capabilities),
+      modelPolicyRollback: {
+        ...rollbackMetadata,
+        previousCapabilities: current.capabilities
+      }
+    };
+    const safetyPolicy = {
+      ...(input.rollback.safetyPolicy ?? current.safetyPolicy),
+      modelPolicyRollback: {
+        ...rollbackMetadata,
+        previousSafetyPolicy: current.safetyPolicy
+      }
+    };
+    const costPolicy = {
+      ...(input.rollback.costPolicy ?? current.costPolicy),
+      modelPolicyRollback: {
+        ...rollbackMetadata,
+        previousCostPolicy: current.costPolicy
+      }
+    };
+
+    await client.query(aiModelConfigPolicyRollbackUpdateSql, [
+      tenantUuid,
+      current.id,
+      targetStatus,
+      capabilities,
+      safetyPolicy,
+      costPolicy
+    ]);
+
+    const readbackResult = await client.query(aiModelConfigByIdReadbackSql, [
+      tenantUuid,
+      current.id
+    ]);
+    const modelConfig = readbackResult.rows[0]
+      ? aiModelConfigFromRow(readbackResult.rows[0] as AiModelConfigRow, input.tenantExternalKey)
+      : undefined;
+
+    if (!modelConfig) {
+      throw new WorkerAuthorizationError(404, "ai_model_config_not_found");
+    }
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      modelConfig,
+      rollback: rollbackMetadata
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_model_config_policy_rollback_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_model_config_policy_rollback_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function upsertAiProviderCredentialInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -23508,6 +23825,99 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_model_configs_write_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/ai/model-configs/:id/rollback", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiModelConfigsRollbackWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_model_config_policy_rollback_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const result = await rollbackAiModelConfigPolicyInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        modelConfigId: workerPathParam(c.req.param("id")),
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        rollback: await aiModelConfigPolicyRollbackInputFromRequest(c.req.raw),
+        tenantExternalKey
+      });
+
+      return c.json({
+        result,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_model_config_policy_rollback_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_model_config_policy_rollback_unavailable",
           requestId,
           success: false
         },

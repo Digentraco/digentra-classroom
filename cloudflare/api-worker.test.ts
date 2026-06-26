@@ -31,6 +31,7 @@ const env = {
   ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL: "false",
   ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL: "false",
   ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL: "false",
+  ENABLE_WORKER_AI_MODEL_CONFIGS_ROLLBACK_WRITE_MODEL: "false",
   ENABLE_WORKER_AI_MODEL_CONFIGS_WRITE_MODEL: "false",
   ENABLE_WORKER_AI_MODEL_CONFIGS_READ_MODEL: "false",
   ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL: "false",
@@ -1035,6 +1036,18 @@ function aiModelConfigsWritePreviewEnv(
   return {
     ...aiModelConfigsPreviewEnv(),
     ENABLE_WORKER_AI_MODEL_CONFIGS_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
+function aiModelConfigPolicyRollbackPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_AI_MODEL_CONFIGS_ROLLBACK_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -2975,6 +2988,8 @@ function fakePostgresClient(input: {
   aiJobSubmissionReadbackRows?: QueryResultRow[];
   aiMediaAssetLifecycleMutationRows?: QueryResultRow[];
   aiMediaAssetRows?: QueryResultRow[];
+  aiModelConfigPolicyRollbackCurrentRows?: QueryResultRow[];
+  aiModelConfigPolicyRollbackReadbackRows?: QueryResultRow[];
   aiModelConfigRows?: QueryResultRow[];
   aiModelConfigWriteReadbackRows?: QueryResultRow[];
   aiPolicyDecisionRows?: QueryResultRow[];
@@ -3007,6 +3022,7 @@ function fakePostgresClient(input: {
   failAiMediaAssetLifecycleMutation?: boolean;
   failAiMediaAssetLifecycleOutboxInsert?: boolean;
   failAiMediaAssetsSelect?: boolean;
+  failAiModelConfigPolicyRollbackUpdate?: boolean;
   failAiModelConfigsSelect?: boolean;
   failAiModelConfigWrite?: boolean;
   failAiOperationsEvidenceSelect?: boolean;
@@ -3350,6 +3366,14 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_ai_model_configs")
       ) {
         throw new Error("simulated AI model config write failure");
+      }
+
+      if (
+        input.failAiModelConfigPolicyRollbackUpdate &&
+        text.includes("UPDATE enterprise_ai_model_configs") &&
+        text.includes("cost_policy = $6::jsonb")
+      ) {
+        throw new Error("simulated AI model config policy rollback failure");
       }
 
       if (
@@ -4635,6 +4659,35 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.aiModelConfigWriteReadbackRows ?? input.aiModelConfigRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_ai_model_configs configs") &&
+        text.includes("configs.id::text = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.aiModelConfigPolicyRollbackCurrentRows ?? input.aiModelConfigRows ?? []
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_ai_model_configs") &&
+        text.includes("cost_policy = $6::jsonb")
+      ) {
+        return {
+          rows: []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_ai_model_configs configs") &&
+        text.includes("configs.id::text = $2") &&
+        !text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.aiModelConfigPolicyRollbackReadbackRows ?? input.aiModelConfigRows ?? []
         };
       }
 
@@ -20407,6 +20460,283 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "ai_model_configs_write_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker AI model config policy rollbacks disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/model-configs/model_config_gemini_text_001/rollback", {
+        body: JSON.stringify({
+          rollbackReason: "Cost anomaly rollback.",
+          status: "sandbox"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json() as { error: string; success: boolean };
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_ai_model_config_policy_rollback_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects secret-shaped Worker AI model config rollback policy payloads before PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/model-configs/model_config_gemini_text_001/rollback", {
+        body: JSON.stringify({
+          capabilities: {
+            nested: {
+              apiKey: "sk-prod-raw-secret"
+            }
+          },
+          rollbackReason: "Cost anomaly rollback.",
+          safetyPolicy: {
+            evidence: {
+              base64Content: "raw-policy-screenshot"
+            }
+          },
+          status: "sandbox"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiModelConfigPolicyRollbackPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as { error: string; success: boolean };
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rolls back Worker AI model config policies through Hyperdrive with security authority", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const rollbackAt = new Date("2026-06-25T12:00:00.000Z");
+    const modelConfigId = "model_config_gemini_text_001";
+    const currentRow = aiModelConfigRow({
+      capabilities: {
+        classroom: true,
+        maxPromptTokens: 8000
+      },
+      costPolicy: {
+        estimatedCostCents: 5,
+        monthlyBudgetCents: 100000
+      },
+      safetyPolicy: {
+        minSafetyLevel: "standard"
+      },
+      status: "approved"
+    });
+    const readbackRow = aiModelConfigRow({
+      capabilities: {
+        classroom: true,
+        modelPolicyRollback: {
+          previousStatus: "approved",
+          rollbackReason: "Cost anomaly rollback."
+        }
+      },
+      costPolicy: {
+        estimatedCostCents: 100,
+        modelPolicyRollback: {
+          previousStatus: "approved",
+          rollbackReason: "Cost anomaly rollback."
+        }
+      },
+      safetyPolicy: {
+        modelPolicyRollback: {
+          previousStatus: "approved",
+          rollbackReason: "Cost anomaly rollback."
+        },
+        minSafetyLevel: "standard"
+      },
+      status: "sandbox"
+    });
+    const fakeClient = fakePostgresClient({
+      aiModelConfigPolicyRollbackCurrentRows: [currentRow],
+      aiModelConfigPolicyRollbackReadbackRows: [readbackRow],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => rollbackAt
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/ai/model-configs/${modelConfigId}/rollback`, {
+        body: JSON.stringify({
+          costPolicy: {
+            estimatedCostCents: 100
+          },
+          rollbackReason: "Cost anomaly rollback.",
+          rollbackTicket: "AI-123",
+          status: "sandbox"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiModelConfigPolicyRollbackPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: Record<string, unknown>;
+      success: boolean;
+    };
+
+    expect(response.status).toBe(200);
+    expect(response.headers.get("Cache-Control")).toBe("no-store");
+    expect(body.success).toBe(true);
+    expect(body.result).toEqual({
+      modelConfig: expect.objectContaining({
+        costPolicy: expect.objectContaining({
+          estimatedCostCents: 100,
+          modelPolicyRollback: expect.objectContaining({
+            rollbackReason: "Cost anomaly rollback."
+          })
+        }),
+        id: modelConfigId,
+        status: "sandbox",
+        tenantId: "tenant_northview"
+      }),
+      rollback: {
+        modelConfigId,
+        previousStatus: "approved",
+        rollbackAt: "2026-06-25T12:00:00.000Z",
+        rollbackReason: "Cost anomaly rollback.",
+        rollbackTicket: "AI-123",
+        rolledBackByExternalKey: "user_admin",
+        targetStatus: "sandbox"
+      }
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(fakeClient.calls[4]?.text).toContain("FOR UPDATE");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid, modelConfigId]);
+    expect(fakeClient.calls[5]?.text).toContain("UPDATE enterprise_ai_model_configs");
+    expect(fakeClient.calls[5]?.values).toEqual([
+      expectedTenantUuid,
+      modelConfigId,
+      "sandbox",
+      expect.objectContaining({
+        classroom: true,
+        maxPromptTokens: 8000,
+        modelPolicyRollback: expect.objectContaining({
+          previousCapabilities: {
+            classroom: true,
+            maxPromptTokens: 8000
+          },
+          rollbackAt: "2026-06-25T12:00:00.000Z",
+          rolledBackByExternalKey: "user_admin"
+        })
+      }),
+      expect.objectContaining({
+        minSafetyLevel: "standard",
+        modelPolicyRollback: expect.objectContaining({
+          previousSafetyPolicy: {
+            minSafetyLevel: "standard"
+          }
+        })
+      }),
+      expect.objectContaining({
+        estimatedCostCents: 100,
+        modelPolicyRollback: expect.objectContaining({
+          previousCostPolicy: {
+            estimatedCostCents: 5,
+            monthlyBudgetCents: 100000
+          }
+        })
+      })
+    ]);
+    expect(fakeClient.calls[6]?.text).toContain("configs.id::text = $2");
+    expect(fakeClient.calls[6]?.text).not.toContain("FOR UPDATE");
+    expect(fakeClient.calls[6]?.values).toEqual([expectedTenantUuid, modelConfigId]);
+    expect(fakeClient.calls[7]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker AI model config policy rollback failures without leaking the Hyperdrive connection string", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      aiModelConfigPolicyRollbackCurrentRows: [aiModelConfigRow({ status: "approved" })],
+      failAiModelConfigPolicyRollbackUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/model-configs/model_config_gemini_text_001/rollback", {
+        body: JSON.stringify({
+          rollbackReason: "Cost anomaly rollback.",
+          status: "sandbox"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiModelConfigPolicyRollbackPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as Record<string, unknown>;
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_model_config_policy_rollback_unavailable",
       requestId: expect.any(String),
       success: false
     });
