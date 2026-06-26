@@ -80,6 +80,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL?: string;
   ENABLE_WORKER_SNAPSHOT_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL?: string;
@@ -171,6 +172,7 @@ type ApiWorkerConfig = {
   renewalEvidenceReadModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
+  sessionRevokeWriteModelEnabled: boolean;
   snapshotReadModelEnabled: boolean;
   serviceHealthReadModelEnabled: boolean;
   sessionTokenAudience: string;
@@ -246,6 +248,8 @@ type EnterpriseRole =
   | "teacher"
   | "student"
   | "reviewer";
+type EnterpriseSessionStatus = "active" | "revoked" | "expired";
+type EnterpriseDeviceTrustLevel = "managed" | "trusted" | "untrusted";
 type TemplateVisibility = "private" | "school" | "district";
 type TemplateLifecycleStatus = "published" | "needs_review" | "archived";
 type TemplateGovernanceStatus = "school_safe" | "needs_review" | "blocked";
@@ -2518,6 +2522,44 @@ type WorkerSessionAuthority = {
   userUuid: string;
 };
 
+type EnterpriseSession = {
+  createdAt: string;
+  deviceName: string;
+  deviceTrustAttestedAt?: string;
+  deviceTrustLevel?: EnterpriseDeviceTrustLevel;
+  expiresAt: string;
+  id: string;
+  ipAddress: string;
+  lastSeenAt: string;
+  reauthRequiredAt?: string;
+  revokedAt?: string;
+  roles: EnterpriseRole[];
+  status: EnterpriseSessionStatus;
+  tenantId: string;
+  userEmail?: string;
+  userId: string;
+  userName: string;
+};
+
+type EnterpriseSessionRow = QueryResultRow & {
+  created_at: Date | string | null;
+  device_name: string | null;
+  device_trust_attested_at: Date | string | null;
+  device_trust_level: string | null;
+  expires_at: Date | string | null;
+  external_key: string | null;
+  ip_address: string | null;
+  last_seen_at: Date | string | null;
+  metadata: unknown;
+  revoked_at: Date | string | null;
+  roles: unknown;
+  status: string | null;
+  tenant_external_key: string | null;
+  user_email: string | null;
+  user_external_key: string | null;
+  user_name: string | null;
+};
+
 const serviceName = "digentra-classroom-api";
 const securityPolicyFallback = "digentra-cloudflare-enterprise-security-2026-06-19";
 const defaultSessionTokenAudience = "digentra-classroom-api";
@@ -4530,6 +4572,47 @@ ORDER BY created_at DESC, id DESC
 LIMIT 1
 FOR UPDATE
 `;
+const enterpriseSessionForRevokeSql = `
+SELECT sessions.external_key, tenants.external_key AS tenant_external_key,
+  users.external_key AS user_external_key, users.name AS user_name,
+  users.email AS user_email, sessions.roles, sessions.device_name,
+  sessions.device_trust_level, sessions.device_trust_attested_at,
+  sessions.ip_address::text AS ip_address, sessions.status,
+  sessions.created_at, sessions.last_seen_at, sessions.expires_at,
+  sessions.revoked_at, sessions.metadata
+FROM enterprise_sessions sessions
+JOIN enterprise_tenants tenants
+  ON tenants.id = sessions.tenant_id
+  AND tenants.deleted_at IS NULL
+JOIN enterprise_users users
+  ON users.id = sessions.user_id
+  AND users.tenant_id = sessions.tenant_id
+  AND users.deleted_at IS NULL
+WHERE sessions.tenant_id = $1
+  AND sessions.external_key = $2
+FOR UPDATE OF sessions
+`;
+const enterpriseSessionRevokeSql = `
+UPDATE enterprise_sessions sessions
+SET status = 'revoked',
+  revoked_at = $3::timestamptz,
+  metadata = sessions.metadata || $4::jsonb
+FROM enterprise_users users
+WHERE sessions.tenant_id = $1
+  AND sessions.external_key = $2
+  AND sessions.status = 'active'
+  AND sessions.revoked_at IS NULL
+  AND users.id = sessions.user_id
+  AND users.tenant_id = sessions.tenant_id
+  AND users.deleted_at IS NULL
+RETURNING sessions.external_key, $5::text AS tenant_external_key,
+  users.external_key AS user_external_key, users.name AS user_name,
+  users.email AS user_email, sessions.roles, sessions.device_name,
+  sessions.device_trust_level, sessions.device_trust_attested_at,
+  sessions.ip_address::text AS ip_address, sessions.status,
+  sessions.created_at, sessions.last_seen_at, sessions.expires_at,
+  sessions.revoked_at, sessions.metadata
+`;
 const workerAuditLogInsertSql = `
 INSERT INTO enterprise_audit_log (
   id, tenant_id, external_key, actor_user_id, request_id, action, entity_type, entity_id,
@@ -4932,6 +5015,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     renewalEvidenceReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL,
+      false
+    ),
+    sessionRevokeWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL,
       false
     ),
     snapshotReadModelEnabled: boolEnabled(
@@ -6296,6 +6383,110 @@ async function assertWorkerPermission(input: {
   if (!allowed) {
     throw new WorkerAuthorizationError(403, "enterprise_permission_denied");
   }
+}
+
+function enterpriseSessionPayloadError(): Error {
+  return new Error("invalid_enterprise_session_payload");
+}
+
+function enterpriseSessionStatus(value: unknown): EnterpriseSessionStatus {
+  const candidate = nonEmptyString(value);
+
+  if (candidate === "active" || candidate === "revoked" || candidate === "expired") {
+    return candidate;
+  }
+
+  throw enterpriseSessionPayloadError();
+}
+
+function enterpriseDeviceTrustLevel(value: unknown): EnterpriseDeviceTrustLevel | undefined {
+  const candidate = nonEmptyString(value);
+
+  if (candidate === "managed" || candidate === "trusted" || candidate === "untrusted") {
+    return candidate;
+  }
+
+  return undefined;
+}
+
+function enterpriseSessionRoles(value: unknown): EnterpriseRole[] {
+  const roles = stringArrayFromPg(value)
+    .filter((role): role is EnterpriseRole => enterpriseRoles.has(role as EnterpriseRole));
+
+  if (roles.length === 0) {
+    throw enterpriseSessionPayloadError();
+  }
+
+  return roles;
+}
+
+function enterpriseSessionFromRow(
+  row: EnterpriseSessionRow,
+  tenantExternalKey: string
+): EnterpriseSession {
+  const id = nonEmptyString(row.external_key);
+  const tenantId = nonEmptyString(row.tenant_external_key);
+  const userId = nonEmptyString(row.user_external_key);
+  const userName = nonEmptyString(row.user_name);
+  const userEmail = nonEmptyString(row.user_email);
+  const deviceName = nonEmptyString(row.device_name);
+  const ipAddress = nonEmptyString(row.ip_address) ?? "";
+  const status = enterpriseSessionStatus(row.status);
+  const roles = enterpriseSessionRoles(row.roles);
+  const deviceTrustLevel = enterpriseDeviceTrustLevel(row.device_trust_level);
+  const deviceTrustAttestedAt = isoTimestamp(row.device_trust_attested_at);
+  const createdAt = isoTimestamp(row.created_at);
+  const lastSeenAt = isoTimestamp(row.last_seen_at);
+  const expiresAt = isoTimestamp(row.expires_at);
+  const revokedAt = isoTimestamp(row.revoked_at);
+  const createdAtMs = createdAt ? timestampMs(createdAt) : undefined;
+  const lastSeenAtMs = lastSeenAt ? timestampMs(lastSeenAt) : undefined;
+  const expiresAtMs = expiresAt ? timestampMs(expiresAt) : undefined;
+  const revokedAtMs = revokedAt ? timestampMs(revokedAt) : undefined;
+  const deviceTrustAttestedAtMs = deviceTrustAttestedAt
+    ? timestampMs(deviceTrustAttestedAt)
+    : undefined;
+
+  if (
+    !id ||
+    tenantId !== tenantExternalKey ||
+    !userId ||
+    !userName ||
+    !deviceName ||
+    !createdAt ||
+    !lastSeenAt ||
+    !expiresAt ||
+    createdAtMs === undefined ||
+    lastSeenAtMs === undefined ||
+    expiresAtMs === undefined ||
+    createdAtMs > Date.now() + 300_000 ||
+    lastSeenAtMs < createdAtMs ||
+    expiresAtMs <= createdAtMs ||
+    (revokedAtMs !== undefined && revokedAtMs < createdAtMs) ||
+    (deviceTrustAttestedAtMs !== undefined && deviceTrustAttestedAtMs < createdAtMs) ||
+    (status === "revoked" && !revokedAt) ||
+    (status !== "revoked" && revokedAt)
+  ) {
+    throw enterpriseSessionPayloadError();
+  }
+
+  return {
+    createdAt,
+    deviceName,
+    ...(deviceTrustAttestedAt ? { deviceTrustAttestedAt } : {}),
+    ...(deviceTrustLevel ? { deviceTrustLevel } : {}),
+    expiresAt,
+    id,
+    ipAddress,
+    lastSeenAt,
+    ...(revokedAt ? { revokedAt } : {}),
+    roles,
+    status,
+    tenantId,
+    ...(userEmail ? { userEmail } : {}),
+    userId,
+    userName
+  };
 }
 
 async function assertWorkerAnyPermission(input: {
@@ -11951,6 +12142,140 @@ async function appendWorkerAuditLogEntry(input: {
     hash,
     createdAt
   ]);
+}
+
+async function revokeEnterpriseSessionInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestId: string;
+  sessionId: string;
+  tenantExternalKey: string;
+}): Promise<EnterpriseSession> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const existingResult = await client.query(enterpriseSessionForRevokeSql, [
+      tenantUuid,
+      input.sessionId
+    ]);
+    const existingSession = existingResult.rows[0]
+      ? enterpriseSessionFromRow(existingResult.rows[0] as EnterpriseSessionRow, input.tenantExternalKey)
+      : undefined;
+
+    if (!existingSession) {
+      throw new WorkerAuthorizationError(404, "session_not_found");
+    }
+
+    if (existingSession.status !== "active") {
+      throw new WorkerAuthorizationError(409, "session_not_revocable");
+    }
+
+    const revokedAt = input.now.toISOString();
+    const metadataPatch = {
+      revokedByExternalKey: authority.userExternalKey,
+      revokedByName: authority.userName,
+      revokedVia: "cloudflare-worker"
+    };
+
+    assertNoOutboxSecretFields(metadataPatch, enterpriseSessionPayloadError);
+
+    const updateResult = await client.query(enterpriseSessionRevokeSql, [
+      tenantUuid,
+      input.sessionId,
+      revokedAt,
+      metadataPatch,
+      input.tenantExternalKey
+    ]);
+    const revokedSession = updateResult.rows[0]
+      ? enterpriseSessionFromRow(updateResult.rows[0] as EnterpriseSessionRow, input.tenantExternalKey)
+      : undefined;
+
+    if (!revokedSession || revokedSession.status !== "revoked" || revokedSession.revokedAt !== revokedAt) {
+      throw new WorkerAuthorizationError(409, "session_not_revocable");
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "session.revoked",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.sessionId,
+      entityType: "session",
+      metadata: {
+        deviceName: existingSession.deviceName,
+        userId: existingSession.userId
+      },
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return revokedSession;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "session_revoke_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "session_revoke_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
 }
 
 function studentAssignmentFromRow(
@@ -24770,6 +25095,99 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "audit_log_integrity_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/sessions/:id/revoke", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.sessionRevokeWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_session_revoke_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const session = await revokeEnterpriseSessionInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestId,
+        sessionId: workerPathParam(c.req.param("id")),
+        tenantExternalKey
+      });
+
+      return c.json({
+        session,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "session_revoke_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "session_revoke_unavailable",
           requestId,
           success: false
         },

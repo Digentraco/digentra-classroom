@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 88,
-  movedRoutes: 53,
+  missingWriteRoutes: 87,
+  movedRoutes: 54,
   total: 141,
-  workerDeclarations: 57,
-  workerEffectiveRoutes: 60,
+  workerDeclarations: 58,
+  workerEffectiveRoutes: 61,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    POST: 6,
+    POST: 7,
     PUT: 2
   }
 };
@@ -115,7 +115,8 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/ai/jobs",
   "POST /api/enterprise/ai/media-assets/:id/quarantine",
   "POST /api/enterprise/ai/outbox-events/dispatch",
-  "POST /api/enterprise/ai/outbox-events/:id/retry"
+  "POST /api/enterprise/ai/outbox-events/:id/retry",
+  "POST /api/enterprise/sessions/:id/revoke"
 ];
 
 const expectedWorkerOnlyRoutes = [
@@ -204,7 +205,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/security/sso-hardening",
   "POST /api/enterprise/session-policy-exceptions/:id/status",
   "POST /api/enterprise/sessions/:id/policy-exception-approvals",
-  "POST /api/enterprise/sessions/:id/revoke",
   "POST /api/enterprise/students",
   "POST /api/enterprise/submissions/:id/review",
   "POST /api/enterprise/teacher-seats",
@@ -797,6 +797,11 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/support-sla",
     "/api/enterprise/accessibility",
     "/api/enterprise/legal-privacy",
+    "/api/enterprise/sessions/:id/revoke",
+    "ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL",
+    "revokeEnterpriseSessionInPostgres",
+    "enterpriseSessionRevokeSql",
+    "session.revoked",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
     "enterprise_session_required",
     "enterprise_session_invalid",
@@ -1532,6 +1537,10 @@ function checkApiWorkerTests(source) {
     "worker_review_task_queue_read_model_route_disabled",
     "worker_sso_readiness_read_model_route_disabled",
     "worker_student_assignments_read_model_route_disabled",
+    "worker_session_revoke_write_model_route_disabled",
+    "revokes enterprise sessions through Hyperdrive with active-session authority and sealed audit",
+    "rejects non-active Worker session revoke requests without mutating or auditing",
+    "rolls back Worker session revoke when audit sealing fails",
     "enterprise_session_required",
     "enterprise_session_invalid",
     "enterprise_permission_denied",

@@ -64,6 +64,7 @@ const env = {
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL: "false",
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL: "false",
+  ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL: "false",
   ENABLE_WORKER_SNAPSHOT_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL: "false",
@@ -1405,6 +1406,18 @@ function aiFalWebhookPreviewEnv(
   };
 }
 
+function sessionRevokePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function aiMediaAssetsPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -1475,7 +1488,7 @@ function auditEntryHashFixture(input: {
   entityId?: string;
   entityType: string;
   id: string;
-  ipAddress?: string;
+  ipAddress?: string | null;
   metadata?: Record<string, string | number | boolean | null>;
   previousHash: string;
   requestId?: string;
@@ -1515,7 +1528,7 @@ function sealedAuditRow(input: {
   entityType: string;
   externalKey: string;
   hash?: string;
-  ipAddress?: string;
+  ipAddress?: string | null;
   metadata?: Record<string, string | number | boolean | null>;
   previousHash: string;
   requestId?: string;
@@ -3159,6 +3172,9 @@ function fakePostgresClient(input: {
   failProgressAnalyticsSubmissionsSelect?: boolean;
   failReviewTaskQueueSelect?: boolean;
   failServiceHealthSelect?: boolean;
+  failSessionRevokeAuditInsert?: boolean;
+  failSessionRevokeSelect?: boolean;
+  failSessionRevokeUpdate?: boolean;
   failSsoReadinessAuditSignalsSelect?: boolean;
   failSsoReadinessClaimMappingsSelect?: boolean;
   failSsoReadinessStaffSessionsSelect?: boolean;
@@ -3203,6 +3219,8 @@ function fakePostgresClient(input: {
   riskRegisterOperationalRows?: QueryResultRow[];
   riskRegisterTenantProfileRows?: QueryResultRow[];
   rows?: QueryResultRow[];
+  sessionRevokeSelectRows?: QueryResultRow[];
+  sessionRevokeUpdateRows?: QueryResultRow[];
   sessionRows?: QueryResultRow[];
   snapshotAccessReviewRows?: QueryResultRow[];
   snapshotAiSafetyEvaluationRows?: QueryResultRow[];
@@ -3726,6 +3744,29 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSessionRevokeSelect &&
+        text.includes("FROM enterprise_sessions sessions") &&
+        text.includes("sessions.external_key = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        throw new Error("simulated session revoke select failure");
+      }
+
+      if (
+        input.failSessionRevokeUpdate &&
+        text.includes("UPDATE enterprise_sessions sessions")
+      ) {
+        throw new Error("simulated session revoke update failure");
+      }
+
+      if (
+        input.failSessionRevokeAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log")
+      ) {
+        throw new Error("simulated session revoke audit insert failure");
+      }
+
+      if (
         input.failUsageReportPlanUsageSelect &&
         text.includes("record_type = 'plan_usage_snapshot'")
       ) {
@@ -3848,7 +3889,8 @@ function fakePostgresClient(input: {
       if (
         input.failSnapshotSessionsCoreSelect &&
         text.includes("sessions.device_name") &&
-        text.includes("FROM enterprise_sessions sessions")
+        text.includes("FROM enterprise_sessions sessions") &&
+        !text.includes("FOR UPDATE")
       ) {
         throw new Error("simulated snapshot sessions core failure");
       }
@@ -4177,7 +4219,8 @@ function fakePostgresClient(input: {
 
       if (
         text.includes("sessions.device_name") &&
-        text.includes("FROM enterprise_sessions sessions")
+        text.includes("FROM enterprise_sessions sessions") &&
+        !text.includes("FOR UPDATE")
       ) {
         return {
           rows: input.snapshotSessionRows ?? []
@@ -4463,6 +4506,22 @@ function fakePostgresClient(input: {
       if (text.includes("COUNT(DISTINCT staff_sessions.id)::int AS active_staff_sessions")) {
         return {
           rows: input.ssoReadinessStaffSessionRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_sessions sessions") &&
+        text.includes("sessions.external_key = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.sessionRevokeSelectRows ?? []
+        };
+      }
+
+      if (text.includes("UPDATE enterprise_sessions sessions")) {
+        return {
+          rows: input.sessionRevokeUpdateRows ?? []
         };
       }
 
@@ -5576,6 +5635,52 @@ function aiWebhookEventRow(input: {
     received_at: new Date(input.receivedAt ?? "2026-06-25T09:30:00.000Z"),
     status,
     tenant_external_key: input.tenantId ?? "tenant_northview"
+  };
+}
+
+function workerEnterpriseSessionRow(input: {
+  createdAt?: string;
+  deviceName?: string;
+  deviceTrustAttestedAt?: string | null;
+  deviceTrustLevel?: string | null;
+  expiresAt?: string;
+  id?: string;
+  ipAddress?: string | null;
+  lastSeenAt?: string;
+  metadata?: Record<string, unknown>;
+  revokedAt?: string | null;
+  roles?: string[];
+  status?: string;
+  tenantId?: string;
+  userEmail?: string | null;
+  userId?: string;
+  userName?: string;
+} = {}): QueryResultRow {
+  return {
+    created_at: new Date(input.createdAt ?? "2026-06-25T08:00:00.000Z"),
+    device_name: input.deviceName ?? "Managed MacBook",
+    device_trust_attested_at: input.deviceTrustAttestedAt === undefined
+      ? new Date("2026-06-25T08:05:00.000Z")
+      : input.deviceTrustAttestedAt === null
+        ? null
+        : new Date(input.deviceTrustAttestedAt),
+    device_trust_level: input.deviceTrustLevel ?? "managed",
+    expires_at: new Date(input.expiresAt ?? "2036-06-25T08:00:00.000Z"),
+    external_key: input.id ?? "session_security_target",
+    ip_address: input.ipAddress === undefined ? "203.0.113.10" : input.ipAddress,
+    last_seen_at: new Date(input.lastSeenAt ?? "2026-06-25T08:30:00.000Z"),
+    metadata: input.metadata ?? {},
+    revoked_at: input.revokedAt === undefined
+      ? null
+      : input.revokedAt === null
+        ? null
+        : new Date(input.revokedAt),
+    roles: input.roles ?? ["teacher"],
+    status: input.status ?? "active",
+    tenant_external_key: input.tenantId ?? "tenant_northview",
+    user_email: input.userEmail ?? "teacher@northview.example",
+    user_external_key: input.userId ?? "user_teacher",
+    user_name: input.userName ?? "Teacher User"
   };
 }
 
@@ -14732,6 +14837,284 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "ai_job_submission_unavailable",
       requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker session revoke disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sessions/session_security_target/revoke", {
+        headers: {
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_session_revoke_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker session revoke path ids before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sessions/bad,secret/revoke", {
+        headers: {
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      sessionRevokePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_path_parameter",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("revokes enterprise sessions through Hyperdrive with active-session authority and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const revokedAt = "2026-06-25T09:45:00.000Z";
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_worker_audit_hash"
+        }
+      ],
+      sessionRevokeSelectRows: [
+        workerEnterpriseSessionRow({
+          id: "session_security_target",
+          ipAddress: null
+        })
+      ],
+      sessionRevokeUpdateRows: [
+        workerEnterpriseSessionRow({
+          id: "session_security_target",
+          ipAddress: null,
+          revokedAt,
+          status: "revoked"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(revokedAt)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sessions/session_security_target/revoke", {
+        headers: {
+          "User-Agent": "unit-session-revoke",
+          "X-Digentra-Request-Id": "req_session_revoke_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      sessionRevokePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      session: {
+        deviceName: string;
+        id: string;
+        revokedAt: string;
+        status: string;
+        tenantId: string;
+        userId: string;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const updateCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_sessions sessions")
+    );
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      session: expect.objectContaining({
+        deviceName: "Managed MacBook",
+        id: "session_security_target",
+        ipAddress: "",
+        revokedAt,
+        status: "revoked",
+        tenantId: "tenant_northview",
+        userId: "user_teacher"
+      }),
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("token_hash");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(calls[4]?.text).toContain("FROM enterprise_sessions sessions");
+    expect(calls[4]?.text).toContain("sessions.external_key = $2");
+    expect(calls[4]?.text).toContain("FOR UPDATE");
+    expect(calls[4]?.values).toEqual([expectedTenantUuid, "session_security_target"]);
+    expect(updateCall?.values).toEqual([
+      expectedTenantUuid,
+      "session_security_target",
+      revokedAt,
+      {
+        revokedByExternalKey: "user_admin",
+        revokedByName: "Northview Admin",
+        revokedVia: "cloudflare-worker"
+      },
+      "tenant_northview"
+    ]);
+    expect(sql.some((entry) => entry.includes("SELECT hash") && entry.includes("FOR UPDATE"))).toBe(true);
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_session_revoked_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_session_revoke_001",
+      "session.revoked",
+      "session",
+      "session_security_target",
+      null,
+      "unit-session-revoke",
+      {
+        deviceName: "Managed MacBook",
+        userId: "user_teacher"
+      },
+      "previous_worker_audit_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects non-active Worker session revoke requests without mutating or auditing", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRevokeSelectRows: [
+        workerEnterpriseSessionRow({
+          id: "session_security_target",
+          revokedAt: "2026-06-25T08:45:00.000Z",
+          status: "revoked"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sessions/session_security_target/revoke", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      sessionRevokePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text).join("\n");
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "session_not_revocable",
+      success: false
+    });
+    expect(sql).not.toContain("UPDATE enterprise_sessions sessions");
+    expect(sql).not.toContain("INSERT INTO enterprise_audit_log");
+    expect(fakeClient.calls.at(-1)).toEqual({ text: "ROLLBACK", values: undefined });
+  });
+
+  it("rolls back Worker session revoke when audit sealing fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failSessionRevokeAuditInsert: true,
+      latestAuditHashRows: [
+        {
+          hash: "previous_worker_audit_hash"
+        }
+      ],
+      sessionRevokeSelectRows: [
+        workerEnterpriseSessionRow({
+          id: "session_security_target"
+        })
+      ],
+      sessionRevokeUpdateRows: [
+        workerEnterpriseSessionRow({
+          id: "session_security_target",
+          revokedAt: "2026-06-25T09:45:00.000Z",
+          status: "revoked"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T09:45:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sessions/session_security_target/revoke", {
+        headers: {
+          "X-Digentra-Request-Id": "req_session_revoke_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      sessionRevokePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "session_revoke_unavailable",
+      requestId: "req_session_revoke_audit_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");

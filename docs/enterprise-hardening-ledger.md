@@ -10640,3 +10640,25 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 334/334;
   `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
   7/7; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/sessions/:id/revoke`. The route is production
+  disabled by `ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL=false`, rejects unsafe
+  tenant-data Hyperdrive cache mode, missing Hyperdrive binding, missing tenant
+  header, missing session proof, and invalid path ids before PostgreSQL work.
+  The Worker transaction now sets `app.tenant_id`, validates the presented
+  token hash against the PostgreSQL `enterprise_sessions` authority, requires
+  `security.manage`, reads the target session `FOR UPDATE`, only revokes
+  active non-revoked sessions, writes revocation metadata in the same
+  transaction, and appends a sealed `session.revoked` audit-log entry before
+  commit. Non-active sessions return `session_not_revocable` without mutation
+  or audit, and audit/SQL failures roll back without leaking the Hyperdrive
+  connection string or session token material. The response is intentionally
+  narrow (`{ success, session }`) and does not return snapshot fallback data.
+  Route inventory after this slice: Express API 141 total (`GET` 44, write
+  97); Worker/Hono declarations 58 total; Express-equivalent routes moved 54
+  total (`GET` 44, write 10); Express remaining 87 total (`GET` 0, write 87).
+  Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 339/339;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  7/7; `npm run lint` passed; and scoped `git diff --check` passed.
