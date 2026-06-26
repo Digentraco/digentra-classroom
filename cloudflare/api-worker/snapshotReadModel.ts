@@ -17,11 +17,19 @@ import type {
   CompliancePolicyRule,
   CompliancePolicyRuleVersion,
   CurriculumStandard,
+  EnterpriseBackupRunStatus,
+  EnterpriseBackupScope,
+  EnterpriseContinuityBackupRun,
   EnterpriseInvitation,
   EnterprisePermission,
   EnterpriseInvitationStatus,
+  EnterpriseRestoreDrill,
+  EnterpriseRestoreDrillStatus,
   EnterpriseRole,
   EnterpriseSession,
+  EnterpriseServiceHealthCategory,
+  EnterpriseServiceHealthCheck,
+  EnterpriseServiceHealthStatus,
   EnterpriseUser,
   IdentityProviderDirectoryAdapter,
   IdentityProviderDirectoryEventQueueItem,
@@ -390,10 +398,13 @@ export type WorkerSnapshotCoreAuthority<
   policyDecisions: PolicyDecision[];
   policyViolations: PolicyViolation[];
   compliancePolicies: CompliancePolicyRule[];
+  continuityBackups: EnterpriseContinuityBackupRun[];
+  restoreDrills: EnterpriseRestoreDrill[];
   resources: GeneratedResource[];
   rolePermissions: RolePermissionMatrixItem[];
   rootUser: EnterpriseUser;
   securityPolicy: TenantSecurityPolicy;
+  serviceHealthChecks: EnterpriseServiceHealthCheck[];
   sessions: EnterpriseSession[];
   sso: SsoConfiguration;
   ssoClaimMappings: SsoClaimMapping[];
@@ -698,6 +709,33 @@ ORDER BY
   CASE record_type
     WHEN 'idp_directory_sync_run' THEN 0
     WHEN 'idp_directory_sync_job' THEN 1
+    ELSE 2
+  END,
+  order_index ASC NULLS LAST,
+  updated_at DESC,
+  external_key ASC
+`;
+
+export const snapshotOperationsEvidenceOperationalRecordTypes = [
+  "service_health_check",
+  "continuity_backup",
+  "restore_drill"
+] as const;
+const snapshotOperationsEvidenceOperationalRecordTypeSet = new Set<string>(
+  snapshotOperationsEvidenceOperationalRecordTypes
+);
+
+export const snapshotOperationsEvidenceOperationalReadModelSql = `
+SELECT external_key, status, title, record_type, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = ANY($2::text[])
+ORDER BY
+  CASE record_type
+    WHEN 'service_health_check' THEN 0
+    WHEN 'continuity_backup' THEN 1
     ELSE 2
   END,
   order_index ASC NULLS LAST,
@@ -1060,6 +1098,40 @@ const rosterSyncRunStatuses = new Set<RosterSyncRunStatus>([
   "completed",
   "blocked",
   "failed"
+]);
+const serviceHealthCategories = new Set<EnterpriseServiceHealthCategory>([
+  "ai_generation",
+  "core_api",
+  "identity",
+  "lms_sync",
+  "pdf_export",
+  "reports",
+  "roster",
+  "storage"
+]);
+const serviceHealthStatuses = new Set<EnterpriseServiceHealthStatus>([
+  "operational",
+  "degraded",
+  "down",
+  "maintenance"
+]);
+const backupRunStatuses = new Set<EnterpriseBackupRunStatus>([
+  "completed",
+  "failed",
+  "running"
+]);
+const backupScopes = new Set<EnterpriseBackupScope>([
+  "audit_log",
+  "reports",
+  "resources",
+  "student_records",
+  "tenant_state"
+]);
+const restoreDrillStatuses = new Set<EnterpriseRestoreDrillStatus>([
+  "failed",
+  "needs_review",
+  "passed",
+  "scheduled"
 ]);
 const lmsIntegrationNames = new Set<LmsIntegration["name"]>([
   "Google Classroom",
@@ -3496,6 +3568,354 @@ export function snapshotIdpDirectoryCollectionsFromRows(input: {
   return collections;
 }
 
+type SnapshotOperationsEvidenceCollections = {
+  continuityBackups: EnterpriseContinuityBackupRun[];
+  restoreDrills: EnterpriseRestoreDrill[];
+  serviceHealthChecks: EnterpriseServiceHealthCheck[];
+};
+
+function assertSnapshotRowStatusMatches<T extends string>(input: {
+  authorityName: string;
+  payloadStatus: T;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  statuses: Set<T>;
+}): void {
+  const rowStatus = optionalSettingEnumValue(
+    input.row.status,
+    input.statuses,
+    `${input.authorityName}_row_status`
+  );
+
+  if (rowStatus && rowStatus !== input.payloadStatus) {
+    throw new Error(`${input.authorityName}_status_authority_mismatch`);
+  }
+}
+
+function requiredPercent(value: unknown, authorityName: string): number {
+  const numeric = requiredNonNegativeNumber(value, authorityName);
+
+  if (numeric > 100) {
+    throw new Error(`${authorityName}_number_authority_invalid`);
+  }
+
+  return numeric;
+}
+
+function snapshotServiceHealthCheckFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown; title?: unknown };
+  tenantExternalKey: string;
+}): EnterpriseServiceHealthCheck {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_service_health_check",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    serviceHealthStatuses,
+    "snapshot_service_health_check_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_service_health_check",
+    payloadStatus: status,
+    row: input.row,
+    statuses: serviceHealthStatuses
+  });
+
+  const name = requiredString(input.payload.name, "snapshot_service_health_check_name");
+  const rowTitle = optionalSettingString(input.row.title, "snapshot_service_health_check_row_title");
+
+  if (rowTitle && rowTitle !== name) {
+    throw new Error("snapshot_service_health_check_title_authority_mismatch");
+  }
+
+  const action = optionalSettingString(
+    input.payload.action,
+    "snapshot_service_health_check_action"
+  );
+  const openIncidentId = optionalSettingString(
+    input.payload.openIncidentId,
+    "snapshot_service_health_check_open_incident_id"
+  );
+
+  if ((status === "degraded" || status === "down") && !action && !openIncidentId) {
+    throw new Error("snapshot_service_health_check_lifecycle_authority_invalid");
+  }
+
+  return {
+    action,
+    category: requiredEnumValue(
+      input.payload.category,
+      serviceHealthCategories,
+      "snapshot_service_health_check_category"
+    ),
+    checkedAt: requiredIsoTimestamp(
+      input.payload.checkedAt,
+      "snapshot_service_health_check_checked_at"
+    ),
+    evidence: requiredNonEmptyStringArray(
+      input.payload.evidence,
+      "snapshot_service_health_check_evidence"
+    ),
+    id,
+    latencyMs: requiredNonNegativeNumber(
+      input.payload.latencyMs,
+      "snapshot_service_health_check_latency_ms"
+    ),
+    name,
+    openIncidentId,
+    ownerRole: requiredEnumValue(
+      input.payload.ownerRole,
+      enterpriseRoles,
+      "snapshot_service_health_check_owner_role"
+    ),
+    status,
+    tenantId: input.tenantExternalKey,
+    uptimePercent: requiredPercent(
+      input.payload.uptimePercent,
+      "snapshot_service_health_check_uptime_percent"
+    )
+  };
+}
+
+function snapshotContinuityBackupFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): EnterpriseContinuityBackupRun {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_continuity_backup",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    backupRunStatuses,
+    "snapshot_continuity_backup_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_continuity_backup",
+    payloadStatus: status,
+    row: input.row,
+    statuses: backupRunStatuses
+  });
+
+  const startedAt = requiredIsoTimestamp(
+    input.payload.startedAt,
+    "snapshot_continuity_backup_started_at"
+  );
+  const completedAt = optionalSettingTimestamp(
+    input.payload.completedAt,
+    "snapshot_continuity_backup_completed_at"
+  );
+  const retentionUntil = requiredIsoTimestamp(
+    input.payload.retentionUntil,
+    "snapshot_continuity_backup_retention_until"
+  );
+  const failureReason = optionalSettingString(
+    input.payload.failureReason,
+    "snapshot_continuity_backup_failure_reason"
+  );
+  const checksum = optionalSettingString(input.payload.checksum, "snapshot_continuity_backup_checksum");
+
+  if (
+    (completedAt && Date.parse(completedAt) < Date.parse(startedAt)) ||
+    Date.parse(retentionUntil) <= Date.parse(startedAt)
+  ) {
+    throw new Error("snapshot_continuity_backup_temporal_authority_invalid");
+  }
+
+  if (
+    (status === "completed" && (!completedAt || !checksum)) ||
+    (status === "failed" && !failureReason) ||
+    (status === "running" && completedAt)
+  ) {
+    throw new Error("snapshot_continuity_backup_lifecycle_authority_invalid");
+  }
+
+  return {
+    checksum,
+    completedAt,
+    encrypted: requiredBoolean(input.payload.encrypted, "snapshot_continuity_backup_encrypted"),
+    evidence: requiredNonEmptyStringArray(
+      input.payload.evidence,
+      "snapshot_continuity_backup_evidence"
+    ),
+    failureReason,
+    id,
+    recordCount: requiredNonNegativeInteger(
+      input.payload.recordCount,
+      "snapshot_continuity_backup_record_count"
+    ),
+    retentionUntil,
+    rpoMinutes: requiredNonNegativeInteger(
+      input.payload.rpoMinutes,
+      "snapshot_continuity_backup_rpo_minutes"
+    ),
+    scope: requiredEnumValue(
+      input.payload.scope,
+      backupScopes,
+      "snapshot_continuity_backup_scope"
+    ),
+    startedAt,
+    status,
+    storageRegion: requiredString(
+      input.payload.storageRegion,
+      "snapshot_continuity_backup_storage_region"
+    ),
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function snapshotRestoreDrillFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): EnterpriseRestoreDrill {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_restore_drill",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    restoreDrillStatuses,
+    "snapshot_restore_drill_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_restore_drill",
+    payloadStatus: status,
+    row: input.row,
+    statuses: restoreDrillStatuses
+  });
+
+  const testedAt = optionalSettingTimestamp(input.payload.testedAt, "snapshot_restore_drill_tested_at");
+  const scheduledAt = optionalSettingTimestamp(
+    input.payload.scheduledAt,
+    "snapshot_restore_drill_scheduled_at"
+  );
+  const nextDueAt = optionalSettingTimestamp(
+    input.payload.nextDueAt,
+    "snapshot_restore_drill_next_due_at"
+  );
+  const action = optionalSettingString(input.payload.action, "snapshot_restore_drill_action");
+  const rtoMinutes = optionalSettingPositiveInteger(
+    input.payload.rtoMinutes,
+    "snapshot_restore_drill_rto_minutes"
+  );
+  const restoreDrillCadenceDays = optionalSettingPositiveInteger(
+    input.payload.restoreDrillCadenceDays,
+    "snapshot_restore_drill_cadence_days"
+  );
+
+  if (
+    (testedAt && scheduledAt && Date.parse(testedAt) < Date.parse(scheduledAt)) ||
+    (nextDueAt && testedAt && Date.parse(nextDueAt) <= Date.parse(testedAt))
+  ) {
+    throw new Error("snapshot_restore_drill_temporal_authority_invalid");
+  }
+
+  if (
+    ((status === "passed" || status === "failed") && (!testedAt || !rtoMinutes)) ||
+    (status === "failed" && !action) ||
+    ((status === "scheduled" || status === "needs_review") && !action)
+  ) {
+    throw new Error("snapshot_restore_drill_lifecycle_authority_invalid");
+  }
+
+  return {
+    action,
+    backupRunId: requiredString(input.payload.backupRunId, "snapshot_restore_drill_backup_run_id"),
+    evidence: requiredNonEmptyStringArray(
+      input.payload.evidence,
+      "snapshot_restore_drill_evidence"
+    ),
+    id,
+    nextDueAt,
+    recoveredRecords: requiredNonNegativeInteger(
+      input.payload.recoveredRecords,
+      "snapshot_restore_drill_recovered_records"
+    ),
+    restoreDrillCadenceDays,
+    rtoMinutes,
+    scheduledAt,
+    status,
+    tenantId: input.tenantExternalKey,
+    testedAt,
+    testedByName: optionalSettingString(
+      input.payload.testedByName,
+      "snapshot_restore_drill_tested_by_name"
+    ),
+    validationSummary: requiredString(
+      input.payload.validationSummary,
+      "snapshot_restore_drill_validation_summary"
+    )
+  };
+}
+
+export function snapshotOperationsEvidenceCollectionsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): SnapshotOperationsEvidenceCollections {
+  const collections: SnapshotOperationsEvidenceCollections = {
+    continuityBackups: [],
+    restoreDrills: [],
+    serviceHealthChecks: []
+  };
+
+  for (const row of input.rows) {
+    const record = row as WorkerSnapshotOperationalRecordRow & {
+      status?: unknown;
+      title?: unknown;
+    };
+    const payload = requiredRecord(record.payload, "snapshot_operations_evidence_payload");
+    const recordType = requiredEnumValue(
+      record.record_type,
+      snapshotOperationsEvidenceOperationalRecordTypeSet,
+      "snapshot_operations_evidence_record_type"
+    );
+
+    if (recordType === "service_health_check") {
+      collections.serviceHealthChecks.push(
+        snapshotServiceHealthCheckFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    if (recordType === "continuity_backup") {
+      collections.continuityBackups.push(
+        snapshotContinuityBackupFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    collections.restoreDrills.push(
+      snapshotRestoreDrillFromRow({
+        payload,
+        row: record,
+        tenantExternalKey: input.tenantExternalKey
+      })
+    );
+  }
+
+  return collections;
+}
+
 function snapshotStableOperationalCollectionKey(
   row: WorkerSnapshotOperationalRecordRow,
   payload: Record<string, unknown>,
@@ -4446,6 +4866,13 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       tenantUuid,
       [...snapshotIdpDirectoryOperationalRecordTypes]
     ]);
+    const operationsEvidenceResult = await client.query(
+      snapshotOperationsEvidenceOperationalReadModelSql,
+      [
+        tenantUuid,
+        [...snapshotOperationsEvidenceOperationalRecordTypes]
+      ]
+    );
     const tenantRow = snapshotTenantCoreRowFromQueryRow(
       tenantResult.rows[0],
       input.tenantExternalKey
@@ -4571,6 +4998,14 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       rows: idpDirectoryResult.rows,
       tenantExternalKey: input.tenantExternalKey
     });
+    await assertSnapshotOperationalRecordPayloadDigestsByType(
+      operationsEvidenceResult.rows,
+      snapshotOperationsEvidenceOperationalRecordTypeSet
+    );
+    const operationsEvidenceCollections = snapshotOperationsEvidenceCollectionsFromRows({
+      rows: operationsEvidenceResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
 
     await client.query("COMMIT");
     inTransaction = false;
@@ -4585,6 +5020,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       branding,
       classrooms,
       compliancePolicies,
+      ...operationsEvidenceCollections,
       curriculumStandards,
       exportPolicy,
       ...idpDirectoryCollections,

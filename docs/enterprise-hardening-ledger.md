@@ -163,8 +163,17 @@ context compaction.
   counters, enforces temporal/lifecycle requirements, and rejects event user
   count or retry-attempt mismatches before IdP automation can trust Worker
   snapshots.
+  The same boundary now hydrates `serviceHealthChecks`,
+  `continuityBackups`, and `restoreDrills` from `enterprise_operational_records`
+  record types `service_health_check`, `continuity_backup`, and `restore_drill`,
+  verifies canonical payload digests, validates id/external-key/tenant
+  consistency, row-status/title agreement, service status/category/owner role
+  enums, bounded uptime and latency metrics, non-empty evidence, backup
+  retention/completion/checksum lifecycle, encrypted backup proof, restore
+  drill backup references, RTO/recovered-record evidence, and temporal
+  ordering before production operations evidence can trust the snapshot.
   Verification for this slice:
-  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 300/300;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 301/301;
   `npm run typecheck`; `npm run verify:cloudflare-api-worker` passed 6/6;
   `npm run lint`; and `git diff --check`. The database completion gate was
   regenerated after the targeted

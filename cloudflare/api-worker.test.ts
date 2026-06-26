@@ -1763,6 +1763,110 @@ function snapshotIdpDirectoryOperationalRows(): QueryResultRow[] {
   ];
 }
 
+function snapshotServiceHealthOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "svc_core_api";
+  const payload = input.payload ?? {
+    category: "core_api",
+    checkedAt: "2026-06-25T08:00:00.000Z",
+    evidence: ["Core API health probe passed.", "No open incident."],
+    id: externalKey,
+    latencyMs: 118,
+    name: "Core API",
+    ownerRole: "owner",
+    status: "operational",
+    tenantId: "tenant_northview",
+    uptimePercent: 99.98
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "service_health_check",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: String(payload.name),
+    updatedAt: "2026-06-25T08:00:00.000Z"
+  });
+}
+
+function snapshotContinuityBackupOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "backup_tenant_state_daily";
+  const payload = input.payload ?? {
+    checksum: "sha256:tenant-state-20260625",
+    completedAt: "2026-06-25T08:20:00.000Z",
+    encrypted: true,
+    evidence: ["Encrypted backup manifest verified.", "Checksum sealed."],
+    id: externalKey,
+    recordCount: 1200,
+    retentionUntil: "2026-09-25T08:20:00.000Z",
+    rpoMinutes: 30,
+    scope: "tenant_state",
+    startedAt: "2026-06-25T08:00:00.000Z",
+    status: "completed",
+    storageRegion: "nyc3",
+    tenantId: "tenant_northview"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "continuity_backup",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Tenant State Backup",
+    updatedAt: "2026-06-25T08:20:00.000Z"
+  });
+}
+
+function snapshotRestoreDrillOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "restore_tenant_state_daily";
+  const payload = input.payload ?? {
+    backupRunId: "backup_tenant_state_daily",
+    evidence: ["Restore drill evidence archived.", "Recovered record count matched."],
+    id: externalKey,
+    recoveredRecords: 1200,
+    rtoMinutes: 25,
+    status: "passed",
+    tenantId: "tenant_northview",
+    testedAt: "2026-06-25T09:00:00.000Z",
+    testedByName: "Northview Admin",
+    validationSummary: "Restore validation passed."
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "restore_drill",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Tenant State Restore Drill",
+    updatedAt: "2026-06-25T09:00:00.000Z"
+  });
+}
+
+function snapshotOperationsEvidenceOperationalRows(): QueryResultRow[] {
+  return [
+    snapshotServiceHealthOperationalRow(),
+    snapshotContinuityBackupOperationalRow(),
+    snapshotRestoreDrillOperationalRow()
+  ];
+}
+
 function sealedUsageOperationalRow(input: {
   externalKey: string;
   payload: Record<string, unknown>;
@@ -1880,6 +1984,7 @@ function fakePostgresClient(input: {
   failSnapshotLmsSyncRunsOperationalSelect?: boolean;
   failSnapshotSsoClaimMappingsOperationalSelect?: boolean;
   failSnapshotIdpDirectoryOperationalSelect?: boolean;
+  failSnapshotOperationsEvidenceOperationalSelect?: boolean;
   failSnapshotPolicyDecisionsCoreSelect?: boolean;
   failSnapshotPolicyViolationsOperationalSelect?: boolean;
   failSnapshotRolePermissionsOperationalSelect?: boolean;
@@ -1958,6 +2063,7 @@ function fakePostgresClient(input: {
   snapshotLmsSyncRunRows?: QueryResultRow[];
   snapshotSsoClaimMappingRows?: QueryResultRow[];
   snapshotIdpDirectoryRows?: QueryResultRow[];
+  snapshotOperationsEvidenceRows?: QueryResultRow[];
   snapshotPolicyDecisionRows?: QueryResultRow[];
   snapshotPolicyViolationRows?: QueryResultRow[];
   snapshotRolePermissionRows?: QueryResultRow[];
@@ -2670,6 +2776,16 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotOperationsEvidenceOperationalSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("service_health_check")
+      ) {
+        throw new Error("simulated snapshot operations evidence operational failure");
+      }
+
+      if (
         input.failSnapshotRolePermissionsOperationalSelect &&
         text.includes("FROM enterprise_operational_records") &&
         text.includes("record_type = 'role_permission'") &&
@@ -2985,6 +3101,17 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotIdpDirectoryRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("service_health_check")
+      ) {
+        return {
+          rows: input.snapshotOperationsEvidenceRows ?? []
         };
       }
 
@@ -5056,6 +5183,7 @@ describe("Cloudflare API Worker", () => {
       snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
       snapshotSsoClaimMappingRows: [snapshotSsoClaimMappingOperationalRow()],
       snapshotIdpDirectoryRows: snapshotIdpDirectoryOperationalRows(),
+      snapshotOperationsEvidenceRows: snapshotOperationsEvidenceOperationalRows(),
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
       snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
@@ -5190,7 +5318,14 @@ describe("Cloudflare API Worker", () => {
       expectedTenantUuid,
       ["idp_directory_sync_run", "idp_directory_sync_job", "idp_directory_event"]
     ]);
-    expect(fakeClient.calls[27]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[27]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[27]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[27]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[27]?.values).toEqual([
+      expectedTenantUuid,
+      ["service_health_check", "continuity_backup", "restore_drill"]
+    ]);
+    expect(fakeClient.calls[28]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -6639,6 +6774,99 @@ describe("Cloudflare API Worker", () => {
           call.text.includes("FROM enterprise_operational_records") &&
           call.text.includes("record_type = ANY($2::text[])") &&
           call.text.includes("payload_sha256")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot operations evidence hydration when PostgreSQL payload authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
+      snapshotAnalyticsRows: [
+        sealedAnalyticsRow({
+          payload: snapshotAnalyticsPayload()
+        })
+      ],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
+      snapshotCurriculumStandardRows: [snapshotCurriculumStandardOperationalRow()],
+      snapshotIdpDirectoryRows: snapshotIdpDirectoryOperationalRows(),
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
+      snapshotOperationsEvidenceRows: [
+        snapshotServiceHealthOperationalRow({
+          payload: {
+            category: "core_api",
+            checkedAt: "2026-06-25T08:00:00.000Z",
+            evidence: ["Core API latency degradation detected."],
+            id: "svc_core_api",
+            latencyMs: 2100,
+            name: "Core API",
+            ownerRole: "owner",
+            status: "degraded",
+            tenantId: "tenant_northview",
+            uptimePercent: 97.5
+          },
+          status: "degraded"
+        }),
+        snapshotContinuityBackupOperationalRow(),
+        snapshotRestoreDrillOperationalRow()
+      ],
+      snapshotSsoClaimMappingRows: [snapshotSsoClaimMappingOperationalRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) => {
+          const recordTypes = Array.isArray(call.values?.[1]) ? call.values[1] : [];
+
+          return (
+            call.text.includes("FROM enterprise_operational_records") &&
+            call.text.includes("record_type = ANY($2::text[])") &&
+            call.text.includes("payload_sha256") &&
+            recordTypes.includes("service_health_check")
+          );
+        }
       )
     ).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
