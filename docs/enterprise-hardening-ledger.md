@@ -10423,3 +10423,24 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 278/278;
   `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
   6/6; and `git diff --check` passed.
+
+- 2026-06-26: Extended the Worker snapshot PostgreSQL authority boundary with
+  data governance and billing evidence. `snapshotReadModel.ts` now reads
+  tenant-scoped `plan_usage_snapshot`, `plan_limit_event`, `data_export`,
+  `report_export`, `data_retention_run`, and `data_subject_request`
+  operational records through a dedicated digest-verified SQL read model,
+  validates singleton plan usage, capacity limits, export/report lifecycle
+  fields, retention temporal/legal-hold fields, and data-subject-request
+  resolution fields, then exposes `planUsage`, `planLimitEvents`,
+  `dataExports`, `reportExports`, `retentionRuns`, and
+  `dataSubjectRequests` in the Worker snapshot core authority. Malformed
+  payload authority now rolls back the transaction and returns the redacted
+  unavailable sentinel instead of reaching the not-migrated marker. The
+  Cloudflare API Worker contract pins the new SQL, record-type set, mapper,
+  lifecycle sentinels, happy-path query order, and rollback regression. This
+  remains non-migrated: no full `EnterpriseSnapshot` response is served yet,
+  but another stale JSON/base-snapshot fallback surface is removed from the
+  Worker cutover path. Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 303/303;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  6/6; `npm run lint` passed; and scoped `git diff --check` passed.

@@ -17,6 +17,16 @@ import type {
   CompliancePolicyRule,
   CompliancePolicyRuleVersion,
   CurriculumStandard,
+  DataExportFormat,
+  DataExportRequest,
+  DataExportScope,
+  DataExportStatus,
+  DataRetentionRun,
+  DataRetentionStatus,
+  DataRetentionSummary,
+  DataSubjectRequest,
+  DataSubjectRequestStatus,
+  DataSubjectRequestType,
   EnterpriseAccessibilityArtifact,
   EnterpriseAccessibilityArtifactCategory,
   EnterpriseAccessibilityArtifactStatus,
@@ -29,6 +39,9 @@ import type {
   EnterpriseLegalDocumentStatus,
   EnterprisePermission,
   EnterpriseInvitationStatus,
+  EnterpriseReportExport,
+  EnterpriseReportFormat,
+  EnterpriseReportType,
   EnterpriseRestoreDrill,
   EnterpriseRestoreDrillStatus,
   EnterpriseRole,
@@ -57,9 +70,14 @@ import type {
   LmsSyncRun,
   LmsSyncRunStatus,
   LaunchOperationsPolicy,
+  OrganizationPlanUsage,
   OrganizationUnit,
   OrganizationUnitStatus,
   OrganizationUnitType,
+  PlanLimitEvent,
+  PlanLimitEventStatus,
+  PlanLimitMetric,
+  PlanUsageSnapshot,
   PolicyDecision,
   PolicyViolation,
   RolePermissionMatrixItem,
@@ -90,6 +108,7 @@ import type {
   TemplateLibraryItem,
   TemplateLifecycleStatus,
   TemplateVisibility,
+  RetentionRunMode,
   UsageAnalytics,
   UserSessionStatus,
   WorkspaceMode
@@ -399,6 +418,8 @@ export type WorkerSnapshotCoreAuthority<
   branding: SchoolBranding;
   classrooms: ClassroomGroup[];
   curriculumStandards: CurriculumStandard[];
+  dataExports: DataExportRequest[];
+  dataSubjectRequests: DataSubjectRequest[];
   exportPolicy: TenantExportPolicy;
   idpDirectoryEventQueue: IdentityProviderDirectoryEventQueueItem[];
   idpDirectorySyncJobs: IdentityProviderDirectorySyncJob[];
@@ -409,10 +430,14 @@ export type WorkerSnapshotCoreAuthority<
   legalDocuments: EnterpriseLegalDocument[];
   lmsSyncRuns: LmsSyncRun[];
   organizationUnits: OrganizationUnit[];
+  planLimitEvents: PlanLimitEvent[];
+  planUsage: PlanUsageSnapshot;
   policyDecisions: PolicyDecision[];
   policyViolations: PolicyViolation[];
   compliancePolicies: CompliancePolicyRule[];
   continuityBackups: EnterpriseContinuityBackupRun[];
+  reportExports: EnterpriseReportExport[];
+  retentionRuns: DataRetentionRun[];
   restoreDrills: EnterpriseRestoreDrill[];
   resources: GeneratedResource[];
   rolePermissions: RolePermissionMatrixItem[];
@@ -779,6 +804,39 @@ ORDER BY
     WHEN 'legal_document' THEN 0
     WHEN 'support_case' THEN 1
     ELSE 2
+  END,
+  order_index ASC NULLS LAST,
+  updated_at DESC,
+  external_key ASC
+`;
+
+export const snapshotDataGovernanceBillingOperationalRecordTypes = [
+  "plan_usage_snapshot",
+  "plan_limit_event",
+  "data_export",
+  "report_export",
+  "data_retention_run",
+  "data_subject_request"
+] as const;
+const snapshotDataGovernanceBillingOperationalRecordTypeSet = new Set<string>(
+  snapshotDataGovernanceBillingOperationalRecordTypes
+);
+
+export const snapshotDataGovernanceBillingOperationalReadModelSql = `
+SELECT external_key, status, title, record_type, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = ANY($2::text[])
+ORDER BY
+  CASE record_type
+    WHEN 'plan_usage_snapshot' THEN 0
+    WHEN 'plan_limit_event' THEN 1
+    WHEN 'data_export' THEN 2
+    WHEN 'report_export' THEN 3
+    WHEN 'data_retention_run' THEN 4
+    ELSE 5
   END,
   order_index ASC NULLS LAST,
   updated_at DESC,
@@ -1229,6 +1287,47 @@ const accessibilityArtifactStatuses = new Set<EnterpriseAccessibilityArtifactSta
   "blocked",
   "needs_review",
   "ready"
+]);
+const dataExportScopes = new Set<DataExportScope>(["audit", "resources", "students", "tenant"]);
+const dataExportStatuses = new Set<DataExportStatus>(["completed", "failed", "queued"]);
+const dataExportFormats = new Set<DataExportFormat>(["csv", "json"]);
+const enterpriseReportTypes = new Set<EnterpriseReportType>([
+  "access_review_evidence",
+  "audit_activity",
+  "capacity_planning",
+  "enterprise_evidence_bundle",
+  "launch_evidence",
+  "launch_operations",
+  "procurement_readiness",
+  "renewal_evidence",
+  "trust_evidence",
+  "usage_summary"
+]);
+const enterpriseReportFormats = new Set<EnterpriseReportFormat>(["csv", "json"]);
+const retentionRunModes = new Set<RetentionRunMode>(["apply", "dry_run"]);
+const dataRetentionStatuses = new Set<DataRetentionStatus>(["completed", "failed"]);
+const dataSubjectRequestTypes = new Set<DataSubjectRequestType>([
+  "access",
+  "correction",
+  "deletion",
+  "export"
+]);
+const dataSubjectRequestStatuses = new Set<DataSubjectRequestStatus>([
+  "fulfilled",
+  "in_review",
+  "open",
+  "rejected"
+]);
+const planLimitMetrics = new Set<PlanLimitMetric>([
+  "organization_students",
+  "organization_teacher_seats",
+  "students",
+  "teacher_seats"
+]);
+const planLimitEventStatuses = new Set<PlanLimitEventStatus>([
+  "blocked",
+  "resolved",
+  "warning"
 ]);
 const lmsIntegrationNames = new Set<LmsIntegration["name"]>([
   "Google Classroom",
@@ -4399,6 +4498,707 @@ export function snapshotComplianceEvidenceCollectionsFromRows(input: {
   return collections;
 }
 
+type SnapshotDataGovernanceBillingCollections = {
+  dataExports: DataExportRequest[];
+  dataSubjectRequests: DataSubjectRequest[];
+  planLimitEvents: PlanLimitEvent[];
+  planUsage: PlanUsageSnapshot;
+  reportExports: EnterpriseReportExport[];
+  retentionRuns: DataRetentionRun[];
+};
+
+function snapshotOrganizationPlanUsageFromValue(
+  value: unknown,
+  authorityName: string
+): OrganizationPlanUsage {
+  const item = requiredRecord(value, authorityName);
+  const teacherSeatsUsed = requiredNonNegativeInteger(
+    item.teacherSeatsUsed,
+    `${authorityName}_teacher_seats_used`
+  );
+  const teacherSeatLimit = requiredNonNegativeInteger(
+    item.teacherSeatLimit,
+    `${authorityName}_teacher_seat_limit`
+  );
+  const studentsUsed = requiredNonNegativeInteger(
+    item.studentsUsed,
+    `${authorityName}_students_used`
+  );
+  const studentLimit = requiredNonNegativeInteger(
+    item.studentLimit,
+    `${authorityName}_student_limit`
+  );
+
+  if (teacherSeatsUsed > teacherSeatLimit || studentsUsed > studentLimit) {
+    throw new Error("snapshot_plan_usage_limit_authority_invalid");
+  }
+
+  return {
+    organizationUnitId: requiredString(
+      item.organizationUnitId,
+      `${authorityName}_organization_unit_id`
+    ),
+    organizationUnitName: requiredString(
+      item.organizationUnitName,
+      `${authorityName}_organization_unit_name`
+    ),
+    studentLimit,
+    studentsUsed,
+    teacherSeatLimit,
+    teacherSeatsUsed
+  };
+}
+
+function snapshotPlanUsageFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow;
+  tenantExternalKey: string;
+}): PlanUsageSnapshot {
+  const rowExternalKey = requiredString(
+    input.row.external_key,
+    "snapshot_plan_usage_external_key"
+  );
+  const payloadTenantId = optionalSettingString(
+    input.payload.tenantId,
+    "snapshot_plan_usage_tenant_id"
+  );
+
+  if (rowExternalKey !== "plan_usage_snapshot" || payloadTenantId !== input.tenantExternalKey) {
+    throw new Error("snapshot_plan_usage_identity_authority_invalid");
+  }
+
+  const teacherSeatsUsed = requiredNonNegativeInteger(
+    input.payload.teacherSeatsUsed,
+    "snapshot_plan_usage_teacher_seats_used"
+  );
+  const activeTeacherSeats = requiredNonNegativeInteger(
+    input.payload.activeTeacherSeats,
+    "snapshot_plan_usage_active_teacher_seats"
+  );
+  const invitedTeacherSeats = requiredNonNegativeInteger(
+    input.payload.invitedTeacherSeats,
+    "snapshot_plan_usage_invited_teacher_seats"
+  );
+  const teacherSeatLimit = requiredNonNegativeInteger(
+    input.payload.teacherSeatLimit,
+    "snapshot_plan_usage_teacher_seat_limit"
+  );
+  const studentsUsed = requiredNonNegativeInteger(
+    input.payload.studentsUsed,
+    "snapshot_plan_usage_students_used"
+  );
+  const studentLimit = requiredNonNegativeInteger(
+    input.payload.studentLimit,
+    "snapshot_plan_usage_student_limit"
+  );
+  const organizationUsage = requiredRecordArray(
+    input.payload.organizationUsage,
+    "snapshot_plan_usage_organization_usage"
+  ).map((item, index) =>
+    snapshotOrganizationPlanUsageFromValue(item, `snapshot_plan_usage_organization_usage_${index}`)
+  );
+
+  if (
+    activeTeacherSeats + invitedTeacherSeats > teacherSeatsUsed ||
+    teacherSeatsUsed > teacherSeatLimit ||
+    studentsUsed > studentLimit ||
+    organizationUsage.reduce((sum, item) => sum + item.teacherSeatsUsed, 0) > teacherSeatsUsed ||
+    organizationUsage.reduce((sum, item) => sum + item.studentsUsed, 0) > studentsUsed
+  ) {
+    throw new Error("snapshot_plan_usage_limit_authority_invalid");
+  }
+
+  return {
+    activeTeacherSeats,
+    billingStatus: requiredEnumValue(
+      input.payload.billingStatus,
+      billingStatuses,
+      "snapshot_plan_usage_billing_status"
+    ),
+    invitedTeacherSeats,
+    organizationUsage,
+    plan: requiredEnumValue(input.payload.plan, tenantPlans, "snapshot_plan_usage_plan"),
+    studentLimit,
+    studentsUsed,
+    teacherSeatLimit,
+    teacherSeatsUsed,
+    tenantId: input.tenantExternalKey,
+    updatedAt: requiredIsoTimestamp(input.payload.updatedAt, "snapshot_plan_usage_updated_at")
+  };
+}
+
+function snapshotPlanLimitEventFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown; title?: unknown };
+  tenantExternalKey: string;
+}): PlanLimitEvent {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_plan_limit_event",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    planLimitEventStatuses,
+    "snapshot_plan_limit_event_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_plan_limit_event",
+    payloadStatus: status,
+    row: input.row,
+    statuses: planLimitEventStatuses
+  });
+
+  const currentValue = requiredNonNegativeInteger(
+    input.payload.currentValue,
+    "snapshot_plan_limit_event_current_value"
+  );
+  const limitValue = requiredNonNegativeInteger(
+    input.payload.limitValue,
+    "snapshot_plan_limit_event_limit_value"
+  );
+  const createdAt = requiredIsoTimestamp(
+    input.payload.createdAt,
+    "snapshot_plan_limit_event_created_at"
+  );
+  const resolvedAt = optionalSettingTimestamp(
+    input.payload.resolvedAt,
+    "snapshot_plan_limit_event_resolved_at"
+  );
+  const resolvedByName = optionalSettingString(
+    input.payload.resolvedByName,
+    "snapshot_plan_limit_event_resolved_by_name"
+  );
+  const organizationUnitId = optionalSettingString(
+    input.payload.organizationUnitId,
+    "snapshot_plan_limit_event_organization_unit_id"
+  );
+  const organizationUnitName = optionalSettingString(
+    input.payload.organizationUnitName,
+    "snapshot_plan_limit_event_organization_unit_name"
+  );
+
+  if (
+    (resolvedAt && Date.parse(resolvedAt) < Date.parse(createdAt)) ||
+    ((status === "warning" || status === "blocked") && currentValue <= limitValue) ||
+    (status === "resolved" && (!resolvedAt || !resolvedByName)) ||
+    (status !== "resolved" && (resolvedAt || resolvedByName)) ||
+    Boolean(organizationUnitId) !== Boolean(organizationUnitName)
+  ) {
+    throw new Error("snapshot_plan_limit_event_lifecycle_authority_invalid");
+  }
+
+  return {
+    createdAt,
+    currentValue,
+    id,
+    limitValue,
+    message: requiredString(input.payload.message, "snapshot_plan_limit_event_message"),
+    metric: requiredEnumValue(
+      input.payload.metric,
+      planLimitMetrics,
+      "snapshot_plan_limit_event_metric"
+    ),
+    organizationUnitId,
+    organizationUnitName,
+    resolvedAt,
+    resolvedByName,
+    status,
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function snapshotDataExportFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): DataExportRequest {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_data_export",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    dataExportStatuses,
+    "snapshot_data_export_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_data_export",
+    payloadStatus: status,
+    row: input.row,
+    statuses: dataExportStatuses
+  });
+
+  const createdAt = requiredIsoTimestamp(input.payload.createdAt, "snapshot_data_export_created_at");
+  const completedAt = optionalSettingTimestamp(
+    input.payload.completedAt,
+    "snapshot_data_export_completed_at"
+  );
+  const downloadUrl = optionalSettingString(
+    input.payload.downloadUrl,
+    "snapshot_data_export_download_url"
+  );
+  const failureReason = optionalSettingString(
+    input.payload.failureReason,
+    "snapshot_data_export_failure_reason"
+  );
+
+  if (
+    (completedAt && Date.parse(completedAt) < Date.parse(createdAt)) ||
+    (status === "completed" && (!completedAt || !downloadUrl || failureReason)) ||
+    (status === "failed" && (!completedAt || !failureReason || downloadUrl)) ||
+    (status === "queued" && (completedAt || downloadUrl || failureReason))
+  ) {
+    throw new Error("snapshot_data_export_lifecycle_authority_invalid");
+  }
+
+  return {
+    completedAt,
+    downloadUrl,
+    failureReason,
+    format: requiredEnumValue(
+      input.payload.format,
+      dataExportFormats,
+      "snapshot_data_export_format"
+    ),
+    id,
+    organizationUnitId: optionalSettingString(
+      input.payload.organizationUnitId,
+      "snapshot_data_export_organization_unit_id"
+    ),
+    recordCount: requiredNonNegativeInteger(
+      input.payload.recordCount,
+      "snapshot_data_export_record_count"
+    ),
+    requestedById: requiredString(
+      input.payload.requestedById,
+      "snapshot_data_export_requested_by_id"
+    ),
+    requestedByName: requiredString(
+      input.payload.requestedByName,
+      "snapshot_data_export_requested_by_name"
+    ),
+    scope: requiredEnumValue(input.payload.scope, dataExportScopes, "snapshot_data_export_scope"),
+    status,
+    studentId: optionalSettingString(input.payload.studentId, "snapshot_data_export_student_id"),
+    tenantId: input.tenantExternalKey,
+    createdAt
+  };
+}
+
+function snapshotReportExportFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): EnterpriseReportExport {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_report_export",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    dataExportStatuses,
+    "snapshot_report_export_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_report_export",
+    payloadStatus: status,
+    row: input.row,
+    statuses: dataExportStatuses
+  });
+
+  const periodStart = requiredIsoTimestamp(
+    input.payload.periodStart,
+    "snapshot_report_export_period_start"
+  );
+  const periodEnd = requiredIsoTimestamp(
+    input.payload.periodEnd,
+    "snapshot_report_export_period_end"
+  );
+  const createdAt = requiredIsoTimestamp(
+    input.payload.createdAt,
+    "snapshot_report_export_created_at"
+  );
+  const completedAt = optionalSettingTimestamp(
+    input.payload.completedAt,
+    "snapshot_report_export_completed_at"
+  );
+  const downloadUrl = optionalSettingString(
+    input.payload.downloadUrl,
+    "snapshot_report_export_download_url"
+  );
+  const failureReason = optionalSettingString(
+    input.payload.failureReason,
+    "snapshot_report_export_failure_reason"
+  );
+
+  if (
+    Date.parse(periodEnd) < Date.parse(periodStart) ||
+    (completedAt && Date.parse(completedAt) < Date.parse(createdAt))
+  ) {
+    throw new Error("snapshot_report_export_temporal_authority_invalid");
+  }
+
+  if (
+    (status === "completed" && (!completedAt || !downloadUrl || failureReason)) ||
+    (status === "failed" && (!completedAt || !failureReason || downloadUrl)) ||
+    (status === "queued" && (completedAt || downloadUrl || failureReason))
+  ) {
+    throw new Error("snapshot_report_export_lifecycle_authority_invalid");
+  }
+
+  return {
+    completedAt,
+    criticalRiskCount: optionalSettingNonNegativeInteger(
+      input.payload.criticalRiskCount,
+      "snapshot_report_export_critical_risk_count"
+    ),
+    downloadUrl,
+    failureReason,
+    format: requiredEnumValue(
+      input.payload.format,
+      enterpriseReportFormats,
+      "snapshot_report_export_format"
+    ),
+    id,
+    periodEnd,
+    periodStart,
+    recordCount: requiredNonNegativeInteger(
+      input.payload.recordCount,
+      "snapshot_report_export_record_count"
+    ),
+    remediationActionCount: optionalSettingNonNegativeInteger(
+      input.payload.remediationActionCount,
+      "snapshot_report_export_remediation_action_count"
+    ),
+    reportType: requiredEnumValue(
+      input.payload.reportType,
+      enterpriseReportTypes,
+      "snapshot_report_export_type"
+    ),
+    requestedById: requiredString(
+      input.payload.requestedById,
+      "snapshot_report_export_requested_by_id"
+    ),
+    requestedByName: requiredString(
+      input.payload.requestedByName,
+      "snapshot_report_export_requested_by_name"
+    ),
+    riskCount: optionalSettingNonNegativeInteger(
+      input.payload.riskCount,
+      "snapshot_report_export_risk_count"
+    ),
+    status,
+    tenantId: input.tenantExternalKey,
+    createdAt
+  };
+}
+
+function snapshotRetentionSummaryFromPayload(
+  value: unknown,
+  authorityName: string
+): DataRetentionSummary {
+  const summary = requiredRecord(value, authorityName);
+
+  return {
+    auditLog: requiredNonNegativeInteger(summary.auditLog, `${authorityName}_audit_log`),
+    expiredInvitations: requiredNonNegativeInteger(
+      summary.expiredInvitations,
+      `${authorityName}_expired_invitations`
+    ),
+    expiredSessions: requiredNonNegativeInteger(
+      summary.expiredSessions,
+      `${authorityName}_expired_sessions`
+    ),
+    policyDecisions: requiredNonNegativeInteger(
+      summary.policyDecisions,
+      `${authorityName}_policy_decisions`
+    ),
+    policyViolations: requiredNonNegativeInteger(
+      summary.policyViolations,
+      `${authorityName}_policy_violations`
+    )
+  };
+}
+
+function snapshotRetentionRunFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): DataRetentionRun {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_retention_run",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    dataRetentionStatuses,
+    "snapshot_retention_run_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_retention_run",
+    payloadStatus: status,
+    row: input.row,
+    statuses: dataRetentionStatuses
+  });
+
+  const createdAt = requiredIsoTimestamp(
+    input.payload.createdAt,
+    "snapshot_retention_run_created_at"
+  );
+  const completedAt = requiredIsoTimestamp(
+    input.payload.completedAt,
+    "snapshot_retention_run_completed_at"
+  );
+  const cutoffDate = requiredIsoTimestamp(
+    input.payload.cutoffDate,
+    "snapshot_retention_run_cutoff_date"
+  );
+  const legalHoldEnabled =
+    input.payload.legalHoldEnabled === undefined
+      ? undefined
+      : requiredBoolean(
+          input.payload.legalHoldEnabled,
+          "snapshot_retention_run_legal_hold_enabled"
+        );
+  const legalHoldReason = optionalSettingString(
+    input.payload.legalHoldReason,
+    "snapshot_retention_run_legal_hold_reason"
+  );
+
+  if (
+    Date.parse(completedAt) < Date.parse(createdAt) ||
+    Date.parse(cutoffDate) > Date.parse(createdAt) ||
+    (legalHoldEnabled === true && !legalHoldReason) ||
+    (legalHoldEnabled === false && legalHoldReason)
+  ) {
+    throw new Error("snapshot_retention_run_lifecycle_authority_invalid");
+  }
+
+  return {
+    completedAt,
+    createdAt,
+    cutoffDate,
+    id,
+    legalHoldEnabled,
+    legalHoldReason,
+    mode: requiredEnumValue(input.payload.mode, retentionRunModes, "snapshot_retention_run_mode"),
+    removed: snapshotRetentionSummaryFromPayload(
+      input.payload.removed,
+      "snapshot_retention_run_removed"
+    ),
+    retentionDays: requiredPositiveInteger(
+      input.payload.retentionDays,
+      "snapshot_retention_run_retention_days"
+    ),
+    startedById: requiredString(
+      input.payload.startedById,
+      "snapshot_retention_run_started_by_id"
+    ),
+    startedByName: requiredString(
+      input.payload.startedByName,
+      "snapshot_retention_run_started_by_name"
+    ),
+    status,
+    summary: snapshotRetentionSummaryFromPayload(
+      input.payload.summary,
+      "snapshot_retention_run_summary"
+    ),
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function snapshotDataSubjectRequestFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): DataSubjectRequest {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_data_subject_request",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    dataSubjectRequestStatuses,
+    "snapshot_data_subject_request_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_data_subject_request",
+    payloadStatus: status,
+    row: input.row,
+    statuses: dataSubjectRequestStatuses
+  });
+
+  const createdAt = requiredIsoTimestamp(
+    input.payload.createdAt,
+    "snapshot_data_subject_request_created_at"
+  );
+  const updatedAt = optionalSettingTimestamp(
+    input.payload.updatedAt,
+    "snapshot_data_subject_request_updated_at"
+  );
+  const resolvedAt = optionalSettingTimestamp(
+    input.payload.resolvedAt,
+    "snapshot_data_subject_request_resolved_at"
+  );
+  const resolvedByName = optionalSettingString(
+    input.payload.resolvedByName,
+    "snapshot_data_subject_request_resolved_by_name"
+  );
+
+  if (
+    (updatedAt && Date.parse(updatedAt) < Date.parse(createdAt)) ||
+    (resolvedAt && Date.parse(resolvedAt) < Date.parse(createdAt)) ||
+    ((status === "fulfilled" || status === "rejected") && (!resolvedAt || !resolvedByName)) ||
+    ((status === "open" || status === "in_review") && (resolvedAt || resolvedByName))
+  ) {
+    throw new Error("snapshot_data_subject_request_lifecycle_authority_invalid");
+  }
+
+  return {
+    createdAt,
+    id,
+    reason: optionalSettingString(input.payload.reason, "snapshot_data_subject_request_reason"),
+    requestType: requiredEnumValue(
+      input.payload.requestType,
+      dataSubjectRequestTypes,
+      "snapshot_data_subject_request_type"
+    ),
+    requesterName: requiredString(
+      input.payload.requesterName,
+      "snapshot_data_subject_request_requester_name"
+    ),
+    resolvedAt,
+    resolvedByName,
+    status,
+    studentId: requiredString(
+      input.payload.studentId,
+      "snapshot_data_subject_request_student_id"
+    ),
+    studentName: requiredString(
+      input.payload.studentName,
+      "snapshot_data_subject_request_student_name"
+    ),
+    tenantId: input.tenantExternalKey,
+    updatedAt
+  };
+}
+
+export function snapshotDataGovernanceBillingCollectionsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): SnapshotDataGovernanceBillingCollections {
+  const collections: Omit<SnapshotDataGovernanceBillingCollections, "planUsage"> = {
+    dataExports: [],
+    dataSubjectRequests: [],
+    planLimitEvents: [],
+    reportExports: [],
+    retentionRuns: []
+  };
+  let planUsage: PlanUsageSnapshot | undefined;
+
+  for (const row of input.rows) {
+    const record = row as WorkerSnapshotOperationalRecordRow & {
+      status?: unknown;
+      title?: unknown;
+    };
+    const payload = requiredRecord(record.payload, "snapshot_data_governance_billing_payload");
+    const recordType = requiredEnumValue(
+      record.record_type,
+      snapshotDataGovernanceBillingOperationalRecordTypeSet,
+      "snapshot_data_governance_billing_record_type"
+    );
+
+    if (recordType === "plan_usage_snapshot") {
+      if (planUsage) {
+        throw new Error("snapshot_plan_usage_singleton_authority_invalid");
+      }
+
+      planUsage = snapshotPlanUsageFromRow({
+        payload,
+        row: record,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      continue;
+    }
+
+    if (recordType === "plan_limit_event") {
+      collections.planLimitEvents.push(
+        snapshotPlanLimitEventFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    if (recordType === "data_export") {
+      collections.dataExports.push(
+        snapshotDataExportFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    if (recordType === "report_export") {
+      collections.reportExports.push(
+        snapshotReportExportFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    if (recordType === "data_retention_run") {
+      collections.retentionRuns.push(
+        snapshotRetentionRunFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    collections.dataSubjectRequests.push(
+      snapshotDataSubjectRequestFromRow({
+        payload,
+        row: record,
+        tenantExternalKey: input.tenantExternalKey
+      })
+    );
+  }
+
+  if (!planUsage) {
+    throw new Error("snapshot_plan_usage_singleton_authority_missing");
+  }
+
+  return {
+    ...collections,
+    planUsage
+  };
+}
+
 function snapshotStableOperationalCollectionKey(
   row: WorkerSnapshotOperationalRecordRow,
   payload: Record<string, unknown>,
@@ -5363,6 +6163,13 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
         [...snapshotComplianceEvidenceOperationalRecordTypes]
       ]
     );
+    const dataGovernanceBillingResult = await client.query(
+      snapshotDataGovernanceBillingOperationalReadModelSql,
+      [
+        tenantUuid,
+        [...snapshotDataGovernanceBillingOperationalRecordTypes]
+      ]
+    );
     const tenantRow = snapshotTenantCoreRowFromQueryRow(
       tenantResult.rows[0],
       input.tenantExternalKey
@@ -5504,6 +6311,14 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       rows: complianceEvidenceResult.rows,
       tenantExternalKey: input.tenantExternalKey
     });
+    await assertSnapshotOperationalRecordPayloadDigestsByType(
+      dataGovernanceBillingResult.rows,
+      snapshotDataGovernanceBillingOperationalRecordTypeSet
+    );
+    const dataGovernanceBillingCollections = snapshotDataGovernanceBillingCollectionsFromRows({
+      rows: dataGovernanceBillingResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
 
     await client.query("COMMIT");
     inTransaction = false;
@@ -5519,6 +6334,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       classrooms,
       compliancePolicies,
       ...complianceEvidenceCollections,
+      ...dataGovernanceBillingCollections,
       ...operationsEvidenceCollections,
       curriculumStandards,
       exportPolicy,

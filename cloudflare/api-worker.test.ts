@@ -1979,6 +1979,234 @@ function snapshotComplianceEvidenceOperationalRows(): QueryResultRow[] {
   ];
 }
 
+function snapshotPlanUsageOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "plan_usage_snapshot";
+  const payload = input.payload ?? {
+    activeTeacherSeats: 18,
+    billingStatus: "active",
+    invitedTeacherSeats: 2,
+    organizationUsage: [
+      {
+        organizationUnitId: "org_northview_high",
+        organizationUnitName: "Northview High",
+        studentLimit: 800,
+        studentsUsed: 420,
+        teacherSeatLimit: 40,
+        teacherSeatsUsed: 20
+      }
+    ],
+    plan: "district",
+    studentLimit: 1200,
+    studentsUsed: 420,
+    teacherSeatLimit: 60,
+    teacherSeatsUsed: 20,
+    tenantId: "tenant_northview",
+    updatedAt: "2026-06-25T08:30:00.000Z"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "plan_usage_snapshot",
+    status: input.status ?? "active",
+    tamperDigest: input.tamperDigest,
+    title: "Plan Usage Snapshot",
+    updatedAt: "2026-06-25T08:30:00.000Z"
+  });
+}
+
+function snapshotPlanLimitEventOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "limit_teacher_seats_warning";
+  const payload = input.payload ?? {
+    createdAt: "2026-06-25T08:40:00.000Z",
+    currentValue: 62,
+    id: externalKey,
+    limitValue: 60,
+    message: "Teacher seat usage exceeded the contracted limit.",
+    metric: "teacher_seats",
+    status: "warning",
+    tenantId: "tenant_northview"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "plan_limit_event",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: String(payload.message),
+    updatedAt: "2026-06-25T08:40:00.000Z"
+  });
+}
+
+function snapshotDataExportOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "export_audit_completed";
+  const payload = input.payload ?? {
+    completedAt: "2026-06-25T09:05:00.000Z",
+    createdAt: "2026-06-25T09:00:00.000Z",
+    downloadUrl: "https://exports.digentra.example/audit/export_audit_completed.json",
+    format: "json",
+    id: externalKey,
+    recordCount: 128,
+    requestedById: "user_001",
+    requestedByName: "Northview Admin",
+    scope: "audit",
+    status: "completed",
+    tenantId: "tenant_northview"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "data_export",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Audit export",
+    updatedAt: "2026-06-25T09:05:00.000Z"
+  });
+}
+
+function snapshotReportExportOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "report_usage_completed";
+  const payload = input.payload ?? {
+    completedAt: "2026-06-25T09:15:00.000Z",
+    createdAt: "2026-06-25T09:10:00.000Z",
+    downloadUrl: "https://reports.digentra.example/usage/report_usage_completed.csv",
+    format: "csv",
+    id: externalKey,
+    periodEnd: "2026-06-25T00:00:00.000Z",
+    periodStart: "2026-06-01T00:00:00.000Z",
+    recordCount: 88,
+    remediationActionCount: 3,
+    reportType: "usage_summary",
+    requestedById: "user_001",
+    requestedByName: "Northview Admin",
+    riskCount: 2,
+    status: "completed",
+    tenantId: "tenant_northview"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "report_export",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Usage summary export",
+    updatedAt: "2026-06-25T09:15:00.000Z"
+  });
+}
+
+function snapshotRetentionRunOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "retention_run_apply_completed";
+  const summary = {
+    auditLog: 120,
+    expiredInvitations: 2,
+    expiredSessions: 14,
+    policyDecisions: 20,
+    policyViolations: 1
+  };
+  const payload = input.payload ?? {
+    completedAt: "2026-06-25T09:25:00.000Z",
+    createdAt: "2026-06-25T09:20:00.000Z",
+    cutoffDate: "2026-03-25T09:20:00.000Z",
+    id: externalKey,
+    legalHoldEnabled: false,
+    mode: "apply",
+    removed: {
+      auditLog: 10,
+      expiredInvitations: 2,
+      expiredSessions: 14,
+      policyDecisions: 0,
+      policyViolations: 0
+    },
+    retentionDays: 90,
+    startedById: "user_001",
+    startedByName: "Northview Admin",
+    status: "completed",
+    summary,
+    tenantId: "tenant_northview"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "data_retention_run",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Retention run",
+    updatedAt: "2026-06-25T09:25:00.000Z"
+  });
+}
+
+function snapshotDataSubjectRequestOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "dsr_export_fulfilled";
+  const payload = input.payload ?? {
+    createdAt: "2026-06-22T10:00:00.000Z",
+    id: externalKey,
+    requestType: "export",
+    requesterName: "Parent Guardian",
+    resolvedAt: "2026-06-23T10:00:00.000Z",
+    resolvedByName: "Northview Admin",
+    status: "fulfilled",
+    studentId: "student_001",
+    studentName: "Jordan Lee",
+    tenantId: "tenant_northview",
+    updatedAt: "2026-06-23T10:00:00.000Z"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "data_subject_request",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Student data export request",
+    updatedAt: "2026-06-23T10:00:00.000Z"
+  });
+}
+
+function snapshotDataGovernanceBillingOperationalRows(): QueryResultRow[] {
+  return [
+    snapshotPlanUsageOperationalRow(),
+    snapshotPlanLimitEventOperationalRow(),
+    snapshotDataExportOperationalRow(),
+    snapshotReportExportOperationalRow(),
+    snapshotRetentionRunOperationalRow(),
+    snapshotDataSubjectRequestOperationalRow()
+  ];
+}
+
 function sealedUsageOperationalRow(input: {
   externalKey: string;
   payload: Record<string, unknown>;
@@ -2098,6 +2326,7 @@ function fakePostgresClient(input: {
   failSnapshotIdpDirectoryOperationalSelect?: boolean;
   failSnapshotOperationsEvidenceOperationalSelect?: boolean;
   failSnapshotComplianceEvidenceOperationalSelect?: boolean;
+  failSnapshotDataGovernanceBillingOperationalSelect?: boolean;
   failSnapshotPolicyDecisionsCoreSelect?: boolean;
   failSnapshotPolicyViolationsOperationalSelect?: boolean;
   failSnapshotRolePermissionsOperationalSelect?: boolean;
@@ -2178,6 +2407,7 @@ function fakePostgresClient(input: {
   snapshotIdpDirectoryRows?: QueryResultRow[];
   snapshotOperationsEvidenceRows?: QueryResultRow[];
   snapshotComplianceEvidenceRows?: QueryResultRow[];
+  snapshotDataGovernanceBillingRows?: QueryResultRow[];
   snapshotPolicyDecisionRows?: QueryResultRow[];
   snapshotPolicyViolationRows?: QueryResultRow[];
   snapshotRolePermissionRows?: QueryResultRow[];
@@ -2910,6 +3140,16 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotDataGovernanceBillingOperationalSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("plan_usage_snapshot")
+      ) {
+        throw new Error("simulated snapshot data governance billing operational failure");
+      }
+
+      if (
         input.failSnapshotRolePermissionsOperationalSelect &&
         text.includes("FROM enterprise_operational_records") &&
         text.includes("record_type = 'role_permission'") &&
@@ -3247,6 +3487,17 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotComplianceEvidenceRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("plan_usage_snapshot")
+      ) {
+        return {
+          rows: input.snapshotDataGovernanceBillingRows ?? []
         };
       }
 
@@ -5320,6 +5571,7 @@ describe("Cloudflare API Worker", () => {
       snapshotIdpDirectoryRows: snapshotIdpDirectoryOperationalRows(),
       snapshotOperationsEvidenceRows: snapshotOperationsEvidenceOperationalRows(),
       snapshotComplianceEvidenceRows: snapshotComplianceEvidenceOperationalRows(),
+      snapshotDataGovernanceBillingRows: snapshotDataGovernanceBillingOperationalRows(),
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
       snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
@@ -5468,7 +5720,21 @@ describe("Cloudflare API Worker", () => {
       expectedTenantUuid,
       ["legal_document", "support_case", "accessibility_artifact"]
     ]);
-    expect(fakeClient.calls[29]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[29]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[29]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[29]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[29]?.values).toEqual([
+      expectedTenantUuid,
+      [
+        "plan_usage_snapshot",
+        "plan_limit_event",
+        "data_export",
+        "report_export",
+        "data_retention_run",
+        "data_subject_request"
+      ]
+    ]);
+    expect(fakeClient.calls[30]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -7113,6 +7379,100 @@ describe("Cloudflare API Worker", () => {
           );
         }
       )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot data governance billing hydration when PostgreSQL payload authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
+      snapshotAnalyticsRows: [
+        sealedAnalyticsRow({
+          payload: snapshotAnalyticsPayload()
+        })
+      ],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotComplianceEvidenceRows: snapshotComplianceEvidenceOperationalRows(),
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
+      snapshotCurriculumStandardRows: [snapshotCurriculumStandardOperationalRow()],
+      snapshotDataGovernanceBillingRows: [
+        snapshotPlanUsageOperationalRow(),
+        snapshotPlanLimitEventOperationalRow({
+          payload: {
+            createdAt: "2026-06-25T08:40:00.000Z",
+            currentValue: 58,
+            id: "limit_teacher_seats_blocked",
+            limitValue: 60,
+            message: "Teacher seat usage incorrectly blocked below limit.",
+            metric: "teacher_seats",
+            status: "blocked",
+            tenantId: "tenant_northview"
+          },
+          status: "blocked"
+        }),
+        snapshotDataExportOperationalRow(),
+        snapshotReportExportOperationalRow(),
+        snapshotRetentionRunOperationalRow(),
+        snapshotDataSubjectRequestOperationalRow()
+      ],
+      snapshotIdpDirectoryRows: snapshotIdpDirectoryOperationalRows(),
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
+      snapshotOperationsEvidenceRows: snapshotOperationsEvidenceOperationalRows(),
+      snapshotSsoClaimMappingRows: [snapshotSsoClaimMappingOperationalRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some((call) => {
+        const recordTypes = Array.isArray(call.values?.[1]) ? call.values[1] : [];
+
+        return (
+          call.text.includes("FROM enterprise_operational_records") &&
+          call.text.includes("record_type = ANY($2::text[])") &&
+          call.text.includes("payload_sha256") &&
+          recordTypes.includes("plan_usage_snapshot")
+        );
+      })
     ).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
