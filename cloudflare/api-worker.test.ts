@@ -1588,6 +1588,40 @@ function snapshotLmsSyncRunOperationalRow(input: {
   };
 }
 
+function snapshotSsoClaimMappingOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "claim_mapping_staff_domain";
+  const payload = input.payload ?? {
+    allowStudentAccess: false,
+    assignedRoles: ["teacher", "curriculum_lead"],
+    createdAt: "2026-06-23T09:00:00.000Z",
+    id: externalKey,
+    matchType: "email_domain",
+    matchValue: "northview.edu",
+    organizationUnitId: "org_school_northview_elementary",
+    organizationUnitName: "Northview Elementary",
+    status: "enabled",
+    tenantId: "tenant_northview",
+    updatedAt: "2026-06-24T09:00:00.000Z",
+    updatedByName: "Northview Admin"
+  };
+
+  return {
+    ...sealedAiOperationsEvidenceRow({
+      externalKey,
+      payload,
+      recordType: "sso_claim_mapping",
+      tamperDigest: input.tamperDigest
+    }),
+    status: input.status ?? payload.status,
+    updated_at: new Date("2026-06-24T09:00:00.000Z")
+  };
+}
+
 function sealedUsageOperationalRow(input: {
   externalKey: string;
   payload: Record<string, unknown>;
@@ -1703,6 +1737,7 @@ function fakePostgresClient(input: {
   failSnapshotCompliancePoliciesOperationalSelect?: boolean;
   failSnapshotCurriculumStandardsOperationalSelect?: boolean;
   failSnapshotLmsSyncRunsOperationalSelect?: boolean;
+  failSnapshotSsoClaimMappingsOperationalSelect?: boolean;
   failSnapshotPolicyDecisionsCoreSelect?: boolean;
   failSnapshotPolicyViolationsOperationalSelect?: boolean;
   failSnapshotRolePermissionsOperationalSelect?: boolean;
@@ -1779,6 +1814,7 @@ function fakePostgresClient(input: {
   snapshotCompliancePolicyRows?: QueryResultRow[];
   snapshotCurriculumStandardRows?: QueryResultRow[];
   snapshotLmsSyncRunRows?: QueryResultRow[];
+  snapshotSsoClaimMappingRows?: QueryResultRow[];
   snapshotPolicyDecisionRows?: QueryResultRow[];
   snapshotPolicyViolationRows?: QueryResultRow[];
   snapshotRolePermissionRows?: QueryResultRow[];
@@ -2472,6 +2508,15 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotSsoClaimMappingsOperationalSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = 'sso_claim_mapping'") &&
+        text.includes("payload_sha256")
+      ) {
+        throw new Error("simulated snapshot SSO claim mappings operational failure");
+      }
+
+      if (
         input.failSnapshotRolePermissionsOperationalSelect &&
         text.includes("FROM enterprise_operational_records") &&
         text.includes("record_type = 'role_permission'") &&
@@ -2766,6 +2811,16 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotLmsSyncRunRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = 'sso_claim_mapping'") &&
+        text.includes("payload_sha256")
+      ) {
+        return {
+          rows: input.snapshotSsoClaimMappingRows ?? []
         };
       }
 
@@ -4835,6 +4890,7 @@ describe("Cloudflare API Worker", () => {
       snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
       snapshotInvitationRows: [snapshotInvitationCoreRow()],
       snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
+      snapshotSsoClaimMappingRows: [snapshotSsoClaimMappingOperationalRow()],
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
       snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
@@ -4958,7 +5014,11 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[24]?.text).toContain("record_type = 'lms_sync_run'");
     expect(fakeClient.calls[24]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[24]?.values).toEqual([expectedTenantUuid]);
-    expect(fakeClient.calls[25]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[25]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[25]?.text).toContain("record_type = 'sso_claim_mapping'");
+    expect(fakeClient.calls[25]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[25]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[26]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -6233,6 +6293,88 @@ describe("Cloudflare API Worker", () => {
         (call) =>
           call.text.includes("FROM enterprise_operational_records") &&
           call.text.includes("record_type = 'lms_sync_run'") &&
+          call.text.includes("payload_sha256")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot SSO claim mapping hydration when PostgreSQL payload authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
+      snapshotAnalyticsRows: [
+        sealedAnalyticsRow({
+          payload: snapshotAnalyticsPayload()
+        })
+      ],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
+      snapshotCurriculumStandardRows: [snapshotCurriculumStandardOperationalRow()],
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
+      snapshotSsoClaimMappingRows: [
+        snapshotSsoClaimMappingOperationalRow({
+          payload: {
+            allowStudentAccess: false,
+            assignedRoles: ["teacher"],
+            createdAt: "2026-06-23T09:00:00.000Z",
+            id: "claim_mapping_staff_domain",
+            matchType: "claim",
+            matchValue: "Science",
+            status: "enabled",
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-24T09:00:00.000Z",
+            updatedByName: "Northview Admin"
+          }
+        })
+      ],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_operational_records") &&
+          call.text.includes("record_type = 'sso_claim_mapping'") &&
           call.text.includes("payload_sha256")
       )
     ).toBe(true);

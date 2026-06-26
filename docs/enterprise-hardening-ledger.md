@@ -145,8 +145,16 @@ context compaction.
   required queued timestamps, lifecycle-specific synced/failed/retrying
   evidence, HTTPS-only external URLs, and triggered-by pair consistency before
   LMS-readiness consumers can trust the snapshot queue.
+  The same boundary now hydrates `ssoClaimMappings` from
+  `enterprise_operational_records` where `record_type = 'sso_claim_mapping'`,
+  verifies canonical payload digests, validates id/external-key/tenant
+  consistency, row-status agreement, match-type/status enums, non-empty unique
+  enterprise role assignments, claim-key authority for claim mappings, created/
+  updated timestamp order, organization-unit id/name pairing, boolean student
+  access flags, and updater evidence before SSO/session consumers can trust the
+  snapshot identity map.
   Verification for this slice:
-  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 298/298;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 299/299;
   `npm run typecheck`; `npm run verify:cloudflare-api-worker` passed 6/6;
   `npm run lint`; and `git diff --check`. The database completion gate was
   regenerated after the targeted

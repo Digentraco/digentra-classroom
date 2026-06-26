@@ -37,6 +37,9 @@ import type {
   SchoolBranding,
   SeatStatus,
   MasteryBand,
+  SsoClaimMapping,
+  SsoClaimMappingStatus,
+  SsoClaimMatchType,
   SsoConfiguration,
   StudentAccount,
   StudentAccountStatus,
@@ -375,6 +378,7 @@ export type WorkerSnapshotCoreAuthority<
   securityPolicy: TenantSecurityPolicy;
   sessions: EnterpriseSession[];
   sso: SsoConfiguration;
+  ssoClaimMappings: SsoClaimMapping[];
   students: StudentAccount[];
   studentSubmissions: StudentSubmission[];
   templates: TemplateLibraryItem[];
@@ -643,6 +647,16 @@ FROM enterprise_operational_records
 WHERE tenant_id = $1
   AND deleted_at IS NULL
   AND record_type = 'lms_sync_run'
+ORDER BY order_index ASC NULLS LAST, updated_at DESC, external_key ASC
+`;
+
+export const snapshotSsoClaimMappingsOperationalReadModelSql = `
+SELECT external_key, status, record_type, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = 'sso_claim_mapping'
 ORDER BY order_index ASC NULLS LAST, updated_at DESC, external_key ASC
 `;
 
@@ -940,6 +954,8 @@ const ssoProviders = new Set<SsoConfiguration["provider"]>([
   "Microsoft Entra ID",
   "SAML"
 ]);
+const ssoClaimMappingStatuses = new Set<SsoClaimMappingStatus>(["enabled", "disabled"]);
+const ssoClaimMatchTypes = new Set<SsoClaimMatchType>(["email_domain", "group", "claim"]);
 const lmsIntegrationNames = new Set<LmsIntegration["name"]>([
   "Google Classroom",
   "Canvas",
@@ -2729,6 +2745,129 @@ export function snapshotLmsSyncRunsFromRows(input: {
   });
 }
 
+export function snapshotSsoClaimMappingsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): SsoClaimMapping[] {
+  return input.rows.map((row) => {
+    const mappingRow = row as WorkerSnapshotOperationalRecordRow & {
+      status?: unknown;
+      updated_at?: unknown;
+    };
+    const payload = requiredRecord(mappingRow.payload, "snapshot_sso_claim_mapping_payload");
+    const externalKey = requiredString(
+      mappingRow.external_key,
+      "snapshot_sso_claim_mapping_external_key"
+    );
+    const id = requiredString(payload.id, "snapshot_sso_claim_mapping_id");
+    const tenantId = optionalSettingString(
+      payload.tenantId,
+      "snapshot_sso_claim_mapping_tenant_id"
+    );
+
+    if (id !== externalKey) {
+      throw new Error("snapshot_sso_claim_mapping_external_key_authority_mismatch");
+    }
+
+    if (tenantId && tenantId !== input.tenantExternalKey) {
+      throw new Error("snapshot_sso_claim_mapping_tenant_authority_mismatch");
+    }
+
+    const status = requiredEnumValue(
+      payload.status,
+      ssoClaimMappingStatuses,
+      "snapshot_sso_claim_mapping_status"
+    );
+    const rowStatus = optionalSettingEnumValue(
+      mappingRow.status,
+      ssoClaimMappingStatuses,
+      "snapshot_sso_claim_mapping_row_status"
+    );
+
+    if (rowStatus && rowStatus !== status) {
+      throw new Error("snapshot_sso_claim_mapping_status_authority_mismatch");
+    }
+
+    const matchType = requiredEnumValue(
+      payload.matchType,
+      ssoClaimMatchTypes,
+      "snapshot_sso_claim_mapping_match_type"
+    );
+    const claimKey = optionalSettingString(
+      payload.claimKey,
+      "snapshot_sso_claim_mapping_claim_key"
+    );
+
+    if (matchType === "claim" && !claimKey) {
+      throw new Error("snapshot_sso_claim_mapping_claim_key_authority_missing");
+    }
+
+    const assignedRoles = requiredRoleArray(
+      payload.assignedRoles,
+      "snapshot_sso_claim_mapping_assigned"
+    );
+
+    if (new Set(assignedRoles).size !== assignedRoles.length) {
+      throw new Error("snapshot_sso_claim_mapping_roles_authority_invalid");
+    }
+
+    const createdAt = requiredIsoTimestamp(
+      payload.createdAt,
+      "snapshot_sso_claim_mapping_created_at"
+    );
+    const updatedAt = requiredIsoTimestamp(
+      payload.updatedAt,
+      "snapshot_sso_claim_mapping_updated_at"
+    );
+
+    if (Date.parse(updatedAt) < Date.parse(createdAt)) {
+      throw new Error("snapshot_sso_claim_mapping_temporal_authority_invalid");
+    }
+
+    const organizationUnitId = optionalSettingString(
+      payload.organizationUnitId,
+      "snapshot_sso_claim_mapping_organization_unit_id"
+    );
+    const organizationUnitName = optionalSettingString(
+      payload.organizationUnitName,
+      "snapshot_sso_claim_mapping_organization_unit_name"
+    );
+
+    if ((organizationUnitId && !organizationUnitName) || (!organizationUnitId && organizationUnitName)) {
+      throw new Error("snapshot_sso_claim_mapping_organization_unit_authority_invalid");
+    }
+
+    const allowStudentAccess =
+      payload.allowStudentAccess === undefined ||
+      payload.allowStudentAccess === null ||
+      payload.allowStudentAccess === ""
+        ? undefined
+        : requiredBoolean(
+            payload.allowStudentAccess,
+            "snapshot_sso_claim_mapping_allow_student_access"
+          );
+
+    return {
+      allowStudentAccess,
+      assignedRoles,
+      claimKey,
+      createdAt,
+      id,
+      matchType,
+      matchValue: requiredString(payload.matchValue, "snapshot_sso_claim_mapping_match_value"),
+      organizationUnitId,
+      organizationUnitName,
+      status,
+      tenantId: input.tenantExternalKey,
+      updatedAt,
+      updatedByName: requiredString(
+        payload.updatedByName,
+        "snapshot_sso_claim_mapping_updated_by_name"
+      )
+    };
+  });
+}
+
 function snapshotStableOperationalCollectionKey(
   row: WorkerSnapshotOperationalRecordRow,
   payload: Record<string, unknown>,
@@ -3671,6 +3810,10 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
     const lmsSyncRunResult = await client.query(snapshotLmsSyncRunsOperationalReadModelSql, [
       tenantUuid
     ]);
+    const ssoClaimMappingResult = await client.query(
+      snapshotSsoClaimMappingsOperationalReadModelSql,
+      [tenantUuid]
+    );
     const tenantRow = snapshotTenantCoreRowFromQueryRow(
       tenantResult.rows[0],
       input.tenantExternalKey
@@ -3780,6 +3923,14 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       rows: lmsSyncRunResult.rows,
       tenantExternalKey: input.tenantExternalKey
     });
+    await assertSnapshotOperationalRecordPayloadDigests(
+      ssoClaimMappingResult.rows,
+      "sso_claim_mapping"
+    );
+    const ssoClaimMappings = snapshotSsoClaimMappingsFromRows({
+      rows: ssoClaimMappingResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
 
     await client.query("COMMIT");
     inTransaction = false;
@@ -3809,6 +3960,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       securityPolicy,
       sessions,
       sso,
+      ssoClaimMappings,
       students,
       studentSubmissions,
       templates,
