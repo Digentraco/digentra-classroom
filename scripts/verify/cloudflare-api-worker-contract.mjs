@@ -556,11 +556,11 @@ function checkApiWorkerSource(source) {
     "ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_SNAPSHOT_READ_MODEL",
     "./api-worker/snapshotReadModel",
+    "enterpriseSnapshotFromCoreAuthority",
     "readEnterpriseSnapshotCoreAuthorityFromPostgres",
     "worker_snapshot_read_model_failed",
     "worker_snapshot_read_model_unavailable",
     "worker_snapshot_read_model_route_disabled",
-    "worker_snapshot_read_model_not_migrated",
     "renewalEvidenceOperationalRecordTypes",
     "renewalEvidenceCustomerSuccessPlanSql",
     "buildWorkerRenewalEvidencePacket",
@@ -776,12 +776,15 @@ function checkApiWorkerQueueBoundary(apiWorkerSource, queueSource, queueTestSour
 function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
   const requiredWorkerFragments = [
     "./api-worker/snapshotReadModel",
+    "enterpriseSnapshotFromCoreAuthority",
     "readEnterpriseSnapshotCoreAuthorityFromPostgres",
+    "const snapshot = enterpriseSnapshotFromCoreAuthority(snapshotAuthority)",
     "createAuthorizationError",
     "sessionTokenHash: workerSessionTokenHash",
     "tenantExternalKeyToUuid: workerLegacyIdToUuid"
   ];
   const requiredSnapshotFragments = [
+    "export function enterpriseSnapshotFromCoreAuthority",
     "export const snapshotTenantCoreReadModelSql",
     "export const snapshotOrganizationUnitsCoreReadModelSql",
     "export const snapshotUsersCoreReadModelSql",
@@ -1234,7 +1237,10 @@ function checkApiWorkerTests(source) {
     "rolls back enterprise snapshot data governance billing hydration when PostgreSQL payload authority is malformed",
     "permissionAllowed: false",
     "worker_snapshot_read_model_route_disabled",
-    "worker_snapshot_read_model_not_migrated",
+    "returns the enterprise snapshot from the PostgreSQL hydrator without leaking internal authority",
+    "not.toHaveProperty(\"actor\")",
+    "not.toHaveProperty(\"rootUser\")",
+    "not.toHaveProperty(\"resources\")",
     "curriculum_coverage_unavailable",
     "simulated curriculum coverage assignment read-model failure",
     "rolls back Worker curriculum coverage when assignment standards are malformed",

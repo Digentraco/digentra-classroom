@@ -6299,7 +6299,7 @@ describe("Cloudflare API Worker", () => {
     ).toBe(true);
   });
 
-  it("does not report enterprise snapshot as migrated until the PostgreSQL hydrator is wired", async () => {
+  it("returns the enterprise snapshot from the PostgreSQL hydrator without leaking internal authority", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
@@ -6355,11 +6355,90 @@ describe("Cloudflare API Worker", () => {
       context()
     );
 
-    await expect(response.json()).resolves.toEqual({
-      error: "worker_snapshot_read_model_not_migrated",
-      success: false
+    const body = await response.json();
+    const snapshot = (body as { snapshot: Record<string, unknown> }).snapshot;
+    const expectedSnapshotKeys = [
+      "accessReviews",
+      "accessibilityArtifacts",
+      "adminNotifications",
+      "aiSafetyEvaluations",
+      "analytics",
+      "approvals",
+      "assignments",
+      "branding",
+      "classrooms",
+      "compliancePolicies",
+      "continuityBackups",
+      "curriculumStandards",
+      "customerSuccessPlan",
+      "dataExports",
+      "dataSubjectRequests",
+      "enterpriseIncidents",
+      "exportPolicy",
+      "idpDirectoryEventQueue",
+      "idpDirectorySyncJobs",
+      "idpDirectorySyncRuns",
+      "implementationChecklist",
+      "implementationSummary",
+      "integrations",
+      "invitations",
+      "launchOperationsPolicy",
+      "launchReadiness",
+      "launchSlaDigests",
+      "launchWorkOrders",
+      "legalDocuments",
+      "lmsSyncRuns",
+      "organizationUnits",
+      "planLimitEvents",
+      "planUsage",
+      "policyDecisions",
+      "policyViolations",
+      "reportExports",
+      "restoreDrills",
+      "retentionRuns",
+      "reviewTasks",
+      "rolePermissions",
+      "rosterImportIssueQueue",
+      "rosterImportRuns",
+      "rosterSyncJobs",
+      "rosterSyncRuns",
+      "securityPolicy",
+      "serviceHealthChecks",
+      "sessionPolicyExceptionApprovals",
+      "sessions",
+      "sso",
+      "ssoClaimMappings",
+      "studentSubmissions",
+      "students",
+      "supportCases",
+      "teachers",
+      "templates",
+      "tenant",
+      "tenantHealth",
+      "user"
+    ].sort();
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      snapshot: expect.any(Object),
+      success: true
     });
-    expect(response.status).toBe(503);
+    expect(Object.keys(snapshot).sort()).toEqual(expectedSnapshotKeys);
+    expect(snapshot).not.toHaveProperty("actor");
+    expect(snapshot).not.toHaveProperty("rootUser");
+    expect(snapshot).not.toHaveProperty("resources");
+    expect(snapshot.user).toMatchObject({
+      id: "user_admin",
+      roles: ["owner", "school_admin"],
+      tenantId: "tenant_northview"
+    });
+    expect(snapshot.tenant).toMatchObject({
+      id: "tenant_northview",
+      name: "Northview School District"
+    });
+    expect(snapshot.adminNotifications).toHaveLength(1);
+    expect(snapshot.implementationChecklist).toHaveLength(3);
+    expect(snapshot.sessions).toHaveLength(1);
     expect(createPostgresClient).toHaveBeenCalledWith(
       "postgres://hyperdrive.internal/digentra_classroom"
     );

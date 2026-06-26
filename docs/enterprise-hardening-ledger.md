@@ -43,11 +43,12 @@ context compaction.
   The Worker migration is still partial, not complete: the Express API surface
   has 141 registered application routes (44 GET and 97 write routes), and 51
   Worker/Hono declarations are registered (`GET` 46, write 5). Of those, 46
-  are Express-equivalent routes that are actually moved behind Worker/Hyperdrive
-  paths (`GET` 43, write 3); snapshot remains registered but intentionally not
-  counted as moved while it returns the not-migrated sentinel. That leaves 95
-  Express routes still to move or intentionally retire before the Node API can
-  stop being the main origin (`GET` 1 snapshot, write 94). The
+  were Express-equivalent routes that were actually moved behind
+  Worker/Hyperdrive paths (`GET` 43, write 3) before the final snapshot
+  response cutover. The snapshot route is now PG-authoritative and can be
+  counted as moved, bringing the moved surface to 47 routes (`GET` 44,
+  write 3). That leaves 94 Express write routes still to move or intentionally
+  retire before the Node API can stop being the main origin. The
   snapshot Worker read-model boundary now hydrates tenant core, organization
   unit DTOs, root user authority, teacher seats, student accounts, classroom
   groups, and sessions from PostgreSQL inside one tenant-scoped transaction;
@@ -10525,6 +10526,25 @@ context compaction.
   the final response cutover is enabled. The Cloudflare API Worker contract
   pins the current-user mapper and fail-closed sentinels, and focused Worker
   coverage proves a missing current-user row rolls back instead of committing.
+  Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 307/307;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  6/6; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-26: Cut over the Worker enterprise snapshot route from verified
+  PostgreSQL hydration to the actual `EnterpriseSnapshot` response. The route
+  now returns `{ success: true, snapshot }` after the same tenant-scoped
+  transaction, RLS `app.tenant_id`, session-token authority, `enterprise.read`
+  permission, digest verification, and fail-closed rollback checks pass.
+  `snapshotReadModel.ts` projects the internal Worker authority object through
+  an explicit `EnterpriseSnapshot` field allow-list before serialization, so
+  helper authority fields such as `actor`, `rootUser`, and raw `resources` do
+  not leak into the public response. Focused Worker coverage now locks the
+  exact response key set, verifies selected PostgreSQL-backed DTOs, and proves
+  the existing query order still commits only after all snapshot domains are
+  hydrated. The Worker route inventory is now 47 Express-equivalent routes
+  moved behind Worker/Hyperdrive (`GET` 44, write 3); the remaining migration
+  pressure is the 94 write routes still on the Node/Express origin.
   Verification before docs logging:
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 307/307;
   `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed

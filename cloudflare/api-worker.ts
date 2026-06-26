@@ -16,6 +16,7 @@ import {
   type QueueMessageLike
 } from "./api-worker/aiOutboxQueue";
 import {
+  enterpriseSnapshotFromCoreAuthority,
   readEnterpriseSnapshotCoreAuthorityFromPostgres
 } from "./api-worker/snapshotReadModel";
 
@@ -20569,7 +20570,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
 
     try {
-      await readEnterpriseSnapshotCoreAuthorityFromPostgres({
+      const snapshotAuthority = await readEnterpriseSnapshotCoreAuthorityFromPostgres({
         audience: config.sessionTokenAudience,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies: {
@@ -20595,6 +20596,12 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
         },
         request: c.req.raw,
         tenantExternalKey
+      });
+      const snapshot = enterpriseSnapshotFromCoreAuthority(snapshotAuthority);
+
+      return c.json({
+        snapshot,
+        success: true
       });
     } catch (error) {
       if (error instanceof WorkerAuthorizationError) {
@@ -20624,14 +20631,6 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
         503
       );
     }
-
-    return c.json(
-      {
-        error: "worker_snapshot_read_model_not_migrated",
-        success: false
-      },
-      503
-    );
   });
 
   app.get("/api/enterprise/analytics", async (c) => {
