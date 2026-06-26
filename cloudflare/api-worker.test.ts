@@ -1622,6 +1622,147 @@ function snapshotSsoClaimMappingOperationalRow(input: {
   };
 }
 
+function snapshotIdpDirectorySampleUser(): Record<string, unknown> {
+  return {
+    claims: {
+      department: "Science",
+      groups: ["Teachers"]
+    },
+    email: "ava.teacher@northview.edu",
+    externalId: "okta_ava_teacher",
+    groups: ["Teachers"],
+    name: "Ava Teacher",
+    organizationUnitId: "org_school_northview_elementary",
+    status: "active"
+  };
+}
+
+function snapshotIdpDirectorySyncJobOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "idp_job_okta_daily";
+  const payload = input.payload ?? {
+    adapter: "okta_scim",
+    deprovisionMissingUsers: true,
+    enabled: true,
+    frequency: "daily",
+    id: externalKey,
+    lastRunAt: "2026-06-24T09:00:00.000Z",
+    lastRunStatus: "completed",
+    mode: "apply",
+    nextRunAt: "2026-06-25T09:00:00.000Z",
+    providerName: "Okta SCIM",
+    sampleUsers: [snapshotIdpDirectorySampleUser()],
+    status: "scheduled",
+    tenantId: "tenant_northview",
+    updatedAt: "2026-06-24T09:05:00.000Z",
+    webhookEnabled: true,
+    webhookSecretConfigured: true
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "idp_directory_sync_job",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Okta SCIM",
+    updatedAt: "2026-06-24T09:05:00.000Z"
+  });
+}
+
+function snapshotIdpDirectorySyncRunOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "idp_run_okta_completed";
+  const payload = input.payload ?? {
+    appliedAt: "2026-06-24T09:10:00.000Z",
+    createdAt: "2026-06-24T09:00:00.000Z",
+    id: externalKey,
+    issues: [],
+    jobId: "idp_job_okta_daily",
+    mode: "apply",
+    providerName: "Okta SCIM",
+    requestedById: "user_admin",
+    requestedByName: "Northview Admin",
+    status: "completed",
+    summary: {
+      errors: 0,
+      sessionsToRevoke: 1,
+      skipped: 0,
+      staffToCreate: 1,
+      staffToDeprovision: 0,
+      staffToUpdate: 2,
+      usersSeen: 3,
+      warnings: 0
+    },
+    tenantId: "tenant_northview",
+    trigger: "manual"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "idp_directory_sync_run",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Okta SCIM",
+    updatedAt: "2026-06-24T09:10:00.000Z"
+  });
+}
+
+function snapshotIdpDirectoryEventOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "idp_event_okta_queued";
+  const users = [snapshotIdpDirectorySampleUser()];
+  const payload = input.payload ?? {
+    adapter: "okta_scim",
+    attempts: 0,
+    createdAt: "2026-06-24T09:15:00.000Z",
+    deprovisionMissingUsers: true,
+    id: externalKey,
+    jobId: "idp_job_okta_daily",
+    maxAttempts: 3,
+    mode: "apply",
+    payloadHash: "sha256:idp-event-okta-queued",
+    providerName: "Okta SCIM",
+    status: "queued",
+    tenantId: "tenant_northview",
+    trigger: "scheduled",
+    updatedAt: "2026-06-24T09:15:00.000Z",
+    userCount: users.length,
+    users
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "idp_directory_event",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Okta SCIM",
+    updatedAt: "2026-06-24T09:15:00.000Z"
+  });
+}
+
+function snapshotIdpDirectoryOperationalRows(): QueryResultRow[] {
+  return [
+    snapshotIdpDirectorySyncRunOperationalRow(),
+    snapshotIdpDirectorySyncJobOperationalRow(),
+    snapshotIdpDirectoryEventOperationalRow()
+  ];
+}
+
 function sealedUsageOperationalRow(input: {
   externalKey: string;
   payload: Record<string, unknown>;
@@ -1738,6 +1879,7 @@ function fakePostgresClient(input: {
   failSnapshotCurriculumStandardsOperationalSelect?: boolean;
   failSnapshotLmsSyncRunsOperationalSelect?: boolean;
   failSnapshotSsoClaimMappingsOperationalSelect?: boolean;
+  failSnapshotIdpDirectoryOperationalSelect?: boolean;
   failSnapshotPolicyDecisionsCoreSelect?: boolean;
   failSnapshotPolicyViolationsOperationalSelect?: boolean;
   failSnapshotRolePermissionsOperationalSelect?: boolean;
@@ -1815,6 +1957,7 @@ function fakePostgresClient(input: {
   snapshotCurriculumStandardRows?: QueryResultRow[];
   snapshotLmsSyncRunRows?: QueryResultRow[];
   snapshotSsoClaimMappingRows?: QueryResultRow[];
+  snapshotIdpDirectoryRows?: QueryResultRow[];
   snapshotPolicyDecisionRows?: QueryResultRow[];
   snapshotPolicyViolationRows?: QueryResultRow[];
   snapshotRolePermissionRows?: QueryResultRow[];
@@ -2517,6 +2660,16 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotIdpDirectoryOperationalSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("idp_directory_sync_job")
+      ) {
+        throw new Error("simulated snapshot IdP directory operational failure");
+      }
+
+      if (
         input.failSnapshotRolePermissionsOperationalSelect &&
         text.includes("FROM enterprise_operational_records") &&
         text.includes("record_type = 'role_permission'") &&
@@ -2821,6 +2974,17 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotSsoClaimMappingRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("idp_directory_sync_job")
+      ) {
+        return {
+          rows: input.snapshotIdpDirectoryRows ?? []
         };
       }
 
@@ -4891,6 +5055,7 @@ describe("Cloudflare API Worker", () => {
       snapshotInvitationRows: [snapshotInvitationCoreRow()],
       snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
       snapshotSsoClaimMappingRows: [snapshotSsoClaimMappingOperationalRow()],
+      snapshotIdpDirectoryRows: snapshotIdpDirectoryOperationalRows(),
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
       snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
       snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
@@ -5018,7 +5183,14 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[25]?.text).toContain("record_type = 'sso_claim_mapping'");
     expect(fakeClient.calls[25]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[25]?.values).toEqual([expectedTenantUuid]);
-    expect(fakeClient.calls[26]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[26]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[26]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[26]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[26]?.values).toEqual([
+      expectedTenantUuid,
+      ["idp_directory_sync_run", "idp_directory_sync_job", "idp_directory_event"]
+    ]);
+    expect(fakeClient.calls[27]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -6375,6 +6547,97 @@ describe("Cloudflare API Worker", () => {
         (call) =>
           call.text.includes("FROM enterprise_operational_records") &&
           call.text.includes("record_type = 'sso_claim_mapping'") &&
+          call.text.includes("payload_sha256")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot IdP directory hydration when PostgreSQL payload authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
+      snapshotAnalyticsRows: [
+        sealedAnalyticsRow({
+          payload: snapshotAnalyticsPayload()
+        })
+      ],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
+      snapshotCurriculumStandardRows: [snapshotCurriculumStandardOperationalRow()],
+      snapshotIdpDirectoryRows: [
+        snapshotIdpDirectorySyncRunOperationalRow(),
+        snapshotIdpDirectorySyncJobOperationalRow(),
+        snapshotIdpDirectoryEventOperationalRow({
+          payload: {
+            adapter: "okta_scim",
+            attempts: 4,
+            createdAt: "2026-06-24T09:15:00.000Z",
+            deprovisionMissingUsers: true,
+            id: "idp_event_okta_queued",
+            jobId: "idp_job_okta_daily",
+            maxAttempts: 3,
+            mode: "apply",
+            payloadHash: "sha256:idp-event-okta-queued",
+            providerName: "Okta SCIM",
+            status: "queued",
+            tenantId: "tenant_northview",
+            trigger: "scheduled",
+            updatedAt: "2026-06-24T09:15:00.000Z",
+            userCount: 1,
+            users: [snapshotIdpDirectorySampleUser()]
+          }
+        })
+      ],
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
+      snapshotSsoClaimMappingRows: [snapshotSsoClaimMappingOperationalRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_operational_records") &&
+          call.text.includes("record_type = ANY($2::text[])") &&
           call.text.includes("payload_sha256")
       )
     ).toBe(true);

@@ -153,8 +153,18 @@ context compaction.
   updated timestamp order, organization-unit id/name pairing, boolean student
   access flags, and updater evidence before SSO/session consumers can trust the
   snapshot identity map.
+  The same boundary now hydrates `idpDirectorySyncJobs`,
+  `idpDirectoryEventQueue`, and `idpDirectorySyncRuns` from
+  `enterprise_operational_records` record types `idp_directory_sync_job`,
+  `idp_directory_event`, and `idp_directory_sync_run`, verifies canonical
+  payload digests, validates id/external-key/tenant consistency, rejects secret
+  material in job payloads, enforces adapter/status/mode/frequency/trigger
+  enums, checks sample-user claim shapes, validates run summary and issue
+  counters, enforces temporal/lifecycle requirements, and rejects event user
+  count or retry-attempt mismatches before IdP automation can trust Worker
+  snapshots.
   Verification for this slice:
-  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 299/299;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 300/300;
   `npm run typecheck`; `npm run verify:cloudflare-api-worker` passed 6/6;
   `npm run lint`; and `git diff --check`. The database completion gate was
   regenerated after the targeted

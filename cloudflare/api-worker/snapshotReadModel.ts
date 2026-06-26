@@ -23,6 +23,15 @@ import type {
   EnterpriseRole,
   EnterpriseSession,
   EnterpriseUser,
+  IdentityProviderDirectoryAdapter,
+  IdentityProviderDirectoryEventQueueItem,
+  IdentityProviderDirectoryEventStatus,
+  IdentityProviderDirectorySyncIssue,
+  IdentityProviderDirectorySyncJob,
+  IdentityProviderDirectorySyncRun,
+  IdentityProviderDirectorySyncTrigger,
+  IdpDirectoryUserRow,
+  IdpDirectoryUserStatus,
   IntegrationStatus,
   LmsIntegration,
   LmsSyncRun,
@@ -34,9 +43,15 @@ import type {
   PolicyDecision,
   PolicyViolation,
   RolePermissionMatrixItem,
+  RosterImportIssueLevel,
+  RosterImportMode,
+  RosterSyncFrequency,
+  RosterSyncJobStatus,
+  RosterSyncRunStatus,
   SchoolBranding,
   SeatStatus,
   MasteryBand,
+  SsoClaimValue,
   SsoClaimMapping,
   SsoClaimMappingStatus,
   SsoClaimMatchType,
@@ -364,6 +379,9 @@ export type WorkerSnapshotCoreAuthority<
   classrooms: ClassroomGroup[];
   curriculumStandards: CurriculumStandard[];
   exportPolicy: TenantExportPolicy;
+  idpDirectoryEventQueue: IdentityProviderDirectoryEventQueueItem[];
+  idpDirectorySyncJobs: IdentityProviderDirectorySyncJob[];
+  idpDirectorySyncRuns: IdentityProviderDirectorySyncRun[];
   integrations: LmsIntegration[];
   invitations: EnterpriseInvitation[];
   launchOperationsPolicy: LaunchOperationsPolicy;
@@ -660,6 +678,33 @@ WHERE tenant_id = $1
 ORDER BY order_index ASC NULLS LAST, updated_at DESC, external_key ASC
 `;
 
+export const snapshotIdpDirectoryOperationalRecordTypes = [
+  "idp_directory_sync_run",
+  "idp_directory_sync_job",
+  "idp_directory_event"
+] as const;
+const snapshotIdpDirectoryOperationalRecordTypeSet = new Set<string>(
+  snapshotIdpDirectoryOperationalRecordTypes
+);
+
+export const snapshotIdpDirectoryOperationalReadModelSql = `
+SELECT external_key, status, title, record_type, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = ANY($2::text[])
+ORDER BY
+  CASE record_type
+    WHEN 'idp_directory_sync_run' THEN 0
+    WHEN 'idp_directory_sync_job' THEN 1
+    ELSE 2
+  END,
+  order_index ASC NULLS LAST,
+  updated_at DESC,
+  external_key ASC
+`;
+
 export const snapshotRolePermissionsOperationalReadModelSql = `
 SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
 FROM enterprise_operational_records
@@ -861,6 +906,24 @@ async function assertSnapshotOperationalRecordPayloadDigests(
   );
 }
 
+async function assertSnapshotOperationalRecordPayloadDigestsByType(
+  rows: QueryResultRow[],
+  expectedRecordTypes: ReadonlySet<string>
+): Promise<void> {
+  await Promise.all(
+    rows.map((row) => {
+      const record = row as WorkerSnapshotOperationalRecordRow;
+      const recordType = nonEmptyString(record.record_type);
+
+      if (!recordType || !expectedRecordTypes.has(recordType)) {
+        throw new Error("snapshot_operational_record_type_authority_invalid");
+      }
+
+      return assertSnapshotOperationalRecordPayloadDigest(record, recordType);
+    })
+  );
+}
+
 const tenantPlans = new Set<TenantPlan>(["pilot", "school", "district", "enterprise"]);
 const tenantStatuses = new Set<TenantStatus>(["implementation", "active", "suspended"]);
 const billingStatuses = new Set<BillingStatus>(["trialing", "active", "past_due", "paused"]);
@@ -956,6 +1019,48 @@ const ssoProviders = new Set<SsoConfiguration["provider"]>([
 ]);
 const ssoClaimMappingStatuses = new Set<SsoClaimMappingStatus>(["enabled", "disabled"]);
 const ssoClaimMatchTypes = new Set<SsoClaimMatchType>(["email_domain", "group", "claim"]);
+const idpDirectoryAdapters = new Set<IdentityProviderDirectoryAdapter>([
+  "generic_scim",
+  "google_workspace",
+  "microsoft_entra",
+  "okta_scim"
+]);
+const idpDirectoryEventStatuses = new Set<IdentityProviderDirectoryEventStatus>([
+  "queued",
+  "processing",
+  "completed",
+  "retrying",
+  "dead_letter"
+]);
+const idpDirectorySyncTriggers = new Set<IdentityProviderDirectorySyncTrigger>([
+  "manual",
+  "scheduled",
+  "webhook"
+]);
+const idpDirectoryUserStatuses = new Set<IdpDirectoryUserStatus>([
+  "active",
+  "suspended",
+  "deleted"
+]);
+const rosterImportIssueLevels = new Set<RosterImportIssueLevel>(["warning", "error"]);
+const rosterImportModes = new Set<RosterImportMode>(["dry_run", "apply"]);
+const rosterSyncFrequencies = new Set<RosterSyncFrequency>([
+  "manual",
+  "hourly",
+  "daily",
+  "weekly"
+]);
+const rosterSyncJobStatuses = new Set<RosterSyncJobStatus>([
+  "scheduled",
+  "paused",
+  "running",
+  "needs_attention"
+]);
+const rosterSyncRunStatuses = new Set<RosterSyncRunStatus>([
+  "completed",
+  "blocked",
+  "failed"
+]);
 const lmsIntegrationNames = new Set<LmsIntegration["name"]>([
   "Google Classroom",
   "Canvas",
@@ -2868,6 +2973,529 @@ export function snapshotSsoClaimMappingsFromRows(input: {
   });
 }
 
+type SnapshotIdpDirectoryCollections = Pick<
+  WorkerSnapshotCoreAuthority<SnapshotReadModelSessionAuthority>,
+  "idpDirectoryEventQueue" | "idpDirectorySyncJobs" | "idpDirectorySyncRuns"
+>;
+
+const idpDirectoryForbiddenJobSecretFields = new Set([
+  "webhookSecret",
+  "webhookSecretHash",
+  "webhookSecretPreview"
+]);
+
+function assertNoIdpDirectoryJobSecretFields(payload: Record<string, unknown>): void {
+  for (const field of idpDirectoryForbiddenJobSecretFields) {
+    if (Object.prototype.hasOwnProperty.call(payload, field)) {
+      throw new Error("snapshot_idp_directory_sync_job_secret_authority_invalid");
+    }
+  }
+}
+
+function snapshotSsoClaimValueFrom(value: unknown, authorityName: string): SsoClaimValue {
+  if (
+    typeof value === "string" ||
+    typeof value === "boolean" ||
+    (typeof value === "number" && Number.isFinite(value))
+  ) {
+    return value;
+  }
+
+  if (Array.isArray(value) && value.every((item) => typeof item === "string")) {
+    return value;
+  }
+
+  throw new Error(`${authorityName}_authority_invalid`);
+}
+
+function optionalSsoClaimsRecord(
+  value: unknown,
+  authorityName: string
+): Record<string, SsoClaimValue> | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  const claims = requiredRecord(value, authorityName);
+
+  return Object.fromEntries(
+    Object.entries(claims).map(([key, claimValue]) => [
+      key,
+      snapshotSsoClaimValueFrom(claimValue, `${authorityName}_${key}`)
+    ])
+  );
+}
+
+function snapshotIdpDirectoryUsersFromValue(
+  value: unknown,
+  authorityName: string
+): IdpDirectoryUserRow[] {
+  return requiredRecordArray(value, authorityName).map((user, index) => ({
+    claims: optionalSsoClaimsRecord(user.claims, `${authorityName}_${index}_claims`),
+    email: requiredString(user.email, `${authorityName}_${index}_email`),
+    externalId: optionalSettingString(user.externalId, `${authorityName}_${index}_external_id`),
+    groups: optionalUniqueStringArray(user.groups, `${authorityName}_${index}_groups`),
+    name: optionalSettingString(user.name, `${authorityName}_${index}_name`),
+    organizationUnitId: optionalSettingString(
+      user.organizationUnitId,
+      `${authorityName}_${index}_organization_unit_id`
+    ),
+    status: requiredEnumValue(
+      user.status,
+      idpDirectoryUserStatuses,
+      `${authorityName}_${index}_status`
+    )
+  }));
+}
+
+function snapshotIdpDirectorySummaryFromPayload(
+  value: unknown,
+  authorityName: string
+): IdentityProviderDirectorySyncRun["summary"] {
+  const summary = requiredRecord(value, authorityName);
+
+  return {
+    errors: requiredNonNegativeInteger(summary.errors, `${authorityName}_errors`),
+    sessionsToRevoke: requiredNonNegativeInteger(
+      summary.sessionsToRevoke,
+      `${authorityName}_sessions_to_revoke`
+    ),
+    skipped: requiredNonNegativeInteger(summary.skipped, `${authorityName}_skipped`),
+    staffToCreate: requiredNonNegativeInteger(
+      summary.staffToCreate,
+      `${authorityName}_staff_to_create`
+    ),
+    staffToDeprovision: requiredNonNegativeInteger(
+      summary.staffToDeprovision,
+      `${authorityName}_staff_to_deprovision`
+    ),
+    staffToUpdate: requiredNonNegativeInteger(
+      summary.staffToUpdate,
+      `${authorityName}_staff_to_update`
+    ),
+    usersSeen: requiredNonNegativeInteger(summary.usersSeen, `${authorityName}_users_seen`),
+    warnings: requiredNonNegativeInteger(summary.warnings, `${authorityName}_warnings`)
+  };
+}
+
+function snapshotIdpDirectoryIssuesFromPayload(
+  value: unknown,
+  authorityName: string
+): IdentityProviderDirectorySyncIssue[] {
+  return requiredRecordArray(value, authorityName).map((issue, index) => ({
+    email: optionalSettingString(issue.email, `${authorityName}_${index}_email`),
+    level: requiredEnumValue(
+      issue.level,
+      rosterImportIssueLevels,
+      `${authorityName}_${index}_level`
+    ),
+    message: requiredString(issue.message, `${authorityName}_${index}_message`),
+    rowIndex: requiredNonNegativeInteger(issue.rowIndex, `${authorityName}_${index}_row_index`)
+  }));
+}
+
+function snapshotOperationalPayloadIdentity(input: {
+  authorityName: string;
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow;
+  tenantExternalKey: string;
+}): string {
+  const externalKey = requiredString(input.row.external_key, `${input.authorityName}_external_key`);
+  const id = requiredString(input.payload.id, `${input.authorityName}_id`);
+  const tenantId = optionalSettingString(input.payload.tenantId, `${input.authorityName}_tenant_id`);
+
+  if (id !== externalKey) {
+    throw new Error(`${input.authorityName}_external_key_authority_mismatch`);
+  }
+
+  if (tenantId && tenantId !== input.tenantExternalKey) {
+    throw new Error(`${input.authorityName}_tenant_authority_mismatch`);
+  }
+
+  return id;
+}
+
+function snapshotIdpDirectorySyncJobFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): IdentityProviderDirectorySyncJob {
+  assertNoIdpDirectoryJobSecretFields(input.payload);
+
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_idp_directory_sync_job",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    rosterSyncJobStatuses,
+    "snapshot_idp_directory_sync_job_status"
+  );
+  const rowStatus = optionalSettingEnumValue(
+    input.row.status,
+    rosterSyncJobStatuses,
+    "snapshot_idp_directory_sync_job_row_status"
+  );
+
+  if (rowStatus && rowStatus !== status) {
+    throw new Error("snapshot_idp_directory_sync_job_status_authority_mismatch");
+  }
+
+  const nextRunAt = optionalSettingTimestamp(
+    input.payload.nextRunAt,
+    "snapshot_idp_directory_sync_job_next_run_at"
+  );
+  const lastRunAt = optionalSettingTimestamp(
+    input.payload.lastRunAt,
+    "snapshot_idp_directory_sync_job_last_run_at"
+  );
+
+  return {
+    adapter: requiredEnumValue(
+      input.payload.adapter,
+      idpDirectoryAdapters,
+      "snapshot_idp_directory_sync_job_adapter"
+    ),
+    deprovisionMissingUsers: requiredBoolean(
+      input.payload.deprovisionMissingUsers,
+      "snapshot_idp_directory_sync_job_deprovision_missing_users"
+    ),
+    enabled: requiredBoolean(input.payload.enabled, "snapshot_idp_directory_sync_job_enabled"),
+    frequency: requiredEnumValue(
+      input.payload.frequency,
+      rosterSyncFrequencies,
+      "snapshot_idp_directory_sync_job_frequency"
+    ),
+    id,
+    lastRunAt,
+    lastRunStatus: optionalSettingEnumValue(
+      input.payload.lastRunStatus,
+      rosterSyncRunStatuses,
+      "snapshot_idp_directory_sync_job_last_run_status"
+    ),
+    mode: requiredEnumValue(
+      input.payload.mode,
+      rosterImportModes,
+      "snapshot_idp_directory_sync_job_mode"
+    ),
+    nextRunAt,
+    providerName: requiredString(
+      input.payload.providerName,
+      "snapshot_idp_directory_sync_job_provider_name"
+    ),
+    sampleUsers: snapshotIdpDirectoryUsersFromValue(
+      input.payload.sampleUsers,
+      "snapshot_idp_directory_sync_job_sample_users"
+    ),
+    status,
+    tenantId: input.tenantExternalKey,
+    updatedAt: requiredIsoTimestamp(
+      input.payload.updatedAt,
+      "snapshot_idp_directory_sync_job_updated_at"
+    ),
+    webhookEnabled: requiredBoolean(
+      input.payload.webhookEnabled,
+      "snapshot_idp_directory_sync_job_webhook_enabled"
+    ),
+    webhookSecretConfigured: requiredBoolean(
+      input.payload.webhookSecretConfigured,
+      "snapshot_idp_directory_sync_job_webhook_secret_configured"
+    )
+  };
+}
+
+function snapshotIdpDirectorySyncRunFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): IdentityProviderDirectorySyncRun {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_idp_directory_sync_run",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    rosterSyncRunStatuses,
+    "snapshot_idp_directory_sync_run_status"
+  );
+  const rowStatus = optionalSettingEnumValue(
+    input.row.status,
+    rosterSyncRunStatuses,
+    "snapshot_idp_directory_sync_run_row_status"
+  );
+
+  if (rowStatus && rowStatus !== status) {
+    throw new Error("snapshot_idp_directory_sync_run_status_authority_mismatch");
+  }
+
+  const mode = requiredEnumValue(
+    input.payload.mode,
+    rosterImportModes,
+    "snapshot_idp_directory_sync_run_mode"
+  );
+  const createdAt = requiredIsoTimestamp(
+    input.payload.createdAt,
+    "snapshot_idp_directory_sync_run_created_at"
+  );
+  const appliedAt = optionalSettingTimestamp(
+    input.payload.appliedAt,
+    "snapshot_idp_directory_sync_run_applied_at"
+  );
+
+  if (appliedAt && Date.parse(appliedAt) < Date.parse(createdAt)) {
+    throw new Error("snapshot_idp_directory_sync_run_temporal_authority_invalid");
+  }
+
+  if (mode === "apply" && status === "completed" && !appliedAt) {
+    throw new Error("snapshot_idp_directory_sync_run_lifecycle_authority_invalid");
+  }
+
+  return {
+    appliedAt,
+    createdAt,
+    id,
+    issues: snapshotIdpDirectoryIssuesFromPayload(
+      input.payload.issues,
+      "snapshot_idp_directory_sync_run_issues"
+    ),
+    jobId: optionalSettingString(input.payload.jobId, "snapshot_idp_directory_sync_run_job_id"),
+    mode,
+    providerName: requiredString(
+      input.payload.providerName,
+      "snapshot_idp_directory_sync_run_provider_name"
+    ),
+    requestedById: requiredString(
+      input.payload.requestedById,
+      "snapshot_idp_directory_sync_run_requested_by_id"
+    ),
+    requestedByName: requiredString(
+      input.payload.requestedByName,
+      "snapshot_idp_directory_sync_run_requested_by_name"
+    ),
+    status,
+    summary: snapshotIdpDirectorySummaryFromPayload(
+      input.payload.summary,
+      "snapshot_idp_directory_sync_run_summary"
+    ),
+    tenantId: input.tenantExternalKey,
+    trigger: optionalSettingEnumValue(
+      input.payload.trigger,
+      idpDirectorySyncTriggers,
+      "snapshot_idp_directory_sync_run_trigger"
+    )
+  };
+}
+
+function snapshotIdpDirectoryEventFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): IdentityProviderDirectoryEventQueueItem {
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_idp_directory_event",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    idpDirectoryEventStatuses,
+    "snapshot_idp_directory_event_status"
+  );
+  const rowStatus = optionalSettingEnumValue(
+    input.row.status,
+    idpDirectoryEventStatuses,
+    "snapshot_idp_directory_event_row_status"
+  );
+
+  if (rowStatus && rowStatus !== status) {
+    throw new Error("snapshot_idp_directory_event_status_authority_mismatch");
+  }
+
+  const users = snapshotIdpDirectoryUsersFromValue(
+    input.payload.users,
+    "snapshot_idp_directory_event_users"
+  );
+  const userCount = requiredNonNegativeInteger(
+    input.payload.userCount,
+    "snapshot_idp_directory_event_user_count"
+  );
+
+  if (userCount !== users.length) {
+    throw new Error("snapshot_idp_directory_event_user_count_authority_mismatch");
+  }
+
+  const attempts = requiredNonNegativeInteger(
+    input.payload.attempts,
+    "snapshot_idp_directory_event_attempts"
+  );
+  const maxAttempts = requiredPositiveInteger(
+    input.payload.maxAttempts,
+    "snapshot_idp_directory_event_max_attempts"
+  );
+
+  if (attempts > maxAttempts) {
+    throw new Error("snapshot_idp_directory_event_attempt_authority_invalid");
+  }
+
+  const createdAt = requiredIsoTimestamp(
+    input.payload.createdAt,
+    "snapshot_idp_directory_event_created_at"
+  );
+  const updatedAt = requiredIsoTimestamp(
+    input.payload.updatedAt,
+    "snapshot_idp_directory_event_updated_at"
+  );
+  const completedAt = optionalSettingTimestamp(
+    input.payload.completedAt,
+    "snapshot_idp_directory_event_completed_at"
+  );
+  const deadLetteredAt = optionalSettingTimestamp(
+    input.payload.deadLetteredAt,
+    "snapshot_idp_directory_event_dead_lettered_at"
+  );
+  const nextAttemptAt = optionalSettingTimestamp(
+    input.payload.nextAttemptAt,
+    "snapshot_idp_directory_event_next_attempt_at"
+  );
+  const lastError = optionalSettingString(
+    input.payload.lastError,
+    "snapshot_idp_directory_event_last_error"
+  );
+  const syncRunId = optionalSettingString(
+    input.payload.syncRunId,
+    "snapshot_idp_directory_event_sync_run_id"
+  );
+
+  if (
+    Date.parse(updatedAt) < Date.parse(createdAt) ||
+    (completedAt && Date.parse(completedAt) < Date.parse(createdAt)) ||
+    (deadLetteredAt && Date.parse(deadLetteredAt) < Date.parse(createdAt))
+  ) {
+    throw new Error("snapshot_idp_directory_event_temporal_authority_invalid");
+  }
+
+  if (
+    (status === "completed" && (!completedAt || !syncRunId)) ||
+    (status === "retrying" && (!lastError || !nextAttemptAt)) ||
+    (status === "dead_letter" && (!lastError || !deadLetteredAt))
+  ) {
+    throw new Error("snapshot_idp_directory_event_lifecycle_authority_invalid");
+  }
+
+  return {
+    adapter: requiredEnumValue(
+      input.payload.adapter,
+      idpDirectoryAdapters,
+      "snapshot_idp_directory_event_adapter"
+    ),
+    attempts,
+    completedAt,
+    createdAt,
+    deadLetteredAt,
+    deprovisionMissingUsers: requiredBoolean(
+      input.payload.deprovisionMissingUsers,
+      "snapshot_idp_directory_event_deprovision_missing_users"
+    ),
+    id,
+    jobId: requiredString(input.payload.jobId, "snapshot_idp_directory_event_job_id"),
+    lastError,
+    maxAttempts,
+    mode: requiredEnumValue(
+      input.payload.mode,
+      rosterImportModes,
+      "snapshot_idp_directory_event_mode"
+    ),
+    nextAttemptAt,
+    payloadHash: requiredString(
+      input.payload.payloadHash,
+      "snapshot_idp_directory_event_payload_hash"
+    ),
+    providerName: requiredString(
+      input.payload.providerName,
+      "snapshot_idp_directory_event_provider_name"
+    ),
+    status,
+    syncRunId,
+    tenantId: input.tenantExternalKey,
+    trigger: requiredEnumValue(
+      input.payload.trigger,
+      idpDirectorySyncTriggers,
+      "snapshot_idp_directory_event_trigger"
+    ),
+    updatedAt,
+    userCount,
+    users,
+    webhookReplayKey: optionalSettingString(
+      input.payload.webhookReplayKey,
+      "snapshot_idp_directory_event_webhook_replay_key"
+    ),
+    webhookTimestamp: optionalSettingTimestamp(
+      input.payload.webhookTimestamp,
+      "snapshot_idp_directory_event_webhook_timestamp"
+    )
+  };
+}
+
+export function snapshotIdpDirectoryCollectionsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): SnapshotIdpDirectoryCollections {
+  const collections: SnapshotIdpDirectoryCollections = {
+    idpDirectoryEventQueue: [],
+    idpDirectorySyncJobs: [],
+    idpDirectorySyncRuns: []
+  };
+
+  for (const row of input.rows) {
+    const record = row as WorkerSnapshotOperationalRecordRow & {
+      status?: unknown;
+    };
+    const payload = requiredRecord(record.payload, "snapshot_idp_directory_payload");
+    const recordType = requiredEnumValue(
+      record.record_type,
+      snapshotIdpDirectoryOperationalRecordTypeSet,
+      "snapshot_idp_directory_record_type"
+    );
+
+    if (recordType === "idp_directory_sync_job") {
+      collections.idpDirectorySyncJobs.push(
+        snapshotIdpDirectorySyncJobFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    if (recordType === "idp_directory_sync_run") {
+      collections.idpDirectorySyncRuns.push(
+        snapshotIdpDirectorySyncRunFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    collections.idpDirectoryEventQueue.push(
+      snapshotIdpDirectoryEventFromRow({
+        payload,
+        row: record,
+        tenantExternalKey: input.tenantExternalKey
+      })
+    );
+  }
+
+  return collections;
+}
+
 function snapshotStableOperationalCollectionKey(
   row: WorkerSnapshotOperationalRecordRow,
   payload: Record<string, unknown>,
@@ -3814,6 +4442,10 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       snapshotSsoClaimMappingsOperationalReadModelSql,
       [tenantUuid]
     );
+    const idpDirectoryResult = await client.query(snapshotIdpDirectoryOperationalReadModelSql, [
+      tenantUuid,
+      [...snapshotIdpDirectoryOperationalRecordTypes]
+    ]);
     const tenantRow = snapshotTenantCoreRowFromQueryRow(
       tenantResult.rows[0],
       input.tenantExternalKey
@@ -3931,6 +4563,14 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       rows: ssoClaimMappingResult.rows,
       tenantExternalKey: input.tenantExternalKey
     });
+    await assertSnapshotOperationalRecordPayloadDigestsByType(
+      idpDirectoryResult.rows,
+      snapshotIdpDirectoryOperationalRecordTypeSet
+    );
+    const idpDirectoryCollections = snapshotIdpDirectoryCollectionsFromRows({
+      rows: idpDirectoryResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
 
     await client.query("COMMIT");
     inTransaction = false;
@@ -3947,6 +4587,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       compliancePolicies,
       curriculumStandards,
       exportPolicy,
+      ...idpDirectoryCollections,
       integrations,
       invitations,
       launchOperationsPolicy,
