@@ -10513,3 +10513,19 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 306/306;
   `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
   6/6; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-26: Closed the remaining Worker snapshot current-user authority gap.
+  `snapshotReadModel.ts` now requires the PostgreSQL-backed session authority
+  `userExternalKey` to match an active, non-deprovisioned `enterprise_users`
+  row, validates the current user's roles as the superset for session roles,
+  maps the current `EnterpriseSnapshot.user` from PostgreSQL, and rolls back
+  when the request session points at a missing or stale user authority row. The
+  Worker snapshot core authority no longer has a JSON/base-snapshot fallback
+  field gap for `user`; the route still returns the not-migrated sentinel until
+  the final response cutover is enabled. The Cloudflare API Worker contract
+  pins the current-user mapper and fail-closed sentinels, and focused Worker
+  coverage proves a missing current-user row rolls back instead of committing.
+  Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 307/307;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  6/6; `npm run lint` passed; and scoped `git diff --check` passed.

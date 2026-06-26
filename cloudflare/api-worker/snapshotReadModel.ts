@@ -195,6 +195,7 @@ export type SnapshotPostgresClientLike = {
 
 export type SnapshotReadModelSessionAuthority = {
   roles: string[];
+  userExternalKey: string;
 };
 
 export type SnapshotReadModelLogEntry = {
@@ -527,6 +528,7 @@ export type WorkerSnapshotCoreAuthority<
   tenant: TenantAccount;
   tenantHealth: TenantHealthScore;
   customerSuccessPlan: CustomerSuccessPlan;
+  user: EnterpriseUser;
 };
 
 export const snapshotTenantCoreReadModelSql = `
@@ -2471,6 +2473,49 @@ export function snapshotRootUserFromUserRows(
     email: requiredString(rootUserRow.email, "snapshot_root_user_email"),
     roles: requiredRoleArray(rootUserRow.roles, "snapshot_root_user"),
     mode: requiredEnumValue(metadata.mode, workspaceModes, "snapshot_root_user_mode")
+  };
+}
+
+export function snapshotCurrentUserFromUserRows(input: {
+  authority: SnapshotReadModelSessionAuthority;
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): EnterpriseUser {
+  const currentUserExternalKey = requiredString(
+    input.authority.userExternalKey,
+    "snapshot_current_user_session_external_key"
+  );
+  const userRows = input.rows.map((row) => row as WorkerSnapshotUserRow);
+  const currentUserRow = userRows.find((row) => row.external_key === currentUserExternalKey);
+
+  if (!currentUserRow) {
+    throw new Error("snapshot_current_user_authority_missing");
+  }
+
+  if (currentUserRow.status !== "active" || currentUserRow.deprovisioned_at) {
+    throw new Error("snapshot_current_user_authority_invalid");
+  }
+
+  const roles = requiredRoleArray(currentUserRow.roles, "snapshot_current_user");
+  const authorityRoles = requiredRoleArray(
+    input.authority.roles,
+    "snapshot_current_user_session"
+  );
+  const currentRoleSet = new Set(roles);
+
+  if (!authorityRoles.every((role) => currentRoleSet.has(role))) {
+    throw new Error("snapshot_current_user_role_authority_mismatch");
+  }
+
+  const metadata = isRecord(currentUserRow.metadata) ? currentUserRow.metadata : {};
+
+  return {
+    id: requiredString(currentUserRow.external_key, "snapshot_current_user_external_key"),
+    tenantId: input.tenantExternalKey,
+    name: requiredString(currentUserRow.name, "snapshot_current_user_name"),
+    email: requiredString(currentUserRow.email, "snapshot_current_user_email"),
+    roles,
+    mode: requiredEnumValue(metadata.mode, workspaceModes, "snapshot_current_user_mode")
   };
 }
 
@@ -9117,6 +9162,11 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       input.tenantExternalKey
     );
     const rootUser = snapshotRootUserFromUserRows(userResult.rows, input.tenantExternalKey);
+    const user = snapshotCurrentUserFromUserRows({
+      authority,
+      rows: userResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
     const teachers = snapshotTeacherSeatsFromUserRows(
       userResult.rows,
       input.tenantExternalKey,
@@ -9313,7 +9363,8 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       studentSubmissions,
       templates,
       teachers,
-      tenant
+      tenant,
+      user
     };
   } catch (error) {
     if (inTransaction) {
