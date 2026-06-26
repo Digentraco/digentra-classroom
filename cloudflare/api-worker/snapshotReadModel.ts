@@ -16,6 +16,7 @@ import type {
   ClassroomGroup,
   CompliancePolicyRule,
   CompliancePolicyRuleVersion,
+  CurriculumStandard,
   EnterpriseInvitation,
   EnterprisePermission,
   EnterpriseInvitationStatus,
@@ -356,6 +357,7 @@ export type WorkerSnapshotCoreAuthority<
   assignments: Assignment[];
   branding: SchoolBranding;
   classrooms: ClassroomGroup[];
+  curriculumStandards: CurriculumStandard[];
   exportPolicy: TenantExportPolicy;
   integrations: LmsIntegration[];
   invitations: EnterpriseInvitation[];
@@ -620,6 +622,15 @@ WHERE tenant_id = $1
   AND record_type = 'analytics_snapshot'
 ORDER BY updated_at DESC, external_key ASC
 LIMIT 1
+`;
+
+export const snapshotCurriculumStandardsOperationalReadModelSql = `
+SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = 'curriculum_standard'
+ORDER BY order_index ASC NULLS LAST, external_key ASC
 `;
 
 export const snapshotRolePermissionsOperationalReadModelSql = `
@@ -2480,6 +2491,62 @@ export function snapshotAnalyticsFromRows(input: {
   };
 }
 
+export function snapshotCurriculumStandardsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): CurriculumStandard[] {
+  if (!input.rows.length) {
+    throw new Error("snapshot_curriculum_standard_collection_authority_missing");
+  }
+
+  return input.rows.map((row) => {
+    const standardRow = row as WorkerSnapshotOperationalRecordRow;
+    const payload = requiredRecord(
+      standardRow.payload,
+      "snapshot_curriculum_standard_payload"
+    );
+    const externalKey = requiredString(
+      standardRow.external_key,
+      "snapshot_curriculum_standard_external_key"
+    );
+    const id = requiredString(payload.id ?? externalKey, "snapshot_curriculum_standard_id");
+    const tenantId = optionalSettingString(
+      payload.tenantId,
+      "snapshot_curriculum_standard_tenant_id"
+    );
+
+    if (id !== externalKey) {
+      throw new Error("snapshot_curriculum_standard_external_key_authority_mismatch");
+    }
+
+    if (tenantId && tenantId !== input.tenantExternalKey) {
+      throw new Error("snapshot_curriculum_standard_tenant_authority_mismatch");
+    }
+
+    return {
+      code: requiredString(payload.code, "snapshot_curriculum_standard_code"),
+      description: requiredString(
+        payload.description,
+        "snapshot_curriculum_standard_description"
+      ),
+      gradeBand: requiredString(
+        payload.gradeBand,
+        "snapshot_curriculum_standard_grade_band"
+      ),
+      id,
+      strand: optionalSettingString(
+        payload.strand,
+        "snapshot_curriculum_standard_strand"
+      ),
+      subject: requiredResourceSubject(
+        payload.subject,
+        "snapshot_curriculum_standard_subject"
+      ),
+      tenantId: input.tenantExternalKey
+    };
+  });
+}
+
 function snapshotStableOperationalCollectionKey(
   row: WorkerSnapshotOperationalRecordRow,
   payload: Record<string, unknown>,
@@ -3415,6 +3482,10 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
     const analyticsResult = await client.query(snapshotAnalyticsOperationalReadModelSql, [
       tenantUuid
     ]);
+    const curriculumStandardResult = await client.query(
+      snapshotCurriculumStandardsOperationalReadModelSql,
+      [tenantUuid]
+    );
     const tenantRow = snapshotTenantCoreRowFromQueryRow(
       tenantResult.rows[0],
       input.tenantExternalKey
@@ -3508,6 +3579,14 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       rows: analyticsResult.rows,
       tenantExternalKey: input.tenantExternalKey
     });
+    await assertSnapshotOperationalRecordPayloadDigests(
+      curriculumStandardResult.rows,
+      "curriculum_standard"
+    );
+    const curriculumStandards = snapshotCurriculumStandardsFromRows({
+      rows: curriculumStandardResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
 
     await client.query("COMMIT");
     inTransaction = false;
@@ -3522,6 +3601,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       branding,
       classrooms,
       compliancePolicies,
+      curriculumStandards,
       exportPolicy,
       integrations,
       invitations,

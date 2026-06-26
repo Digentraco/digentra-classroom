@@ -132,8 +132,14 @@ context compaction.
   authority, validates optional tenant ownership, non-negative integer usage
   counters, decimal-safe average generation seconds, and enum-bounded resource
   mix rows before the Worker can return a snapshot DTO.
+  The same boundary now hydrates `curriculumStandards` from
+  `enterprise_operational_records` where `record_type = 'curriculum_standard'`,
+  verifies canonical payload digests, requires non-empty standard authority,
+  validates id/external-key/tenant consistency, required code/grade/description
+  fields, optional strand text, and enum-bounded subjects before assignment,
+  progress, or coverage consumers can trust the snapshot.
   Verification for this slice:
-  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 296/296;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 297/297;
   `npm run typecheck`; `npm run verify:cloudflare-api-worker` passed 6/6;
   `npm run lint`; and `git diff --check`. The database completion gate was
   regenerated after the targeted

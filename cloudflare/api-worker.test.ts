@@ -1524,6 +1524,29 @@ function sealedCurriculumStandardRow(input: {
   });
 }
 
+function snapshotCurriculumStandardOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "std_ela_4_reading_01";
+  const payload = input.payload ?? {
+    code: "ELA.4.R.1",
+    description: "Determine central idea and cite supporting details.",
+    gradeBand: "Grade 4",
+    id: externalKey,
+    strand: "Reading",
+    subject: "english_language_arts",
+    tenantId: "tenant_northview"
+  };
+
+  return sealedCurriculumStandardRow({
+    externalKey,
+    payload,
+    tamperDigest: input.tamperDigest
+  });
+}
+
 function sealedUsageOperationalRow(input: {
   externalKey: string;
   payload: Record<string, unknown>;
@@ -1637,6 +1660,7 @@ function fakePostgresClient(input: {
   failSnapshotInvitationsCoreSelect?: boolean;
   failSnapshotOrganizationUnitsCoreSelect?: boolean;
   failSnapshotCompliancePoliciesOperationalSelect?: boolean;
+  failSnapshotCurriculumStandardsOperationalSelect?: boolean;
   failSnapshotPolicyDecisionsCoreSelect?: boolean;
   failSnapshotPolicyViolationsOperationalSelect?: boolean;
   failSnapshotRolePermissionsOperationalSelect?: boolean;
@@ -1711,6 +1735,7 @@ function fakePostgresClient(input: {
   snapshotInvitationRows?: QueryResultRow[];
   snapshotOrganizationUnitRows?: QueryResultRow[];
   snapshotCompliancePolicyRows?: QueryResultRow[];
+  snapshotCurriculumStandardRows?: QueryResultRow[];
   snapshotPolicyDecisionRows?: QueryResultRow[];
   snapshotPolicyViolationRows?: QueryResultRow[];
   snapshotRolePermissionRows?: QueryResultRow[];
@@ -2386,6 +2411,15 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotCurriculumStandardsOperationalSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = 'curriculum_standard'") &&
+        text.includes("payload_sha256")
+      ) {
+        throw new Error("simulated snapshot curriculum standards operational failure");
+      }
+
+      if (
         input.failSnapshotRolePermissionsOperationalSelect &&
         text.includes("FROM enterprise_operational_records") &&
         text.includes("record_type = 'role_permission'") &&
@@ -2660,6 +2694,16 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotAnalyticsRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = 'curriculum_standard'") &&
+        text.includes("payload_sha256")
+      ) {
+        return {
+          rows: input.snapshotCurriculumStandardRows ?? []
         };
       }
 
@@ -4725,6 +4769,7 @@ describe("Cloudflare API Worker", () => {
       snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
       snapshotClassroomRows: [snapshotClassroomCoreRow()],
       snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
+      snapshotCurriculumStandardRows: [snapshotCurriculumStandardOperationalRow()],
       snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
       snapshotInvitationRows: [snapshotInvitationCoreRow()],
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
@@ -4842,7 +4887,11 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[22]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[22]?.text).toContain("LIMIT 1");
     expect(fakeClient.calls[22]?.values).toEqual([expectedTenantUuid]);
-    expect(fakeClient.calls[23]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[23]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[23]?.text).toContain("record_type = 'curriculum_standard'");
+    expect(fakeClient.calls[23]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[23]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[24]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -5959,6 +6008,82 @@ describe("Cloudflare API Worker", () => {
           call.text.includes("record_type = 'analytics_snapshot'") &&
           call.text.includes("payload_sha256") &&
           call.text.includes("LIMIT 1")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot curriculum standard hydration when PostgreSQL payload authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
+      snapshotAnalyticsRows: [
+        sealedAnalyticsRow({
+          payload: snapshotAnalyticsPayload()
+        })
+      ],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
+      snapshotCurriculumStandardRows: [
+        snapshotCurriculumStandardOperationalRow({
+          payload: {
+            code: "ELA.4.R.1",
+            description: "Determine central idea and cite supporting details.",
+            gradeBand: "Grade 4",
+            id: "std_ela_4_reading_01",
+            subject: "unsafe_subject",
+            tenantId: "tenant_northview"
+          }
+        })
+      ],
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_operational_records") &&
+          call.text.includes("record_type = 'curriculum_standard'") &&
+          call.text.includes("payload_sha256")
       )
     ).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
