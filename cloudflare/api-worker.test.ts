@@ -615,6 +615,29 @@ function snapshotAiSafetyEvaluationCoreRow(overrides: QueryResultRow = {}): Quer
   };
 }
 
+function snapshotPolicyDecisionCoreRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    action: "resource.generate",
+    actor_external_key: "teacher_northview_001",
+    actor_name: "Ava Teacher",
+    actor_user_id: legacyIdToUuid("enterprise_user", "teacher_northview_001"),
+    context: {
+      allowed: false,
+      entityId: "resource_ela_central_idea",
+      entityType: "resource",
+      requestId: "request_policy_resource_001",
+      requiresApproval: true,
+      ruleIds: ["policy_rule_resource_review"]
+    },
+    created_at: new Date("2026-06-21T10:00:45.000Z"),
+    effect: "require_approval",
+    external_key: "policy_decision_resource_ela",
+    id: legacyIdToUuid("enterprise_policy_decision", "policy_decision_resource_ela"),
+    reasons: ["Generated resource requires curriculum lead review."],
+    ...overrides
+  };
+}
+
 function snapshotSessionRow(
   proof: WorkerSessionProofFixture,
   overrides: QueryResultRow = {}
@@ -1402,6 +1425,7 @@ function fakePostgresClient(input: {
   failSnapshotIntegrationsCoreSelect?: boolean;
   failSnapshotInvitationsCoreSelect?: boolean;
   failSnapshotOrganizationUnitsCoreSelect?: boolean;
+  failSnapshotPolicyDecisionsCoreSelect?: boolean;
   failSnapshotClassroomsCoreSelect?: boolean;
   failSnapshotResourcesCoreSelect?: boolean;
   failSnapshotSessionsCoreSelect?: boolean;
@@ -1471,6 +1495,7 @@ function fakePostgresClient(input: {
   snapshotIntegrationRows?: QueryResultRow[];
   snapshotInvitationRows?: QueryResultRow[];
   snapshotOrganizationUnitRows?: QueryResultRow[];
+  snapshotPolicyDecisionRows?: QueryResultRow[];
   snapshotClassroomRows?: QueryResultRow[];
   snapshotResourceRows?: QueryResultRow[];
   snapshotSessionRows?: QueryResultRow[];
@@ -2114,6 +2139,16 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotPolicyDecisionsCoreSelect &&
+        text.includes("FROM enterprise_policy_decisions decisions") &&
+        text.includes("actors.external_key AS actor_external_key") &&
+        text.includes("decisions.context") &&
+        !text.includes("LIMIT $2")
+      ) {
+        throw new Error("simulated snapshot policy decisions core failure");
+      }
+
+      if (
         input.failSnapshotApprovalsOperationalSelect &&
         text.includes("FROM enterprise_operational_records") &&
         text.includes("record_type = 'approval_request'") &&
@@ -2304,6 +2339,17 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotAiSafetyEvaluationRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_policy_decisions decisions") &&
+        text.includes("actors.external_key AS actor_external_key") &&
+        text.includes("decisions.context") &&
+        !text.includes("LIMIT $2")
+      ) {
+        return {
+          rows: input.snapshotPolicyDecisionRows ?? []
         };
       }
 
@@ -4376,6 +4422,7 @@ describe("Cloudflare API Worker", () => {
       snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
       snapshotInvitationRows: [snapshotInvitationCoreRow()],
       snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
       snapshotResourceRows: [snapshotResourceCoreRow()],
       snapshotSessionRows: [snapshotSessionRow(sessionProof)],
       snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
@@ -4462,11 +4509,15 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[16]?.text).toContain("requesters.external_key AS requested_by_external_key");
     expect(fakeClient.calls[16]?.text).toContain("metadata ? 'aiSafetyEvaluationId'");
     expect(fakeClient.calls[16]?.values).toEqual([expectedTenantUuid]);
-    expect(fakeClient.calls[17]?.text).toContain("FROM enterprise_operational_records");
-    expect(fakeClient.calls[17]?.text).toContain("record_type = 'approval_request'");
-    expect(fakeClient.calls[17]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[17]?.text).toContain("FROM enterprise_policy_decisions decisions");
+    expect(fakeClient.calls[17]?.text).toContain("actors.external_key AS actor_external_key");
+    expect(fakeClient.calls[17]?.text).toContain("decisions.context");
     expect(fakeClient.calls[17]?.values).toEqual([expectedTenantUuid]);
-    expect(fakeClient.calls[18]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[18]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[18]?.text).toContain("record_type = 'approval_request'");
+    expect(fakeClient.calls[18]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[18]?.values).toEqual([expectedTenantUuid]);
+    expect(fakeClient.calls[19]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -5083,6 +5134,73 @@ describe("Cloudflare API Worker", () => {
           call.text.includes("FROM enterprise_ai_generation_jobs jobs") &&
           call.text.includes("requesters.external_key AS requested_by_external_key") &&
           call.text.includes("metadata ? 'aiSafetyEvaluationId'")
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot policy decision hydration when PostgreSQL effect authority conflicts", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [
+        snapshotPolicyDecisionCoreRow({
+          context: {
+            allowed: false,
+            entityId: "resource_ela_central_idea",
+            entityType: "resource",
+            requiresApproval: false,
+            ruleIds: ["policy_rule_resource_review"]
+          },
+          effect: "allow"
+        })
+      ],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("FROM enterprise_policy_decisions decisions") &&
+          call.text.includes("actors.external_key AS actor_external_key") &&
+          call.text.includes("decisions.context")
       )
     ).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);

@@ -95,8 +95,13 @@ context compaction.
   fingerprint, status/risk/provider enums, flag shape/severity, policy version,
   source topic, checked-at timestamp, and teacher-review boolean, and rolls back
   malformed AI safety authority instead of returning a partial snapshot.
+  The same boundary now hydrates policy decisions from
+  `enterprise_policy_decisions`, joins same-tenant/non-deleted actor authority,
+  validates action/effect/entity/rule/reason/timestamp shape, preserves
+  legacy/system actor fallback only when no actor FK exists, and fails closed
+  when `allowed` or `requiresApproval` conflict with the stored policy effect.
   Verification for this slice:
-  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 290/290;
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 291/291;
   `npm run typecheck`; `npm run verify:cloudflare-api-worker` passed 6/6;
   `npm run lint`; and `git diff --check`. The database completion gate was
   regenerated after the targeted

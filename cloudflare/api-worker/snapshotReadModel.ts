@@ -24,6 +24,7 @@ import type {
   OrganizationUnit,
   OrganizationUnitStatus,
   OrganizationUnitType,
+  PolicyDecision,
   SeatStatus,
   MasteryBand,
   StudentAccount,
@@ -320,6 +321,19 @@ export type WorkerSnapshotAiSafetyEvaluationRow = QueryResultRow & {
   requested_by_user_id: string | null;
 };
 
+export type WorkerSnapshotPolicyDecisionRow = QueryResultRow & {
+  action: string | null;
+  actor_external_key: string | null;
+  actor_name: string | null;
+  actor_user_id: string | null;
+  context: unknown;
+  created_at: Date | string;
+  effect: string | null;
+  external_key: string | null;
+  id: string | null;
+  reasons: unknown;
+};
+
 export type WorkerSnapshotCoreAuthority<
   TSessionAuthority extends SnapshotReadModelSessionAuthority
 > = {
@@ -332,6 +346,7 @@ export type WorkerSnapshotCoreAuthority<
   integrations: LmsIntegration[];
   invitations: EnterpriseInvitation[];
   organizationUnits: OrganizationUnit[];
+  policyDecisions: PolicyDecision[];
   resources: GeneratedResource[];
   rootUser: EnterpriseUser;
   sessions: EnterpriseSession[];
@@ -601,6 +616,22 @@ LEFT JOIN enterprise_users requesters
 WHERE jobs.tenant_id = $1
   AND jobs.metadata ? 'aiSafetyEvaluationId'
 ORDER BY jobs.completed_at DESC NULLS LAST, jobs.created_at DESC
+`;
+
+export const snapshotPolicyDecisionsCoreReadModelSql = `
+SELECT decisions.id::text AS id, decisions.external_key,
+  decisions.actor_user_id::text AS actor_user_id,
+  actors.external_key AS actor_external_key,
+  actors.name AS actor_name,
+  decisions.action, decisions.effect, decisions.reasons,
+  decisions.context, decisions.created_at
+FROM enterprise_policy_decisions decisions
+LEFT JOIN enterprise_users actors
+  ON actors.id = decisions.actor_user_id
+  AND actors.tenant_id = decisions.tenant_id
+  AND actors.deleted_at IS NULL
+WHERE decisions.tenant_id = $1
+ORDER BY decisions.created_at DESC
 `;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -894,6 +925,64 @@ const aiSafetyFlagSeverities = new Set<AiSafetyEvaluation["flags"][number]["seve
   "warning",
   "critical"
 ]);
+const policyActions = new Set<PolicyDecision["action"]>([
+  "resource.generate",
+  "resource.share",
+  "assignment.create",
+  "assignment.deliver",
+  "template.publish",
+  "student.access",
+  "source.import"
+]);
+const policyEffects = new Set<PolicyDecision["effect"]>([
+  "allow",
+  "require_approval",
+  "block"
+]);
+const policyEntityTypes = new Set<PolicyDecision["entityType"]>([
+  "workspace",
+  "approval",
+  "assignment",
+  "teacher",
+  "classroom",
+  "student",
+  "roster_import",
+  "roster_sync",
+  "notification",
+  "review_task",
+  "ai_safety_evaluation",
+  "template",
+  "curriculum_standard",
+  "organization_unit",
+  "invitation",
+  "data_export",
+  "retention_run",
+  "data_subject_request",
+  "report_export",
+  "implementation_step",
+  "launch_work_order",
+  "branding",
+  "export_policy",
+  "billing",
+  "plan_limit",
+  "policy",
+  "policy_violation",
+  "tenant_health",
+  "success_plan",
+  "role",
+  "session",
+  "sso_claim_mapping",
+  "idp_directory_sync_job",
+  "idp_directory_event",
+  "idp_directory_sync",
+  "enterprise_incident",
+  "service_health",
+  "support_case",
+  "accessibility_artifact",
+  "enterprise",
+  "resource",
+  "source"
+]);
 
 function requiredEnumValue<T extends string>(
   value: unknown,
@@ -939,6 +1028,16 @@ function requiredStringArray(value: unknown, authorityName: string): string[] {
   }
 
   return value.map((item) => requiredString(item, authorityName));
+}
+
+function requiredNonEmptyStringArray(value: unknown, authorityName: string): string[] {
+  const items = requiredStringArray(value, authorityName);
+
+  if (!items.length) {
+    throw new Error(`${authorityName}_authority_invalid`);
+  }
+
+  return items;
 }
 
 function requiredRecordArray(value: unknown, authorityName: string): Record<string, unknown>[] {
@@ -2190,6 +2289,105 @@ export function snapshotAiSafetyEvaluationsFromRows(input: {
   });
 }
 
+function snapshotPolicyDecisionActorAuthority(
+  row: WorkerSnapshotPolicyDecisionRow
+): { id: string; name: string } {
+  if (!optionalString(row.actor_user_id)) {
+    const context = isRecord(row.context) ? row.context : {};
+    const legacyDecision = isRecord(context.legacyDecision) ? context.legacyDecision : {};
+    const legacyActorId =
+      optionalString(context.legacyActorId) ??
+      optionalString(legacyDecision.actorId);
+    const legacyActorName =
+      optionalString(context.actorName) ??
+      optionalString(legacyDecision.actorName);
+
+    if (!legacyActorId) {
+      return { id: "system", name: "System" };
+    }
+
+    return {
+      id: legacyActorId,
+      name: legacyActorName ?? legacyActorId
+    };
+  }
+
+  return {
+    id: requiredString(
+      row.actor_external_key ?? row.actor_user_id,
+      "snapshot_policy_decision_actor_id"
+    ),
+    name: requiredString(row.actor_name, "snapshot_policy_decision_actor_name")
+  };
+}
+
+export function snapshotPolicyDecisionsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): PolicyDecision[] {
+  return input.rows.map((row) => {
+    const decisionRow = row as WorkerSnapshotPolicyDecisionRow;
+    const context = requiredRecord(decisionRow.context, "snapshot_policy_decision_context");
+    const effect = requiredEnumValue(
+      decisionRow.effect,
+      policyEffects,
+      "snapshot_policy_decision_effect"
+    );
+    const allowed = requiredBoolean(context.allowed, "snapshot_policy_decision_allowed");
+    const requiresApproval = requiredBoolean(
+      context.requiresApproval,
+      "snapshot_policy_decision_requires_approval"
+    );
+
+    if (allowed !== (effect === "allow")) {
+      throw new Error("snapshot_policy_decision_allowed_effect_authority_mismatch");
+    }
+
+    if (requiresApproval !== (effect === "require_approval")) {
+      throw new Error("snapshot_policy_decision_approval_effect_authority_mismatch");
+    }
+
+    const actor = snapshotPolicyDecisionActorAuthority(decisionRow);
+
+    return {
+      action: requiredEnumValue(
+        decisionRow.action,
+        policyActions,
+        "snapshot_policy_decision_action"
+      ),
+      actorId: actor.id,
+      actorName: actor.name,
+      allowed,
+      createdAt: requiredIsoTimestamp(
+        decisionRow.created_at,
+        "snapshot_policy_decision_created_at"
+      ),
+      effect,
+      entityId: optionalString(context.entityId),
+      entityType: requiredEnumValue(
+        context.entityType,
+        policyEntityTypes,
+        "snapshot_policy_decision_entity_type"
+      ),
+      id: requiredString(
+        decisionRow.external_key ?? decisionRow.id,
+        "snapshot_policy_decision_id"
+      ),
+      reasons: requiredNonEmptyStringArray(
+        decisionRow.reasons,
+        "snapshot_policy_decision_reasons"
+      ),
+      requestId: optionalString(context.requestId),
+      requiresApproval,
+      ruleIds: requiredStringArray(
+        context.ruleIds,
+        "snapshot_policy_decision_rule_ids"
+      ),
+      tenantId: input.tenantExternalKey
+    };
+  });
+}
+
 function snapshotClassroomRowsFromQueryRows(rows: QueryResultRow[]): WorkerSnapshotClassroomRow[] {
   return rows.map((row) => row as WorkerSnapshotClassroomRow);
 }
@@ -2482,6 +2680,9 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       snapshotAiSafetyEvaluationsCoreReadModelSql,
       [tenantUuid]
     );
+    const policyDecisionResult = await client.query(snapshotPolicyDecisionsCoreReadModelSql, [
+      tenantUuid
+    ]);
     const approvalResult = await client.query(snapshotApprovalsOperationalReadModelSql, [
       tenantUuid
     ]);
@@ -2534,6 +2735,10 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       rows: aiSafetyEvaluationResult.rows,
       tenantExternalKey: input.tenantExternalKey
     });
+    const policyDecisions = snapshotPolicyDecisionsFromRows({
+      rows: policyDecisionResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
     await assertSnapshotOperationalRecordPayloadDigests(approvalResult.rows, "approval_request");
     const approvals = snapshotApprovalsFromRows({
       rows: approvalResult.rows,
@@ -2553,6 +2758,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       integrations,
       invitations,
       organizationUnits,
+      policyDecisions,
       resources,
       rootUser,
       sessions,
