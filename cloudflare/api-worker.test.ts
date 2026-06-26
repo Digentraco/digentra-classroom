@@ -608,7 +608,9 @@ function snapshotApprovalOperationalRow(input: {
   payload?: Record<string, unknown>;
   payloadSha256?: string | null;
   recordType?: string | null;
+  status?: string;
   tamperDigest?: boolean;
+  title?: string;
 } = {}): QueryResultRow {
   const externalKey = input.externalKey ?? "approval_template_ela";
   const payload = input.payload ?? {
@@ -636,7 +638,10 @@ function snapshotApprovalOperationalRow(input: {
         ? "0".repeat(64)
         : operationalRecordPayloadDigest(payload)
       : input.payloadSha256,
-    record_type: input.recordType ?? "approval_request"
+    record_type: input.recordType ?? "approval_request",
+    status: input.status ?? String(payload.status ?? "pending"),
+    title: input.title ?? String(payload.title ?? externalKey),
+    updated_at: new Date("2026-06-25T09:00:00.000Z")
   };
 }
 
@@ -1440,6 +1445,20 @@ function sessionPolicyExceptionStatusPreviewEnv(
   return {
     ...sessionPolicyExceptionApprovalPreviewEnv(),
     ENABLE_WORKER_SESSION_POLICY_EXCEPTION_STATUS_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function approvalStatusPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_APPROVAL_STATUS_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_APPROVAL_STATUS_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -3099,6 +3118,9 @@ function fakePostgresClient(input: {
   analyticsRows?: QueryResultRow[];
   aiOperationsEvidenceRows?: QueryResultRow[];
   aiSafetyEvaluationRows?: QueryResultRow[];
+  approvalStatusApprovalRows?: QueryResultRow[];
+  approvalStatusReviewTaskRows?: QueryResultRow[];
+  approvalStatusTemplateRows?: QueryResultRow[];
   continuityRows?: QueryResultRow[];
   failUsageReportPlanLimitSelect?: boolean;
   failUsageReportPlanUsageSelect?: boolean;
@@ -3136,6 +3158,12 @@ function fakePostgresClient(input: {
   failAuditLogIntegritySelect?: boolean;
   failAccessibilitySelect?: boolean;
   failAnalyticsSelect?: boolean;
+  failApprovalStatusApprovalSelect?: boolean;
+  failApprovalStatusAuditInsert?: boolean;
+  failApprovalStatusOperationalUpdate?: boolean;
+  failApprovalStatusReviewTaskSelect?: boolean;
+  failApprovalStatusTemplateSelect?: boolean;
+  failApprovalStatusTemplateUpdate?: boolean;
   failContinuitySelect?: boolean;
   failGeneratedResourcesSelect?: boolean;
   failIdpDirectoryReadinessSelect?: boolean;
@@ -3777,6 +3805,53 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_audit_log")
       ) {
         throw new Error("simulated student assignments audit insert failure");
+      }
+
+      if (
+        input.failApprovalStatusApprovalSelect &&
+        text.includes("record_type = 'approval_request'") &&
+        text.includes("records.external_key = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        throw new Error("simulated approval status approval select failure");
+      }
+
+      if (
+        input.failApprovalStatusReviewTaskSelect &&
+        text.includes("record_type = 'review_task'") &&
+        text.includes("payload->>'approvalId' = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        throw new Error("simulated approval status review task select failure");
+      }
+
+      if (
+        input.failApprovalStatusTemplateSelect &&
+        text.includes("FROM enterprise_resource_templates templates") &&
+        text.includes("FOR UPDATE")
+      ) {
+        throw new Error("simulated approval status template select failure");
+      }
+
+      if (
+        input.failApprovalStatusTemplateUpdate &&
+        text.includes("UPDATE enterprise_resource_templates templates")
+      ) {
+        throw new Error("simulated approval status template update failure");
+      }
+
+      if (
+        input.failApprovalStatusOperationalUpdate &&
+        text.includes("INSERT INTO enterprise_operational_records")
+      ) {
+        throw new Error("simulated approval status operational update failure");
+      }
+
+      if (
+        input.failApprovalStatusAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log")
+      ) {
+        throw new Error("simulated approval status audit insert failure");
       }
 
       if (
@@ -4596,6 +4671,43 @@ function fakePostgresClient(input: {
       if (text.includes("COUNT(DISTINCT staff_sessions.id)::int AS active_staff_sessions")) {
         return {
           rows: input.ssoReadinessStaffSessionRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records records") &&
+        text.includes("record_type = 'approval_request'") &&
+        text.includes("records.external_key = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.approvalStatusApprovalRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records records") &&
+        text.includes("record_type = 'review_task'") &&
+        text.includes("payload->>'approvalId' = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.approvalStatusReviewTaskRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_resource_templates templates") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.approvalStatusTemplateRows ?? []
+        };
+      }
+
+      if (text.includes("UPDATE enterprise_resource_templates templates")) {
+        return {
+          rows: [{ external_key: values?.[1] }]
         };
       }
 
@@ -15913,6 +16025,519 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "session_policy_exception_status_unavailable",
       requestId: "req_session_policy_exception_status_persist_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker approval status reviews disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/approvals/approval_review_worker/status", {
+        body: JSON.stringify({
+          status: "approved"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_approval_status_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker approval status bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/approvals/approval_review_worker/status", {
+        body: JSON.stringify({
+          secret: "should_not_cross_boundary",
+          status: "approved"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      approvalStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("reviews Worker approval statuses through Hyperdrive with completed review task and sealed audit", async () => {
+    const approvalId = "approval_review_worker";
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T15:00:00.000Z";
+    const existingApproval = {
+      id: approvalId,
+      organizationUnitId: "org_school_northview_elementary",
+      organizationUnitName: "Northview Elementary",
+      requestType: "resource",
+      requesterId: "teacher_northview_001",
+      requesterName: "Ava Teacher",
+      resource: {
+        governance: {
+          status: "cleared"
+        },
+        id: "resource_ela_central_idea",
+        title: "Central Idea Practice"
+      },
+      resourceType: "worksheet",
+      riskFlags: ["copyright"],
+      status: "pending",
+      subject: "english_language_arts",
+      submittedAt: "2026-06-25T10:00:00.000Z",
+      tenantId: "tenant_northview",
+      title: "Central Idea Worksheet Review"
+    };
+    const taskId = `task_${approvalId}`;
+    const notificationId = `notification_${approvalId}`;
+    const fakeClient = fakePostgresClient({
+      approvalStatusApprovalRows: [
+        snapshotApprovalOperationalRow({
+          externalKey: approvalId,
+          payload: existingApproval,
+          status: "pending"
+        })
+      ],
+      approvalStatusReviewTaskRows: [
+        snapshotReviewTaskOperationalRow({
+          externalKey: taskId,
+          payload: {
+            approvalId,
+            approvalRequestType: "resource",
+            assignedRole: "reviewer",
+            assignedToName: "Northview Reviewer",
+            assignedToUserId: "user_reviewer",
+            createdAt: "2026-06-25T10:01:00.000Z",
+            dueAt: "2026-06-25T18:00:00.000Z",
+            id: taskId,
+            notificationId,
+            organizationUnitId: "org_school_northview_elementary",
+            organizationUnitName: "Northview Elementary",
+            priority: "normal",
+            slaHours: 8,
+            status: "in_progress",
+            taskType: "resource_approval",
+            tenantId: "tenant_northview",
+            title: "Review Central Idea Worksheet"
+          },
+          status: "in_progress"
+        })
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_approval_status_audit_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["reviewer"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/approvals/${approvalId}/status`, {
+        body: JSON.stringify({
+          status: "approved"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-approval-status",
+          "X-Digentra-Request-Id": "req_approval_status_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      approvalStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        approval: {
+          id: string;
+          status: string;
+          tenantId: string;
+        };
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const operationalWrites = calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditInserts = calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+    const approvalWrite = operationalWrites.find((call) => call.values?.[3] === "approval_request");
+    const taskWrite = operationalWrites.find((call) => call.values?.[3] === "review_task");
+    const notificationWrite = operationalWrites.find((call) => call.values?.[3] === "admin_notification");
+    const approvalPayload = approvalWrite?.values?.[15] as Record<string, unknown>;
+    const taskPayload = taskWrite?.values?.[15] as Record<string, unknown>;
+    const notificationPayload = notificationWrite?.values?.[15] as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      result: {
+        approval: expect.objectContaining({
+          id: approvalId,
+          status: "approved",
+          tenantId: "tenant_northview"
+        })
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain("token_hash");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["reviewer"],
+      "approval.review"
+    ]);
+    expect(sql.some((entry) => entry.includes("record_type = 'approval_request'") && entry.includes("records.external_key = $2") && entry.includes("FOR UPDATE"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("record_type = 'review_task'") && entry.includes("payload->>'approvalId' = $2") && entry.includes("FOR UPDATE"))).toBe(true);
+    expect(operationalWrites).toHaveLength(3);
+    expect(approvalPayload).toMatchObject({
+      id: approvalId,
+      requestType: "resource",
+      status: "approved",
+      tenantId: "tenant_northview"
+    });
+    expect(approvalWrite?.values?.[1]).toBe(expectedTenantUuid);
+    expect(approvalWrite?.values?.[2]).toBe(approvalId);
+    expect(approvalWrite?.values?.[4]).toBe("approved");
+    expect(approvalWrite?.values?.[14]).toBe(existingApproval.submittedAt);
+    expect(approvalWrite?.values?.[16]).toBe(operationalRecordPayloadDigest(approvalPayload));
+    expect(taskPayload).toMatchObject({
+      approvalId,
+      completedAt: now,
+      completedById: "user_admin",
+      completedByName: "Northview Admin",
+      id: taskId,
+      status: "completed"
+    });
+    expect(taskWrite?.values?.[4]).toBe("completed");
+    expect(taskWrite?.values?.[13]).toBe(now);
+    expect(notificationPayload).toMatchObject({
+      entityId: taskId,
+      entityType: "review_task",
+      id: notificationId,
+      readAt: now,
+      resolvedAt: now,
+      status: "resolved"
+    });
+    expect(notificationWrite?.values?.[4]).toBe("resolved");
+    expect(auditInserts.map((call) => call.values?.[5])).toEqual([
+      "review.task.completed",
+      "approval.status.updated"
+    ]);
+    expect(auditInserts[0]?.values?.[8]).toBeNull();
+    expect(auditInserts[0]?.values?.[9]).toBe("unit-approval-status");
+    expect(auditInserts[1]?.values?.[11]).toBe("previous_approval_status_audit_hash");
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects blocked resource Worker approval status approvals without mutating or auditing", async () => {
+    const approvalId = "approval_blocked_resource";
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      approvalStatusApprovalRows: [
+        snapshotApprovalOperationalRow({
+          externalKey: approvalId,
+          payload: {
+            id: approvalId,
+            requestType: "resource",
+            requesterName: "Ava Teacher",
+            resource: {
+              governance: {
+                status: "blocked"
+              },
+              id: "resource_blocked",
+              title: "Unsafe Resource"
+            },
+            resourceType: "worksheet",
+            riskFlags: ["ai_safety"],
+            status: "pending",
+            subject: "science",
+            submittedAt: "2026-06-25T10:00:00.000Z",
+            tenantId: "tenant_northview",
+            title: "Blocked Resource Review"
+          },
+          status: "pending"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["reviewer"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/approvals/${approvalId}/status`, {
+        body: JSON.stringify({
+          status: "approved"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      approvalStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text).join("\n");
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "approval_resource_governance_blocked",
+      success: false
+    });
+    expect(sql).not.toContain("INSERT INTO enterprise_operational_records");
+    expect(sql).not.toContain("INSERT INTO enterprise_audit_log");
+    expect(fakeClient.calls.at(-1)).toEqual({ text: "ROLLBACK", values: undefined });
+  });
+
+  it("publishes Worker template version approvals in the same PostgreSQL transaction", async () => {
+    const approvalId = "approval_template_worker";
+    const templateId = "template_worker_ela";
+    const templateVersionId = "template_worker_ela_v2";
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T15:30:00.000Z";
+    const fakeClient = fakePostgresClient({
+      approvalStatusApprovalRows: [
+        snapshotApprovalOperationalRow({
+          externalKey: approvalId,
+          payload: {
+            id: approvalId,
+            requestType: "template_version",
+            requesterName: "Ava Teacher",
+            resourceType: "worksheet",
+            riskFlags: [],
+            status: "pending",
+            subject: "english_language_arts",
+            submittedAt: "2026-06-25T10:00:00.000Z",
+            templateId,
+            templateTitle: "Central Idea Template",
+            templateVersion: 2,
+            templateVersionId,
+            tenantId: "tenant_northview",
+            title: "Central Idea Template Version Review"
+          },
+          status: "pending"
+        })
+      ],
+      approvalStatusReviewTaskRows: [
+        snapshotReviewTaskOperationalRow({
+          externalKey: `task_${approvalId}`,
+          payload: {
+            approvalId,
+            approvalRequestType: "template_version",
+            assignedRole: "curriculum_lead",
+            createdAt: "2026-06-25T10:01:00.000Z",
+            dueAt: "2026-06-25T18:00:00.000Z",
+            id: `task_${approvalId}`,
+            notificationId: `notification_${approvalId}`,
+            priority: "high",
+            slaHours: 8,
+            sourceTemplateId: templateId,
+            sourceTemplateVersion: 2,
+            sourceTemplateVersionId: templateVersionId,
+            status: "open",
+            taskType: "template_version_approval",
+            tenantId: "tenant_northview",
+            title: "Review Central Idea Template v2"
+          },
+          status: "open"
+        })
+      ],
+      approvalStatusTemplateRows: [
+        {
+          current_version: 2,
+          external_key: templateId,
+          governance: {
+            governanceStatus: "needs_review",
+            tags: ["ela"]
+          },
+          lifecycle_status: "needs_review",
+          name: "Central Idea Template",
+          template: {
+            currentVersionApprovalId: approvalId,
+            currentVersionApprovalStatus: "pending",
+            currentVersionId: templateVersionId,
+            gradeBand: "Grade 4",
+            id: templateId,
+            resourceType: "worksheet",
+            subject: "english_language_arts",
+            version: 2
+          },
+          visibility: "school"
+        }
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_template_approval_status_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["curriculum_lead"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/approvals/${approvalId}/status`, {
+        body: JSON.stringify({
+          status: "approved"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_template_approval_status_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      approvalStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const templateUpdate = fakeClient.calls.find((call) =>
+      call.text.includes("UPDATE enterprise_resource_templates templates")
+    );
+    const updatedGovernance = templateUpdate?.values?.[3] as Record<string, unknown>;
+    const updatedTemplate = templateUpdate?.values?.[4] as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        approval: {
+          id: approvalId,
+          status: "approved"
+        }
+      },
+      success: true
+    });
+    expect(templateUpdate?.values?.slice(1, 3)).toEqual([
+      templateId,
+      "published"
+    ]);
+    expect(updatedGovernance).toMatchObject({
+      governanceStatus: "school_safe"
+    });
+    expect(updatedTemplate).toMatchObject({
+      approved: true,
+      approvedVersion: 2,
+      approvedVersionId: templateVersionId,
+      currentVersionApprovalId: approvalId,
+      currentVersionApprovalStatus: "approved",
+      governanceNote: "Template version approved through curriculum review.",
+      governanceStatus: "school_safe",
+      lifecycleStatus: "published"
+    });
+    expect(fakeClient.calls.map((call) => call.text)).toContain("COMMIT");
+  });
+
+  it("rolls back Worker approval status reviews when operational persistence fails", async () => {
+    const approvalId = "approval_review_worker";
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      approvalStatusApprovalRows: [
+        snapshotApprovalOperationalRow({
+          externalKey: approvalId,
+          payload: {
+            id: approvalId,
+            requestType: "resource",
+            requesterName: "Ava Teacher",
+            resourceType: "worksheet",
+            riskFlags: [],
+            status: "pending",
+            subject: "english_language_arts",
+            submittedAt: "2026-06-25T10:00:00.000Z",
+            tenantId: "tenant_northview",
+            title: "Central Idea Worksheet Review"
+          },
+          status: "pending"
+        })
+      ],
+      failApprovalStatusOperationalUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["reviewer"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T15:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/approvals/${approvalId}/status`, {
+        body: JSON.stringify({
+          status: "approved"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_approval_status_persist_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      approvalStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "approval_status_unavailable",
+      requestId: "req_approval_status_persist_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
