@@ -43,6 +43,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL?: string;
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL?: string;
+  ENABLE_WORKER_AI_FAL_WEBHOOK_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_JOBS_READ_MODEL?: string;
   ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL?: string;
@@ -97,6 +98,7 @@ type ApiWorkerBindings = {
   ENTERPRISE_MEDIA_STORAGE_ENDPOINT?: string;
   ENTERPRISE_MEDIA_STORAGE_REGION?: string;
   ENTERPRISE_MEDIA_STORAGE_SECRET_ACCESS_KEY?: string;
+  FAL_WEBHOOK_SECRET?: string;
   HYPERDRIVE?: HyperdriveBinding;
   REQUIRE_HYPERDRIVE?: string;
   WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS?: string;
@@ -129,6 +131,7 @@ type ApiWorkerConfig = {
   curriculumCoverageReadModelEnabled: boolean;
   aiBudgetReadModelEnabled: boolean;
   aiEvaluationRegressionsReadModelEnabled: boolean;
+  aiFalWebhookWriteModelEnabled: boolean;
   aiJobSubmissionWriteModelEnabled: boolean;
   aiJobsReadModelEnabled: boolean;
   aiMediaAssetAccessReadModelEnabled: boolean;
@@ -1283,6 +1286,22 @@ type EnterpriseMediaAssetLifecycleInput = {
 
 type EnterpriseMediaAssetLifecycleAction = "delete" | "quarantine";
 
+type EnterpriseWebhookEventStatus = "received" | "processed" | "failed" | "ignored";
+
+type EnterpriseWebhookEvent = {
+  errorMessage?: string;
+  eventType: string;
+  externalEventId?: string;
+  headers: Record<string, unknown>;
+  id: string;
+  payload: Record<string, unknown>;
+  processedAt?: string;
+  providerKey: EnterpriseAiProviderKey;
+  receivedAt: string;
+  status: EnterpriseWebhookEventStatus;
+  tenantId?: string;
+};
+
 type EnterpriseOutboxEvent = {
   aggregateId?: string;
   aggregateType: string;
@@ -1297,6 +1316,13 @@ type EnterpriseOutboxEvent = {
   processedAt?: string;
   status: EnterpriseOutboxEventStatus;
   tenantId: string;
+};
+
+type ProcessEnterpriseAiWebhookResult = {
+  job?: EnterpriseAiJob;
+  mediaAssets: EnterpriseMediaAsset[];
+  outboxEvents: EnterpriseOutboxEvent[];
+  webhookEvent: EnterpriseWebhookEvent;
 };
 
 type EnterpriseAiProviderSlaMetric = {
@@ -2117,6 +2143,26 @@ type AiOutboxEventRow = QueryResultRow & {
   status: unknown;
   tenant_external_key: unknown;
 };
+
+type WebhookEventRow = QueryResultRow & {
+  error_message: string | null;
+  event_type: string | null;
+  external_event_id: string | null;
+  headers: unknown;
+  id: string | null;
+  payload: unknown;
+  processed_at: Date | string | null;
+  provider_key: string | null;
+  received_at: Date | string | null;
+  status: string | null;
+  tenant_external_key: string | null;
+};
+
+type WorkerFalWebhookRegistration = {
+  event: EnterpriseWebhookEvent;
+  replayed: boolean;
+};
+
 type AiOutboxEventsFilter = {
   limit?: number;
   status?: EnterpriseOutboxEventStatus;
@@ -3371,6 +3417,144 @@ INSERT INTO enterprise_outbox_events (
 VALUES ($1, 'ai_generation_job', $2, 'ai.generation.queued', $3::jsonb, 'pending')
 RETURNING id::text AS id
 `;
+const falWebhookEventInsertSql = `
+INSERT INTO enterprise_webhook_events (
+  tenant_id, provider_key, event_type, external_event_id, status,
+  headers, payload, error_message, received_at, processed_at
+)
+VALUES ($1, 'fal', $2, $3, 'received', $4::jsonb, $5::jsonb, NULL, now(), NULL)
+ON CONFLICT DO NOTHING
+RETURNING id::text AS id, $6::text AS tenant_external_key, provider_key,
+  event_type, external_event_id, status, headers, payload, error_message,
+  received_at, processed_at
+`;
+const falWebhookEventReplaySelectSql = `
+SELECT events.id::text AS id, tenants.external_key AS tenant_external_key,
+  events.provider_key, events.event_type, events.external_event_id,
+  events.status, events.headers, events.payload, events.error_message,
+  events.received_at, events.processed_at
+FROM enterprise_webhook_events events
+JOIN enterprise_tenants tenants
+  ON tenants.id = events.tenant_id
+  AND tenants.deleted_at IS NULL
+WHERE events.provider_key = 'fal'
+  AND events.external_event_id = $1
+FOR UPDATE
+`;
+const falWebhookEventReplayResetSql = `
+UPDATE enterprise_webhook_events events
+SET event_type = $3,
+  status = 'received',
+  headers = $4::jsonb,
+  payload = $5::jsonb,
+  error_message = NULL,
+  received_at = now(),
+  processed_at = NULL
+WHERE events.id::text = $1
+  AND events.tenant_id = $2
+RETURNING events.id::text AS id, $6::text AS tenant_external_key,
+  events.provider_key, events.event_type, events.external_event_id,
+  events.status, events.headers, events.payload, events.error_message,
+  events.received_at, events.processed_at
+`;
+const falWebhookEventStatusUpdateSql = `
+UPDATE enterprise_webhook_events events
+SET status = $2,
+  error_message = $3,
+  processed_at = CASE WHEN $2 IN ('processed', 'failed', 'ignored') THEN now() ELSE processed_at END
+WHERE events.id::text = $1
+  AND events.tenant_id = $4
+RETURNING events.id::text AS id, $5::text AS tenant_external_key,
+  events.provider_key, events.event_type, events.external_event_id,
+  events.status, events.headers, events.payload, events.error_message,
+  events.received_at, events.processed_at
+`;
+const falAiGenerationJobByExternalRequestSql = `
+SELECT jobs.id::text AS id, tenants.external_key AS tenant_external_key,
+  requesters.external_key AS requested_by_external_key,
+  jobs.provider_key, jobs.model_id, jobs.status,
+  jobs.external_request_id, jobs.external_gateway_request_id,
+  jobs.prompt_hash, jobs.input, jobs.output, jobs.error_message,
+  jobs.cost_cents, jobs.latency_ms, jobs.metadata,
+  jobs.created_at, jobs.updated_at, jobs.completed_at
+FROM enterprise_ai_generation_jobs jobs
+JOIN enterprise_tenants tenants
+  ON tenants.id = jobs.tenant_id
+  AND tenants.deleted_at IS NULL
+LEFT JOIN enterprise_users requesters
+  ON requesters.id = jobs.requested_by_user_id
+  AND requesters.tenant_id = jobs.tenant_id
+  AND requesters.deleted_at IS NULL
+WHERE jobs.tenant_id = $1
+  AND jobs.provider_key = 'fal'
+  AND jobs.external_request_id = $2
+LIMIT 1
+FOR UPDATE OF jobs
+`;
+const falAiGenerationJobUpdateSql = `
+UPDATE enterprise_ai_generation_jobs
+SET status = $2,
+  output = CASE WHEN $2 = 'succeeded' THEN $3::jsonb ELSE output END,
+  error_message = CASE WHEN $2 = 'failed' THEN $4 ELSE NULL END,
+  cost_cents = COALESCE($5, cost_cents),
+  latency_ms = COALESCE($6, latency_ms),
+  metadata = metadata || $7::jsonb,
+  updated_at = now(),
+  completed_at = CASE WHEN $2 IN ('succeeded', 'failed', 'cancelled') THEN now() ELSE completed_at END
+WHERE id::text = $1
+  AND tenant_id = $8
+RETURNING id::text AS id
+`;
+const falAiBudgetCommitSql = `
+UPDATE enterprise_ai_budget_ledger
+SET status = 'committed',
+  amount_cents = COALESCE($2, amount_cents),
+  metadata = metadata || $3::jsonb,
+  updated_at = now()
+WHERE generation_job_id::text = $1
+  AND tenant_id = $4
+RETURNING id::text AS id
+`;
+const falAiBudgetReleaseSql = `
+UPDATE enterprise_ai_budget_ledger
+SET status = 'released',
+  amount_cents = 0,
+  metadata = metadata || $2::jsonb,
+  updated_at = now()
+WHERE generation_job_id::text = $1
+  AND tenant_id = $3
+  AND status <> 'committed'
+RETURNING id::text AS id
+`;
+const falMediaAssetUpsertSql = `
+INSERT INTO enterprise_media_assets (
+  tenant_id, created_by_user_id, generation_job_id, storage_provider,
+  storage_key, content_type, byte_size, checksum, status, metadata
+)
+VALUES ($1, NULL, $2, $3, $4, $5, $6, $7, 'available', $8::jsonb)
+ON CONFLICT (tenant_id, storage_provider, storage_key)
+DO UPDATE SET
+  generation_job_id = EXCLUDED.generation_job_id,
+  content_type = EXCLUDED.content_type,
+  byte_size = EXCLUDED.byte_size,
+  checksum = EXCLUDED.checksum,
+  status = 'available',
+  metadata = EXCLUDED.metadata,
+  deleted_at = NULL
+RETURNING id::text AS id, $9::text AS tenant_external_key,
+  NULL::text AS created_by_external_key, generation_job_id::text AS generation_job_id,
+  storage_provider, storage_key, content_type, byte_size, checksum,
+  status, metadata, created_at, deleted_at
+`;
+const falOutboxEventInsertSql = `
+INSERT INTO enterprise_outbox_events (
+  tenant_id, aggregate_type, aggregate_id, event_type, payload, status
+)
+VALUES ($1, $2, $3, $4, $5::jsonb, 'pending')
+RETURNING id::text AS id, $6::text AS tenant_external_key,
+  aggregate_type, aggregate_id, event_type, payload, status, attempts,
+  available_at, created_at, last_attempted_at, last_error, processed_at
+`;
 const aiMediaAssetsReadModelSql = `
 SELECT assets.id::text AS id, tenants.external_key AS tenant_external_key,
   creators.external_key AS created_by_external_key,
@@ -4482,6 +4666,8 @@ const forbiddenRuntimeBindings = [
 const defaultCorsHeaders = [
   "Authorization",
   "Content-Type",
+  "X-Digentra-Ai-Signature",
+  "X-Digentra-Ai-Timestamp",
   "X-Digentra-Actor-Id",
   "X-Digentra-Request-Id",
   "X-Digentra-Session-Id",
@@ -4600,6 +4786,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     aiBudgetReadModelEnabled: boolEnabled(env.ENABLE_WORKER_AI_BUDGET_READ_MODEL, false),
     aiEvaluationRegressionsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL,
+      false
+    ),
+    aiFalWebhookWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_FAL_WEBHOOK_WRITE_MODEL,
       false
     ),
     aiJobSubmissionWriteModelEnabled: boolEnabled(
@@ -15698,6 +15888,1123 @@ function mediaAssetFromRow(
   };
 }
 
+function webhookEventPayloadError(): Error {
+  return new Error("invalid_ai_webhook_event_payload");
+}
+
+function webhookEventStatus(value: unknown): EnterpriseWebhookEventStatus {
+  const candidate = nonEmptyString(value);
+
+  if (
+    candidate === "received" ||
+    candidate === "processed" ||
+    candidate === "failed" ||
+    candidate === "ignored"
+  ) {
+    return candidate;
+  }
+
+  throw webhookEventPayloadError();
+}
+
+function webhookJsonObject(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw webhookEventPayloadError();
+  }
+
+  assertNoOutboxSecretFields(value, webhookEventPayloadError);
+  return value;
+}
+
+function webhookEventFromRow(
+  row: WebhookEventRow,
+  tenantExternalKey: string
+): EnterpriseWebhookEvent {
+  const id = nonEmptyString(row.id);
+  const tenantId = nonEmptyString(row.tenant_external_key);
+  const providerKey = aiModelConfigProviderKey(row.provider_key);
+  const eventType = nonEmptyString(row.event_type);
+  const externalEventId = nonEmptyString(row.external_event_id);
+  const status = webhookEventStatus(row.status);
+  const receivedAt = isoTimestamp(row.received_at);
+  const processedAt = isoTimestamp(row.processed_at);
+  const receivedAtMs = receivedAt ? timestampMs(receivedAt) : undefined;
+  const processedAtMs = processedAt ? timestampMs(processedAt) : undefined;
+  const headers = webhookJsonObject(row.headers);
+  const payload = webhookJsonObject(row.payload);
+  const errorMessage = nonEmptyString(row.error_message);
+
+  if (
+    !id ||
+    tenantId !== tenantExternalKey ||
+    providerKey !== "fal" ||
+    !eventType ||
+    !receivedAt ||
+    receivedAtMs === undefined ||
+    receivedAtMs > Date.now() + 300_000 ||
+    (processedAtMs !== undefined && processedAtMs < receivedAtMs) ||
+    (status === "received" && processedAt !== undefined) ||
+    (status !== "received" && processedAt === undefined) ||
+    (status === "failed" && !errorMessage)
+  ) {
+    throw webhookEventPayloadError();
+  }
+
+  return {
+    ...(errorMessage ? { errorMessage } : {}),
+    eventType,
+    ...(externalEventId ? { externalEventId } : {}),
+    headers,
+    id,
+    payload,
+    ...(processedAt ? { processedAt } : {}),
+    providerKey,
+    receivedAt,
+    status,
+    ...(tenantId ? { tenantId } : {})
+  };
+}
+
+function optionalWorkerNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function workerFalWebhookInputError(): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(400, "invalid_ai_webhook_payload");
+}
+
+const workerFalWebhookPayloadMaxBytes = 1_048_576;
+const workerFalWebhookPayloadMaxDepth = 8;
+const workerFalWebhookPayloadMaxEntries = 1_000;
+const workerSignedWebhookTimestampPattern =
+  /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?Z$/;
+const workerSignedWebhookSignaturePattern = /^(?:sha256=)?[A-Fa-f0-9]{64}$/;
+
+function assertWorkerFalWebhookPayloadValue(
+  value: unknown,
+  state: { entries: number; seen: WeakSet<object> },
+  depth = 0
+): void {
+  if (depth > workerFalWebhookPayloadMaxDepth) {
+    throw workerFalWebhookInputError();
+  }
+
+  if (value === null || value === undefined) {
+    return;
+  }
+
+  if (typeof value === "string") {
+    if (value.length > 64_000) {
+      throw workerFalWebhookInputError();
+    }
+
+    return;
+  }
+
+  if (typeof value === "number") {
+    if (!Number.isFinite(value)) {
+      throw workerFalWebhookInputError();
+    }
+
+    return;
+  }
+
+  if (typeof value === "boolean") {
+    return;
+  }
+
+  if (typeof value !== "object") {
+    throw workerFalWebhookInputError();
+  }
+
+  if (state.seen.has(value)) {
+    throw workerFalWebhookInputError();
+  }
+
+  state.seen.add(value);
+
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      state.entries += 1;
+
+      if (state.entries > workerFalWebhookPayloadMaxEntries) {
+        throw workerFalWebhookInputError();
+      }
+
+      assertWorkerFalWebhookPayloadValue(item, state, depth + 1);
+    }
+
+    return;
+  }
+
+  for (const [key, nestedValue] of Object.entries(value)) {
+    if (!key.trim() || key.length > 120) {
+      throw workerFalWebhookInputError();
+    }
+
+    state.entries += 1;
+
+    if (state.entries > workerFalWebhookPayloadMaxEntries) {
+      throw workerFalWebhookInputError();
+    }
+
+    assertWorkerFalWebhookPayloadValue(nestedValue, state, depth + 1);
+  }
+}
+
+async function falWebhookPayloadFromRequest(request: Request): Promise<Record<string, unknown>> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > workerFalWebhookPayloadMaxBytes) {
+    throw workerFalWebhookInputError();
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (!contentType.includes("application/json")) {
+    throw workerFalWebhookInputError();
+  }
+
+  const rawBody = await request.text();
+
+  if (!rawBody.trim() || rawBody.length > workerFalWebhookPayloadMaxBytes) {
+    throw workerFalWebhookInputError();
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw workerFalWebhookInputError();
+  }
+
+  if (!isRecord(parsed)) {
+    throw workerFalWebhookInputError();
+  }
+
+  assertWorkerFalWebhookPayloadValue(parsed, {
+    entries: 0,
+    seen: new WeakSet<object>()
+  });
+
+  return parsed;
+}
+
+function requiredWorkerSignedWebhookHeader(
+  request: Request,
+  name: string,
+  pattern: RegExp,
+  missingCode: string,
+  invalidCode: string
+): string {
+  const value = request.headers.get(name)?.trim();
+
+  if (!value) {
+    throw new WorkerAuthorizationError(400, missingCode);
+  }
+
+  if (/[\u0000-\u001f\u007f]/.test(value) || value.length > 240 || !pattern.test(value)) {
+    throw new WorkerAuthorizationError(400, invalidCode);
+  }
+
+  return value;
+}
+
+function canonicalAiWebhookJson(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalAiWebhookJson).join(",")}]`;
+  }
+
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+
+    return `{${Object.keys(record)
+      .filter((key) => record[key] !== undefined)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalAiWebhookJson(record[key])}`)
+      .join(",")}}`;
+  }
+
+  return JSON.stringify(value);
+}
+
+async function verifyWorkerAiWebhookSignature(input: {
+  payload: Record<string, unknown>;
+  secret?: string;
+  signature: string;
+  timestamp: string;
+}): Promise<void> {
+  const secret = input.secret?.trim();
+
+  if (!secret) {
+    throw new WorkerAuthorizationError(409, "ai_provider_webhook_secret_not_configured");
+  }
+
+  const timestamp = Date.parse(input.timestamp);
+
+  if (!Number.isFinite(timestamp)) {
+    throw new WorkerAuthorizationError(400, "ai_provider_webhook_timestamp_invalid");
+  }
+
+  if (Math.abs(Date.now() - timestamp) > 10 * 60 * 1000) {
+    throw new WorkerAuthorizationError(401, "ai_provider_webhook_timestamp_outside_replay_window");
+  }
+
+  const providedSignature = input.signature.trim().replace(/^sha256=/i, "").toLowerCase();
+  const expectedSignature = hexBytes(
+    await hmacSha256(
+      secret,
+      `${input.timestamp}.${canonicalAiWebhookJson(input.payload)}`
+    )
+  );
+
+  if (!(await timingSafeTokenMatch(providedSignature, expectedSignature))) {
+    throw new WorkerAuthorizationError(401, "ai_provider_webhook_signature_invalid");
+  }
+}
+
+function safeFalResultUrl(value: unknown): string | undefined {
+  const raw = nonEmptyString(value);
+
+  if (!raw) {
+    return undefined;
+  }
+
+  try {
+    const url = new URL(raw);
+
+    if (url.protocol !== "https:" && url.protocol !== "http:") {
+      return undefined;
+    }
+
+    url.username = "";
+    url.password = "";
+    url.search = "";
+    url.hash = "";
+
+    return url.toString();
+  } catch {
+    return undefined;
+  }
+}
+
+function sanitizeFalMediaAssetForPersistence(value: unknown): Record<string, unknown> | undefined {
+  const asset = typeof value === "string" ? { url: value } : isRecord(value) ? value : {};
+  const output: Record<string, unknown> = {};
+  const url = safeFalResultUrl(asset.url ?? asset.sourceUrl ?? asset.file_url ?? asset.fileUrl);
+  const storageKey = nonEmptyString(asset.storageKey) ?? nonEmptyString(asset.storage_key);
+  const storageProvider = nonEmptyString(asset.storageProvider) ?? nonEmptyString(asset.storage_provider);
+  const contentType = nonEmptyString(asset.contentType) ?? nonEmptyString(asset.content_type);
+  const fileName = nonEmptyString(asset.fileName) ?? nonEmptyString(asset.file_name);
+  const width = optionalWorkerNumber(asset.width);
+  const height = optionalWorkerNumber(asset.height);
+  const durationSeconds =
+    optionalWorkerNumber(asset.durationSeconds) ?? optionalWorkerNumber(asset.duration_seconds);
+  const byteSize =
+    optionalWorkerNumber(asset.byteSize) ??
+    optionalWorkerNumber(asset.byte_size) ??
+    optionalWorkerNumber(asset.file_size);
+  const checksum = nonEmptyString(asset.checksum) ?? nonEmptyString(asset.sha256);
+
+  if (url) {
+    output.url = url;
+  }
+
+  if (storageKey) {
+    output.storageKey = storageKey;
+  }
+
+  if (storageProvider) {
+    output.storageProvider = storageProvider;
+  }
+
+  if (contentType) {
+    output.contentType = contentType;
+  }
+
+  if (fileName) {
+    output.fileName = fileName;
+  }
+
+  if (width !== undefined) {
+    output.width = width;
+  }
+
+  if (height !== undefined) {
+    output.height = height;
+  }
+
+  if (durationSeconds !== undefined) {
+    output.durationSeconds = durationSeconds;
+  }
+
+  if (byteSize !== undefined) {
+    output.byteSize = byteSize;
+  }
+
+  if (checksum) {
+    output.checksum = checksum;
+  }
+
+  return Object.keys(output).length ? output : undefined;
+}
+
+function sanitizeFalMediaAssetListForPersistence(value: unknown): Record<string, unknown>[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+
+  const assets = value
+    .map((item) => sanitizeFalMediaAssetForPersistence(item))
+    .filter((item): item is Record<string, unknown> => Boolean(item));
+
+  return assets.length ? assets : undefined;
+}
+
+function sanitizeFalResultDataForPersistence(value: unknown): Record<string, unknown> {
+  const data = isRecord(value) ? value : {};
+  const output: Record<string, unknown> = {};
+  const images = sanitizeFalMediaAssetListForPersistence(data.images);
+  const mediaAssets = sanitizeFalMediaAssetListForPersistence(data.mediaAssets ?? data.media_assets);
+  const seed = optionalWorkerNumber(data.seed);
+
+  if (images) {
+    output.images = images;
+  }
+
+  for (const key of ["image", "video", "audio", "model3d"] as const) {
+    const asset = sanitizeFalMediaAssetForPersistence(data[key]);
+
+    if (asset) {
+      output[key] = asset;
+    }
+  }
+
+  if (mediaAssets) {
+    output.mediaAssets = mediaAssets;
+  }
+
+  if (seed !== undefined) {
+    output.seed = seed;
+  }
+
+  return output;
+}
+
+function sanitizeFalWebhookPayloadForPersistence(payload: Record<string, unknown>): Record<string, unknown> {
+  const error = isRecord(payload.error) ? payload.error : {};
+  const output: Record<string, unknown> = {};
+  const requestId =
+    nonEmptyString(payload.requestId) ?? nonEmptyString(payload.request_id) ?? nonEmptyString(payload.id);
+  const eventId = nonEmptyString(payload.eventId) ?? nonEmptyString(payload.event_id);
+  const eventType =
+    nonEmptyString(payload.eventType) ?? nonEmptyString(payload.event_type) ?? nonEmptyString(payload.type);
+  const status = nonEmptyString(payload.status);
+  const costCents = optionalWorkerNumber(payload.costCents) ?? optionalWorkerNumber(payload.cost_cents);
+  const latencyMs = optionalWorkerNumber(payload.latencyMs) ?? optionalWorkerNumber(payload.latency_ms);
+  const errorCode =
+    nonEmptyString(payload.errorCode) ?? nonEmptyString(payload.error_code) ?? nonEmptyString(error.code);
+  const data = sanitizeFalResultDataForPersistence(payload.data ?? payload.output ?? payload.result);
+  const mediaAssets = sanitizeFalMediaAssetListForPersistence(payload.mediaAssets ?? payload.media_assets);
+
+  if (requestId) {
+    output.requestId = requestId;
+  }
+
+  if (eventId) {
+    output.eventId = eventId;
+  }
+
+  if (eventType) {
+    output.eventType = eventType;
+  }
+
+  if (status) {
+    output.status = status;
+  }
+
+  if (costCents !== undefined) {
+    output.costCents = costCents;
+  }
+
+  if (latencyMs !== undefined) {
+    output.latencyMs = latencyMs;
+  }
+
+  if (Object.keys(data).length) {
+    output.data = data;
+  }
+
+  if (mediaAssets) {
+    output.mediaAssets = mediaAssets;
+  }
+
+  if (errorCode) {
+    output.errorCode = errorCode;
+  }
+
+  output.redacted = true;
+
+  return output;
+}
+
+function sanitizeFalWebhookHeadersForPersistence(headers: Record<string, unknown>): Record<string, unknown> {
+  const output: Record<string, unknown> = {};
+  const allowedHeaders = new Set([
+    "content-type",
+    "user-agent",
+    "x-digentra-ai-timestamp",
+    "x-fal-event-id",
+    "x-fal-request-id",
+    "x-request-id"
+  ]);
+
+  for (const [key, value] of Object.entries(headers)) {
+    const normalizedKey = key.toLowerCase();
+
+    if (!allowedHeaders.has(normalizedKey)) {
+      continue;
+    }
+
+    const stringValue = nonEmptyString(value);
+
+    if (stringValue) {
+      output[normalizedKey] = stringValue.slice(0, 512);
+    }
+  }
+
+  output.redacted = true;
+
+  return output;
+}
+
+function falWebhookExternalRequestId(payload: Record<string, unknown>): string {
+  const requestId =
+    nonEmptyString(payload.request_id) ??
+    nonEmptyString(payload.requestId) ??
+    nonEmptyString(payload.external_request_id) ??
+    nonEmptyString(payload.externalRequestId);
+
+  if (!requestId) {
+    throw new WorkerAuthorizationError(400, "fal_webhook_request_id_required");
+  }
+
+  return requestId;
+}
+
+function falWebhookStatus(payload: Record<string, unknown>): EnterpriseAiJobStatus {
+  const status = (nonEmptyString(payload.status) ?? "succeeded").toLowerCase();
+
+  if (status === "completed" || status === "success" || status === "succeeded") {
+    return "succeeded";
+  }
+
+  if (status === "failed" || status === "error") {
+    return "failed";
+  }
+
+  if (status === "cancelled" || status === "canceled") {
+    return "cancelled";
+  }
+
+  if (status === "running" || status === "in_progress") {
+    return "running";
+  }
+
+  return "queued";
+}
+
+function falWebhookData(payload: Record<string, unknown>): Record<string, unknown> {
+  return sanitizeFalResultDataForPersistence(payload.data ?? payload.output ?? payload.result);
+}
+
+function sanitizeAiProviderCostCentsForWebhook(value: unknown): number | undefined {
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    value >= 0 &&
+    value <= 99_999_999.9999 &&
+    Number(value.toFixed(4)) === value
+    ? value
+    : undefined;
+}
+
+function sanitizeAiProviderLatencyMsForWebhook(value: unknown): number | undefined {
+  return typeof value === "number" &&
+    Number.isFinite(value) &&
+    Number.isInteger(value) &&
+    value >= 0 &&
+    value <= 2_147_483_647
+    ? value
+    : undefined;
+}
+
+function redactWorkerAiProviderErrorMessage(message: string): string {
+  const redacted = message
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi, "Bearer [redacted]")
+    .replace(/\bBasic\s+[A-Za-z0-9._~+/-]+=*/gi, "Basic [redacted]")
+    .replace(/\bsk-(?:proj-)?[A-Za-z0-9_-]{8,}\b/g, "[redacted]")
+    .replace(/\bvault:\/\/[^\s,;]+/gi, "vault://[redacted]")
+    .replace(/\b([a-z][a-z0-9+.-]*):\/\/([^/\s:@]+):([^/\s@]+)@/gi, "$1://[redacted]@")
+    .replace(
+      /\b(api[_-]?key|authorization|client[_-]?secret|password|secret|signature|token)=['"]?[^'"\s,;]+/gi,
+      "$1=[redacted]"
+    )
+    .trim();
+
+  return redacted.slice(0, 2_000) || "AI provider request failed.";
+}
+
+function falWebhookMediaAssetInputRows(input: {
+  data: Record<string, unknown>;
+  payload: Record<string, unknown>;
+}): Record<string, unknown>[] {
+  const explicitAssets =
+    input.payload.mediaAssets ??
+    input.payload.media_assets ??
+    input.data.mediaAssets ??
+    input.data.media_assets;
+  const sanitizedExplicitAssets = sanitizeFalMediaAssetListForPersistence(explicitAssets);
+
+  if (sanitizedExplicitAssets) {
+    return sanitizedExplicitAssets;
+  }
+
+  const assets: Record<string, unknown>[] = [];
+  const images = sanitizeFalMediaAssetListForPersistence(input.data.images);
+
+  if (images) {
+    for (const image of images) {
+      assets.push({
+        contentType: "image/png",
+        ...image
+      });
+    }
+  }
+
+  for (const key of ["image", "video", "audio", "model3d"] as const) {
+    const asset = sanitizeFalMediaAssetForPersistence(input.data[key]);
+
+    if (asset) {
+      assets.push(asset);
+    }
+  }
+
+  return assets;
+}
+
+function falWebhookContentTypeForAsset(asset: Record<string, unknown>): string {
+  const explicit = nonEmptyString(asset.contentType) ?? nonEmptyString(asset.content_type);
+
+  if (explicit) {
+    return explicit;
+  }
+
+  const url = nonEmptyString(asset.url) ?? nonEmptyString(asset.sourceUrl);
+
+  if (url?.match(/\.(mp4|mov|webm)(?:$|\?)/i)) {
+    return "video/mp4";
+  }
+
+  if (url?.match(/\.(mp3|wav|m4a)(?:$|\?)/i)) {
+    return "audio/mpeg";
+  }
+
+  if (url?.match(/\.(glb|gltf)(?:$|\?)/i)) {
+    return "model/gltf-binary";
+  }
+
+  if (url?.match(/\.obj(?:$|\?)/i)) {
+    return "model/obj";
+  }
+
+  if (url?.match(/\.usdz(?:$|\?)/i)) {
+    return "model/vnd.usdz+zip";
+  }
+
+  return "image/png";
+}
+
+function falWebhookExtensionForContentType(contentType: string): string {
+  if (contentType.includes("video")) {
+    return "mp4";
+  }
+
+  if (contentType.includes("audio")) {
+    return "mp3";
+  }
+
+  if (contentType.includes("usdz")) {
+    return "usdz";
+  }
+
+  if (contentType.includes("obj")) {
+    return "obj";
+  }
+
+  if (contentType.includes("gltf")) {
+    return "glb";
+  }
+
+  return "png";
+}
+
+async function falWebhookStorageKeyForAsset(input: {
+  asset: Record<string, unknown>;
+  contentType: string;
+  externalRequestId: string;
+  index: number;
+}): Promise<string> {
+  const explicitKey = nonEmptyString(input.asset.storageKey) ?? nonEmptyString(input.asset.storage_key);
+
+  if (explicitKey) {
+    return explicitKey;
+  }
+
+  return [
+    "ai",
+    "fal",
+    input.externalRequestId,
+    `${input.index + 1}-${(await sha256Hex(JSON.stringify(input.asset ?? null))).slice(0, 16)}.${falWebhookExtensionForContentType(input.contentType)}`
+  ].join("/");
+}
+
+async function falCanonicalSha256Checksum(value: unknown, fallback: unknown): Promise<string> {
+  const explicit = nonEmptyString(value)?.toLowerCase();
+
+  return explicit?.match(/^[a-f0-9]{64}$/)
+    ? explicit
+    : sha256Hex(JSON.stringify(fallback ?? null));
+}
+
+async function insertFalWebhookEvent(input: {
+  client: PostgresClientLike;
+  eventType: string;
+  externalEventId: string;
+  headers: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<WorkerFalWebhookRegistration> {
+  const inserted = await input.client.query(falWebhookEventInsertSql, [
+    input.tenantUuid,
+    input.eventType,
+    input.externalEventId,
+    input.headers,
+    input.payload,
+    input.tenantExternalKey
+  ]);
+  const insertedRow = inserted.rows[0];
+
+  if (insertedRow) {
+    return {
+      event: webhookEventFromRow(insertedRow as WebhookEventRow, input.tenantExternalKey),
+      replayed: false
+    };
+  }
+
+  const existing = await input.client.query(falWebhookEventReplaySelectSql, [
+    input.externalEventId
+  ]);
+  const existingEvent = existing.rows[0]
+    ? webhookEventFromRow(existing.rows[0] as WebhookEventRow, nonEmptyString(existing.rows[0].tenant_external_key) ?? "")
+    : undefined;
+
+  if (!existingEvent) {
+    throw new WorkerAuthorizationError(409, "fal_webhook_replay_unavailable");
+  }
+
+  if (existingEvent.tenantId && existingEvent.tenantId !== input.tenantExternalKey) {
+    throw new WorkerAuthorizationError(403, "fal_webhook_replay_cross_tenant");
+  }
+
+  if (existingEvent.status === "processed" || existingEvent.status === "ignored") {
+    return {
+      event: existingEvent,
+      replayed: true
+    };
+  }
+
+  const reset = await input.client.query(falWebhookEventReplayResetSql, [
+    existingEvent.id,
+    input.tenantUuid,
+    input.eventType,
+    input.headers,
+    input.payload,
+    input.tenantExternalKey
+  ]);
+  const resetRow = reset.rows[0];
+
+  if (!resetRow) {
+    throw new WorkerAuthorizationError(409, "fal_webhook_replay_reset_failed");
+  }
+
+  return {
+    event: webhookEventFromRow(resetRow as WebhookEventRow, input.tenantExternalKey),
+    replayed: false
+  };
+}
+
+async function updateFalWebhookEventStatus(input: {
+  client: PostgresClientLike;
+  errorMessage?: string;
+  status: EnterpriseWebhookEventStatus;
+  tenantExternalKey: string;
+  tenantUuid: string;
+  webhookEventId: string;
+}): Promise<EnterpriseWebhookEvent> {
+  const updated = await input.client.query(falWebhookEventStatusUpdateSql, [
+    input.webhookEventId,
+    input.status,
+    input.errorMessage ?? null,
+    input.tenantUuid,
+    input.tenantExternalKey
+  ]);
+  const row = updated.rows[0];
+
+  if (!row) {
+    throw new WorkerAuthorizationError(404, "fal_webhook_event_not_found");
+  }
+
+  return webhookEventFromRow(row as WebhookEventRow, input.tenantExternalKey);
+}
+
+async function readFalAiJobByExternalRequestId(input: {
+  client: PostgresClientLike;
+  externalRequestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<EnterpriseAiJob> {
+  const result = await input.client.query(falAiGenerationJobByExternalRequestSql, [
+    input.tenantUuid,
+    input.externalRequestId
+  ]);
+  const row = result.rows[0];
+
+  if (!row) {
+    throw new WorkerAuthorizationError(404, "fal_webhook_job_not_found");
+  }
+
+  return aiJobFromRow(row as AiJobRow, input.tenantExternalKey);
+}
+
+async function readFalAiJobById(input: {
+  client: PostgresClientLike;
+  jobId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<EnterpriseAiJob> {
+  const result = await input.client.query(aiGenerationJobReadModelSql, [
+    input.tenantUuid,
+    input.jobId
+  ]);
+  const row = result.rows[0];
+
+  if (!row) {
+    throw new WorkerAuthorizationError(404, "fal_webhook_job_not_found");
+  }
+
+  return aiJobFromRow(row as AiJobRow, input.tenantExternalKey);
+}
+
+async function enqueueFalAiOutboxEvent(input: {
+  aggregateId?: string;
+  aggregateType: string;
+  client: PostgresClientLike;
+  eventType: string;
+  payload: Record<string, unknown>;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<EnterpriseOutboxEvent> {
+  assertNoOutboxSecretFields(input.payload, aiOutboxEventPayloadError);
+  const result = await input.client.query(falOutboxEventInsertSql, [
+    input.tenantUuid,
+    input.aggregateType,
+    input.aggregateId ?? null,
+    input.eventType,
+    input.payload,
+    input.tenantExternalKey
+  ]);
+  const row = result.rows[0];
+
+  if (!row) {
+    throw new WorkerAuthorizationError(409, "fal_webhook_outbox_insert_failed");
+  }
+
+  return aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
+}
+
+async function upsertFalWebhookMediaAssets(input: {
+  client: PostgresClientLike;
+  data: Record<string, unknown>;
+  externalRequestId: string;
+  jobId: string;
+  payload: Record<string, unknown>;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<EnterpriseMediaAsset[]> {
+  const assetInputs = falWebhookMediaAssetInputRows({
+    data: input.data,
+    payload: input.payload
+  });
+  const assets: EnterpriseMediaAsset[] = [];
+
+  for (const [index, asset] of assetInputs.entries()) {
+    const contentType = falWebhookContentTypeForAsset(asset);
+    const sourceUrl =
+      nonEmptyString(asset.url) ??
+      nonEmptyString(asset.sourceUrl) ??
+      nonEmptyString(asset.file_url);
+    const storageKey = await falWebhookStorageKeyForAsset({
+      asset,
+      contentType,
+      externalRequestId: input.externalRequestId,
+      index
+    });
+    const byteSize = optionalWorkerNumber(asset.byteSize) ?? optionalWorkerNumber(asset.byte_size);
+    const metadata = {
+      ...asset,
+      externalRequestId: input.externalRequestId,
+      sourceUrl
+    };
+
+    assertNoOutboxSecretFields(metadata, mediaAssetPayloadError);
+
+    const result = await input.client.query(falMediaAssetUpsertSql, [
+      input.tenantUuid,
+      input.jobId,
+      nonEmptyString(asset.storageProvider) ?? nonEmptyString(asset.storage_provider) ?? "r2",
+      storageKey,
+      contentType,
+      byteSize ?? null,
+      await falCanonicalSha256Checksum(asset.checksum, sourceUrl ?? asset),
+      metadata,
+      input.tenantExternalKey
+    ]);
+    const row = result.rows[0];
+
+    if (!row) {
+      throw new WorkerAuthorizationError(409, "fal_webhook_media_asset_upsert_failed");
+    }
+
+    assets.push(mediaAssetFromRow(row as MediaAssetRow, input.tenantExternalKey));
+  }
+
+  return assets;
+}
+
+async function processFalAiWebhookInPostgres(input: {
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  headers: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  tenantExternalKey: string;
+}): Promise<ProcessEnterpriseAiWebhookResult> {
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+
+    const safeHeaders = sanitizeFalWebhookHeadersForPersistence(input.headers);
+    const safeWebhookPayload = sanitizeFalWebhookPayloadForPersistence(input.payload);
+    const externalRequestId = falWebhookExternalRequestId(input.payload);
+    const externalEventId =
+      nonEmptyString(input.payload.eventId) ??
+      nonEmptyString(input.payload.event_id) ??
+      nonEmptyString(input.payload.id) ??
+      `fal_${externalRequestId}_${(await sha256Hex(JSON.stringify(safeWebhookPayload ?? null))).slice(0, 16)}`;
+    const eventType =
+      nonEmptyString(input.payload.eventType) ??
+      nonEmptyString(input.payload.event_type) ??
+      nonEmptyString(input.payload.type) ??
+      "fal.queue.result";
+    const webhookRegistration = await insertFalWebhookEvent({
+      client,
+      eventType,
+      externalEventId,
+      headers: safeHeaders,
+      payload: safeWebhookPayload,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const job = await readFalAiJobByExternalRequestId({
+      client,
+      externalRequestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    if (webhookRegistration.replayed) {
+      await client.query("COMMIT");
+      inTransaction = false;
+
+      return {
+        job,
+        mediaAssets: [],
+        outboxEvents: [],
+        webhookEvent: webhookRegistration.event
+      };
+    }
+
+    const status = falWebhookStatus(input.payload);
+    const data = falWebhookData(input.payload);
+    const costCents = sanitizeAiProviderCostCentsForWebhook(
+      optionalWorkerNumber(input.payload.costCents) ?? optionalWorkerNumber(input.payload.cost_cents)
+    );
+    const latencyMs = sanitizeAiProviderLatencyMsForWebhook(
+      optionalWorkerNumber(input.payload.latencyMs) ?? optionalWorkerNumber(input.payload.latency_ms)
+    );
+    const errorRecord = isRecord(input.payload.error) ? input.payload.error : {};
+    const rawErrorMessage =
+      nonEmptyString(input.payload.error) ??
+      nonEmptyString(input.payload.errorMessage) ??
+      nonEmptyString(errorRecord.message);
+    const errorMessage = rawErrorMessage
+      ? redactWorkerAiProviderErrorMessage(rawErrorMessage)
+      : undefined;
+
+    assertNoOutboxSecretFields(data, aiJobPayloadError);
+
+    const updatedJob = await client.query(falAiGenerationJobUpdateSql, [
+      job.id,
+      status,
+      data,
+      errorMessage ?? null,
+      costCents ?? null,
+      latencyMs ?? null,
+      {
+        providerWebhook: safeWebhookPayload,
+        webhookEventId: webhookRegistration.event.id,
+        webhookProcessedAt: new Date().toISOString()
+      },
+      tenantUuid
+    ]);
+
+    if (!updatedJob.rows[0]) {
+      throw new WorkerAuthorizationError(404, "fal_webhook_job_not_found");
+    }
+
+    if (status === "succeeded") {
+      await client.query(falAiBudgetCommitSql, [
+        job.id,
+        costCents ?? null,
+        {
+          committedAt: new Date().toISOString()
+        },
+        tenantUuid
+      ]);
+    } else if (status === "failed" || status === "cancelled") {
+      await client.query(falAiBudgetReleaseSql, [
+        job.id,
+        {
+          releaseReason: `provider_${status}`,
+          releasedAt: new Date().toISOString()
+        },
+        tenantUuid
+      ]);
+    }
+
+    const completedJob = await readFalAiJobById({
+      client,
+      jobId: job.id,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const mediaAssets = status === "succeeded"
+      ? await upsertFalWebhookMediaAssets({
+          client,
+          data,
+          externalRequestId,
+          jobId: job.id,
+          payload: safeWebhookPayload,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        })
+      : [];
+    const outboxEvents: EnterpriseOutboxEvent[] = [
+      await enqueueFalAiOutboxEvent({
+        aggregateId: job.id,
+        aggregateType: "ai_generation_job",
+        client,
+        eventType: status === "succeeded" ? "ai.generation.succeeded" : "ai.generation.updated",
+        payload: {
+          externalRequestId,
+          jobId: job.id,
+          providerKey: "fal",
+          status,
+          webhookEventId: webhookRegistration.event.id
+        },
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      })
+    ];
+
+    for (const asset of mediaAssets) {
+      outboxEvents.push(await enqueueFalAiOutboxEvent({
+        aggregateId: asset.id,
+        aggregateType: "media_asset",
+        client,
+        eventType: "ai.media_asset.available",
+        payload: {
+          assetId: asset.id,
+          contentType: asset.contentType,
+          generationJobId: job.id,
+          storageKey: asset.storageKey
+        },
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      }));
+    }
+
+    const webhookEvent = await updateFalWebhookEventStatus({
+      client,
+      status: "processed",
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid,
+      webhookEventId: webhookRegistration.event.id
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      job: completedJob,
+      mediaAssets,
+      outboxEvents,
+      webhookEvent
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "ai_fal_webhook_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "ai_fal_webhook_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 const mediaAssetAccessDefaultSeconds = 300;
 
 type RemoteMediaStorageConfig = {
@@ -25101,6 +26408,130 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_job_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/ai/webhooks/fal", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiFalWebhookWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_fal_webhook_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const timestamp = requiredWorkerSignedWebhookHeader(
+        c.req.raw,
+        "X-Digentra-Ai-Timestamp",
+        workerSignedWebhookTimestampPattern,
+        "ai_provider_webhook_timestamp_required",
+        "invalid_ai_provider_webhook_timestamp_header"
+      );
+      const signature = requiredWorkerSignedWebhookHeader(
+        c.req.raw,
+        "X-Digentra-Ai-Signature",
+        workerSignedWebhookSignaturePattern,
+        "ai_provider_webhook_signature_required",
+        "invalid_ai_provider_webhook_signature_header"
+      );
+      const payload = await falWebhookPayloadFromRequest(c.req.raw);
+
+      await verifyWorkerAiWebhookSignature({
+        payload,
+        secret: c.env.FAL_WEBHOOK_SECRET,
+        signature,
+        timestamp
+      });
+
+      const result = await processFalAiWebhookInPostgres({
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        headers: {
+          "content-type": c.req.raw.headers.get("Content-Type") ?? undefined,
+          "user-agent": c.req.raw.headers.get("User-Agent") ?? undefined,
+          "x-digentra-ai-signature": signature ? "present" : "missing",
+          "x-digentra-ai-timestamp": timestamp,
+          "x-fal-event-id": c.req.raw.headers.get("X-Fal-Event-Id") ?? undefined,
+          "x-fal-request-id": c.req.raw.headers.get("X-Fal-Request-Id") ?? undefined,
+          "x-request-id": c.req.raw.headers.get("X-Request-Id") ?? undefined
+        },
+        payload,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result,
+          success: true
+        },
+        202
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_fal_webhook_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_fal_webhook_unavailable",
           requestId,
           success: false
         },

@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QueryResultRow } from "pg";
-import { createHash } from "crypto";
+import { createHash, createHmac } from "crypto";
 import apiWorker, {
   createApiWorkerApp,
   createApiWorkerEntrypoint,
@@ -26,6 +26,7 @@ const env = {
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_AI_BUDGET_READ_MODEL: "false",
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL: "false",
+  ENABLE_WORKER_AI_FAL_WEBHOOK_WRITE_MODEL: "false",
   ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL: "false",
   ENABLE_WORKER_AI_JOBS_READ_MODEL: "false",
   ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL: "false",
@@ -74,6 +75,7 @@ const env = {
   ENABLE_WORKER_USAGE_REPORT_READ_MODEL: "false",
   ENTERPRISE_METRICS_ACCESS_TOKEN: "metrics_token_12345678901234567890",
   ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
+  FAL_WEBHOOK_SECRET: "unit-fal-webhook-secret-2026",
   HYPERDRIVE: {
     connectionString: "postgres://hyperdrive.internal/digentra_classroom"
   },
@@ -104,6 +106,34 @@ type WorkerSessionProofFixture = {
 
 function base64UrlJson(value: unknown): string {
   return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+}
+
+function canonicalAiWebhookJsonFixture(value: unknown): string {
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalAiWebhookJsonFixture).join(",")}]`;
+  }
+
+  if (value && typeof value === "object") {
+    const record = value as Record<string, unknown>;
+
+    return `{${Object.keys(record)
+      .filter((key) => record[key] !== undefined)
+      .sort()
+      .map((key) => `${JSON.stringify(key)}:${canonicalAiWebhookJsonFixture(record[key])}`)
+      .join(",")}}`;
+  }
+
+  return JSON.stringify(value) ?? "null";
+}
+
+function falWebhookSignatureFixture(input: {
+  payload: Record<string, unknown>;
+  secret?: string;
+  timestamp: string;
+}): string {
+  return `sha256=${createHmac("sha256", input.secret ?? "unit-fal-webhook-secret-2026")
+    .update(`${input.timestamp}.${canonicalAiWebhookJsonFixture(input.payload)}`, "utf8")
+    .digest("hex")}`;
 }
 
 function createWorkerSessionProof(
@@ -1358,6 +1388,19 @@ function aiJobSubmissionPreviewEnv(
   return {
     ...aiJobsPreviewEnv(),
     ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
+function aiFalWebhookPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_AI_FAL_WEBHOOK_WRITE_MODEL: "true",
+    FAL_WEBHOOK_SECRET: "unit-fal-webhook-secret-2026",
     ...overrides
   };
 }
@@ -2975,6 +3018,17 @@ function fakePostgresClient(input: {
   accessibilityRows?: QueryResultRow[];
   aiBudgetCostPolicyRows?: QueryResultRow[];
   aiBudgetUsageRows?: QueryResultRow[];
+  aiFalWebhookBudgetCommitRows?: QueryResultRow[];
+  aiFalWebhookBudgetReleaseRows?: QueryResultRow[];
+  aiFalWebhookEventInsertRows?: QueryResultRow[];
+  aiFalWebhookEventReplayRows?: QueryResultRow[];
+  aiFalWebhookEventResetRows?: QueryResultRow[];
+  aiFalWebhookEventStatusRows?: QueryResultRow[];
+  aiFalWebhookJobReadbackRows?: QueryResultRow[];
+  aiFalWebhookJobRows?: QueryResultRow[];
+  aiFalWebhookJobUpdateRows?: QueryResultRow[];
+  aiFalWebhookMediaAssetRows?: QueryResultRow[];
+  aiFalWebhookOutboxRows?: QueryResultRow[];
   aiJobDetailRows?: QueryResultRow[];
   aiJobRows?: QueryResultRow[];
   aiJobSubmissionCredentialRows?: QueryResultRow[];
@@ -3013,6 +3067,10 @@ function fakePostgresClient(input: {
   failWorkerDatabaseReadinessSelect?: boolean;
   failAiBudgetCostPolicySelect?: boolean;
   failAiBudgetUsageSelect?: boolean;
+  failAiFalWebhookEventInsert?: boolean;
+  failAiFalWebhookJobUpdate?: boolean;
+  failAiFalWebhookMediaAssetUpsert?: boolean;
+  failAiFalWebhookOutboxInsert?: boolean;
   failAiJobDetailSelect?: boolean;
   failAiJobsSelect?: boolean;
   failAiJobSubmissionBudgetReserve?: boolean;
@@ -3198,6 +3256,9 @@ function fakePostgresClient(input: {
   const calls: RecordedQuery[] = [];
   const connect = vi.fn(async () => {});
   const end = vi.fn(async () => {});
+  const aiFalWebhookEventStatusRows = [...(input.aiFalWebhookEventStatusRows ?? [])];
+  const aiFalWebhookMediaAssetRows = [...(input.aiFalWebhookMediaAssetRows ?? [])];
+  const aiFalWebhookOutboxRows = [...(input.aiFalWebhookOutboxRows ?? [])];
   const query = vi.fn(
     async (text: string, values?: readonly unknown[]) => {
       calls.push({ text, values });
@@ -3276,6 +3337,36 @@ function fakePostgresClient(input: {
         text.includes("FROM enterprise_ai_budget_ledger")
       ) {
         throw new Error("simulated AI budget usage failure");
+      }
+
+      if (
+        input.failAiFalWebhookEventInsert &&
+        text.includes("INSERT INTO enterprise_webhook_events")
+      ) {
+        throw new Error("simulated FAL webhook event insert failure");
+      }
+
+      if (
+        input.failAiFalWebhookJobUpdate &&
+        text.includes("UPDATE enterprise_ai_generation_jobs") &&
+        text.includes("metadata = metadata || $7::jsonb")
+      ) {
+        throw new Error("simulated FAL webhook job update failure");
+      }
+
+      if (
+        input.failAiFalWebhookMediaAssetUpsert &&
+        text.includes("INSERT INTO enterprise_media_assets")
+      ) {
+        throw new Error("simulated FAL webhook media asset upsert failure");
+      }
+
+      if (
+        input.failAiFalWebhookOutboxInsert &&
+        text.includes("INSERT INTO enterprise_outbox_events") &&
+        text.includes("RETURNING id::text AS id, $6::text AS tenant_external_key")
+      ) {
+        throw new Error("simulated FAL webhook outbox insert failure");
       }
 
       if (
@@ -4600,6 +4691,87 @@ function fakePostgresClient(input: {
         };
       }
 
+      if (text.includes("INSERT INTO enterprise_webhook_events")) {
+        return {
+          rows: input.aiFalWebhookEventInsertRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_webhook_events events") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.aiFalWebhookEventReplayRows ?? []
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_webhook_events events") &&
+        text.includes("status = 'received'")
+      ) {
+        return {
+          rows: input.aiFalWebhookEventResetRows ?? []
+        };
+      }
+
+      if (text.includes("UPDATE enterprise_webhook_events events")) {
+        return {
+          rows: aiFalWebhookEventStatusRows.length > 0
+            ? [aiFalWebhookEventStatusRows.shift() as QueryResultRow]
+            : []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_ai_generation_jobs jobs") &&
+        text.includes("jobs.external_request_id = $2") &&
+        text.includes("FOR UPDATE OF jobs")
+      ) {
+        return {
+          rows: input.aiFalWebhookJobRows ?? []
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_ai_generation_jobs") &&
+        text.includes("metadata = metadata || $7::jsonb")
+      ) {
+        return {
+          rows: input.aiFalWebhookJobUpdateRows ?? [
+            {
+              id: values?.[0] ?? "job_ai_generation_001"
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_ai_budget_ledger") &&
+        text.includes("status = 'committed'")
+      ) {
+        return {
+          rows: input.aiFalWebhookBudgetCommitRows ?? [
+            {
+              id: "budget_worker_fal_commit_001"
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_ai_budget_ledger") &&
+        text.includes("status = 'released'")
+      ) {
+        return {
+          rows: input.aiFalWebhookBudgetReleaseRows ?? [
+            {
+              id: "budget_worker_fal_release_001"
+            }
+          ]
+        };
+      }
+
       if (text.includes("FROM enterprise_ai_budget_ledger")) {
         return {
           rows: input.aiBudgetUsageRows ?? []
@@ -4611,7 +4783,10 @@ function fakePostgresClient(input: {
         text.includes("AND jobs.id::text = $2")
       ) {
         return {
-          rows: input.aiJobSubmissionReadbackRows ?? input.aiJobDetailRows ?? []
+          rows: input.aiFalWebhookJobReadbackRows ??
+            input.aiJobSubmissionReadbackRows ??
+            input.aiJobDetailRows ??
+            []
         };
       }
 
@@ -4700,9 +4875,50 @@ function fakePostgresClient(input: {
         };
       }
 
+      if (text.includes("INSERT INTO enterprise_media_assets")) {
+        return {
+          rows: [
+            aiFalWebhookMediaAssetRows.shift() ??
+              aiMediaAssetRow({
+                generationJobId: typeof values?.[1] === "string"
+                  ? values[1]
+                  : "job_ai_generation_001",
+                id: "media_asset_fal_webhook_001",
+                storageKey: typeof values?.[3] === "string"
+                  ? values[3]
+                  : "ai/fal/fal_req_worker_001/1-image.png"
+              })
+          ]
+        };
+      }
+
       if (text.includes("UPDATE enterprise_media_assets assets")) {
         return {
           rows: input.aiMediaAssetLifecycleMutationRows ?? input.aiMediaAssetRows ?? []
+        };
+      }
+
+      if (
+        text.includes("INSERT INTO enterprise_outbox_events") &&
+        text.includes("RETURNING id::text AS id, $6::text AS tenant_external_key")
+      ) {
+        return {
+          rows: [
+            aiFalWebhookOutboxRows.shift() ??
+              aiOutboxEventRow({
+                aggregateId: typeof values?.[2] === "string" ? values[2] : undefined,
+                aggregateType: typeof values?.[1] === "string"
+                  ? values[1]
+                  : "ai_generation_job",
+                eventType: typeof values?.[3] === "string"
+                  ? values[3]
+                  : "ai.generation.succeeded",
+                id: "outbox_event_fal_webhook_001",
+                payload: typeof values?.[4] === "object" && values?.[4] !== null
+                  ? values[4] as Record<string, unknown>
+                  : undefined
+              })
+          ]
         };
       }
 
@@ -5317,6 +5533,48 @@ function aiOutboxEventRow(input: {
         ? null
         : new Date(input.processedAt),
     status: input.status ?? "pending",
+    tenant_external_key: input.tenantId ?? "tenant_northview"
+  };
+}
+
+function aiWebhookEventRow(input: {
+  errorMessage?: string | null;
+  eventType?: string;
+  externalEventId?: string;
+  headers?: Record<string, unknown>;
+  id?: string;
+  payload?: Record<string, unknown>;
+  processedAt?: string | null;
+  receivedAt?: string;
+  status?: string;
+  tenantId?: string;
+} = {}): QueryResultRow {
+  const status = input.status ?? "received";
+
+  return {
+    error_message: input.errorMessage ?? null,
+    event_type: input.eventType ?? "fal.queue.result",
+    external_event_id: input.externalEventId ?? "evt_fal_webhook_001",
+    headers: input.headers ?? {
+      redacted: true,
+      "x-digentra-ai-timestamp": "2026-06-25T09:30:00.000Z"
+    },
+    id: input.id ?? "webhook_event_fal_001",
+    payload: input.payload ?? {
+      redacted: true,
+      requestId: "fal_req_worker_001",
+      status: "completed"
+    },
+    processed_at: input.processedAt === undefined
+      ? status === "received"
+        ? null
+        : new Date("2026-06-25T09:31:00.000Z")
+      : input.processedAt === null
+        ? null
+        : new Date(input.processedAt),
+    provider_key: "fal",
+    received_at: new Date(input.receivedAt ?? "2026-06-25T09:30:00.000Z"),
+    status,
     tenant_external_key: input.tenantId ?? "tenant_northview"
   };
 }
@@ -14473,6 +14731,609 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toEqual({
       error: "ai_job_submission_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker FAL webhook processing disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/webhooks/fal", {
+        body: JSON.stringify({
+          requestId: "fal_req_worker_001",
+          status: "completed"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Ai-Signature": `sha256=${"a".repeat(64)}`,
+          "X-Digentra-Ai-Timestamp": new Date().toISOString(),
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_ai_fal_webhook_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed Worker FAL webhook signed headers before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/webhooks/fal", {
+        body: JSON.stringify({
+          requestId: "fal_req_worker_001",
+          status: "completed"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Ai-Signature": `sha256=${"a".repeat(64)}`,
+          "X-Digentra-Ai-Timestamp": "not-a-timestamp",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiFalWebhookPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_ai_provider_webhook_timestamp_header",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker FAL webhook signatures before opening PostgreSQL", async () => {
+    const timestamp = new Date().toISOString();
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/webhooks/fal", {
+        body: JSON.stringify({
+          requestId: "fal_req_worker_001",
+          status: "completed"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Ai-Signature": `sha256=${"b".repeat(64)}`,
+          "X-Digentra-Ai-Timestamp": timestamp,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiFalWebhookPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "ai_provider_webhook_signature_invalid",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("processes signed Worker FAL webhooks through Hyperdrive with sanitized persistence and outbox events", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const timestamp = new Date().toISOString();
+    const payload = {
+      apiKey: "sk-should-never-persist",
+      costCents: 42.125,
+      data: {
+        authorization: "Bearer provider-token-should-never-persist",
+        images: [
+          {
+            byteSize: 4096,
+            checksum: "b".repeat(64),
+            contentType: "image/png",
+            height: 768,
+            url: "https://token:secret@cdn.example.test/output.png?token=provider-secret#fragment",
+            width: 1024
+          }
+        ],
+        seed: 42
+      },
+      eventId: "evt_fal_webhook_001",
+      eventType: "fal.queue.result",
+      latencyMs: 1234,
+      prompt: "Raw prompt should stay out of webhook persistence",
+      requestId: "fal_req_worker_001",
+      status: "completed"
+    };
+    const signature = falWebhookSignatureFixture({ payload, timestamp });
+    const safeWebhookPayload = {
+      costCents: 42.125,
+      data: {
+        images: [
+          {
+            byteSize: 4096,
+            checksum: "b".repeat(64),
+            contentType: "image/png",
+            height: 768,
+            url: "https://cdn.example.test/output.png",
+            width: 1024
+          }
+        ],
+        seed: 42
+      },
+      eventId: "evt_fal_webhook_001",
+      eventType: "fal.queue.result",
+      latencyMs: 1234,
+      redacted: true,
+      requestId: "fal_req_worker_001",
+      status: "completed"
+    };
+    const fakeClient = fakePostgresClient({
+      aiFalWebhookEventInsertRows: [
+        aiWebhookEventRow({
+          headers: {
+            redacted: true,
+            "x-digentra-ai-timestamp": timestamp,
+            "x-fal-event-id": "evt_fal_webhook_001",
+            "x-fal-request-id": "fal_req_worker_001"
+          },
+          payload: safeWebhookPayload
+        })
+      ],
+      aiFalWebhookEventStatusRows: [
+        aiWebhookEventRow({
+          headers: {
+            redacted: true,
+            "x-digentra-ai-timestamp": timestamp,
+            "x-fal-event-id": "evt_fal_webhook_001",
+            "x-fal-request-id": "fal_req_worker_001"
+          },
+          payload: safeWebhookPayload,
+          processedAt: "2026-06-25T09:31:00.000Z",
+          status: "processed"
+        })
+      ],
+      aiFalWebhookJobReadbackRows: [
+        aiGenerationJobRow({
+          completedAt: "2026-06-25T09:31:00.000Z",
+          costCents: 42.125,
+          externalRequestId: "fal_req_worker_001",
+          id: "job_fal_webhook_001",
+          latencyMs: 1234,
+          metadata: {
+            modality: "image",
+            providerWebhook: safeWebhookPayload,
+            webhookEventId: "webhook_event_fal_001"
+          },
+          modelId: "fal-ai/flux-pro",
+          output: {
+            images: [
+              {
+                url: "https://cdn.example.test/output.png"
+              }
+            ],
+            seed: 42
+          },
+          providerKey: "fal",
+          status: "succeeded"
+        })
+      ],
+      aiFalWebhookJobRows: [
+        aiGenerationJobRow({
+          completedAt: null,
+          costCents: null,
+          externalRequestId: "fal_req_worker_001",
+          id: "job_fal_webhook_001",
+          latencyMs: null,
+          metadata: {
+            modality: "image",
+            providerMode: "external_webhook"
+          },
+          modelId: "fal-ai/flux-pro",
+          output: null,
+          providerKey: "fal",
+          status: "running"
+        })
+      ],
+      aiFalWebhookMediaAssetRows: [
+        aiMediaAssetRow({
+          byteSize: 4096,
+          checksum: "b".repeat(64),
+          generationJobId: "job_fal_webhook_001",
+          id: "media_asset_fal_webhook_001",
+          metadata: {
+            byteSize: 4096,
+            checksum: "b".repeat(64),
+            contentType: "image/png",
+            externalRequestId: "fal_req_worker_001",
+            height: 768,
+            sourceUrl: "https://cdn.example.test/output.png",
+            url: "https://cdn.example.test/output.png",
+            width: 1024
+          },
+          storageKey: "ai/fal/fal_req_worker_001/1-output.png"
+        })
+      ],
+      aiFalWebhookOutboxRows: [
+        aiOutboxEventRow({
+          aggregateId: "job_fal_webhook_001",
+          aggregateType: "ai_generation_job",
+          eventType: "ai.generation.succeeded",
+          id: "outbox_event_fal_job_001",
+          payload: {
+            externalRequestId: "fal_req_worker_001",
+            jobId: "job_fal_webhook_001",
+            providerKey: "fal",
+            status: "succeeded",
+            webhookEventId: "webhook_event_fal_001"
+          }
+        }),
+        aiOutboxEventRow({
+          aggregateId: "media_asset_fal_webhook_001",
+          aggregateType: "media_asset",
+          eventType: "ai.media_asset.available",
+          id: "outbox_event_fal_asset_001",
+          payload: {
+            assetId: "media_asset_fal_webhook_001",
+            contentType: "image/png",
+            generationJobId: "job_fal_webhook_001",
+            storageKey: "ai/fal/fal_req_worker_001/1-output.png"
+          }
+        })
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/webhooks/fal", {
+        body: JSON.stringify(payload),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "fal-webhook/unit-test",
+          "X-Digentra-Ai-Signature": signature,
+          "X-Digentra-Ai-Timestamp": timestamp,
+          "X-Digentra-Tenant-Id": "tenant_northview",
+          "X-Fal-Event-Id": "evt_fal_webhook_001",
+          "X-Fal-Request-Id": "fal_req_worker_001"
+        },
+        method: "POST"
+      }),
+      aiFalWebhookPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        job: { id: string; providerKey: string; status: string };
+        mediaAssets: { id: string; storageKey: string }[];
+        outboxEvents: { eventType: string; id: string }[];
+        webhookEvent: { id: string; status: string };
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const persistedValues = JSON.stringify(calls.map((call) => call.values ?? []));
+    const eventInsertCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_webhook_events")
+    );
+    const jobUpdateCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_ai_generation_jobs")
+    );
+    const mediaInsertCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_media_assets")
+    );
+
+    expect(response.status).toBe(202);
+    expect(body).toEqual({
+      result: {
+        job: expect.objectContaining({
+          id: "job_fal_webhook_001",
+          providerKey: "fal",
+          status: "succeeded"
+        }),
+        mediaAssets: [
+          expect.objectContaining({
+            id: "media_asset_fal_webhook_001",
+            storageKey: "ai/fal/fal_req_worker_001/1-output.png"
+          })
+        ],
+        outboxEvents: [
+          expect.objectContaining({
+            eventType: "ai.generation.succeeded",
+            id: "outbox_event_fal_job_001"
+          }),
+          expect.objectContaining({
+            eventType: "ai.media_asset.available",
+            id: "outbox_event_fal_asset_001"
+          })
+        ],
+        webhookEvent: expect.objectContaining({
+          id: "webhook_event_fal_001",
+          status: "processed"
+        })
+      },
+      success: true
+    });
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(eventInsertCall?.values?.slice(0, 6)).toEqual([
+      expectedTenantUuid,
+      "fal.queue.result",
+      "evt_fal_webhook_001",
+      {
+        "content-type": "application/json",
+        redacted: true,
+        "user-agent": "fal-webhook/unit-test",
+        "x-digentra-ai-timestamp": timestamp,
+        "x-fal-event-id": "evt_fal_webhook_001",
+        "x-fal-request-id": "fal_req_worker_001"
+      },
+      safeWebhookPayload,
+      "tenant_northview"
+    ]);
+    expect(jobUpdateCall?.values?.slice(0, 8)).toEqual([
+      "job_fal_webhook_001",
+      "succeeded",
+      {
+        images: [
+          {
+            byteSize: 4096,
+            checksum: "b".repeat(64),
+            contentType: "image/png",
+            height: 768,
+            url: "https://cdn.example.test/output.png",
+            width: 1024
+          }
+        ],
+        seed: 42
+      },
+      null,
+      42.125,
+      1234,
+      expect.objectContaining({
+        providerWebhook: safeWebhookPayload,
+        webhookEventId: "webhook_event_fal_001"
+      }),
+      expectedTenantUuid
+    ]);
+    expect(mediaInsertCall?.values?.slice(0, 9)).toEqual([
+      expectedTenantUuid,
+      "job_fal_webhook_001",
+      "r2",
+      expect.stringMatching(/^ai\/fal\/fal_req_worker_001\/1-[a-f0-9]{16}\.png$/),
+      "image/png",
+      4096,
+      "b".repeat(64),
+      {
+        byteSize: 4096,
+        checksum: "b".repeat(64),
+        contentType: "image/png",
+        externalRequestId: "fal_req_worker_001",
+        height: 768,
+        sourceUrl: "https://cdn.example.test/output.png",
+        url: "https://cdn.example.test/output.png",
+        width: 1024
+      },
+      "tenant_northview"
+    ]);
+    expect(calls.at(-1)).toEqual({ text: "COMMIT", values: undefined });
+    expect(calls.map((call) => call.text)).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+    expect(persistedValues).not.toContain("sk-should-never-persist");
+    expect(persistedValues).not.toContain("provider-token-should-never-persist");
+    expect(persistedValues).not.toContain("Raw prompt should stay out");
+    expect(persistedValues).not.toContain("token:secret");
+    expect(persistedValues).not.toContain("provider-secret");
+    expect(persistedValues).not.toContain(signature);
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain("sk-should-never-persist");
+  });
+
+  it("replays processed Worker FAL webhook events without mutating job, media, or outbox rows", async () => {
+    const timestamp = new Date().toISOString();
+    const payload = {
+      eventId: "evt_fal_webhook_replay_001",
+      requestId: "fal_req_worker_replay_001",
+      status: "completed"
+    };
+    const signature = falWebhookSignatureFixture({ payload, timestamp });
+    const fakeClient = fakePostgresClient({
+      aiFalWebhookEventInsertRows: [],
+      aiFalWebhookEventReplayRows: [
+        aiWebhookEventRow({
+          externalEventId: "evt_fal_webhook_replay_001",
+          id: "webhook_event_fal_replay_001",
+          payload: {
+            eventId: "evt_fal_webhook_replay_001",
+            redacted: true,
+            requestId: "fal_req_worker_replay_001",
+            status: "completed"
+          },
+          processedAt: "2026-06-25T09:31:00.000Z",
+          status: "processed"
+        })
+      ],
+      aiFalWebhookJobRows: [
+        aiGenerationJobRow({
+          externalRequestId: "fal_req_worker_replay_001",
+          id: "job_fal_webhook_replay_001",
+          metadata: {
+            modality: "image",
+            providerWebhook: {
+              redacted: true
+            }
+          },
+          modelId: "fal-ai/flux-pro",
+          output: {
+            images: []
+          },
+          providerKey: "fal",
+          status: "succeeded"
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/webhooks/fal", {
+        body: JSON.stringify(payload),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Ai-Signature": signature,
+          "X-Digentra-Ai-Timestamp": timestamp,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiFalWebhookPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        job: { id: string; status: string };
+        mediaAssets: unknown[];
+        outboxEvents: unknown[];
+        webhookEvent: { id: string; status: string };
+      };
+      success: boolean;
+    };
+    const sql = fakeClient.calls.map((call) => call.text).join("\n");
+
+    expect(response.status).toBe(202);
+    expect(body).toEqual({
+      result: {
+        job: expect.objectContaining({
+          id: "job_fal_webhook_replay_001",
+          status: "succeeded"
+        }),
+        mediaAssets: [],
+        outboxEvents: [],
+        webhookEvent: expect.objectContaining({
+          id: "webhook_event_fal_replay_001",
+          status: "processed"
+        })
+      },
+      success: true
+    });
+    expect(sql).toContain("INSERT INTO enterprise_webhook_events");
+    expect(sql).toContain("FROM enterprise_webhook_events events");
+    expect(sql).toContain("jobs.external_request_id = $2");
+    expect(sql).not.toContain("UPDATE enterprise_ai_generation_jobs");
+    expect(sql).not.toContain("INSERT INTO enterprise_media_assets");
+    expect(sql).not.toContain("INSERT INTO enterprise_outbox_events");
+    expect(fakeClient.calls.at(-1)).toEqual({ text: "COMMIT", values: undefined });
+  });
+
+  it("rolls back Worker FAL webhook processing failures without leaking the Hyperdrive connection string", async () => {
+    const timestamp = new Date().toISOString();
+    const payload = {
+      data: {
+        images: [
+          {
+            url: "https://cdn.example.test/output.png"
+          }
+        ]
+      },
+      eventId: "evt_fal_webhook_rollback_001",
+      requestId: "fal_req_worker_rollback_001",
+      status: "completed"
+    };
+    const signature = falWebhookSignatureFixture({ payload, timestamp });
+    const fakeClient = fakePostgresClient({
+      aiFalWebhookEventInsertRows: [
+        aiWebhookEventRow({
+          externalEventId: "evt_fal_webhook_rollback_001",
+          id: "webhook_event_fal_rollback_001",
+          payload: {
+            eventId: "evt_fal_webhook_rollback_001",
+            redacted: true,
+            requestId: "fal_req_worker_rollback_001",
+            status: "completed"
+          }
+        })
+      ],
+      aiFalWebhookJobReadbackRows: [
+        aiGenerationJobRow({
+          externalRequestId: "fal_req_worker_rollback_001",
+          id: "job_fal_webhook_rollback_001",
+          modelId: "fal-ai/flux-pro",
+          output: {
+            images: [
+              {
+                url: "https://cdn.example.test/output.png"
+              }
+            ]
+          },
+          providerKey: "fal",
+          status: "succeeded"
+        })
+      ],
+      aiFalWebhookJobRows: [
+        aiGenerationJobRow({
+          completedAt: null,
+          externalRequestId: "fal_req_worker_rollback_001",
+          id: "job_fal_webhook_rollback_001",
+          modelId: "fal-ai/flux-pro",
+          output: null,
+          providerKey: "fal",
+          status: "running"
+        })
+      ],
+      aiFalWebhookMediaAssetRows: [
+        aiMediaAssetRow({
+          generationJobId: "job_fal_webhook_rollback_001",
+          id: "media_asset_fal_rollback_001"
+        })
+      ],
+      failAiFalWebhookOutboxInsert: true
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/webhooks/fal", {
+        body: JSON.stringify(payload),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Ai-Signature": signature,
+          "X-Digentra-Ai-Timestamp": timestamp,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiFalWebhookPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "ai_fal_webhook_unavailable",
       requestId: expect.any(String),
       success: false
     });

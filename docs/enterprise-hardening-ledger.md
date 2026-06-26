@@ -10616,3 +10616,27 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 328/328;
   `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
   7/7; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-26: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/ai/webhooks/fal`. The route is production
+  disabled by `ENABLE_WORKER_AI_FAL_WEBHOOK_WRITE_MODEL=false`, rejects unsafe
+  tenant-data Hyperdrive cache mode, missing Hyperdrive binding, missing tenant
+  header, malformed signed webhook headers, invalid replay-window HMAC
+  signatures, and invalid JSON payloads before opening PostgreSQL. Signed
+  callbacks now run through one Hyperdrive-backed PostgreSQL transaction with
+  `app.tenant_id` RLS context, `enterprise_webhook_events` idempotency/replay
+  authority, FAL external request lookup, job status/cost/latency update,
+  budget commit/release, sanitized media asset upsert, and transactional
+  outbox enqueue. Header and payload persistence is allow-listed and redacted:
+  raw provider signatures, authorization tokens, API keys, prompts, URL
+  credentials, query strings, and fragments are not stored in webhook, job,
+  asset, outbox, or response payloads. Replay coverage proves an already
+  processed webhook commits without re-mutating job/media/outbox rows; failure
+  coverage proves SQL errors roll back without leaking the Hyperdrive
+  connection string. Route inventory after this slice: Express API 141 total
+  (`GET` 44, write 97); Worker/Hono declarations 57 total;
+  Express-equivalent routes moved 53 total (`GET` 44, write 9); Express
+  remaining 88 total (`GET` 0, write 88). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 334/334;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  7/7; `npm run lint` passed; and scoped `git diff --check` passed.
