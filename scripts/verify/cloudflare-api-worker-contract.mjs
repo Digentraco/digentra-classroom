@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 93,
-  movedRoutes: 48,
+  missingWriteRoutes: 92,
+  movedRoutes: 49,
   total: 141,
-  workerDeclarations: 52,
-  workerEffectiveRoutes: 55,
+  workerDeclarations: 53,
+  workerEffectiveRoutes: 56,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    POST: 3
+    POST: 4
   }
 };
 
@@ -109,6 +109,7 @@ const expectedWorkerApiRoutes = [
   "GET /ready",
   "POST /api/enterprise/ai/jobs",
   "POST /api/enterprise/ai/media-assets/:id/quarantine",
+  "POST /api/enterprise/ai/outbox-events/dispatch",
   "POST /api/enterprise/ai/outbox-events/:id/retry"
 ];
 
@@ -147,7 +148,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/access-control/reviews/:id/complete",
   "POST /api/enterprise/adoption/readiness-hardening",
   "POST /api/enterprise/ai/model-configs/:id/rollback",
-  "POST /api/enterprise/ai/outbox-events/dispatch",
   "POST /api/enterprise/ai/webhooks/fal",
   "POST /api/enterprise/approvals",
   "POST /api/enterprise/approvals/:id/status",
@@ -748,12 +748,14 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/ai/media-assets/:id/quarantine",
     "/api/enterprise/ai/model-configs",
     "/api/enterprise/ai/operations-evidence",
+    "/api/enterprise/ai/outbox-events/dispatch",
     "/api/enterprise/ai/outbox-events/:id/retry",
     "/api/enterprise/ai/outbox-events/:id/dispatch-result",
     "createApiWorkerEntrypoint",
     "AI_OUTBOX_DISPATCH_QUEUE",
     "ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE",
     "ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER",
+    "ENABLE_WORKER_AI_OUTBOX_DISPATCH_WRITE_MODEL",
     "ENABLE_WORKER_AI_OUTBOX_RETRY_WRITE_MODEL",
     "ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION",
     "WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS",
@@ -825,6 +827,8 @@ function checkApiWorkerSource(source) {
     "FOR UPDATE SKIP LOCKED",
     "events.status = 'processing'",
     "worker_ai_outbox_claim_write_model_route_disabled",
+    "worker_ai_outbox_dispatch_write_model_route_disabled",
+    "worker_ai_outbox_dispatch_queue_binding_required",
     "worker_ai_outbox_dispatch_result_write_model_route_disabled",
     "worker_ai_outbox_retry_write_model_route_disabled",
     "ai_outbox_event_not_claimable",

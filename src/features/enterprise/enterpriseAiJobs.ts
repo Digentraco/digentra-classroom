@@ -397,6 +397,7 @@ export interface DispatchEnterpriseAiOutboxResult {
   attempts: EnterpriseAiOutboxDispatchAttempt[];
   claimed: number;
   failed: number;
+  queued?: number;
   retrying: number;
   sent: number;
 }

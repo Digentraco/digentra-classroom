@@ -53,6 +53,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE?: string;
   ENABLE_WORKER_AI_OUTBOX_CLAIM_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_OUTBOX_DISPATCH_QUEUE_CONSUMER?: string;
+  ENABLE_WORKER_AI_OUTBOX_DISPATCH_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL?: string;
   ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL?: string;
   ENABLE_WORKER_AI_OUTBOX_RETRY_WRITE_MODEL?: string;
@@ -136,6 +137,7 @@ type ApiWorkerConfig = {
   aiOutboxClaimWriteModelEnabled: boolean;
   aiOutboxDispatchQueueConsumerEnabled: boolean;
   aiOutboxDispatchQueueRetryDelaySeconds: number;
+  aiOutboxDispatchWriteModelEnabled: boolean;
   aiOutboxDispatchResultWriteModelEnabled: boolean;
   aiOutboxEventsReadModelEnabled: boolean;
   aiOutboxRetryWriteModelEnabled: boolean;
@@ -4420,6 +4422,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       300,
       30,
       86_400
+    ),
+    aiOutboxDispatchWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_AI_OUTBOX_DISPATCH_WRITE_MODEL,
+      false
     ),
     aiOutboxDispatchResultWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_OUTBOX_DISPATCH_RESULT_WRITE_MODEL,
@@ -24222,6 +24228,144 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       },
       202
     );
+  });
+
+  app.post("/api/enterprise/ai/outbox-events/dispatch", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.aiOutboxDispatchWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_ai_outbox_dispatch_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!c.env.AI_OUTBOX_DISPATCH_QUEUE) {
+      return c.json(
+        {
+          error: "worker_ai_outbox_dispatch_queue_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    let outboxEvents: EnterpriseOutboxEvent[];
+
+    try {
+      outboxEvents = await claimAiOutboxEventsInPostgres({
+        audience: config.sessionTokenAudience,
+        claim: await aiOutboxClaimInputFromRequest(c.req.raw),
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "ai_outbox_dispatch_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_outbox_dispatch_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+
+    try {
+      const queuedDispatchMessages = await enqueueAiOutboxDispatchQueueMessages({
+        outboxEvents,
+        queue: c.env.AI_OUTBOX_DISPATCH_QUEUE
+      });
+
+      return c.json(
+        {
+          result: {
+            attempts: [],
+            claimed: outboxEvents.length,
+            failed: 0,
+            queued: queuedDispatchMessages,
+            retrying: 0,
+            sent: 0
+          },
+          success: true
+        },
+        202
+      );
+    } catch (error) {
+      console.error(
+        JSON.stringify({
+          error: "ai_outbox_dispatch_queue_enqueue_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "ai_outbox_dispatch_queue_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
   });
 
   app.post(aiOutboxDispatchResultRoutePath, async (c) => {
