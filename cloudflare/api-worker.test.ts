@@ -1763,6 +1763,208 @@ function snapshotIdpDirectoryOperationalRows(): QueryResultRow[] {
   ];
 }
 
+function snapshotRosterImportSummaryPayload(input: {
+  errors?: number;
+  warnings?: number;
+} = {}): Record<string, unknown> {
+  return {
+    classroomsSkipped: 0,
+    classroomsToCreate: 1,
+    conflicts: 0,
+    errors: input.errors ?? 0,
+    studentsSkipped: 0,
+    studentsToCreate: 1,
+    teachersSkipped: 0,
+    teachersToCreate: 1,
+    warnings: input.warnings ?? 0
+  };
+}
+
+function snapshotRosterImportIssuePayload(input: {
+  level?: string;
+  message?: string;
+  rowIndex?: number;
+  rowType?: string;
+} = {}): Record<string, unknown> {
+  return {
+    field: "email",
+    level: input.level ?? "warning",
+    message: input.message ?? "Teacher already exists and will be skipped.",
+    rowIndex: input.rowIndex ?? 0,
+    rowType: input.rowType ?? "teacher"
+  };
+}
+
+function snapshotRosterSamplePayload(): Record<string, unknown> {
+  return {
+    classrooms: [
+      {
+        gradeLevel: "Grade 6",
+        name: "Grade 6 Geography Lab",
+        studentCount: 1,
+        subjectFocus: ["geography"],
+        teacherEmail: "ava.teacher@northview.edu"
+      }
+    ],
+    students: [
+      {
+        classroomName: "Grade 6 Geography Lab",
+        gradeLevel: "Grade 6",
+        name: "Iris M."
+      }
+    ],
+    teachers: [
+      {
+        email: "ava.teacher@northview.edu",
+        name: "Ava Teacher",
+        organizationUnitId: "org_school_northview_elementary",
+        roles: ["teacher"]
+      }
+    ]
+  };
+}
+
+function snapshotRosterImportRunOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "roster_import_run_apply_completed";
+  const payload = input.payload ?? {
+    appliedAt: "2026-06-24T10:05:00.000Z",
+    createdAt: "2026-06-24T10:00:00.000Z",
+    id: externalKey,
+    idempotencyKey: "roster-import-2026-06-24",
+    issues: [],
+    mode: "apply",
+    payloadHash: "sha256:roster-import-20260624",
+    requestedById: "user_admin",
+    requestedByName: "Northview Admin",
+    source: "sis",
+    status: "applied",
+    summary: snapshotRosterImportSummaryPayload(),
+    tenantId: "tenant_northview"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "roster_import_run",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Roster import",
+    updatedAt: "2026-06-24T10:05:00.000Z"
+  });
+}
+
+function snapshotRosterSyncJobOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "roster_sync_job_sis_daily";
+  const payload = input.payload ?? {
+    enabled: true,
+    frequency: "daily",
+    id: externalKey,
+    lastRunAt: "2026-06-24T10:05:00.000Z",
+    lastRunStatus: "completed",
+    mode: "apply",
+    nextRunAt: "2026-06-25T10:00:00.000Z",
+    providerName: "Northview SIS",
+    samplePayload: snapshotRosterSamplePayload(),
+    source: "sis",
+    status: "scheduled",
+    tenantId: "tenant_northview",
+    updatedAt: "2026-06-24T10:05:00.000Z"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "roster_sync_job",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Northview SIS",
+    updatedAt: "2026-06-24T10:05:00.000Z"
+  });
+}
+
+function snapshotRosterSyncRunOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "roster_sync_run_sis_completed";
+  const payload = input.payload ?? {
+    completedAt: "2026-06-24T10:05:00.000Z",
+    id: externalKey,
+    importRunId: "roster_import_run_apply_completed",
+    issueCount: 0,
+    jobId: "roster_sync_job_sis_daily",
+    mode: "apply",
+    providerName: "Northview SIS",
+    source: "sis",
+    startedAt: "2026-06-24T10:00:00.000Z",
+    status: "completed",
+    summary: snapshotRosterImportSummaryPayload(),
+    tenantId: "tenant_northview"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "roster_sync_run",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Northview SIS",
+    updatedAt: "2026-06-24T10:05:00.000Z"
+  });
+}
+
+function snapshotRosterImportIssueOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = input.externalKey ?? "roster_import_issue_resolved";
+  const payload = input.payload ?? {
+    createdAt: "2026-06-24T10:00:00.000Z",
+    id: externalKey,
+    importRunId: "roster_import_run_apply_completed",
+    issue: snapshotRosterImportIssuePayload(),
+    resolvedAt: "2026-06-24T10:20:00.000Z",
+    resolvedByName: "Northview Admin",
+    resolutionNote: "Verified existing teacher mapping.",
+    status: "resolved",
+    tenantId: "tenant_northview",
+    updatedAt: "2026-06-24T10:20:00.000Z"
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey,
+    payload,
+    recordType: "roster_import_issue",
+    status: input.status ?? String(payload.status),
+    tamperDigest: input.tamperDigest,
+    title: "Roster issue",
+    updatedAt: "2026-06-24T10:20:00.000Z"
+  });
+}
+
+function snapshotRosterOperationalRows(): QueryResultRow[] {
+  return [
+    snapshotRosterImportRunOperationalRow(),
+    snapshotRosterSyncJobOperationalRow(),
+    snapshotRosterSyncRunOperationalRow(),
+    snapshotRosterImportIssueOperationalRow()
+  ];
+}
+
 function snapshotServiceHealthOperationalRow(input: {
   externalKey?: string;
   payload?: Record<string, unknown>;
@@ -2324,6 +2526,7 @@ function fakePostgresClient(input: {
   failSnapshotLmsSyncRunsOperationalSelect?: boolean;
   failSnapshotSsoClaimMappingsOperationalSelect?: boolean;
   failSnapshotIdpDirectoryOperationalSelect?: boolean;
+  failSnapshotRosterOperationalSelect?: boolean;
   failSnapshotOperationsEvidenceOperationalSelect?: boolean;
   failSnapshotComplianceEvidenceOperationalSelect?: boolean;
   failSnapshotDataGovernanceBillingOperationalSelect?: boolean;
@@ -2405,6 +2608,7 @@ function fakePostgresClient(input: {
   snapshotLmsSyncRunRows?: QueryResultRow[];
   snapshotSsoClaimMappingRows?: QueryResultRow[];
   snapshotIdpDirectoryRows?: QueryResultRow[];
+  snapshotRosterRows?: QueryResultRow[];
   snapshotOperationsEvidenceRows?: QueryResultRow[];
   snapshotComplianceEvidenceRows?: QueryResultRow[];
   snapshotDataGovernanceBillingRows?: QueryResultRow[];
@@ -3120,6 +3324,16 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSnapshotRosterOperationalSelect &&
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("roster_sync_job")
+      ) {
+        throw new Error("simulated snapshot roster operational failure");
+      }
+
+      if (
         input.failSnapshotOperationsEvidenceOperationalSelect &&
         text.includes("FROM enterprise_operational_records") &&
         text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
@@ -3465,6 +3679,17 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.snapshotIdpDirectoryRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records") &&
+        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("payload_sha256") &&
+        recordTypes.includes("roster_sync_job")
+      ) {
+        return {
+          rows: input.snapshotRosterRows ?? []
         };
       }
 
@@ -5569,6 +5794,7 @@ describe("Cloudflare API Worker", () => {
       snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
       snapshotSsoClaimMappingRows: [snapshotSsoClaimMappingOperationalRow()],
       snapshotIdpDirectoryRows: snapshotIdpDirectoryOperationalRows(),
+      snapshotRosterRows: snapshotRosterOperationalRows(),
       snapshotOperationsEvidenceRows: snapshotOperationsEvidenceOperationalRows(),
       snapshotComplianceEvidenceRows: snapshotComplianceEvidenceOperationalRows(),
       snapshotDataGovernanceBillingRows: snapshotDataGovernanceBillingOperationalRows(),
@@ -5711,19 +5937,26 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[27]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[27]?.values).toEqual([
       expectedTenantUuid,
-      ["service_health_check", "continuity_backup", "restore_drill"]
+      ["roster_import_run", "roster_sync_job", "roster_sync_run", "roster_import_issue"]
     ]);
     expect(fakeClient.calls[28]?.text).toContain("FROM enterprise_operational_records");
     expect(fakeClient.calls[28]?.text).toContain("record_type = ANY($2::text[])");
     expect(fakeClient.calls[28]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[28]?.values).toEqual([
       expectedTenantUuid,
-      ["legal_document", "support_case", "accessibility_artifact"]
+      ["service_health_check", "continuity_backup", "restore_drill"]
     ]);
     expect(fakeClient.calls[29]?.text).toContain("FROM enterprise_operational_records");
     expect(fakeClient.calls[29]?.text).toContain("record_type = ANY($2::text[])");
     expect(fakeClient.calls[29]?.text).toContain("payload_sha256");
     expect(fakeClient.calls[29]?.values).toEqual([
+      expectedTenantUuid,
+      ["legal_document", "support_case", "accessibility_artifact"]
+    ]);
+    expect(fakeClient.calls[30]?.text).toContain("FROM enterprise_operational_records");
+    expect(fakeClient.calls[30]?.text).toContain("record_type = ANY($2::text[])");
+    expect(fakeClient.calls[30]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[30]?.values).toEqual([
       expectedTenantUuid,
       [
         "plan_usage_snapshot",
@@ -5734,7 +5967,7 @@ describe("Cloudflare API Worker", () => {
         "data_subject_request"
       ]
     ]);
-    expect(fakeClient.calls[30]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.calls[31]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
@@ -7184,6 +7417,99 @@ describe("Cloudflare API Worker", () => {
           call.text.includes("record_type = ANY($2::text[])") &&
           call.text.includes("payload_sha256")
       )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back enterprise snapshot roster hydration when PostgreSQL payload authority is malformed", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      snapshotAccessReviewRows: [snapshotAccessReviewCoreRow()],
+      snapshotAiSafetyEvaluationRows: [snapshotAiSafetyEvaluationCoreRow()],
+      snapshotAnalyticsRows: [
+        sealedAnalyticsRow({
+          payload: snapshotAnalyticsPayload()
+        })
+      ],
+      snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+      snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+      snapshotClassroomRows: [snapshotClassroomCoreRow()],
+      snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
+      snapshotCurriculumStandardRows: [snapshotCurriculumStandardOperationalRow()],
+      snapshotIdpDirectoryRows: snapshotIdpDirectoryOperationalRows(),
+      snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+      snapshotInvitationRows: [snapshotInvitationCoreRow()],
+      snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
+      snapshotRosterRows: [
+        snapshotRosterImportRunOperationalRow(),
+        snapshotRosterSyncJobOperationalRow(),
+        snapshotRosterSyncRunOperationalRow(),
+        snapshotRosterImportIssueOperationalRow({
+          payload: {
+            createdAt: "2026-06-24T10:00:00.000Z",
+            id: "roster_import_issue_resolved",
+            importRunId: "roster_import_run_apply_completed",
+            issue: snapshotRosterImportIssuePayload({
+              level: "error",
+              message: "Student classroom was not found.",
+              rowIndex: 1,
+              rowType: "student"
+            }),
+            status: "resolved",
+            tenantId: "tenant_northview"
+          },
+          status: "resolved"
+        })
+      ],
+      snapshotSsoClaimMappingRows: [snapshotSsoClaimMappingOperationalRow()],
+      snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+      snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+      snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
+      snapshotResourceRows: [snapshotResourceCoreRow()],
+      snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+      snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+      snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+      snapshotTemplateRows: [snapshotTemplateCoreRow()],
+      snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+      snapshotUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow(),
+        snapshotStudentUserRow()
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some((call) => {
+        const recordTypes = Array.isArray(call.values?.[1]) ? call.values[1] : [];
+
+        return (
+          call.text.includes("FROM enterprise_operational_records") &&
+          call.text.includes("record_type = ANY($2::text[])") &&
+          call.text.includes("payload_sha256") &&
+          recordTypes.includes("roster_sync_job")
+        );
+      })
     ).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);

@@ -10444,3 +10444,25 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 303/303;
   `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
   6/6; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-26: Extended the Worker snapshot PostgreSQL authority boundary with
+  roster import and sync evidence. `snapshotReadModel.ts` now reads
+  tenant-scoped `roster_import_run`, `roster_sync_job`, `roster_sync_run`, and
+  `roster_import_issue` operational records through a dedicated
+  digest-verified SQL read model, validates import summaries against issue
+  counts, rejects secret-like payload keys recursively, blocks manual sources
+  on sync jobs/runs, enforces sync job scheduling evidence, verifies sync-run
+  issue counts and terminal error evidence, and requires resolution evidence
+  for closed roster import issues. The Worker snapshot core authority now
+  exposes `rosterImportRuns`, `rosterSyncJobs`, `rosterSyncRuns`, and
+  `rosterImportIssueQueue` from PostgreSQL instead of JSON fallback surfaces.
+  Malformed roster payload authority rolls back and returns the unavailable
+  sentinel. The Cloudflare API Worker contract pins the roster SQL, record
+  type set, mapper, secret/lifecycle sentinels, happy-path query order, and
+  rollback regression. Remaining Worker snapshot authority gaps are now 12
+  fields: `user`, implementation evidence, tenant health/customer success,
+  admin notifications, incidents, launch work orders, review tasks, and
+  session-policy exception approvals. Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 304/304;
+  `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
+  6/6; `npm run lint` passed; and scoped `git diff --check` passed.

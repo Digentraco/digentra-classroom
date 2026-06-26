@@ -81,11 +81,24 @@ import type {
   PolicyDecision,
   PolicyViolation,
   RolePermissionMatrixItem,
+  RosterImportClassroomRow,
+  RosterImportIssue,
+  RosterImportIssueQueueItem,
   RosterImportIssueLevel,
+  RosterImportIssueStatus,
   RosterImportMode,
+  RosterImportRowType,
+  RosterImportRun,
+  RosterImportSource,
+  RosterImportStudentRow,
+  RosterImportSummary,
+  RosterImportTeacherRow,
   RosterSyncFrequency,
+  RosterSyncJob,
   RosterSyncJobStatus,
+  RosterSyncRun,
   RosterSyncRunStatus,
+  RunRosterImportInput,
   SchoolBranding,
   SeatStatus,
   MasteryBand,
@@ -441,6 +454,10 @@ export type WorkerSnapshotCoreAuthority<
   restoreDrills: EnterpriseRestoreDrill[];
   resources: GeneratedResource[];
   rolePermissions: RolePermissionMatrixItem[];
+  rosterImportIssueQueue: RosterImportIssueQueueItem[];
+  rosterImportRuns: RosterImportRun[];
+  rosterSyncJobs: RosterSyncJob[];
+  rosterSyncRuns: RosterSyncRun[];
   rootUser: EnterpriseUser;
   securityPolicy: TenantSecurityPolicy;
   serviceHealthChecks: EnterpriseServiceHealthCheck[];
@@ -750,6 +767,35 @@ ORDER BY
     WHEN 'idp_directory_sync_run' THEN 0
     WHEN 'idp_directory_sync_job' THEN 1
     ELSE 2
+  END,
+  order_index ASC NULLS LAST,
+  updated_at DESC,
+  external_key ASC
+`;
+
+export const snapshotRosterOperationalRecordTypes = [
+  "roster_import_run",
+  "roster_sync_job",
+  "roster_sync_run",
+  "roster_import_issue"
+] as const;
+const snapshotRosterOperationalRecordTypeSet = new Set<string>(
+  snapshotRosterOperationalRecordTypes
+);
+
+export const snapshotRosterOperationalReadModelSql = `
+SELECT external_key, status, title, record_type, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND record_type = ANY($2::text[])
+ORDER BY
+  CASE record_type
+    WHEN 'roster_import_run' THEN 0
+    WHEN 'roster_sync_job' THEN 1
+    WHEN 'roster_sync_run' THEN 2
+    ELSE 3
   END,
   order_index ASC NULLS LAST,
   updated_at DESC,
@@ -1181,7 +1227,15 @@ const idpDirectoryUserStatuses = new Set<IdpDirectoryUserStatus>([
   "deleted"
 ]);
 const rosterImportIssueLevels = new Set<RosterImportIssueLevel>(["warning", "error"]);
+const rosterImportIssueStatuses = new Set<RosterImportIssueStatus>([
+  "ignored",
+  "open",
+  "resolved"
+]);
 const rosterImportModes = new Set<RosterImportMode>(["dry_run", "apply"]);
+const rosterImportRowTypes = new Set<RosterImportRowType>(["classroom", "student", "teacher"]);
+const rosterImportSources = new Set<RosterImportSource>(["csv", "manual", "sis"]);
+const rosterSyncSources = new Set<Exclude<RosterImportSource, "manual">>(["csv", "sis"]);
 const rosterSyncFrequencies = new Set<RosterSyncFrequency>([
   "manual",
   "hourly",
@@ -3787,6 +3841,668 @@ function assertSnapshotRowStatusMatches<T extends string>(input: {
   }
 }
 
+type SnapshotRosterCollections = Pick<
+  WorkerSnapshotCoreAuthority<SnapshotReadModelSessionAuthority>,
+  "rosterImportIssueQueue" | "rosterImportRuns" | "rosterSyncJobs" | "rosterSyncRuns"
+>;
+
+const rosterSecretPayloadKeys = new Set([
+  "accesstoken",
+  "apikey",
+  "clientsecret",
+  "password",
+  "privatekey",
+  "refreshtoken",
+  "secret",
+  "token",
+  "webhooksecret"
+]);
+
+function assertNoRosterSecretPayloadFields(value: unknown): void {
+  if (Array.isArray(value)) {
+    value.forEach((item) => assertNoRosterSecretPayloadFields(item));
+    return;
+  }
+
+  if (!value || typeof value !== "object") {
+    return;
+  }
+
+  for (const [key, nestedValue] of Object.entries(value as Record<string, unknown>)) {
+    const normalizedKey = key.toLowerCase().replace(/[_-]/g, "");
+
+    if (
+      rosterSecretPayloadKeys.has(normalizedKey) &&
+      nestedValue !== undefined &&
+      nestedValue !== null &&
+      nestedValue !== ""
+    ) {
+      throw new Error("snapshot_roster_payload_secret_authority_invalid");
+    }
+
+    assertNoRosterSecretPayloadFields(nestedValue);
+  }
+}
+
+function optionalRecordArray(value: unknown, authorityName: string): Record<string, unknown>[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+
+  return requiredRecordArray(value, authorityName);
+}
+
+function snapshotRosterImportSummaryFromPayload(
+  value: unknown,
+  authorityName: string
+): RosterImportSummary {
+  const summary = requiredRecord(value, authorityName);
+
+  return {
+    classroomsSkipped: requiredNonNegativeInteger(
+      summary.classroomsSkipped,
+      `${authorityName}_classrooms_skipped`
+    ),
+    classroomsToCreate: requiredNonNegativeInteger(
+      summary.classroomsToCreate,
+      `${authorityName}_classrooms_to_create`
+    ),
+    conflicts: requiredNonNegativeInteger(summary.conflicts, `${authorityName}_conflicts`),
+    errors: requiredNonNegativeInteger(summary.errors, `${authorityName}_errors`),
+    studentsSkipped: requiredNonNegativeInteger(
+      summary.studentsSkipped,
+      `${authorityName}_students_skipped`
+    ),
+    studentsToCreate: requiredNonNegativeInteger(
+      summary.studentsToCreate,
+      `${authorityName}_students_to_create`
+    ),
+    teachersSkipped: requiredNonNegativeInteger(
+      summary.teachersSkipped,
+      `${authorityName}_teachers_skipped`
+    ),
+    teachersToCreate: requiredNonNegativeInteger(
+      summary.teachersToCreate,
+      `${authorityName}_teachers_to_create`
+    ),
+    warnings: requiredNonNegativeInteger(summary.warnings, `${authorityName}_warnings`)
+  };
+}
+
+function snapshotRosterImportIssueFromPayload(
+  value: unknown,
+  authorityName: string
+): RosterImportIssue {
+  const issue = requiredRecord(value, authorityName);
+
+  return {
+    field: optionalSettingString(issue.field, `${authorityName}_field`),
+    level: requiredEnumValue(issue.level, rosterImportIssueLevels, `${authorityName}_level`),
+    message: requiredString(issue.message, `${authorityName}_message`),
+    rowIndex: requiredNonNegativeInteger(issue.rowIndex, `${authorityName}_row_index`),
+    rowType: requiredEnumValue(issue.rowType, rosterImportRowTypes, `${authorityName}_row_type`)
+  };
+}
+
+function assertRosterSummaryMatchesIssues(input: {
+  issues: RosterImportIssue[];
+  summary: RosterImportSummary;
+}): void {
+  const warnings = input.issues.filter((issue) => issue.level === "warning").length;
+  const errors = input.issues.filter((issue) => issue.level === "error").length;
+
+  if (input.summary.warnings !== warnings || input.summary.errors !== errors) {
+    throw new Error("snapshot_roster_import_run_summary_authority_mismatch");
+  }
+}
+
+function snapshotRosterImportTeacherRowsFromValue(
+  value: unknown,
+  authorityName: string
+): RosterImportTeacherRow[] {
+  return optionalRecordArray(value, authorityName).map((teacher, index) => {
+    const email = requiredString(teacher.email, `${authorityName}_${index}_email`).toLowerCase();
+
+    if (!email.includes("@")) {
+      throw new Error(`${authorityName}_${index}_email_authority_invalid`);
+    }
+
+    return {
+      email,
+      name: requiredString(teacher.name, `${authorityName}_${index}_name`),
+      organizationUnitId: optionalSettingString(
+        teacher.organizationUnitId,
+        `${authorityName}_${index}_organization_unit_id`
+      ),
+      roles:
+        teacher.roles === undefined || teacher.roles === null
+          ? undefined
+          : requiredRoleArray(teacher.roles, `${authorityName}_${index}`)
+    };
+  });
+}
+
+function snapshotRosterImportClassroomRowsFromValue(
+  value: unknown,
+  authorityName: string
+): RosterImportClassroomRow[] {
+  return optionalRecordArray(value, authorityName).map((classroom, index) => {
+    const teacherId = optionalSettingString(
+      classroom.teacherId,
+      `${authorityName}_${index}_teacher_id`
+    );
+    const teacherEmail = optionalSettingString(
+      classroom.teacherEmail,
+      `${authorityName}_${index}_teacher_email`
+    );
+    const subjectFocus = requiredSubjectArray(
+      classroom.subjectFocus,
+      `${authorityName}_${index}_subject_focus`
+    );
+
+    if (!subjectFocus.length) {
+      throw new Error(`${authorityName}_${index}_subject_focus_authority_invalid`);
+    }
+
+    if (teacherEmail && !teacherEmail.includes("@")) {
+      throw new Error(`${authorityName}_${index}_teacher_email_authority_invalid`);
+    }
+
+    return {
+      gradeLevel: requiredString(classroom.gradeLevel, `${authorityName}_${index}_grade_level`),
+      name: requiredString(classroom.name, `${authorityName}_${index}_name`),
+      organizationUnitId: optionalSettingString(
+        classroom.organizationUnitId,
+        `${authorityName}_${index}_organization_unit_id`
+      ),
+      studentCount: optionalSettingNonNegativeInteger(
+        classroom.studentCount,
+        `${authorityName}_${index}_student_count`
+      ),
+      subjectFocus,
+      teacherEmail,
+      teacherId
+    };
+  });
+}
+
+function snapshotRosterImportStudentRowsFromValue(
+  value: unknown,
+  authorityName: string
+): RosterImportStudentRow[] {
+  return optionalRecordArray(value, authorityName).map((student, index) => {
+    const classroomId = optionalSettingString(
+      student.classroomId,
+      `${authorityName}_${index}_classroom_id`
+    );
+    const classroomName = optionalSettingString(
+      student.classroomName,
+      `${authorityName}_${index}_classroom_name`
+    );
+
+    if (!classroomId && !classroomName) {
+      throw new Error(`${authorityName}_${index}_classroom_authority_missing`);
+    }
+
+    return {
+      classroomId,
+      classroomName,
+      gradeLevel: requiredString(student.gradeLevel, `${authorityName}_${index}_grade_level`),
+      name: requiredString(student.name, `${authorityName}_${index}_name`),
+      organizationUnitId: optionalSettingString(
+        student.organizationUnitId,
+        `${authorityName}_${index}_organization_unit_id`
+      )
+    };
+  });
+}
+
+function snapshotRosterImportSamplePayloadFromPayload(
+  value: unknown,
+  authorityName: string
+): Omit<RunRosterImportInput, "mode" | "source"> {
+  const payload = requiredRecord(value, authorityName);
+  const teachers = snapshotRosterImportTeacherRowsFromValue(
+    payload.teachers,
+    `${authorityName}_teachers`
+  );
+  const classrooms = snapshotRosterImportClassroomRowsFromValue(
+    payload.classrooms,
+    `${authorityName}_classrooms`
+  );
+  const students = snapshotRosterImportStudentRowsFromValue(
+    payload.students,
+    `${authorityName}_students`
+  );
+
+  return {
+    classrooms,
+    idempotencyKey: optionalSettingString(payload.idempotencyKey, `${authorityName}_idempotency_key`),
+    students,
+    teachers
+  };
+}
+
+function snapshotRosterImportRunFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): RosterImportRun {
+  assertNoRosterSecretPayloadFields(input.payload);
+
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_roster_import_run",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    new Set<RosterImportRun["status"]>(["applied", "blocked", "validated"]),
+    "snapshot_roster_import_run_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_roster_import_run",
+    payloadStatus: status,
+    row: input.row,
+    statuses: new Set<RosterImportRun["status"]>(["applied", "blocked", "validated"])
+  });
+
+  const mode = requiredEnumValue(
+    input.payload.mode,
+    rosterImportModes,
+    "snapshot_roster_import_run_mode"
+  );
+  const createdAt = requiredIsoTimestamp(
+    input.payload.createdAt,
+    "snapshot_roster_import_run_created_at"
+  );
+  const appliedAt = optionalSettingTimestamp(
+    input.payload.appliedAt,
+    "snapshot_roster_import_run_applied_at"
+  );
+  const issues = requiredRecordArray(
+    input.payload.issues,
+    "snapshot_roster_import_run_issues"
+  ).map((issue, index) =>
+    snapshotRosterImportIssueFromPayload(issue, `snapshot_roster_import_run_issue_${index}`)
+  );
+  const summary = snapshotRosterImportSummaryFromPayload(
+    input.payload.summary,
+    "snapshot_roster_import_run_summary"
+  );
+
+  assertRosterSummaryMatchesIssues({
+    issues,
+    summary
+  });
+
+  if (
+    (appliedAt && Date.parse(appliedAt) < Date.parse(createdAt)) ||
+    (status === "applied" && (mode !== "apply" || !appliedAt || summary.errors > 0)) ||
+    (status === "validated" && (mode !== "dry_run" || appliedAt || summary.errors > 0)) ||
+    (status === "blocked" && (appliedAt || summary.errors === 0))
+  ) {
+    throw new Error("snapshot_roster_import_run_lifecycle_authority_invalid");
+  }
+
+  return {
+    appliedAt,
+    createdAt,
+    id,
+    idempotencyKey: optionalSettingString(
+      input.payload.idempotencyKey,
+      "snapshot_roster_import_run_idempotency_key"
+    ),
+    idempotentReplayOf: optionalSettingString(
+      input.payload.idempotentReplayOf,
+      "snapshot_roster_import_run_idempotent_replay_of"
+    ),
+    issues,
+    mode,
+    payloadHash: optionalSettingString(
+      input.payload.payloadHash,
+      "snapshot_roster_import_run_payload_hash"
+    ),
+    requestedById: requiredString(
+      input.payload.requestedById,
+      "snapshot_roster_import_run_requested_by_id"
+    ),
+    requestedByName: requiredString(
+      input.payload.requestedByName,
+      "snapshot_roster_import_run_requested_by_name"
+    ),
+    source: requiredEnumValue(
+      input.payload.source,
+      rosterImportSources,
+      "snapshot_roster_import_run_source"
+    ),
+    status,
+    summary,
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function snapshotRosterSyncJobFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): RosterSyncJob {
+  assertNoRosterSecretPayloadFields(input.payload);
+
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_roster_sync_job",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    rosterSyncJobStatuses,
+    "snapshot_roster_sync_job_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_roster_sync_job",
+    payloadStatus: status,
+    row: input.row,
+    statuses: rosterSyncJobStatuses
+  });
+
+  const enabled = requiredBoolean(input.payload.enabled, "snapshot_roster_sync_job_enabled");
+  const frequency = requiredEnumValue(
+    input.payload.frequency,
+    rosterSyncFrequencies,
+    "snapshot_roster_sync_job_frequency"
+  );
+  const lastRunAt = optionalSettingTimestamp(
+    input.payload.lastRunAt,
+    "snapshot_roster_sync_job_last_run_at"
+  );
+  const lastRunStatus = optionalSettingEnumValue(
+    input.payload.lastRunStatus,
+    rosterSyncRunStatuses,
+    "snapshot_roster_sync_job_last_run_status"
+  );
+  const nextRunAt = optionalSettingTimestamp(
+    input.payload.nextRunAt,
+    "snapshot_roster_sync_job_next_run_at"
+  );
+  const samplePayload = snapshotRosterImportSamplePayloadFromPayload(
+    input.payload.samplePayload,
+    "snapshot_roster_sync_job_sample_payload"
+  );
+  const sampleCount =
+    (samplePayload.teachers?.length ?? 0) +
+    (samplePayload.classrooms?.length ?? 0) +
+    (samplePayload.students?.length ?? 0);
+
+  if (
+    (enabled && status === "paused") ||
+    (!enabled && status !== "paused") ||
+    (lastRunStatus && !lastRunAt) ||
+    (enabled && frequency !== "manual" && !nextRunAt) ||
+    (enabled && frequency !== "manual" && sampleCount === 0)
+  ) {
+    throw new Error("snapshot_roster_sync_job_lifecycle_authority_invalid");
+  }
+
+  return {
+    enabled,
+    frequency,
+    id,
+    lastRunAt,
+    lastRunStatus,
+    mode: requiredEnumValue(input.payload.mode, rosterImportModes, "snapshot_roster_sync_job_mode"),
+    nextRunAt,
+    providerName: requiredString(
+      input.payload.providerName,
+      "snapshot_roster_sync_job_provider_name"
+    ),
+    samplePayload,
+    source: requiredEnumValue(
+      input.payload.source,
+      rosterSyncSources,
+      "snapshot_roster_sync_job_source"
+    ),
+    status,
+    tenantId: input.tenantExternalKey,
+    updatedAt: requiredIsoTimestamp(
+      input.payload.updatedAt,
+      "snapshot_roster_sync_job_updated_at"
+    )
+  };
+}
+
+function snapshotRosterSyncRunFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): RosterSyncRun {
+  assertNoRosterSecretPayloadFields(input.payload);
+
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_roster_sync_run",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    rosterSyncRunStatuses,
+    "snapshot_roster_sync_run_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_roster_sync_run",
+    payloadStatus: status,
+    row: input.row,
+    statuses: rosterSyncRunStatuses
+  });
+
+  const startedAt = requiredIsoTimestamp(
+    input.payload.startedAt,
+    "snapshot_roster_sync_run_started_at"
+  );
+  const completedAt = requiredIsoTimestamp(
+    input.payload.completedAt,
+    "snapshot_roster_sync_run_completed_at"
+  );
+  const summary = snapshotRosterImportSummaryFromPayload(
+    input.payload.summary,
+    "snapshot_roster_sync_run_summary"
+  );
+  const issueCount = requiredNonNegativeInteger(
+    input.payload.issueCount,
+    "snapshot_roster_sync_run_issue_count"
+  );
+  const importRunId = optionalSettingString(
+    input.payload.importRunId,
+    "snapshot_roster_sync_run_import_run_id"
+  );
+  const errorMessage = optionalSettingString(
+    input.payload.errorMessage,
+    "snapshot_roster_sync_run_error_message"
+  );
+
+  if (
+    Date.parse(completedAt) < Date.parse(startedAt) ||
+    issueCount !== summary.errors + summary.warnings ||
+    ((status === "completed" || status === "blocked") && !importRunId) ||
+    (status === "completed" && errorMessage) ||
+    ((status === "blocked" || status === "failed") && !errorMessage)
+  ) {
+    throw new Error("snapshot_roster_sync_run_lifecycle_authority_invalid");
+  }
+
+  return {
+    completedAt,
+    errorMessage,
+    id,
+    importRunId,
+    issueCount,
+    jobId: requiredString(input.payload.jobId, "snapshot_roster_sync_run_job_id"),
+    mode: requiredEnumValue(input.payload.mode, rosterImportModes, "snapshot_roster_sync_run_mode"),
+    providerName: requiredString(
+      input.payload.providerName,
+      "snapshot_roster_sync_run_provider_name"
+    ),
+    source: requiredEnumValue(
+      input.payload.source,
+      rosterSyncSources,
+      "snapshot_roster_sync_run_source"
+    ),
+    startedAt,
+    status,
+    summary,
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function snapshotRosterImportIssueQueueItemFromRow(input: {
+  payload: Record<string, unknown>;
+  row: WorkerSnapshotOperationalRecordRow & { status?: unknown };
+  tenantExternalKey: string;
+}): RosterImportIssueQueueItem {
+  assertNoRosterSecretPayloadFields(input.payload);
+
+  const id = snapshotOperationalPayloadIdentity({
+    authorityName: "snapshot_roster_import_issue",
+    payload: input.payload,
+    row: input.row,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const status = requiredEnumValue(
+    input.payload.status,
+    rosterImportIssueStatuses,
+    "snapshot_roster_import_issue_status"
+  );
+
+  assertSnapshotRowStatusMatches({
+    authorityName: "snapshot_roster_import_issue",
+    payloadStatus: status,
+    row: input.row,
+    statuses: rosterImportIssueStatuses
+  });
+
+  const createdAt = requiredIsoTimestamp(
+    input.payload.createdAt,
+    "snapshot_roster_import_issue_created_at"
+  );
+  const updatedAt = optionalSettingTimestamp(
+    input.payload.updatedAt,
+    "snapshot_roster_import_issue_updated_at"
+  );
+  const resolvedAt = optionalSettingTimestamp(
+    input.payload.resolvedAt,
+    "snapshot_roster_import_issue_resolved_at"
+  );
+  const resolvedByName = optionalSettingString(
+    input.payload.resolvedByName,
+    "snapshot_roster_import_issue_resolved_by_name"
+  );
+  const resolutionNote = optionalSettingString(
+    input.payload.resolutionNote,
+    "snapshot_roster_import_issue_resolution_note"
+  );
+
+  if (
+    (updatedAt && Date.parse(updatedAt) < Date.parse(createdAt)) ||
+    (resolvedAt && Date.parse(resolvedAt) < Date.parse(createdAt)) ||
+    (status === "open" && (resolvedAt || resolvedByName || resolutionNote)) ||
+    (status !== "open" && (!updatedAt || !resolvedAt || !resolvedByName || !resolutionNote))
+  ) {
+    throw new Error("snapshot_roster_import_issue_lifecycle_authority_invalid");
+  }
+
+  return {
+    createdAt,
+    id,
+    importRunId: requiredString(
+      input.payload.importRunId,
+      "snapshot_roster_import_issue_import_run_id"
+    ),
+    issue: snapshotRosterImportIssueFromPayload(
+      input.payload.issue,
+      "snapshot_roster_import_issue_payload"
+    ),
+    resolvedAt,
+    resolvedByName,
+    resolutionNote,
+    status,
+    tenantId: input.tenantExternalKey,
+    updatedAt
+  };
+}
+
+export function snapshotRosterCollectionsFromRows(input: {
+  rows: QueryResultRow[];
+  tenantExternalKey: string;
+}): SnapshotRosterCollections {
+  const collections: SnapshotRosterCollections = {
+    rosterImportIssueQueue: [],
+    rosterImportRuns: [],
+    rosterSyncJobs: [],
+    rosterSyncRuns: []
+  };
+
+  for (const row of input.rows) {
+    const record = row as WorkerSnapshotOperationalRecordRow & {
+      status?: unknown;
+    };
+    const payload = requiredRecord(record.payload, "snapshot_roster_payload");
+    const recordType = requiredEnumValue(
+      record.record_type,
+      snapshotRosterOperationalRecordTypeSet,
+      "snapshot_roster_record_type"
+    );
+
+    if (recordType === "roster_import_run") {
+      collections.rosterImportRuns.push(
+        snapshotRosterImportRunFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    if (recordType === "roster_sync_job") {
+      collections.rosterSyncJobs.push(
+        snapshotRosterSyncJobFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    if (recordType === "roster_sync_run") {
+      collections.rosterSyncRuns.push(
+        snapshotRosterSyncRunFromRow({
+          payload,
+          row: record,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      );
+      continue;
+    }
+
+    collections.rosterImportIssueQueue.push(
+      snapshotRosterImportIssueQueueItemFromRow({
+        payload,
+        row: record,
+        tenantExternalKey: input.tenantExternalKey
+      })
+    );
+  }
+
+  return collections;
+}
+
 function requiredPercent(value: unknown, authorityName: string): number {
   const numeric = requiredNonNegativeNumber(value, authorityName);
 
@@ -6149,6 +6865,10 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       tenantUuid,
       [...snapshotIdpDirectoryOperationalRecordTypes]
     ]);
+    const rosterResult = await client.query(snapshotRosterOperationalReadModelSql, [
+      tenantUuid,
+      [...snapshotRosterOperationalRecordTypes]
+    ]);
     const operationsEvidenceResult = await client.query(
       snapshotOperationsEvidenceOperationalReadModelSql,
       [
@@ -6296,6 +7016,14 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       tenantExternalKey: input.tenantExternalKey
     });
     await assertSnapshotOperationalRecordPayloadDigestsByType(
+      rosterResult.rows,
+      snapshotRosterOperationalRecordTypeSet
+    );
+    const rosterCollections = snapshotRosterCollectionsFromRows({
+      rows: rosterResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertSnapshotOperationalRecordPayloadDigestsByType(
       operationsEvidenceResult.rows,
       snapshotOperationsEvidenceOperationalRecordTypeSet
     );
@@ -6348,6 +7076,7 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       policyViolations,
       resources,
       rolePermissions,
+      ...rosterCollections,
       rootUser,
       securityPolicy,
       sessions,
