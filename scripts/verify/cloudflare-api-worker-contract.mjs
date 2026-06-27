@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 69,
-  movedRoutes: 72,
+  missingWriteRoutes: 68,
+  movedRoutes: 73,
   total: 141,
-  workerDeclarations: 76,
-  workerEffectiveRoutes: 79,
+  workerDeclarations: 77,
+  workerEffectiveRoutes: 80,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 9,
-    POST: 16,
+    POST: 17,
     PUT: 2
   }
 };
@@ -118,6 +118,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/curriculum/standards/:id",
   "PATCH /api/enterprise/compliance/violations/:id/status",
   "PATCH /api/enterprise/launch-work-orders/:id",
+  "POST /api/enterprise/launch-work-orders/sla-review",
   "POST /api/enterprise/access-control/reviews/:id/complete",
   "POST /api/enterprise/access-control/reviews",
   "POST /api/enterprise/users/:userId/deprovision",
@@ -184,7 +185,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/implementation/sign-off",
   "POST /api/enterprise/incidents",
   "POST /api/enterprise/launch-work-orders/sla-monitor",
-  "POST /api/enterprise/launch-work-orders/sla-review",
   "POST /api/enterprise/lms-sync-runs/:id/retry",
   "POST /api/enterprise/lms/readiness-hardening",
   "POST /api/enterprise/organization-units",
@@ -501,6 +501,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL",
     "ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL",
     "ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL",
+    "ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL",
     "ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL",
     "ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL",
@@ -584,6 +585,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL !== "false"
@@ -674,6 +676,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL,
       launchEvidenceReadModelEnabled:
         productionVars.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL,
+      launchWorkOrderSlaReviewWriteModelEnabled:
+        productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL,
       launchWorkOrderQueueReadModelEnabled:
         productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL,
       legalPrivacyReadModelEnabled: productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL,
@@ -1095,6 +1099,10 @@ function checkApiWorkerSource(source) {
     "worker_continuity_read_model_route_disabled",
     "worker_incident_queue_read_model_route_disabled",
     "worker_launch_work_order_queue_read_model_route_disabled",
+    "worker_launch_work_order_sla_review_write_model_route_disabled",
+    "launchWorkOrderSlaReviewForUpdateSql",
+    "reviewLaunchWorkOrderSlaInPostgres",
+    "launch.work_order.sla_reviewed",
     "worker_support_sla_read_model_route_disabled",
     "worker_accessibility_read_model_route_disabled",
     "worker_ai_operations_evidence_read_model_route_disabled",
@@ -1636,6 +1644,10 @@ function checkApiWorkerTests(source) {
     "worker_continuity_read_model_route_disabled",
     "worker_incident_queue_read_model_route_disabled",
     "worker_launch_work_order_queue_read_model_route_disabled",
+    "worker_launch_work_order_sla_review_write_model_route_disabled",
+    "keeps launch work-order SLA review writes disabled by default",
+    "reviews launch work-order SLA in a tenant-scoped transaction with audit evidence",
+    "rolls back launch work-order SLA reviews when persistence fails",
     "worker_support_sla_read_model_route_disabled",
     "worker_accessibility_read_model_route_disabled",
     "worker_ai_operations_evidence_read_model_route_disabled",

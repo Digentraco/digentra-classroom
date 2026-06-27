@@ -40,6 +40,8 @@ The execution contract gives the next implementation goal a narrow path: read th
 
 `cloudflare/api-worker.ts` already contains moved write routes with production-disabled flags, tenant-data cache checks, Hyperdrive binding checks, tenant headers, session token hash authority, permission checks, transaction rollback, and narrow responses. `cloudflare/api-worker.test.ts` has focused route coverage. `scripts/verify/cloudflare-api-worker-contract.mjs` pins route counts and missing-write expectations.
 
+Implementation evidence as of 2026-06-28: IMPL-001 migrated `PATCH /api/enterprise/launch-work-orders/:id`; IMPL-002 migrated `POST /api/enterprise/launch-work-orders/sla-review`. Both remain production-disabled by default and no live Cloudflare/DigitalOcean deployment was performed.
+
 ## 7. Planned Work Breakdown
 
 - F2.3-01 — Read source behavior

@@ -60,6 +60,7 @@ const env = {
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL: "false",
+  ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
@@ -1632,6 +1633,18 @@ function launchWorkOrderUpdatePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
+function launchWorkOrderSlaReviewPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -3577,6 +3590,7 @@ function fakePostgresClient(input: {
   failDistrictLaunchOrganizationUnitsSelect?: boolean;
   failLaunchEvidenceOperationalSelect?: boolean;
   failLaunchEvidenceTenantProfileSelect?: boolean;
+  failLaunchWorkOrderSlaReviewOperationalUpdate?: boolean;
   failLaunchWorkOrderUpdateOperationalUpdate?: boolean;
   failLaunchOperationsPolicySelect?: boolean;
   failLaunchWorkOrderOrganizationUnitsSelect?: boolean;
@@ -4316,7 +4330,8 @@ function fakePostgresClient(input: {
       }
 
       if (
-        input.failLaunchWorkOrderUpdateOperationalUpdate &&
+        (input.failLaunchWorkOrderUpdateOperationalUpdate ||
+          input.failLaunchWorkOrderSlaReviewOperationalUpdate) &&
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
         throw new Error("simulated launch work-order update operational update failure");
@@ -7670,6 +7685,393 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "launch_work_order_update_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps launch work-order SLA review writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/sla-review", {
+        body: JSON.stringify({ note: "Review launch SLA." }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_launch_work_order_sla_review_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects launch work-order SLA reviews when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/sla-review", {
+        body: JSON.stringify({ note: "Review launch SLA." }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchWorkOrderSlaReviewPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a tenant header before launch work-order SLA reviews can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/sla-review", {
+        body: JSON.stringify({ note: "Review launch SLA." }),
+        headers: {
+          "Content-Type": "application/json"
+        },
+        method: "POST"
+      }),
+      launchWorkOrderSlaReviewPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates launch work-order SLA review bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/sla-review", {
+        body: JSON.stringify({ dueSoonHours: 0 }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchWorkOrderSlaReviewPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires implementation.manage before launch work-order SLA reviews can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/sla-review", {
+        body: JSON.stringify({ note: "Review launch SLA." }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchWorkOrderSlaReviewPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "implementation.manage"
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("reviews launch work-order SLA in a tenant-scoped transaction with audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const dueSoonWorkOrderRow = {
+      ...snapshotLaunchWorkOrderOperationalRow({
+        externalKey: "work_order_due_soon",
+        payload: {
+          category: "incident_response",
+          createdAt: "2026-06-25T10:05:00.000Z",
+          description: "Confirm launch owner before the checkpoint.",
+          dueAt: "2026-06-25T16:00:00.000Z",
+          id: "work_order_due_soon",
+          organizationUnitId: "org_northview_high",
+          organizationUnitName: "Northview High",
+          ownerName: "Northview Admin",
+          ownerUserId: "user_admin",
+          priority: "high",
+          sourceAction: "open_review_triage",
+          status: "in_progress",
+          tenantId: "tenant_northview",
+          title: "Confirm launch owner",
+          updatedAt: "2026-06-25T10:10:00.000Z"
+        }
+      }),
+      organization_unit_external_key: "org_northview_high",
+      organization_unit_name: "Northview High",
+      organization_unit_uuid: legacyIdToUuid(
+        "enterprise_organization_unit",
+        "org_northview_high"
+      )
+    };
+    const breachedWorkOrderRow = {
+      ...snapshotLaunchWorkOrderOperationalRow({
+        externalKey: "work_order_breached",
+        payload: {
+          category: "capacity_plan",
+          createdAt: "2026-06-22T08:00:00.000Z",
+          description: "Clear overdue capacity blocker.",
+          dueAt: "2026-06-23T09:00:00.000Z",
+          id: "work_order_breached",
+          organizationUnitId: "org_northview_high",
+          organizationUnitName: "Northview High",
+          ownerName: "Northview Admin",
+          ownerUserId: "user_admin",
+          priority: "urgent",
+          slaStatus: "overdue",
+          status: "open",
+          tenantId: "tenant_northview",
+          title: "Clear capacity blocker",
+          updatedAt: "2026-06-23T08:00:00.000Z"
+        },
+        status: "open"
+      }),
+      organization_unit_external_key: "org_northview_high",
+      organization_unit_name: "Northview High",
+      organization_unit_uuid: legacyIdToUuid(
+        "enterprise_organization_unit",
+        "org_northview_high"
+      )
+    };
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              autoReviewEnabled: true,
+              dueSoonHours: 24,
+              escalateOverdueHours: 24,
+              notifyOnDueSoon: true,
+              notifyOnOverdue: true
+            }
+          }
+        }
+      ],
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_northview_high",
+          name: "Northview High",
+          parent_external_key: null,
+          status: "active",
+          type: "school"
+        }
+      ],
+      launchWorkOrderRows: [dueSoonWorkOrderRow, breachedWorkOrderRow],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/sla-review", {
+        body: JSON.stringify({ note: "SLA review escalation." }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_launch_sla_review",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchWorkOrderSlaReviewPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        escalated: number;
+        eventsCreated: number;
+        notificationsCreated: number;
+        queue: {
+          breached: number;
+          dueSoon: number;
+          workOrders: {
+            escalationHistory?: unknown[];
+            id: string;
+            slaEvents?: { type: string }[];
+            slaStatus?: string;
+          }[];
+        };
+        reviewedAt: string;
+      };
+      success: boolean;
+    };
+    const operationalWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+    const workOrderPayloads = operationalWrites
+      .filter((call) => call.values?.[3] === "launch_work_order")
+      .map((call) => call.values?.[15] as Record<string, unknown>);
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.result).toMatchObject({
+      escalated: 1,
+      eventsCreated: 2,
+      notificationsCreated: 2,
+      reviewedAt: "2026-06-25T11:00:00.000Z"
+    });
+    expect(body.result.queue).toMatchObject({
+      breached: 1,
+      dueSoon: 1
+    });
+    expect(operationalWrites.map((call) => call.values?.[3])).toEqual([
+      "launch_work_order",
+      "launch_work_order",
+      "admin_notification",
+      "admin_notification"
+    ]);
+    expect(workOrderPayloads[0]).toMatchObject({
+      id: "work_order_due_soon",
+      slaEvents: [{ type: "due_soon" }],
+      slaStatus: "due_soon"
+    });
+    expect(workOrderPayloads[1]).toMatchObject({
+      escalationHistory: [{ level: 1 }],
+      id: "work_order_breached",
+      slaEvents: [{ type: "breach_escalated" }],
+      slaStatus: "breached"
+    });
+    expect(operationalWrites[0]?.values?.[7]).toBe(
+      legacyIdToUuid("enterprise_organization_unit", "org_northview_high")
+    );
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]?.values?.[5]).toBe("launch.work_order.sla_reviewed");
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      dueSoonHours: 24,
+      escalated: 1,
+      eventsCreated: 2,
+      notificationsCreated: 2,
+      notifyOnDueSoon: true,
+      notifyOnOverdue: true
+    });
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back launch work-order SLA reviews when persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failLaunchWorkOrderSlaReviewOperationalUpdate: true,
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_northview_high",
+          name: "Northview High",
+          parent_external_key: null,
+          status: "active",
+          type: "school"
+        }
+      ],
+      launchWorkOrderRows: [
+        {
+          ...snapshotLaunchWorkOrderOperationalRow({
+            externalKey: "work_order_due_soon",
+            payload: {
+              category: "incident_response",
+              createdAt: "2026-06-25T10:05:00.000Z",
+              description: "Confirm launch owner before the checkpoint.",
+              dueAt: "2026-06-25T16:00:00.000Z",
+              id: "work_order_due_soon",
+              organizationUnitId: "org_northview_high",
+              organizationUnitName: "Northview High",
+              ownerName: "Northview Admin",
+              ownerUserId: "user_admin",
+              priority: "high",
+              sourceAction: "open_review_triage",
+              status: "in_progress",
+              tenantId: "tenant_northview",
+              title: "Confirm launch owner",
+              updatedAt: "2026-06-25T10:10:00.000Z"
+            }
+          }),
+          organization_unit_external_key: "org_northview_high",
+          organization_unit_name: "Northview High",
+          organization_unit_uuid: legacyIdToUuid(
+            "enterprise_organization_unit",
+            "org_northview_high"
+          )
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/sla-review", {
+        body: JSON.stringify({ note: "SLA review escalation." }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchWorkOrderSlaReviewPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "launch_work_order_sla_review_unavailable",
       success: false
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);

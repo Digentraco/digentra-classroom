@@ -1,6 +1,6 @@
 # Digentra Enterprise Hardening Ledger
 
-Updated: 2026-06-27
+Updated: 2026-06-28
 
 This file is the durable work ledger for moving Digentra Classroom from pilot/demo
 state toward enterprise production readiness. Keep it current after every material
@@ -31,6 +31,27 @@ context compaction.
 - Current production status: not approved beyond pilot until C1-C4 are closed.
 
 ## Latest Material Update
+
+- 2026-06-28: Migrated the launch work-order SLA review write route into the
+  Cloudflare/Hono API Worker as IMPL-002. `POST
+  /api/enterprise/launch-work-orders/sla-review` is now production-disabled by
+  default behind `ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL`,
+  rejects enabled tenant-data Hyperdrive cache, missing tenant headers, and
+  invalid request bodies before mutation, then uses tenant-scoped session-token
+  hash authority, `implementation.manage`, RLS context, locked launch
+  work-order operational records, launch operations policy settings,
+  event-dedupe, admin notification writes, breach escalation history, sealed
+  audit metadata, and rollback-on-failure behavior. Focused Worker coverage now
+  includes disabled/cache/tenant/body/permission/success/rollback cases for the
+  route; `npm run test:unit -- cloudflare/api-worker.test.ts` passed 442/442,
+  `npm run verify:cloudflare-api-worker` passed with 141 canonical routes, 73
+  moved routes, and 68 missing write routes, `npm run typecheck`,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, `npm run lint`, and
+  `git diff --check` passed, `npm run test` passed with 380/380 files and
+  2822/2822 tests, and `npm audit` found 0 vulnerabilities. No Cloudflare
+  deployment, production flag enablement, or live Hyperdrive probe was
+  performed.
 
 - 2026-06-26: Refreshed the live production posture after the DigitalOcean
   PostgreSQL cutover work and Cloudflare Worker route inventory. Live managed

@@ -78,6 +78,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL?: string;
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
@@ -186,6 +187,7 @@ type ApiWorkerConfig = {
   implementationReadinessReadModelEnabled: boolean;
   districtLaunchConsoleReadModelEnabled: boolean;
   launchEvidenceReadModelEnabled: boolean;
+  launchWorkOrderSlaReviewWriteModelEnabled: boolean;
   launchWorkOrderUpdateWriteModelEnabled: boolean;
   launchWorkOrderQueueReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
@@ -2552,6 +2554,23 @@ type WorkerLaunchWorkOrderUpdateInput = {
   status?: LaunchWorkOrderStatus;
 };
 
+type WorkerLaunchWorkOrderSlaReviewInput = {
+  dueSoonHours?: number;
+  escalateOverdueHours?: number;
+  note?: string;
+};
+
+type WorkerLaunchWorkOrderSlaReviewEventType = Exclude<
+  LaunchWorkOrderSlaEventType,
+  "due_date_changed"
+>;
+
+type WorkerLaunchWorkOrderSlaState = {
+  eventType?: WorkerLaunchWorkOrderSlaReviewEventType;
+  message: string;
+  status: LaunchWorkOrderSlaStatus;
+};
+
 type WorkerLaunchWorkOrderTargetOwner = {
   id: string;
   name: string;
@@ -2560,8 +2579,11 @@ type WorkerLaunchWorkOrderTargetOwner = {
 };
 
 type LaunchOperationsPolicy = {
+  autoReviewEnabled: boolean;
   dueSoonHours: number;
   escalateOverdueHours: number;
+  notifyOnDueSoon: boolean;
+  notifyOnOverdue: boolean;
 };
 
 type LaunchWorkOrderQueueSummary = {
@@ -3795,6 +3817,21 @@ WHERE records.tenant_id = $1
   AND records.external_key = $2
   AND records.deleted_at IS NULL
 FOR UPDATE
+`;
+const launchWorkOrderSlaReviewForUpdateSql = `
+SELECT records.external_key, records.status, records.title, records.payload,
+  records.updated_at, records.organization_unit_id::text AS organization_unit_uuid,
+  org.external_key AS organization_unit_external_key,
+  org.name AS organization_unit_name
+FROM enterprise_operational_records records
+LEFT JOIN enterprise_organization_units org
+  ON org.id = records.organization_unit_id
+  AND org.tenant_id = records.tenant_id
+WHERE records.tenant_id = $1
+  AND records.record_type = 'launch_work_order'
+  AND records.deleted_at IS NULL
+ORDER BY records.order_index ASC, records.updated_at DESC, records.external_key ASC
+FOR UPDATE OF records
 `;
 const launchWorkOrderOrganizationUnitUuidSql = `
 SELECT id::text AS organization_unit_uuid
@@ -6462,6 +6499,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL,
       false
     ),
+    launchWorkOrderSlaReviewWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL,
+      false
+    ),
     launchWorkOrderUpdateWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL,
       false
@@ -7813,6 +7854,78 @@ async function launchWorkOrderUpdateInputFromRequest(
     ...(ownerUserId ? { ownerUserId } : {}),
     ...(parsed.priority ? { priority: parsed.priority as LaunchWorkOrderPriority } : {}),
     ...(parsed.status ? { status: parsed.status as LaunchWorkOrderStatus } : {})
+  };
+}
+
+async function launchWorkOrderSlaReviewInputFromRequest(
+  request: Request
+): Promise<WorkerLaunchWorkOrderSlaReviewInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (
+    keys.some((key) =>
+      key !== "dueSoonHours" &&
+      key !== "escalateOverdueHours" &&
+      key !== "note"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const dueSoonHours = parsed.dueSoonHours;
+  const escalateOverdueHours = parsed.escalateOverdueHours;
+  const note = launchWorkOrderUpdateSafeText(parsed.note, 500);
+
+  if (
+    (dueSoonHours !== undefined &&
+      (typeof dueSoonHours !== "number" ||
+        !Number.isInteger(dueSoonHours) ||
+        dueSoonHours < 1 ||
+        dueSoonHours > 168)) ||
+    (escalateOverdueHours !== undefined &&
+      (typeof escalateOverdueHours !== "number" ||
+        !Number.isInteger(escalateOverdueHours) ||
+        escalateOverdueHours < 1 ||
+        escalateOverdueHours > 720)) ||
+    (parsed.note !== undefined && typeof parsed.note !== "string")
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    ...(typeof dueSoonHours === "number" ? { dueSoonHours } : {}),
+    ...(typeof escalateOverdueHours === "number" ? { escalateOverdueHours } : {}),
+    ...(note ? { note } : {})
   };
 }
 
@@ -13884,8 +13997,11 @@ function workerOrganizationUnitFromRow(row: QueryResultRow): WorkerOrganizationU
 }
 
 const defaultLaunchOperationsPolicy: LaunchOperationsPolicy = {
+  autoReviewEnabled: true,
   dueSoonHours: 24,
-  escalateOverdueHours: 24
+  escalateOverdueHours: 24,
+  notifyOnDueSoon: true,
+  notifyOnOverdue: true
 };
 
 function policyIntegerHours(
@@ -13910,6 +14026,10 @@ function launchOperationsPolicyFromRow(row: QueryResultRow | undefined): LaunchO
     : {};
 
   return {
+    autoReviewEnabled:
+      typeof policy.autoReviewEnabled === "boolean"
+        ? policy.autoReviewEnabled
+        : defaultLaunchOperationsPolicy.autoReviewEnabled,
     dueSoonHours: policyIntegerHours(
       policy.dueSoonHours,
       defaultLaunchOperationsPolicy.dueSoonHours,
@@ -13921,7 +14041,15 @@ function launchOperationsPolicyFromRow(row: QueryResultRow | undefined): LaunchO
       defaultLaunchOperationsPolicy.escalateOverdueHours,
       1,
       720
-    )
+    ),
+    notifyOnDueSoon:
+      typeof policy.notifyOnDueSoon === "boolean"
+        ? policy.notifyOnDueSoon
+        : defaultLaunchOperationsPolicy.notifyOnDueSoon,
+    notifyOnOverdue:
+      typeof policy.notifyOnOverdue === "boolean"
+        ? policy.notifyOnOverdue
+        : defaultLaunchOperationsPolicy.notifyOnOverdue
   };
 }
 
@@ -14057,14 +14185,284 @@ function launchWorkOrderSlaStatusFor(input: {
   return "on_track";
 }
 
+function launchWorkOrderSlaStateForReview(input: {
+  now: number;
+  policy: LaunchOperationsPolicy;
+  workOrder: LaunchWorkOrder;
+}): WorkerLaunchWorkOrderSlaState {
+  if (input.workOrder.status === "completed") {
+    return {
+      message: "Completed launch work order is outside SLA review.",
+      status: "on_track"
+    };
+  }
+
+  const dueTime = timestampMs(input.workOrder.dueAt);
+
+  if (dueTime === undefined) {
+    return {
+      message: "Launch work order has no valid due date.",
+      status: "on_track"
+    };
+  }
+
+  const overdueHours = (input.now - dueTime) / (60 * 60 * 1000);
+
+  if (overdueHours >= input.policy.escalateOverdueHours) {
+    return {
+      eventType: "breach_escalated",
+      message: `${input.workOrder.title} breached launch SLA by ${Math.floor(overdueHours)} hour(s).`,
+      status: "breached"
+    };
+  }
+
+  if (dueTime < input.now) {
+    return {
+      eventType: "overdue",
+      message: `${input.workOrder.title} is overdue for launch operations.`,
+      status: "overdue"
+    };
+  }
+
+  if (dueTime <= input.now + input.policy.dueSoonHours * 60 * 60 * 1000) {
+    return {
+      eventType: "due_soon",
+      message: `${input.workOrder.title} is due within ${input.policy.dueSoonHours} hour(s).`,
+      status: "due_soon"
+    };
+  }
+
+  return {
+    message: `${input.workOrder.title} is on track.`,
+    status: "on_track"
+  };
+}
+
+function hasLaunchWorkOrderSlaEventForDueAt(input: {
+  dueAt: string;
+  eventType: WorkerLaunchWorkOrderSlaReviewEventType;
+  workOrder: LaunchWorkOrder;
+}): boolean {
+  return Boolean(
+    input.workOrder.slaEvents?.some(
+      (event) => event.type === input.eventType && event.nextDueAt === input.dueAt
+    )
+  );
+}
+
+function launchWorkOrderSlaReviewId(prefix: string, nowMs: number): string {
+  return `${prefix}_${nowMs}_${crypto.randomUUID().slice(0, 8)}`;
+}
+
+function launchWorkOrderSlaNotificationForReview(input: {
+  authority: WorkerSessionAuthority;
+  eventType: WorkerLaunchWorkOrderSlaReviewEventType;
+  message: string;
+  reviewedAt: string;
+  tenantExternalKey: string;
+  workOrder: LaunchWorkOrder;
+}): WorkerAdminNotification {
+  return {
+    category: "launch_readiness",
+    createdAt: input.reviewedAt,
+    entityId: input.workOrder.id,
+    entityType: "launch_work_order",
+    id: launchWorkOrderSlaReviewId(
+      `notification_launch_sla_${input.eventType}`,
+      timestampMs(input.reviewedAt) ?? Date.now()
+    ),
+    message: input.message,
+    severity:
+      input.eventType === "breach_escalated"
+        ? "critical"
+        : input.eventType === "overdue"
+          ? "warning"
+          : "info",
+    status: "unread",
+    tenantId: input.tenantExternalKey,
+    title:
+      input.eventType === "breach_escalated"
+        ? `Launch SLA breached: ${input.workOrder.title}`
+        : input.eventType === "overdue"
+          ? `Launch work order overdue: ${input.workOrder.title}`
+          : `Launch work order due soon: ${input.workOrder.title}`
+  };
+}
+
+function applyWorkerLaunchWorkOrderSlaReview(input: {
+  authority: WorkerSessionAuthority;
+  now: Date;
+  organizationUnits: WorkerOrganizationUnit[];
+  policy: LaunchOperationsPolicy;
+  requestBody: WorkerLaunchWorkOrderSlaReviewInput;
+  tenantExternalKey: string;
+  workOrders: LaunchWorkOrder[];
+}): {
+  escalated: number;
+  eventsCreated: number;
+  notifications: WorkerAdminNotification[];
+  reviewedAt: string;
+  workOrders: LaunchWorkOrder[];
+} {
+  const reviewedAt = input.now.toISOString();
+  const nowMs = input.now.getTime();
+  const notifications: WorkerAdminNotification[] = [];
+  let escalated = 0;
+  let eventsCreated = 0;
+
+  const workOrders = input.workOrders.map((workOrder) => {
+    if (
+      workOrder.status === "completed" ||
+      !isLaunchWorkOrderVisibleToAuthority({
+        authority: input.authority,
+        organizationUnits: input.organizationUnits,
+        workOrder
+      })
+    ) {
+      return workOrder;
+    }
+
+    const slaState = launchWorkOrderSlaStateForReview({
+      now: nowMs,
+      policy: input.policy,
+      workOrder
+    });
+    const alreadyRecorded =
+      !slaState.eventType ||
+      hasLaunchWorkOrderSlaEventForDueAt({
+        dueAt: workOrder.dueAt,
+        eventType: slaState.eventType,
+        workOrder
+      });
+    const message = input.requestBody.note?.trim() || slaState.message;
+    const shouldNotify =
+      !alreadyRecorded &&
+      slaState.eventType &&
+      ((slaState.eventType === "due_soon" && input.policy.notifyOnDueSoon) ||
+        (slaState.eventType !== "due_soon" && input.policy.notifyOnOverdue));
+    const notification = shouldNotify && slaState.eventType
+      ? launchWorkOrderSlaNotificationForReview({
+          authority: input.authority,
+          eventType: slaState.eventType,
+          message,
+          reviewedAt,
+          tenantExternalKey: input.tenantExternalKey,
+          workOrder
+        })
+      : undefined;
+    const escalationEvent =
+      !alreadyRecorded && slaState.eventType === "breach_escalated"
+        ? {
+            actorId: input.authority.userExternalKey,
+            actorName: input.authority.userName,
+            createdAt: reviewedAt,
+            id: launchWorkOrderSlaReviewId("launch_sla_escalation", nowMs),
+            level: (workOrder.escalationLevel ?? 0) + 1,
+            notificationId: notification?.id,
+            reason: message
+          }
+        : undefined;
+
+    if (notification) {
+      notifications.push(notification);
+    }
+
+    if (!alreadyRecorded && slaState.eventType) {
+      eventsCreated += 1;
+    }
+
+    if (escalationEvent) {
+      escalated += 1;
+    }
+
+    return {
+      ...workOrder,
+      escalationHistory: escalationEvent
+        ? [escalationEvent, ...(workOrder.escalationHistory ?? [])]
+        : workOrder.escalationHistory,
+      escalationLevel: escalationEvent?.level ?? workOrder.escalationLevel,
+      slaBreachedAt:
+        slaState.status === "breached"
+          ? workOrder.slaBreachedAt ?? reviewedAt
+          : workOrder.slaBreachedAt,
+      slaEvents:
+        !alreadyRecorded && slaState.eventType
+          ? [
+              {
+                actorId: input.authority.userExternalKey,
+                actorName: input.authority.userName,
+                createdAt: reviewedAt,
+                id: launchWorkOrderSlaReviewId(
+                  `launch_sla_event_${slaState.eventType}`,
+                  nowMs
+                ),
+                message,
+                nextDueAt: workOrder.dueAt,
+                notificationId: notification?.id,
+                type: slaState.eventType
+              },
+              ...(workOrder.slaEvents ?? [])
+            ]
+          : workOrder.slaEvents,
+      slaStatus: slaState.status,
+      updatedAt:
+        slaState.status !== (workOrder.slaStatus ?? "on_track")
+          ? reviewedAt
+          : workOrder.updatedAt
+    };
+  });
+
+  return {
+    escalated,
+    eventsCreated,
+    notifications,
+    reviewedAt,
+    workOrders
+  };
+}
+
+function launchWorkOrderSlaReviewChanged(input: {
+  next: LaunchWorkOrder;
+  previous: LaunchWorkOrder;
+}): boolean {
+  return (
+    input.next.slaStatus !== input.previous.slaStatus ||
+    input.next.slaBreachedAt !== input.previous.slaBreachedAt ||
+    input.next.updatedAt !== input.previous.updatedAt ||
+    (input.next.slaEvents?.length ?? 0) !== (input.previous.slaEvents?.length ?? 0) ||
+    input.next.escalationLevel !== input.previous.escalationLevel ||
+    (input.next.escalationHistory?.length ?? 0) !==
+      (input.previous.escalationHistory?.length ?? 0)
+  );
+}
+
+function launchWorkOrderSlaReviewAuditMetadata(input: {
+  escalated: number;
+  eventsCreated: number;
+  notificationsCreated: number;
+  policy: LaunchOperationsPolicy;
+}): Record<string, boolean | number> {
+  return {
+    autoReviewEnabled: input.policy.autoReviewEnabled,
+    dueSoonHours: input.policy.dueSoonHours,
+    escalated: input.escalated,
+    escalateOverdueHours: input.policy.escalateOverdueHours,
+    eventsCreated: input.eventsCreated,
+    notificationsCreated: input.notificationsCreated,
+    notifyOnDueSoon: input.policy.notifyOnDueSoon,
+    notifyOnOverdue: input.policy.notifyOnOverdue
+  };
+}
+
 function buildLaunchWorkOrderQueueSummary(input: {
   authority: WorkerSessionAuthority;
+  nowMs?: number;
   organizationUnits: WorkerOrganizationUnit[];
   policy: LaunchOperationsPolicy;
   tenantExternalKey: string;
   workOrders: LaunchWorkOrder[];
 }): LaunchWorkOrderQueueSummary {
-  const now = Date.now();
+  const now = input.nowMs ?? Date.now();
   const canManageAll = canManageAllLaunchWorkOrdersForAuthority(input.authority);
   const visibleScope: LaunchWorkOrderVisibleScope = canManageAll ? "tenant" : "organization_unit";
   const visibleOrganizationUnit = input.authority.organizationUnitId
@@ -29298,6 +29696,198 @@ async function updateLaunchWorkOrderInPostgres(input: {
   }
 }
 
+async function reviewLaunchWorkOrderSlaInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerLaunchWorkOrderSlaReviewInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  escalated: number;
+  eventsCreated: number;
+  notificationsCreated: number;
+  queue: LaunchWorkOrderQueueSummary;
+  reviewedAt: string;
+}> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const organizationUnitResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
+      tenantUuid
+    ]);
+    const policyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
+    const workOrderResult = await client.query(launchWorkOrderSlaReviewForUpdateSql, [
+      tenantUuid
+    ]);
+    const organizationUnits = organizationUnitResult.rows.map(workerOrganizationUnitFromRow);
+    const basePolicy = launchOperationsPolicyFromRow(policyResult.rows[0]);
+    const policy: LaunchOperationsPolicy = {
+      ...basePolicy,
+      dueSoonHours: input.requestBody.dueSoonHours ?? basePolicy.dueSoonHours,
+      escalateOverdueHours:
+        input.requestBody.escalateOverdueHours ?? basePolicy.escalateOverdueHours
+    };
+    const rows = workOrderResult.rows as (
+      QueryResultRow & { organization_unit_uuid?: string | null }
+    )[];
+    const workOrders = rows.map((row) =>
+      launchWorkOrderFromRow(
+        launchWorkOrderRowFromQueryRow(row),
+        input.tenantExternalKey
+      )
+    );
+    const review = applyWorkerLaunchWorkOrderSlaReview({
+      authority,
+      now: input.now,
+      organizationUnits,
+      policy,
+      requestBody: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey,
+      workOrders
+    });
+
+    for (let index = 0; index < review.workOrders.length; index += 1) {
+      const workOrder = review.workOrders[index]!;
+      const previous = workOrders[index]!;
+
+      if (!launchWorkOrderSlaReviewChanged({ next: workOrder, previous })) {
+        continue;
+      }
+
+      const row = rows[index];
+      const organizationUnitUuid = await resolveLaunchWorkOrderOrganizationUnitUuid({
+        client,
+        existingOrganizationUnitUuid:
+          typeof row?.organization_unit_uuid === "string"
+            ? row.organization_unit_uuid
+            : undefined,
+        organizationUnitId: workOrder.organizationUnitId,
+        tenantUuid
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        organizationUnitUuid,
+        record: workerLaunchWorkOrderRecordWrite({
+          occurredAt: review.reviewedAt,
+          workOrder
+        }),
+        tenantUuid
+      });
+    }
+
+    for (const notification of review.notifications) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerAdminNotificationRecordWrite({
+          notification,
+          occurredAt: review.reviewedAt
+        }),
+        tenantUuid
+      });
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "launch.work_order.sla_reviewed",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.tenantExternalKey,
+      entityType: "enterprise",
+      metadata: launchWorkOrderSlaReviewAuditMetadata({
+        escalated: review.escalated,
+        eventsCreated: review.eventsCreated,
+        notificationsCreated: review.notifications.length,
+        policy
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    const queue = buildLaunchWorkOrderQueueSummary({
+      authority,
+      nowMs: input.now.getTime(),
+      organizationUnits,
+      policy,
+      tenantExternalKey: input.tenantExternalKey,
+      workOrders: review.workOrders
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      escalated: review.escalated,
+      eventsCreated: review.eventsCreated,
+      notificationsCreated: review.notifications.length,
+      queue,
+      reviewedAt: review.reviewedAt
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "launch_work_order_sla_review_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "launch_work_order_sla_review_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readEnterpriseIncidentQueueFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -37680,6 +38270,100 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "launch_work_order_queue_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/launch-work-orders/sla-review", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.launchWorkOrderSlaReviewWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_launch_work_order_sla_review_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await launchWorkOrderSlaReviewInputFromRequest(c.req.raw);
+      const result = await reviewLaunchWorkOrderSlaInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "launch_work_order_sla_review_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "launch_work_order_sla_review_unavailable",
           requestId,
           success: false
         },
