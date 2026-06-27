@@ -81,6 +81,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL?: string;
   ENABLE_WORKER_APPROVAL_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_STATUS_WRITE_MODEL?: string;
@@ -174,6 +175,7 @@ type ApiWorkerConfig = {
   riskRegisterReadModelEnabled: boolean;
   reviewTaskQueueReadModelEnabled: boolean;
   renewalEvidenceReadModelEnabled: boolean;
+  approvalSubmissionWriteModelEnabled: boolean;
   approvalStatusWriteModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
@@ -2623,6 +2625,38 @@ type WorkerApprovalRequest = {
   title: string;
 };
 
+type WorkerApprovalSubmissionInput = {
+  organizationUnitId?: string;
+  requestType: Exclude<ApprovalRequestType, "session_policy_exception">;
+  resource: GeneratedResource;
+  resourceType: string;
+  reviewerNote?: string;
+  riskFlags: string[];
+  subject: string;
+  templateId?: string;
+  templateTitle?: string;
+  templateVersion?: number;
+  templateVersionId?: string;
+  title: string;
+};
+
+type WorkerApprovalPolicyDecision = {
+  action: "resource.share";
+  actorId: string;
+  actorName: string;
+  allowed: boolean;
+  createdAt: string;
+  effect: PolicyRuleEffect;
+  entityId: string;
+  entityType: "resource";
+  id: string;
+  reasons: string[];
+  requestId: string;
+  requiresApproval: boolean;
+  ruleIds: string[];
+  tenantId: string;
+};
+
 type ApprovalStatusInput = {
   status: ApprovalStatus;
 };
@@ -2795,6 +2829,27 @@ const approvalRequestTypes = new Set<ApprovalRequestType>([
   "resource",
   "template_version",
   "session_policy_exception"
+]);
+const approvalSubmissionRequestTypes = new Set<WorkerApprovalSubmissionInput["requestType"]>([
+  "resource",
+  "template_version"
+]);
+const approvalSubmissionResourceTypes = new Set([
+  "worksheet",
+  "quiz",
+  "flashcards",
+  "vocabulary",
+  "exit_ticket",
+  "infographic"
+]);
+const approvalSubmissionSubjects = new Set([
+  "science",
+  "social_studies",
+  "history",
+  "geography",
+  "english_language_arts",
+  "esl",
+  "general"
 ]);
 const approvalStatuses = new Set<ApprovalStatus>([
   "pending",
@@ -4767,6 +4822,39 @@ WHERE templates.tenant_id = $1
   AND templates.deleted_at IS NULL
 RETURNING templates.external_key
 `;
+const approvalSubmissionTenantPolicySql = `
+SELECT settings
+FROM enterprise_tenants
+WHERE id = $1
+  AND deleted_at IS NULL
+LIMIT 1
+`;
+const workerPolicyDecisionInsertSql = `
+INSERT INTO enterprise_policy_decisions (
+  id, tenant_id, external_key, actor_user_id, action, effect, severity,
+  reasons, context, created_at
+)
+VALUES (
+  $1,
+  $2,
+  $3,
+  $4::uuid,
+  $6,
+  $7,
+  $8,
+  $9::jsonb,
+  $10::jsonb || jsonb_build_object('actorExternalKey', $5::text),
+  $11::timestamptz
+)
+ON CONFLICT (id) DO UPDATE SET
+  external_key = EXCLUDED.external_key,
+  actor_user_id = EXCLUDED.actor_user_id,
+  action = EXCLUDED.action,
+  effect = EXCLUDED.effect,
+  severity = EXCLUDED.severity,
+  reasons = EXCLUDED.reasons,
+  context = EXCLUDED.context
+`;
 const workerOperationalRecordUpsertSql = `
 INSERT INTO enterprise_operational_records (
   id, tenant_id, external_key, record_type, status, title, severity,
@@ -5201,6 +5289,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     renewalEvidenceReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL,
+      false
+    ),
+    approvalSubmissionWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL,
       false
     ),
     approvalStatusWriteModelEnabled: boolEnabled(
@@ -5674,6 +5766,365 @@ async function sessionPolicyExceptionStatusInputFromRequest(
     ...(reviewerNote ? { reviewerNote } : {}),
     status: parsed.status
   };
+}
+
+function approvalSubmissionInvalidRequest(): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(400, "invalid_request_body");
+}
+
+function approvalSubmissionError(
+  status: 400 | 401 | 403 | 404 | 409 | 503,
+  code: string
+): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(status, code);
+}
+
+function assertApprovalSubmissionKeys(
+  value: Record<string, unknown>,
+  allowedKeys: ReadonlySet<string>
+): void {
+  if (Object.keys(value).some((key) => !allowedKeys.has(key))) {
+    throw approvalSubmissionInvalidRequest();
+  }
+}
+
+const approvalSubmissionIdPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
+const approvalSubmissionSafeTextPattern =
+  /^[^\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+$/;
+const approvalSubmissionBodyKeys = new Set([
+  "organizationUnitId",
+  "requestType",
+  "resource",
+  "resourceType",
+  "reviewerNote",
+  "riskFlags",
+  "subject",
+  "templateId",
+  "templateTitle",
+  "templateVersion",
+  "templateVersionId",
+  "title"
+]);
+const approvalSubmissionResourceKeys = new Set([
+  "answerKey",
+  "createdAt",
+  "governance",
+  "gradeLevel",
+  "id",
+  "input",
+  "questions",
+  "resourceType",
+  "sections",
+  "studentInstructions",
+  "subject",
+  "subtitle",
+  "teacherNote",
+  "title",
+  "vocabulary"
+]);
+const approvalSubmissionResourceInputKeys = new Set([
+  "colorMode",
+  "detailLevel",
+  "difficulty",
+  "gradeLevel",
+  "includeAnswerKey",
+  "questionCount",
+  "resourceType",
+  "subject",
+  "topic",
+  "visualStyle"
+]);
+const approvalSubmissionDifficulties = new Set(["easy", "medium", "hard"]);
+const approvalSubmissionDetailLevels = new Set(["short", "standard", "detailed"]);
+const approvalSubmissionVisualStyles = new Set([
+  "clean",
+  "kid_friendly",
+  "minimal",
+  "illustrated",
+  "low_ink"
+]);
+const approvalSubmissionColorModes = new Set(["color", "black_white", "low_ink"]);
+
+function approvalSubmissionText(input: {
+  maxLength: number;
+  minLength?: number;
+  value: unknown;
+}): string {
+  const value = nonEmptyString(input.value);
+
+  if (
+    !value ||
+    value.length < (input.minLength ?? 1) ||
+    value.length > input.maxLength ||
+    !approvalSubmissionSafeTextPattern.test(value)
+  ) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  return value;
+}
+
+function approvalSubmissionOptionalText(
+  value: unknown,
+  maxLength: number
+): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  return approvalSubmissionText({ maxLength, value });
+}
+
+function approvalSubmissionId(value: unknown): string {
+  const id = approvalSubmissionText({ maxLength: 160, value });
+
+  if (!approvalSubmissionIdPattern.test(id)) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  return id;
+}
+
+function approvalSubmissionOptionalId(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  return approvalSubmissionId(value);
+}
+
+function approvalSubmissionSetValue<T extends string>(
+  value: unknown,
+  allowed: ReadonlySet<T>
+): T {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !allowed.has(candidate as T)) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  return candidate as T;
+}
+
+function approvalSubmissionRecordArray(
+  value: unknown,
+  maxItems: number
+): Record<string, unknown>[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (!Array.isArray(value) || value.length > maxItems) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  return value.map((item) => {
+    if (!isRecord(item)) {
+      throw approvalSubmissionInvalidRequest();
+    }
+
+    return item;
+  });
+}
+
+function approvalSubmissionStringList(value: unknown, maxItems: number): string[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+
+  if (!Array.isArray(value) || value.length > maxItems) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  return value.map((item) =>
+    approvalSubmissionText({
+      maxLength: 120,
+      value: item
+    })
+  );
+}
+
+function approvalSubmissionResourceInput(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  assertApprovalSubmissionKeys(value, approvalSubmissionResourceInputKeys);
+  const questionCount = value.questionCount;
+
+  if (
+    typeof questionCount !== "number" ||
+    !Number.isInteger(questionCount) ||
+    questionCount < 1 ||
+    questionCount > 30 ||
+    typeof value.includeAnswerKey !== "boolean"
+  ) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  return {
+    colorMode: approvalSubmissionSetValue(value.colorMode, approvalSubmissionColorModes),
+    detailLevel: approvalSubmissionSetValue(value.detailLevel, approvalSubmissionDetailLevels),
+    difficulty: approvalSubmissionSetValue(value.difficulty, approvalSubmissionDifficulties),
+    gradeLevel: approvalSubmissionText({ maxLength: 80, value: value.gradeLevel }),
+    includeAnswerKey: value.includeAnswerKey,
+    questionCount,
+    resourceType: approvalSubmissionSetValue(value.resourceType, approvalSubmissionResourceTypes),
+    subject: approvalSubmissionSetValue(value.subject, approvalSubmissionSubjects),
+    topic: approvalSubmissionText({ maxLength: 1000, minLength: 3, value: value.topic }),
+    visualStyle: approvalSubmissionSetValue(value.visualStyle, approvalSubmissionVisualStyles)
+  };
+}
+
+function approvalSubmissionGeneratedResource(value: unknown): GeneratedResource {
+  if (!isRecord(value)) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  assertApprovalSubmissionKeys(value, approvalSubmissionResourceKeys);
+  const createdAt = isoTimestamp(value.createdAt);
+  const createdAtMs = timestampMs(createdAt);
+
+  if (!createdAt || createdAtMs === undefined || createdAtMs > Date.now() + 300_000) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  const input = approvalSubmissionResourceInput(value.input);
+  const resourceType = approvalSubmissionSetValue(value.resourceType, approvalSubmissionResourceTypes);
+  const subject = approvalSubmissionSetValue(value.subject, approvalSubmissionSubjects);
+
+  if (input.resourceType !== resourceType || input.subject !== subject) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  const governance = value.governance;
+  if (governance !== undefined && governance !== null && !isRecord(governance)) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  return {
+    ...(approvalSubmissionRecordArray(value.answerKey, 80)
+      ? { answerKey: approvalSubmissionRecordArray(value.answerKey, 80) }
+      : {}),
+    createdAt,
+    ...(governance ? { governance } : {}),
+    gradeLevel: approvalSubmissionText({ maxLength: 80, value: value.gradeLevel }),
+    id: approvalSubmissionId(value.id),
+    input,
+    ...(approvalSubmissionRecordArray(value.questions, 80)
+      ? { questions: approvalSubmissionRecordArray(value.questions, 80) }
+      : {}),
+    resourceType,
+    sections: approvalSubmissionRecordArray(value.sections, 100) ?? [],
+    ...(approvalSubmissionOptionalText(value.studentInstructions, 2000)
+      ? { studentInstructions: approvalSubmissionOptionalText(value.studentInstructions, 2000) }
+      : {}),
+    subject,
+    ...(approvalSubmissionOptionalText(value.subtitle, 180)
+      ? { subtitle: approvalSubmissionOptionalText(value.subtitle, 180) }
+      : {}),
+    ...(approvalSubmissionOptionalText(value.teacherNote, 2000)
+      ? { teacherNote: approvalSubmissionOptionalText(value.teacherNote, 2000) }
+      : {}),
+    title: approvalSubmissionText({ maxLength: 180, value: value.title }),
+    ...(approvalSubmissionRecordArray(value.vocabulary, 100)
+      ? { vocabulary: approvalSubmissionRecordArray(value.vocabulary, 100) }
+      : {})
+  };
+}
+
+async function approvalSubmissionInputFromRequest(
+  request: Request
+): Promise<WorkerApprovalSubmissionInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 65_536) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 65_536) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  if (!isRecord(parsed)) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  assertApprovalSubmissionKeys(parsed, approvalSubmissionBodyKeys);
+  const requestType = parsed.requestType === undefined
+    ? "resource"
+    : approvalSubmissionSetValue(parsed.requestType, approvalSubmissionRequestTypes);
+  const resource = approvalSubmissionGeneratedResource(parsed.resource);
+  const resourceType = approvalSubmissionSetValue(
+    parsed.resourceType,
+    approvalSubmissionResourceTypes
+  );
+  const subject = approvalSubmissionSetValue(parsed.subject, approvalSubmissionSubjects);
+  const templateVersion = parsed.templateVersion;
+
+  if (resource.resourceType !== resourceType || resource.subject !== subject) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  if (
+    templateVersion !== undefined &&
+    (typeof templateVersion !== "number" ||
+      !Number.isInteger(templateVersion) ||
+      templateVersion < 1 ||
+      templateVersion > 100_000)
+  ) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  const input: WorkerApprovalSubmissionInput = {
+    ...(approvalSubmissionOptionalId(parsed.organizationUnitId)
+      ? { organizationUnitId: approvalSubmissionOptionalId(parsed.organizationUnitId) }
+      : {}),
+    requestType,
+    resource,
+    resourceType,
+    ...(approvalSubmissionOptionalText(parsed.reviewerNote, 500)
+      ? { reviewerNote: approvalSubmissionOptionalText(parsed.reviewerNote, 500) }
+      : {}),
+    riskFlags: approvalSubmissionStringList(parsed.riskFlags, 12),
+    subject,
+    ...(approvalSubmissionOptionalId(parsed.templateId)
+      ? { templateId: approvalSubmissionOptionalId(parsed.templateId) }
+      : {}),
+    ...(approvalSubmissionOptionalText(parsed.templateTitle, 120)
+      ? { templateTitle: approvalSubmissionOptionalText(parsed.templateTitle, 120) }
+      : {}),
+    ...(templateVersion ? { templateVersion } : {}),
+    ...(approvalSubmissionOptionalId(parsed.templateVersionId)
+      ? { templateVersionId: approvalSubmissionOptionalId(parsed.templateVersionId) }
+      : {}),
+    title: approvalSubmissionText({ maxLength: 120, value: parsed.title })
+  };
+
+  if (
+    input.requestType === "template_version" &&
+    (!input.templateId || !input.templateVersion || !input.templateVersionId)
+  ) {
+    throw approvalSubmissionInvalidRequest();
+  }
+
+  return input;
 }
 
 async function approvalStatusInputFromRequest(request: Request): Promise<ApprovalStatusInput> {
@@ -7477,6 +7928,196 @@ function approvalResourceGovernanceStatus(approval: WorkerApprovalRequest): stri
   const governance = isRecord(resource?.governance) ? resource.governance : undefined;
 
   return nonEmptyString(governance?.status);
+}
+
+function approvalSubmissionGovernance(input: WorkerApprovalSubmissionInput): Record<string, unknown> | undefined {
+  return isRecord(input.resource.governance) ? input.resource.governance : undefined;
+}
+
+function approvalSubmissionSafetyReviewFlags(input: WorkerApprovalSubmissionInput): string[] {
+  const governance = approvalSubmissionGovernance(input);
+  const flags = Array.isArray(governance?.flags) ? governance.flags : [];
+  const flagMessages = flags
+    .map((flag) => isRecord(flag) ? nonEmptyString(flag.message) : undefined)
+    .filter((message): message is string => Boolean(message));
+  const status = nonEmptyString(governance?.status);
+  const riskLevel = nonEmptyString(governance?.riskLevel);
+  const safetyFlags = [...flagMessages];
+
+  if (status === "needs_review") {
+    safetyFlags.push("AI safety evaluation requires curriculum review.");
+  }
+
+  if (status === "blocked") {
+    safetyFlags.push("AI safety evaluation blocked this resource.");
+  }
+
+  if (riskLevel === "high") {
+    safetyFlags.push("AI safety evaluation marked this resource high risk.");
+  }
+
+  return Array.from(new Set(safetyFlags));
+}
+
+function approvalSubmissionReviewTaskSlaHours(approval: WorkerApprovalRequest): number {
+  return approval.requestType === "template_version" ? 24 : 48;
+}
+
+function approvalSubmissionReviewTaskPriority(input: {
+  approval: WorkerApprovalRequest;
+  dueAt: string;
+  now: Date;
+}): ReviewTaskPriority {
+  const dueTime = new Date(input.dueAt).getTime();
+  const remainingHours = Number.isFinite(dueTime)
+    ? (dueTime - input.now.getTime()) / (60 * 60 * 1000)
+    : 999;
+  const riskCount = input.approval.riskFlags.length;
+
+  if (remainingHours <= 0 || input.approval.requestType === "template_version") {
+    return "urgent";
+  }
+
+  if (remainingHours <= 12 || riskCount >= 2) {
+    return "high";
+  }
+
+  return riskCount ? "normal" : "low";
+}
+
+function approvalSubmissionReviewNotificationSeverity(
+  priority: ReviewTaskPriority
+): "critical" | "info" | "warning" {
+  if (priority === "urgent") {
+    return "critical";
+  }
+
+  return priority === "high" ? "warning" : "info";
+}
+
+function buildWorkerApprovalSubmissionArtifacts(input: {
+  authority: WorkerSessionAuthority;
+  now: Date;
+  organizationUnitId?: string;
+  organizationUnitName?: string;
+  request: WorkerApprovalSubmissionInput;
+  tenantExternalKey: string;
+}): {
+  approval: WorkerApprovalRequest;
+  notification: WorkerOperationalRecordWrite;
+  task: WorkerOperationalRecordWrite;
+} {
+  const nowIso = input.now.toISOString();
+  const approvalId = `approval_${input.now.getTime()}_${crypto.randomUUID().slice(0, 8)}`;
+  const riskFlags = Array.from(
+    new Set([
+      ...(input.request.riskFlags.length
+        ? input.request.riskFlags
+        : ["Teacher submitted for curriculum review"]),
+      ...approvalSubmissionSafetyReviewFlags(input.request)
+    ])
+  );
+  const approval: WorkerApprovalRequest = {
+    id: approvalId,
+    ...(input.organizationUnitId ? { organizationUnitId: input.organizationUnitId } : {}),
+    ...(input.organizationUnitName ? { organizationUnitName: input.organizationUnitName } : {}),
+    requestType: input.request.requestType,
+    requesterId: input.authority.userExternalKey,
+    requesterName: input.authority.userName,
+    resource: input.request.resource,
+    resourceType: input.request.resourceType,
+    riskFlags,
+    status: "pending",
+    subject: input.request.subject,
+    submittedAt: nowIso,
+    ...(input.request.templateId ? { templateId: input.request.templateId } : {}),
+    ...(input.request.templateTitle ? { templateTitle: input.request.templateTitle } : {}),
+    ...(input.request.templateVersion ? { templateVersion: input.request.templateVersion } : {}),
+    ...(input.request.templateVersionId ? { templateVersionId: input.request.templateVersionId } : {}),
+    tenantId: input.tenantExternalKey,
+    title: input.request.title
+  };
+  const slaHours = approvalSubmissionReviewTaskSlaHours(approval);
+  const dueAt = new Date(input.now.getTime() + slaHours * 60 * 60 * 1000).toISOString();
+  const priority = approvalSubmissionReviewTaskPriority({
+    approval,
+    dueAt,
+    now: input.now
+  });
+  const taskId = `task_review_${approval.id}`;
+  const notificationId = `notification_review_${approval.id}`;
+  const taskPayload: ReviewTask = {
+    approvalId: approval.id,
+    approvalRequestType: approval.requestType,
+    assignedRole: "curriculum_lead",
+    createdAt: approval.submittedAt,
+    dueAt,
+    id: taskId,
+    notificationId,
+    ...(approval.organizationUnitId ? { organizationUnitId: approval.organizationUnitId } : {}),
+    ...(approval.organizationUnitName ? { organizationUnitName: approval.organizationUnitName } : {}),
+    priority,
+    slaHours,
+    ...(approval.templateId ? { sourceTemplateId: approval.templateId } : {}),
+    ...(approval.templateVersion ? { sourceTemplateVersion: approval.templateVersion } : {}),
+    ...(approval.templateVersionId ? { sourceTemplateVersionId: approval.templateVersionId } : {}),
+    status: "open",
+    taskType: approval.requestType === "template_version"
+      ? "template_version_approval"
+      : "resource_approval",
+    tenantId: input.tenantExternalKey,
+    title: approval.requestType === "template_version"
+      ? `Review ${approval.templateTitle ?? approval.title} v${approval.templateVersion ?? "?"}`
+      : `Review ${approval.title}`,
+    ...(priority === "urgent"
+      ? { escalationNote: "SLA is under pressure; assign a curriculum reviewer before the due time." }
+      : {})
+  };
+  const notificationPayload = {
+    category: "review_queue",
+    createdAt: taskPayload.createdAt,
+    entityId: taskPayload.id,
+    entityType: "review_task",
+    id: notificationId,
+    message: `${approval.title} is waiting for ${
+      approval.requestType === "template_version" ? "template version" : "resource"
+    } review.`,
+    severity: approvalSubmissionReviewNotificationSeverity(priority),
+    status: "unread",
+    tenantId: input.tenantExternalKey,
+    title: priority === "urgent"
+      ? "Curriculum review SLA needs attention"
+      : "Curriculum review queued"
+  };
+
+  return {
+    approval,
+    notification: {
+      externalKey: notificationId,
+      occurredAt: taskPayload.createdAt,
+      orderIndex: 2,
+      payload: notificationPayload,
+      recordType: "admin_notification",
+      relatedEntityId: taskPayload.id,
+      relatedEntityType: "review_task",
+      severity: notificationPayload.severity,
+      status: notificationPayload.status,
+      title: notificationPayload.title
+    },
+    task: {
+      dueAt,
+      externalKey: taskPayload.id,
+      occurredAt: taskPayload.createdAt,
+      orderIndex: 1,
+      payload: taskPayload,
+      recordType: "review_task",
+      relatedEntityId: approval.id,
+      relatedEntityType: "approval_request",
+      severity: priority,
+      status: taskPayload.status,
+      title: taskPayload.title
+    }
+  };
 }
 
 function completedReviewTaskRecord(input: {
@@ -13862,6 +14503,345 @@ async function updateSessionPolicyExceptionStatusInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "session_policy_exception_status_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function approvalSubmissionRequiresApprovalBeforeSharing(input: {
+  client: PostgresClientLike;
+  tenantUuid: string;
+}): Promise<boolean> {
+  const result = await input.client.query(approvalSubmissionTenantPolicySql, [
+    input.tenantUuid
+  ]);
+  const settings = isRecord(result.rows[0]?.settings) ? result.rows[0]?.settings : {};
+  const securityPolicy = isRecord(settings.securityPolicy) ? settings.securityPolicy : settings;
+
+  return booleanValue(securityPolicy.requireApprovalBeforeSharing, true);
+}
+
+function approvalSubmissionPolicyDecisionSeverity(
+  effect: PolicyRuleEffect
+): "critical" | "info" | "warning" {
+  if (effect === "block") {
+    return "critical";
+  }
+
+  return effect === "require_approval" ? "warning" : "info";
+}
+
+function buildWorkerApprovalSubmissionPolicyDecision(input: {
+  approvalRequest: WorkerApprovalSubmissionInput;
+  authority: WorkerSessionAuthority;
+  now: Date;
+  requestId: string;
+  requireApprovalBeforeSharing: boolean;
+  tenantExternalKey: string;
+}): WorkerApprovalPolicyDecision {
+  const effect: PolicyRuleEffect = input.requireApprovalBeforeSharing
+    ? "require_approval"
+    : "allow";
+
+  return {
+    action: "resource.share",
+    actorId: input.authority.userExternalKey,
+    actorName: input.authority.userName,
+    allowed: effect === "allow",
+    createdAt: input.now.toISOString(),
+    effect,
+    entityId: input.approvalRequest.resource.id,
+    entityType: "resource",
+    id: `policy_decision_${input.now.getTime()}_${crypto.randomUUID().slice(0, 8)}`,
+    reasons: effect === "require_approval"
+      ? ["Tenant policy requires curriculum approval before school-wide sharing."]
+      : ["Policy check passed."],
+    requestId: input.requestId,
+    requiresApproval: effect === "require_approval",
+    ruleIds: [],
+    tenantId: input.tenantExternalKey
+  };
+}
+
+async function insertWorkerPolicyDecision(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  decision: WorkerApprovalPolicyDecision;
+  tenantUuid: string;
+}): Promise<void> {
+  const context = {
+    allowed: input.decision.allowed,
+    actorName: input.decision.actorName,
+    entityId: input.decision.entityId,
+    entityType: input.decision.entityType,
+    legacyActorId: input.decision.actorId,
+    legacyDecision: input.decision,
+    legacyId: input.decision.id,
+    requestId: input.decision.requestId,
+    requiresApproval: input.decision.requiresApproval,
+    ruleIds: input.decision.ruleIds
+  };
+
+  await input.client.query(workerPolicyDecisionInsertSql, [
+    await workerLegacyIdToUuid("enterprise_policy_decision", input.decision.id),
+    input.tenantUuid,
+    input.decision.id,
+    input.authority.userUuid,
+    input.decision.actorId,
+    input.decision.action,
+    input.decision.effect,
+    approvalSubmissionPolicyDecisionSeverity(input.decision.effect),
+    input.decision.reasons,
+    context,
+    input.decision.createdAt
+  ]);
+}
+
+function approvalSubmissionOrganizationScope(input: {
+  authority: WorkerSessionAuthority;
+  request: WorkerApprovalSubmissionInput;
+}): { organizationUnitId?: string; organizationUnitName?: string } {
+  const requestedOrganizationUnitId = input.request.organizationUnitId;
+  const authorityOrganizationUnitId = input.authority.organizationUnitId;
+  const privileged = input.authority.roles.some((role) =>
+    role === "owner" || role === "school_admin" || role === "curriculum_lead"
+  );
+
+  if (
+    requestedOrganizationUnitId &&
+    authorityOrganizationUnitId &&
+    requestedOrganizationUnitId !== authorityOrganizationUnitId &&
+    !privileged
+  ) {
+    throw approvalSubmissionError(403, "approval_submission_scope_denied");
+  }
+
+  const organizationUnitId = requestedOrganizationUnitId ?? authorityOrganizationUnitId;
+
+  return {
+    ...(organizationUnitId ? { organizationUnitId } : {}),
+    ...(organizationUnitId &&
+    organizationUnitId === authorityOrganizationUnitId &&
+    input.authority.organizationUnitName
+      ? { organizationUnitName: input.authority.organizationUnitName }
+      : {})
+  };
+}
+
+function approvalSubmissionReviewTaskAuditMetadata(input: {
+  approval: WorkerApprovalRequest;
+  task: WorkerOperationalRecordWrite;
+}): Record<string, string | number | boolean | null> {
+  const payload = input.task.payload;
+
+  return {
+    approvalId: input.approval.id,
+    dueAt: String(payload.dueAt),
+    priority: String(payload.priority),
+    requestType: input.approval.requestType
+  };
+}
+
+function approvalSubmissionSubmittedAuditMetadata(
+  approval: WorkerApprovalRequest
+): Record<string, string | number | boolean | null> {
+  return {
+    organizationUnitId: approval.organizationUnitId ?? null,
+    requestType: approval.requestType,
+    resourceId: nonEmptyString(approval.resource?.id) ?? null,
+    resourceType: approval.resourceType,
+    subject: approval.subject,
+    templateId: approval.templateId ?? null,
+    templateVersion: approval.templateVersion ?? null,
+    templateVersionId: approval.templateVersionId ?? null
+  };
+}
+
+function approvalSubmissionPolicyAuditMetadata(
+  decision: WorkerApprovalPolicyDecision
+): Record<string, string | number | boolean | null> {
+  return {
+    action: decision.action,
+    allowed: decision.allowed,
+    effect: decision.effect,
+    entityId: decision.entityId,
+    entityType: decision.entityType,
+    ruleIds: decision.ruleIds.join(",")
+  };
+}
+
+async function createApprovalSubmissionInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerApprovalSubmissionInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerApprovalRequest> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "approval.submit",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const requireApprovalBeforeSharing =
+      await approvalSubmissionRequiresApprovalBeforeSharing({
+        client,
+        tenantUuid
+      });
+    const organizationScope = approvalSubmissionOrganizationScope({
+      authority,
+      request: input.requestBody
+    });
+    const decision = buildWorkerApprovalSubmissionPolicyDecision({
+      approvalRequest: input.requestBody,
+      authority,
+      now: input.now,
+      requestId: input.requestId,
+      requireApprovalBeforeSharing,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await insertWorkerPolicyDecision({
+      authority,
+      client,
+      decision,
+      tenantUuid
+    });
+
+    const artifacts = buildWorkerApprovalSubmissionArtifacts({
+      authority,
+      now: input.now,
+      ...organizationScope,
+      request: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: {
+        externalKey: artifacts.approval.id,
+        occurredAt: artifacts.approval.submittedAt,
+        orderIndex: 0,
+        payload: { ...artifacts.approval },
+        recordType: "approval_request",
+        status: artifacts.approval.status,
+        title: artifacts.approval.title
+      },
+      tenantUuid
+    });
+    await upsertWorkerOperationalRecord({
+      client,
+      record: artifacts.task,
+      tenantUuid
+    });
+    await upsertWorkerOperationalRecord({
+      client,
+      record: artifacts.notification,
+      tenantUuid
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "policy.decision.recorded",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: decision.id,
+      entityType: "policy",
+      metadata: approvalSubmissionPolicyAuditMetadata(decision),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "review.task.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: String(artifacts.task.payload.id),
+      entityType: "review_task",
+      metadata: approvalSubmissionReviewTaskAuditMetadata({
+        approval: artifacts.approval,
+        task: artifacts.task
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "approval.submitted",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: artifacts.approval.id,
+      entityType: "approval",
+      metadata: approvalSubmissionSubmittedAuditMetadata(artifacts.approval),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return artifacts.approval;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "approval_submission_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "approval_submission_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -27173,6 +28153,105 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "session_policy_exception_status_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/approvals", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.approvalSubmissionWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_approval_submission_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await approvalSubmissionInputFromRequest(c.req.raw);
+      const approval = await createApprovalSubmissionInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result: {
+            approval
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "approval_submission_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "approval_submission_unavailable",
           requestId,
           success: false
         },

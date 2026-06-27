@@ -16365,7 +16365,7 @@ describe("Cloudflare API Worker", () => {
       notificationId: `notification_review_${approvalId}`,
       organizationUnitId: "org_school_northview_elementary",
       organizationUnitName: "Northview Elementary",
-      priority: "low",
+      priority: "normal",
       slaHours: 48,
       status: "open",
       taskType: "resource_approval",
@@ -16389,10 +16389,10 @@ describe("Cloudflare API Worker", () => {
       "review.task.created",
       "approval.submitted"
     ]);
-    expect(auditInserts[0]?.values?.[8]).toBeNull();
+    expect(auditInserts[0]?.values?.[8]).toBe("203.0.113.55");
     expect(auditInserts[0]?.values?.[9]).toBe("unit-approval-submission");
     expect(auditInserts[0]?.values?.[11]).toBe("previous_approval_submission_audit_hash");
-    expect(auditInserts[2]?.values?.[11]).toMatch(/^worker_audit_/);
+    expect(auditInserts[2]?.values?.[11]).toBe("previous_approval_submission_audit_hash");
     expect(sql.at(-1)).toBe("COMMIT");
     expect(sql).not.toContain("ROLLBACK");
     expect(fakeClient.end).toHaveBeenCalledOnce();

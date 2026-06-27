@@ -10740,3 +10740,29 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 355/355;
   `npm run typecheck` passed; `npm run verify:cloudflare-api-worker` passed
   7/7; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-27: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/approvals`. The route is production disabled by
+  `ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL=false`, rejects unsafe
+  tenant-data Hyperdrive cache mode, missing Hyperdrive binding, missing tenant
+  header, missing session proof, invalid/extra request body fields, malformed
+  generated resources, and `template_version` submissions without template
+  authority fields before PostgreSQL mutation. The Worker transaction now sets
+  `app.tenant_id`, validates the presented token hash against the PostgreSQL
+  `enterprise_sessions` authority, requires `approval.submit`, reads the
+  tenant security policy from `enterprise_tenants.settings` fail-closed for
+  `requireApprovalBeforeSharing`, writes a governed `resource.share`
+  `enterprise_policy_decisions` row, creates digest-sealed operational records
+  for the pending `approval_request`, `review_task`, and `admin_notification`,
+  and appends sealed `policy.decision.recorded`, `review.task.created`, and
+  `approval.submitted` audit-log entries before commit. Operational, policy
+  decision, and audit failures roll back without leaking the Hyperdrive
+  connection string or session token material. The response is intentionally
+  narrow (`{ success, result: { approval } }`) and does not return snapshot
+  fallback data. Route inventory after this slice: Express API 141 total (`GET`
+  44, write 97); Worker/Hono declarations 62 total; Express-equivalent routes
+  moved 58 total (`GET` 44, write 14); Express remaining 83 total (`GET` 0,
+  write 83). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 360/360;
+  `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
+  passed; `npm run lint` passed; and scoped `git diff --check` passed.
