@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { buildReleaseProvenance } from "../lib/releaseProvenance.mjs";
 
 const rootDir = process.cwd();
@@ -9370,6 +9371,34 @@ function redactProcessOutput(output) {
   return output.replace(/postgres(?:ql)?:\/\/[^\s"']+/giu, "postgres://[redacted]");
 }
 
+export function databaseCompletionChildTimeoutMs(env = process.env) {
+  const parsed = Number(env.ENTERPRISE_DATABASE_COMPLETION_CHILD_TIMEOUT_MS?.trim() ?? "");
+
+  return Number.isInteger(parsed) && parsed >= 30_000 ? parsed : 20 * 60 * 1000;
+}
+
+function spawnSyncWithCompletionTimeout(command, args, options) {
+  const timeoutMs = databaseCompletionChildTimeoutMs(options.env);
+  const result = spawnSync(command, args, {
+    ...options,
+    killSignal: "SIGTERM",
+    timeout: timeoutMs
+  });
+  const timedOut =
+    result.error?.code === "ETIMEDOUT" ||
+    (
+      result.signal === "SIGTERM" &&
+      typeof result.error?.message === "string" &&
+      result.error.message.toLowerCase().includes("timed out")
+    );
+
+  return {
+    result,
+    timedOut,
+    timeoutMs
+  };
+}
+
 function fileBackedBehaviorEnv() {
   return {
     ...process.env,
@@ -9390,7 +9419,7 @@ function runVitestBehaviorTests(testFiles) {
     "--reporter=dot"
   ];
   const startedAt = Date.now();
-  const result = spawnSync(command, args, {
+  const { result, timedOut, timeoutMs } = spawnSyncWithCompletionTimeout(command, args, {
     cwd: rootDir,
     encoding: "utf8",
     env: fileBackedBehaviorEnv(),
@@ -9405,7 +9434,9 @@ function runVitestBehaviorTests(testFiles) {
     exitCode: result.status,
     outputTail: outputTail(output),
     signal: result.signal,
-    testFiles
+    testFiles,
+    timedOut,
+    timeoutMs
   };
 }
 
@@ -9422,7 +9453,7 @@ function runVitestNamedBehaviorTest(testFile, testName) {
     "--reporter=dot"
   ];
   const startedAt = Date.now();
-  const result = spawnSync(command, args, {
+  const { result, timedOut, timeoutMs } = spawnSyncWithCompletionTimeout(command, args, {
     cwd: rootDir,
     encoding: "utf8",
     env: {
@@ -9441,7 +9472,9 @@ function runVitestNamedBehaviorTest(testFile, testName) {
     outputTail: outputTail(output),
     signal: result.signal,
     testFile,
-    testName
+    testName,
+    timedOut,
+    timeoutMs
   };
 }
 
@@ -9449,7 +9482,7 @@ function runPackageScript(scriptName) {
   const command = process.platform === "win32" ? "npm.cmd" : "npm";
   const args = ["run", scriptName];
   const startedAt = Date.now();
-  const result = spawnSync(command, args, {
+  const { result, timedOut, timeoutMs } = spawnSyncWithCompletionTimeout(command, args, {
     cwd: rootDir,
     encoding: "utf8",
     env: fileBackedBehaviorEnv(),
@@ -9464,7 +9497,9 @@ function runPackageScript(scriptName) {
     exitCode: result.status,
     outputTail: outputTail(output),
     scriptName,
-    signal: result.signal
+    signal: result.signal,
+    timedOut,
+    timeoutMs
   };
 }
 
@@ -9490,7 +9525,7 @@ function runPackageScriptWithLocalPostgresEnv(scriptName) {
     ? [localPostgresEnvWrapper, "--", npmCommand, "run", scriptName]
     : ["run", scriptName];
   const startedAt = Date.now();
-  const result = spawnSync(command, args, {
+  const { result, timedOut, timeoutMs } = spawnSyncWithCompletionTimeout(command, args, {
     cwd: rootDir,
     encoding: "utf8",
     env: {
@@ -9511,7 +9546,9 @@ function runPackageScriptWithLocalPostgresEnv(scriptName) {
     localPostgresEnvWrapper: isLocalDatabase ? localPostgresEnvWrapper : undefined,
     outputTail: outputTail(output),
     scriptName,
-    signal: result.signal
+    signal: result.signal,
+    timedOut,
+    timeoutMs
   };
 }
 
@@ -10769,7 +10806,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });
+}

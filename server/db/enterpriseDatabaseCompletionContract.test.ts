@@ -2,6 +2,22 @@ import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 
 describe("enterprise database completion contract", () => {
+  it("bounds every child process runner with a fail-fast timeout", () => {
+    const source = readFileSync(
+      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
+      "utf8"
+    );
+
+    expect(source).toContain("databaseCompletionChildTimeoutMs");
+    expect(source).toContain("ENTERPRISE_DATABASE_COMPLETION_CHILD_TIMEOUT_MS");
+    expect(source).toContain("spawnSyncWithCompletionTimeout(command, args");
+    expect(source).toContain("timeout: timeoutMs");
+    expect(source).toContain("killSignal: \"SIGTERM\"");
+    expect(source).toContain("timedOut");
+    expect(source).toContain("pathToFileURL(process.argv[1]");
+    expect(source.match(/spawnSync\(/gu)).toHaveLength(1);
+  });
+
   it("runs the web UI read-model smoke as executable completion evidence", () => {
     const source = readFileSync(
       new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
