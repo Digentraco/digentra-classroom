@@ -1687,6 +1687,18 @@ function schoolBrandingPreviewEnv(
   };
 }
 
+function tenantSecurityPolicyPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function launchOperationsPolicyRequestBody(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
@@ -1696,6 +1708,20 @@ function launchOperationsPolicyRequestBody(
     escalateOverdueHours: 96,
     notifyOnDueSoon: true,
     notifyOnOverdue: true,
+    ...overrides
+  };
+}
+
+function tenantSecurityPolicyRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    allowStudentSelfAccess: false,
+    allowedEmailDomains: ["@Northview.edu", "district.org"],
+    dataRetentionDays: 730,
+    defaultTemplateVisibility: "school",
+    legalHoldEnabled: false,
+    requireApprovalBeforeSharing: true,
     ...overrides
   };
 }
@@ -3630,6 +3656,7 @@ function fakePostgresClient(input: {
   failRolePermissionsOperationalUpdate?: boolean;
   failUserRolesDelete?: boolean;
   failUserRolesInsert?: boolean;
+  failTenantSecurityPolicyUpdate?: boolean;
   failUserDeprovisionSessionRevoke?: boolean;
   failUserDeprovisionUpdate?: boolean;
   failInvitationCreateInsert?: boolean;
@@ -3802,6 +3829,8 @@ function fakePostgresClient(input: {
   riskRegisterTenantProfileRows?: QueryResultRow[];
   rows?: QueryResultRow[];
   schoolBrandingUpdateRows?: QueryResultRow[];
+  tenantSecurityPolicyRows?: QueryResultRow[];
+  tenantSecurityPolicyUpdateRows?: QueryResultRow[];
   sessionPolicyExceptionApprovalDuplicateRows?: QueryResultRow[];
   sessionPolicyExceptionApprovalSessionRows?: QueryResultRow[];
   sessionPolicyExceptionStatusApprovalRows?: QueryResultRow[];
@@ -4421,6 +4450,14 @@ function fakePostgresClient(input: {
         text.includes("'branding'")
       ) {
         throw new Error("simulated branding update failure");
+      }
+
+      if (
+        input.failTenantSecurityPolicyUpdate &&
+        text.includes("UPDATE enterprise_tenants") &&
+        text.includes("securityPolicy")
+      ) {
+        throw new Error("simulated tenant security policy update failure");
       }
 
       if (
@@ -6702,6 +6739,45 @@ function fakePostgresClient(input: {
             {
               settings: {
                 branding: values?.[1]
+              }
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("SELECT settings") &&
+        text.includes("FROM enterprise_tenants") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.tenantSecurityPolicyRows ?? [
+            {
+              settings: {
+                securityPolicy: {
+                  allowStudentSelfAccess: false,
+                  allowedEmailDomains: ["northview.edu"],
+                  dataRetentionDays: 730,
+                  defaultTemplateVisibility: "school",
+                  legalHoldEnabled: false,
+                  requireApprovalBeforeSharing: true,
+                  updatedAt: "2026-06-25T09:00:00.000Z"
+                }
+              }
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_tenants") &&
+        text.includes("securityPolicy")
+      ) {
+        return {
+          rows: input.tenantSecurityPolicyUpdateRows ?? [
+            {
+              settings: {
+                securityPolicy: values?.[1]
               }
             }
           ]
@@ -9121,6 +9197,322 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "branding_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps tenant security policy writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security-policy", {
+        body: JSON.stringify(tenantSecurityPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_tenant_security_policy_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects tenant security policy writes when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security-policy", {
+        body: JSON.stringify(tenantSecurityPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantSecurityPolicyPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires Hyperdrive before tenant security policy writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security-policy", {
+        body: JSON.stringify(tenantSecurityPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantSecurityPolicyPreviewEnv({
+        HYPERDRIVE: undefined
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "hyperdrive_binding_required",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a tenant header before tenant security policy writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security-policy", {
+        body: JSON.stringify(tenantSecurityPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json"
+        },
+        method: "PATCH"
+      }),
+      tenantSecurityPolicyPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates tenant security policy bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security-policy", {
+        body: JSON.stringify(
+          tenantSecurityPolicyRequestBody({
+            allowedEmailDomains: ["not a domain"],
+            legalHoldEnabled: true,
+            legalHoldReason: ""
+          })
+        ),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantSecurityPolicyPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires security.manage before tenant security policy writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security-policy", {
+        body: JSON.stringify(tenantSecurityPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantSecurityPolicyPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "security.manage"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("UPDATE enterprise_tenants") &&
+          call.text.includes("securityPolicy")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("updates tenant security policy settings with sealed audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      tenantSecurityPolicyRows: [
+        {
+          settings: {
+            securityPolicy: {
+              allowStudentSelfAccess: false,
+              allowedEmailDomains: ["northview.edu"],
+              dataRetentionDays: 730,
+              defaultTemplateVisibility: "school",
+              legalHoldEnabled: false,
+              requireApprovalBeforeSharing: true,
+              updatedAt: "2026-06-25T09:00:00.000Z"
+            }
+          }
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security-policy", {
+        body: JSON.stringify(
+          tenantSecurityPolicyRequestBody({
+            allowedEmailDomains: ["@Northview.edu", "district.org", "northview.edu"],
+            dataRetentionDays: 1095,
+            defaultTemplateVisibility: "district",
+            legalHoldEnabled: true,
+            legalHoldReason: "  District records hold  ",
+            requireApprovalBeforeSharing: false
+          })
+        ),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_security_policy_update",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantSecurityPolicyPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: { securityPolicy: Record<string, unknown> };
+      success: boolean;
+    };
+    const tenantForUpdate = fakeClient.calls.find(
+      (call) => call.text.includes("FROM enterprise_tenants") && call.text.includes("FOR UPDATE")
+    );
+    const settingsUpdate = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("UPDATE enterprise_tenants") &&
+        call.text.includes("securityPolicy")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+    const expectedPolicy = {
+      allowStudentSelfAccess: false,
+      allowedEmailDomains: ["northview.edu", "district.org"],
+      dataRetentionDays: 1095,
+      defaultTemplateVisibility: "district",
+      legalHoldEnabled: true,
+      legalHoldReason: "District records hold",
+      legalHoldUpdatedAt: "2026-06-25T11:00:00.000Z",
+      legalHoldUpdatedByName: "Northview Admin",
+      requireApprovalBeforeSharing: false,
+      updatedAt: "2026-06-25T11:00:00.000Z"
+    };
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        securityPolicy: expectedPolicy
+      },
+      success: true
+    });
+    expect(tenantForUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      "tenant_northview"
+    ]);
+    expect(settingsUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      expectedPolicy,
+      "tenant_northview"
+    ]);
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]?.values?.[5]).toBe("tenant.security.updated");
+    expect(auditWrites[0]?.values?.[7]).toBe("security-policy");
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      allowedEmailDomains: "northview.edu,district.org",
+      dataRetentionDays: 1095,
+      defaultTemplateVisibility: "district",
+      domainCount: 2,
+      legalHoldEnabled: true,
+      legalHoldReason: "District records hold",
+      requireApprovalBeforeSharing: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back tenant security policy writes when tenant settings persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failTenantSecurityPolicyUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security-policy", {
+        body: JSON.stringify(tenantSecurityPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantSecurityPolicyPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "tenant_security_policy_unavailable",
       success: false
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);

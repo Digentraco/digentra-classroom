@@ -93,6 +93,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL?: string;
+  ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL?: string;
   ENABLE_WORKER_USER_ROLES_WRITE_MODEL?: string;
   ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL?: string;
@@ -205,6 +206,7 @@ type ApiWorkerConfig = {
   reviewTaskQueueReadModelEnabled: boolean;
   renewalEvidenceReadModelEnabled: boolean;
   rolePermissionsWriteModelEnabled: boolean;
+  securityPolicyWriteModelEnabled: boolean;
   userRolesWriteModelEnabled: boolean;
   rosterImportIssueStatusWriteModelEnabled: boolean;
   adminNotificationStatusWriteModelEnabled: boolean;
@@ -2627,6 +2629,29 @@ type WorkerSchoolBrandingInput = {
   secondaryColor?: string;
 };
 
+type TenantSecurityPolicy = {
+  allowStudentSelfAccess: boolean;
+  allowedEmailDomains: string[];
+  dataRetentionDays: number;
+  defaultTemplateVisibility: TemplateVisibility;
+  legalHoldEnabled: boolean;
+  legalHoldReason?: string;
+  legalHoldUpdatedAt?: string;
+  legalHoldUpdatedByName?: string;
+  requireApprovalBeforeSharing: boolean;
+  updatedAt?: string;
+};
+
+type WorkerTenantSecurityPolicyInput = {
+  allowStudentSelfAccess: boolean;
+  allowedEmailDomains: string[];
+  dataRetentionDays: number;
+  defaultTemplateVisibility: TemplateVisibility;
+  legalHoldEnabled: boolean;
+  legalHoldReason?: string;
+  requireApprovalBeforeSharing: boolean;
+};
+
 type LaunchWorkOrderQueueSummary = {
   assignedToMe: number;
   averageHoursOpen: number;
@@ -3952,6 +3977,26 @@ const schoolBrandingUpdateSql = `
 UPDATE enterprise_tenants
 SET settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object(
     'branding',
+    $2::jsonb
+  ),
+  updated_at = now()
+WHERE id = $1
+  AND external_key = $3
+  AND deleted_at IS NULL
+RETURNING settings
+`;
+const tenantSecurityPolicyForUpdateSql = `
+SELECT settings
+FROM enterprise_tenants
+WHERE id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+FOR UPDATE
+`;
+const tenantSecurityPolicyUpdateSql = `
+UPDATE enterprise_tenants
+SET settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object(
+    'securityPolicy',
     $2::jsonb
   ),
   updated_at = now()
@@ -6638,6 +6683,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL,
       false
     ),
+    securityPolicyWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL,
+      false
+    ),
     userRolesWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_USER_ROLES_WRITE_MODEL,
       false
@@ -8244,6 +8293,151 @@ async function schoolBrandingInputFromRequest(
       parsed.secondaryColor,
       defaultSchoolBranding.secondaryColor ?? primaryColor
     )
+  };
+}
+
+const tenantSecurityEmailDomainPattern =
+  /^(?!-)(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}$/;
+
+function normalizeWorkerEmailDomains(domains: readonly unknown[]): string[] {
+  return Array.from(
+    new Set(
+      domains
+        .filter((domain): domain is string => typeof domain === "string")
+        .map((domain) => domain.trim().toLowerCase().replace(/^@/, ""))
+        .filter(Boolean)
+    )
+  );
+}
+
+function tenantSecurityText(value: unknown, maxLength: number): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const text = value.trim();
+
+  if (text.length > maxLength || !brandingTextPattern.test(text)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return text || undefined;
+}
+
+function tenantSecurityAllowedEmailDomains(value: unknown): string[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 12) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (value.some((domain) => typeof domain !== "string")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const domains = normalizeWorkerEmailDomains(value);
+
+  if (
+    domains.length < 1 ||
+    domains.length > 12 ||
+    domains.some(
+      (domain) =>
+        domain.length < 3 ||
+        domain.length > 120 ||
+        !tenantSecurityEmailDomainPattern.test(domain)
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return domains;
+}
+
+async function tenantSecurityPolicyInputFromRequest(
+  request: Request
+): Promise<WorkerTenantSecurityPolicyInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = [
+    "allowStudentSelfAccess",
+    "allowedEmailDomains",
+    "dataRetentionDays",
+    "defaultTemplateVisibility",
+    "legalHoldEnabled",
+    "legalHoldReason",
+    "requireApprovalBeforeSharing"
+  ];
+  const keys = Object.keys(parsed);
+
+  if (
+    !keys.includes("allowStudentSelfAccess") ||
+    !keys.includes("allowedEmailDomains") ||
+    !keys.includes("dataRetentionDays") ||
+    !keys.includes("defaultTemplateVisibility") ||
+    !keys.includes("legalHoldEnabled") ||
+    !keys.includes("requireApprovalBeforeSharing") ||
+    keys.some((key) => !allowedKeys.includes(key))
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    typeof parsed.allowStudentSelfAccess !== "boolean" ||
+    typeof parsed.requireApprovalBeforeSharing !== "boolean" ||
+    typeof parsed.legalHoldEnabled !== "boolean" ||
+    typeof parsed.dataRetentionDays !== "number" ||
+    !Number.isInteger(parsed.dataRetentionDays) ||
+    parsed.dataRetentionDays < 30 ||
+    parsed.dataRetentionDays > 2555 ||
+    !templateVisibilities.has(parsed.defaultTemplateVisibility as TemplateVisibility)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const legalHoldReason = tenantSecurityText(parsed.legalHoldReason, 240);
+
+  if (parsed.legalHoldEnabled && !legalHoldReason) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    allowStudentSelfAccess: parsed.allowStudentSelfAccess,
+    allowedEmailDomains: tenantSecurityAllowedEmailDomains(parsed.allowedEmailDomains),
+    dataRetentionDays: parsed.dataRetentionDays,
+    defaultTemplateVisibility: parsed.defaultTemplateVisibility as TemplateVisibility,
+    legalHoldEnabled: parsed.legalHoldEnabled,
+    ...(legalHoldReason ? { legalHoldReason } : {}),
+    requireApprovalBeforeSharing: parsed.requireApprovalBeforeSharing
   };
 }
 
@@ -14402,6 +14596,14 @@ const defaultSchoolBranding: SchoolBranding = {
   primaryColor: "#167c7a",
   secondaryColor: "#0d5d5a"
 };
+const defaultTenantSecurityPolicy: TenantSecurityPolicy = {
+  allowStudentSelfAccess: false,
+  allowedEmailDomains: ["northview.edu"],
+  dataRetentionDays: 730,
+  defaultTemplateVisibility: "school",
+  legalHoldEnabled: false,
+  requireApprovalBeforeSharing: true
+};
 
 function policyIntegerHours(
   value: unknown,
@@ -14476,6 +14678,64 @@ function schoolBrandingFromRow(row: QueryResultRow | undefined): SchoolBranding 
     ...(secondaryColor
       ? { secondaryColor }
       : { secondaryColor: defaultSchoolBranding.secondaryColor })
+  };
+}
+
+function tenantSecurityPolicyFromRow(row: QueryResultRow | undefined): TenantSecurityPolicy {
+  const rawSettings = (row as { settings?: unknown } | undefined)?.settings;
+  const settings: Record<string, unknown> = isRecord(rawSettings) ? rawSettings : {};
+  const rawPolicy = settings.securityPolicy;
+  const policy = isRecord(rawPolicy) ? rawPolicy : {};
+  const allowedEmailDomains = normalizeWorkerEmailDomains(
+    Array.isArray(policy.allowedEmailDomains)
+      ? policy.allowedEmailDomains
+      : defaultTenantSecurityPolicy.allowedEmailDomains
+  );
+  const safeAllowedEmailDomains = allowedEmailDomains.length > 0 &&
+    allowedEmailDomains.every(
+      (domain) =>
+        domain.length >= 3 &&
+        domain.length <= 120 &&
+        tenantSecurityEmailDomainPattern.test(domain)
+    )
+    ? allowedEmailDomains
+    : defaultTenantSecurityPolicy.allowedEmailDomains;
+  const defaultTemplateVisibility = templateVisibilities.has(
+    policy.defaultTemplateVisibility as TemplateVisibility
+  )
+    ? policy.defaultTemplateVisibility as TemplateVisibility
+    : defaultTenantSecurityPolicy.defaultTemplateVisibility;
+  const dataRetentionDays = typeof policy.dataRetentionDays === "number" &&
+    Number.isInteger(policy.dataRetentionDays) &&
+    policy.dataRetentionDays >= 30 &&
+    policy.dataRetentionDays <= 2555
+    ? policy.dataRetentionDays
+    : defaultTenantSecurityPolicy.dataRetentionDays;
+  const legalHoldReason = nonEmptyString(policy.legalHoldReason);
+  const legalHoldUpdatedAt = nonEmptyString(policy.legalHoldUpdatedAt);
+  const legalHoldUpdatedByName = nonEmptyString(policy.legalHoldUpdatedByName);
+  const updatedAt = nonEmptyString(policy.updatedAt);
+
+  return {
+    allowStudentSelfAccess:
+      typeof policy.allowStudentSelfAccess === "boolean"
+        ? policy.allowStudentSelfAccess
+        : defaultTenantSecurityPolicy.allowStudentSelfAccess,
+    allowedEmailDomains: safeAllowedEmailDomains,
+    dataRetentionDays,
+    defaultTemplateVisibility,
+    legalHoldEnabled:
+      typeof policy.legalHoldEnabled === "boolean"
+        ? policy.legalHoldEnabled
+        : defaultTenantSecurityPolicy.legalHoldEnabled,
+    ...(legalHoldReason ? { legalHoldReason } : {}),
+    ...(legalHoldUpdatedAt ? { legalHoldUpdatedAt } : {}),
+    ...(legalHoldUpdatedByName ? { legalHoldUpdatedByName } : {}),
+    requireApprovalBeforeSharing:
+      typeof policy.requireApprovalBeforeSharing === "boolean"
+        ? policy.requireApprovalBeforeSharing
+        : defaultTenantSecurityPolicy.requireApprovalBeforeSharing,
+    ...(updatedAt ? { updatedAt } : {})
   };
 }
 
@@ -30276,6 +30536,182 @@ function schoolBrandingUpdatedAuditMetadata(
   };
 }
 
+function tenantSecurityPolicyLegalHoldChanged(input: {
+  currentPolicy: TenantSecurityPolicy;
+  requestBody: WorkerTenantSecurityPolicyInput;
+}): boolean {
+  return (
+    input.requestBody.legalHoldEnabled !== input.currentPolicy.legalHoldEnabled ||
+    (input.requestBody.legalHoldReason?.trim() || undefined) !==
+      input.currentPolicy.legalHoldReason
+  );
+}
+
+function buildTenantSecurityPolicyForUpdate(input: {
+  actorName: string;
+  currentPolicy: TenantSecurityPolicy;
+  now: Date;
+  requestBody: WorkerTenantSecurityPolicyInput;
+}): TenantSecurityPolicy {
+  const nowIso = input.now.toISOString();
+  const legalHoldChanged = tenantSecurityPolicyLegalHoldChanged({
+    currentPolicy: input.currentPolicy,
+    requestBody: input.requestBody
+  });
+
+  return {
+    allowStudentSelfAccess: input.requestBody.allowStudentSelfAccess,
+    allowedEmailDomains: normalizeWorkerEmailDomains(input.requestBody.allowedEmailDomains),
+    dataRetentionDays: input.requestBody.dataRetentionDays,
+    defaultTemplateVisibility: input.requestBody.defaultTemplateVisibility,
+    legalHoldEnabled: input.requestBody.legalHoldEnabled,
+    ...(input.requestBody.legalHoldEnabled && input.requestBody.legalHoldReason
+      ? { legalHoldReason: input.requestBody.legalHoldReason.trim() }
+      : {}),
+    legalHoldUpdatedAt: legalHoldChanged
+      ? nowIso
+      : input.currentPolicy.legalHoldUpdatedAt,
+    legalHoldUpdatedByName: legalHoldChanged
+      ? input.actorName
+      : input.currentPolicy.legalHoldUpdatedByName,
+    requireApprovalBeforeSharing: input.requestBody.requireApprovalBeforeSharing,
+    updatedAt: nowIso
+  };
+}
+
+function tenantSecurityPolicyUpdatedAuditMetadata(
+  policy: TenantSecurityPolicy
+): Record<string, string | number | boolean | null> {
+  return {
+    allowedEmailDomains: policy.allowedEmailDomains.join(","),
+    allowStudentSelfAccess: policy.allowStudentSelfAccess,
+    dataRetentionDays: policy.dataRetentionDays,
+    defaultTemplateVisibility: policy.defaultTemplateVisibility,
+    domainCount: policy.allowedEmailDomains.length,
+    legalHoldEnabled: policy.legalHoldEnabled,
+    legalHoldReason: policy.legalHoldReason ?? null,
+    requireApprovalBeforeSharing: policy.requireApprovalBeforeSharing
+  };
+}
+
+async function updateTenantSecurityPolicyInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerTenantSecurityPolicyInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<TenantSecurityPolicy> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const currentResult = await client.query(tenantSecurityPolicyForUpdateSql, [
+      tenantUuid,
+      input.tenantExternalKey
+    ]);
+
+    if (currentResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "tenant_settings_not_found");
+    }
+
+    const nextPolicy = buildTenantSecurityPolicyForUpdate({
+      actorName: authority.userName,
+      currentPolicy: tenantSecurityPolicyFromRow(currentResult.rows[0]),
+      now: input.now,
+      requestBody: input.requestBody
+    });
+    const updateResult = await client.query(tenantSecurityPolicyUpdateSql, [
+      tenantUuid,
+      nextPolicy,
+      input.tenantExternalKey
+    ]);
+
+    if (updateResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "tenant_settings_not_found");
+    }
+
+    const persistedPolicy = tenantSecurityPolicyFromRow(updateResult.rows[0]);
+
+    await appendWorkerAuditLogEntry({
+      action: "tenant.security.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: "security-policy",
+      entityType: "enterprise",
+      metadata: tenantSecurityPolicyUpdatedAuditMetadata(persistedPolicy),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return persistedPolicy;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "tenant_security_policy_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "tenant_security_policy_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function updateSchoolBrandingInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -39500,6 +39936,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "branding_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/security-policy", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.securityPolicyWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_tenant_security_policy_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await tenantSecurityPolicyInputFromRequest(c.req.raw);
+      const securityPolicy = await updateTenantSecurityPolicyInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          securityPolicy
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "tenant_security_policy_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "tenant_security_policy_unavailable",
           requestId,
           success: false
         },

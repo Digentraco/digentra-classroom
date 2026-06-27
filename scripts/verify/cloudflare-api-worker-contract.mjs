@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 65,
-  movedRoutes: 76,
+  missingWriteRoutes: 64,
+  movedRoutes: 77,
   total: 141,
-  workerDeclarations: 80,
-  workerEffectiveRoutes: 83,
+  workerDeclarations: 81,
+  workerEffectiveRoutes: 84,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    PATCH: 11,
+    PATCH: 12,
     POST: 18,
     PUT: 2
   }
@@ -114,6 +114,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/roster/import-issues/:id",
   "PATCH /api/enterprise/admin-notifications/:id",
   "PATCH /api/enterprise/branding",
+  "PATCH /api/enterprise/security-policy",
   "PATCH /api/enterprise/implementation-checklist/:id",
   "PATCH /api/enterprise/data-governance/subject-requests/:id",
   "PATCH /api/enterprise/curriculum/standards/:id",
@@ -159,7 +160,6 @@ const expectedWorkerMissingWriteRoutes = [
   "PATCH /api/enterprise/export-policy",
   "PATCH /api/enterprise/incidents/:incidentId",
   "PATCH /api/enterprise/organization-units/:id",
-  "PATCH /api/enterprise/security-policy",
   "PATCH /api/enterprise/sso",
   "PATCH /api/enterprise/templates/:id/governance",
   "POST /api/enterprise/adoption/readiness-hardening",
@@ -514,6 +514,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL",
     "ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL",
+    "ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL",
     "ENABLE_WORKER_USER_ROLES_WRITE_MODEL",
     "ENABLE_WORKER_SNAPSHOT_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
@@ -600,6 +601,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL !== "false"
@@ -701,6 +703,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL,
       renewalEvidenceReadModelEnabled:
         productionVars.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL,
+      securityPolicyWriteModelEnabled:
+        productionVars.ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL,
       snapshotReadModelEnabled: productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL,
       sessionTokenAudience: productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE,
       metricsTokenInPlainVars: productionVars.ENTERPRISE_METRICS_ACCESS_TOKEN !== undefined,
@@ -832,6 +836,15 @@ function checkApiWorkerSource(source) {
     "branding.updated",
     "branding_unavailable",
     "branding.manage",
+    "ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL",
+    "tenantSecurityPolicyInputFromRequest",
+    "tenantSecurityPolicyForUpdateSql",
+    "tenantSecurityPolicyUpdateSql",
+    "updateTenantSecurityPolicyInPostgres",
+    "worker_tenant_security_policy_write_model_route_disabled",
+    "tenant.security.updated",
+    "tenant_security_policy_unavailable",
+    "security.manage",
     "/api/enterprise/sessions/:id/revoke",
     "/api/enterprise/sessions/:id/policy-exception-approvals",
     "/api/enterprise/session-policy-exceptions/:id/status",
@@ -1680,6 +1693,12 @@ function checkApiWorkerTests(source) {
     "requires branding.manage before branding writes can persist",
     "updates branding settings with sealed audit evidence",
     "rolls back branding writes when tenant settings persistence fails",
+    "worker_tenant_security_policy_write_model_route_disabled",
+    "keeps tenant security policy writes disabled by default",
+    "validates tenant security policy bodies before opening PostgreSQL",
+    "requires security.manage before tenant security policy writes can persist",
+    "updates tenant security policy settings with sealed audit evidence",
+    "rolls back tenant security policy writes when tenant settings persistence fails",
     "worker_ai_operations_evidence_read_model_route_disabled",
     "worker_legal_privacy_read_model_route_disabled",
     "worker_lms_sync_queue_read_model_route_disabled",
