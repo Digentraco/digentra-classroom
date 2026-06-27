@@ -10891,3 +10891,29 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 385/385; and
   `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
   passed; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-27: Extended the Cloudflare API Worker write strangler migration
+  with `PATCH /api/enterprise/curriculum/standards/:id`. The route is
+  production disabled by
+  `ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL=false` in Worker config and
+  `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache mode,
+  missing Hyperdrive binding, missing tenant header, invalid path ids,
+  invalid/extra body fields, unsupported subjects, malformed standard codes,
+  and duplicate normalized standard codes before PostgreSQL mutation. The
+  Worker transaction sets `app.tenant_id`, validates the presented session
+  token hash against PostgreSQL `enterprise_sessions` authority, requires
+  `curriculum.manage`, locks the target `curriculum_standard` operational
+  record with `FOR UPDATE`, verifies its `canonical-json-sha256-v1` payload
+  digest, requires row id and tenant authority to match, locks duplicate code
+  candidates with `FOR UPDATE`, writes the updated digest-sealed operational
+  record, and appends a sealed `curriculum.standard.updated` audit entry before
+  commit. Duplicate code conflicts and operational failures roll back without
+  leaking the Hyperdrive connection string or token material. The response is
+  intentionally narrow (`{ success, result: { standard } }`) and does not
+  return snapshot fallback data. Route inventory after this slice: Express API
+  141 total (`GET` 44, write 97); Worker/Hono declarations 68 total;
+  Express-equivalent routes moved 64 total (`GET` 44, write 20); Express
+  remaining 77 total (`GET` 0, write 77). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 391/391;
+  `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
+  passed; `npm run lint` passed; and scoped `git diff --check` passed.

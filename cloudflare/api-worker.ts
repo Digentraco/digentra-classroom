@@ -68,6 +68,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL?: string;
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
+  ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL?: string;
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL?: string;
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL?: string;
@@ -167,6 +168,7 @@ type ApiWorkerConfig = {
   aiProviderObservabilityReadModelEnabled: boolean;
   aiSafetyEvaluationsReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
+  curriculumStandardWriteModelEnabled: boolean;
   dataSubjectRequestStatusWriteModelEnabled: boolean;
   generatedResourcesReadModelEnabled: boolean;
   incidentQueueReadModelEnabled: boolean;
@@ -954,6 +956,15 @@ type WorkerCurriculumStandard = {
   description: string;
   gradeBand: string;
   id: string;
+  strand?: string;
+  subject: string;
+  tenantId?: string;
+};
+type WorkerCurriculumStandardInput = {
+  code: string;
+  description: string;
+  gradeBand: string;
+  strand?: string;
   subject: string;
 };
 
@@ -3024,6 +3035,7 @@ const approvalSubmissionSubjects = new Set([
   "esl",
   "general"
 ]);
+const curriculumStandardSubjects = approvalSubmissionSubjects;
 const approvalStatuses = new Set<ApprovalStatus>([
   "pending",
   "approved",
@@ -5063,6 +5075,28 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const curriculumStandardForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version,
+  records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'curriculum_standard'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE
+`;
+const curriculumStandardDuplicateCodeForUpdateSql = `
+SELECT records.external_key, records.record_type, records.payload,
+  records.payload_sha256, records.payload_integrity_version
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'curriculum_standard'
+  AND upper(records.payload->>'code') = $2
+  AND records.external_key <> $3
+  AND records.deleted_at IS NULL
+FOR UPDATE
+`;
 const policyViolationForStatusForUpdateSql = `
 SELECT records.external_key, records.record_type, records.status, records.title,
   records.severity, records.payload, records.payload_sha256,
@@ -5517,6 +5551,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       false
     ),
     continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
+    curriculumStandardWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL,
+      false
+    ),
     dataSubjectRequestStatusWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL,
       false
@@ -6754,6 +6792,107 @@ async function policyViolationStatusInputFromRequest(
       ? { resolutionNote: resolutionNote.trim() }
       : {}),
     status: parsed.status
+  };
+}
+
+function curriculumStandardSafeText(
+  value: unknown,
+  maxLength: number
+): string | undefined {
+  if (typeof value !== "string") {
+    return undefined;
+  }
+
+  const trimmed = value.trim();
+
+  if (
+    !trimmed ||
+    trimmed.length > maxLength ||
+    /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/.test(trimmed)
+  ) {
+    return undefined;
+  }
+
+  return trimmed;
+}
+
+function normalizeCurriculumStandardCode(code: string): string {
+  return code.trim().toUpperCase();
+}
+
+async function curriculumStandardInputFromRequest(
+  request: Request
+): Promise<WorkerCurriculumStandardInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 8192) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 8192) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (
+    keys.some((key) =>
+      key !== "code" &&
+      key !== "description" &&
+      key !== "gradeBand" &&
+      key !== "strand" &&
+      key !== "subject"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const code = curriculumStandardSafeText(parsed.code, 80);
+  const description = curriculumStandardSafeText(parsed.description, 1000);
+  const gradeBand = curriculumStandardSafeText(parsed.gradeBand, 80);
+  const strand = parsed.strand === undefined
+    ? undefined
+    : curriculumStandardSafeText(parsed.strand, 120);
+  const subject = curriculumStandardSafeText(parsed.subject, 80);
+
+  if (
+    !code ||
+    !workerPathParamPattern.test(code) ||
+    !description ||
+    !gradeBand ||
+    (parsed.strand !== undefined && !strand) ||
+    !subject ||
+    !curriculumStandardSubjects.has(subject)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    code: normalizeCurriculumStandardCode(code),
+    description,
+    gradeBand,
+    ...(strand ? { strand } : {}),
+    subject
   };
 }
 
@@ -16145,6 +16284,198 @@ async function updatePolicyViolationStatusInPostgres(input: {
   }
 }
 
+function applyWorkerCurriculumStandardUpdate(input: {
+  existing: WorkerCurriculumStandard;
+  request: WorkerCurriculumStandardInput;
+  tenantExternalKey: string;
+}): WorkerCurriculumStandard {
+  return {
+    ...input.existing,
+    code: normalizeCurriculumStandardCode(input.request.code),
+    description: input.request.description.trim(),
+    gradeBand: input.request.gradeBand.trim(),
+    ...(input.request.strand ? { strand: input.request.strand.trim() } : {}),
+    subject: input.request.subject,
+    tenantId: input.existing.tenantId ?? input.tenantExternalKey
+  };
+}
+
+function workerCurriculumStandardRecordWrite(input: {
+  standard: WorkerCurriculumStandard;
+}): WorkerOperationalRecordWrite {
+  return {
+    externalKey: input.standard.id,
+    orderIndex: 0,
+    payload: {
+      code: input.standard.code,
+      description: input.standard.description,
+      gradeBand: input.standard.gradeBand,
+      id: input.standard.id,
+      ...(input.standard.strand ? { strand: input.standard.strand } : {}),
+      subject: input.standard.subject,
+      tenantId: input.standard.tenantId
+    },
+    recordType: "curriculum_standard",
+    title: input.standard.code
+  };
+}
+
+function curriculumStandardAuditMetadata(
+  standard: WorkerCurriculumStandard
+): Record<string, string | number | boolean | null> {
+  return {
+    code: standard.code,
+    gradeBand: standard.gradeBand,
+    subject: standard.subject
+  };
+}
+
+async function updateCurriculumStandardInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerCurriculumStandardInput;
+  requestId: string;
+  standardId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerCurriculumStandard> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "curriculum.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const standardResult = await client.query(curriculumStandardForUpdateSql, [
+      tenantUuid,
+      input.standardId
+    ]);
+    const existingRow = standardResult.rows[0] as CurriculumStandardRow | undefined;
+    const existingStandard = existingRow
+      ? await curriculumStandardFromRow(existingRow, input.tenantExternalKey)
+      : undefined;
+
+    if (!existingRow || !existingStandard) {
+      throw new WorkerAuthorizationError(404, "curriculum_standard_not_found");
+    }
+
+    if (
+      existingRow.external_key !== input.standardId ||
+      existingStandard.id !== input.standardId ||
+      existingStandard.tenantId !== input.tenantExternalKey
+    ) {
+      throw new Error("invalid_curriculum_standard_authority");
+    }
+
+    const duplicateResult = await client.query(curriculumStandardDuplicateCodeForUpdateSql, [
+      tenantUuid,
+      input.requestBody.code,
+      input.standardId
+    ]);
+
+    for (const duplicateRow of duplicateResult.rows) {
+      const duplicateStandard = await curriculumStandardFromRow(
+        duplicateRow,
+        input.tenantExternalKey
+      );
+
+      if (
+        duplicateStandard.id !== input.standardId &&
+        normalizeCurriculumStandardCode(duplicateStandard.code) === input.requestBody.code
+      ) {
+        throw new WorkerAuthorizationError(409, "curriculum_standard_code_exists");
+      }
+    }
+
+    const standard = applyWorkerCurriculumStandardUpdate({
+      existing: existingStandard,
+      request: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerCurriculumStandardRecordWrite({
+        standard
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "curriculum.standard.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: standard.id,
+      entityType: "curriculum_standard",
+      metadata: curriculumStandardAuditMetadata(standard),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return standard;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "curriculum_standard_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "curriculum_standard_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function createSessionPolicyExceptionApprovalInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -17559,10 +17890,14 @@ async function curriculumStandardFromRow(
       standardRow.payload.id ?? standardRow.external_key,
       "progress_curriculum_standard_id"
     ),
+    ...(nonEmptyString(standardRow.payload.strand)
+      ? { strand: nonEmptyString(standardRow.payload.strand) }
+      : {}),
     subject: requiredGeneratedResourceText(
       standardRow.payload.subject,
       "progress_curriculum_standard_subject"
-    )
+    ),
+    ...(tenantId ? { tenantId } : {})
   };
 }
 
@@ -30337,6 +30672,104 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "data_subject_request_status_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/curriculum/standards/:id", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.curriculumStandardWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_curriculum_standard_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const standardId = workerPathParam(c.req.param("id"));
+      const requestBody = await curriculumStandardInputFromRequest(c.req.raw);
+      const standard = await updateCurriculumStandardInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        standardId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          standard
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "curriculum_standard_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "curriculum_standard_unavailable",
           requestId,
           success: false
         },
