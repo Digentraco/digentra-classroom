@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 66,
-  movedRoutes: 75,
+  missingWriteRoutes: 65,
+  movedRoutes: 76,
   total: 141,
-  workerDeclarations: 79,
-  workerEffectiveRoutes: 82,
+  workerDeclarations: 80,
+  workerEffectiveRoutes: 83,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    PATCH: 10,
+    PATCH: 11,
     POST: 18,
     PUT: 2
   }
@@ -113,6 +113,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/access-control/users/:userId/roles",
   "PATCH /api/enterprise/roster/import-issues/:id",
   "PATCH /api/enterprise/admin-notifications/:id",
+  "PATCH /api/enterprise/branding",
   "PATCH /api/enterprise/implementation-checklist/:id",
   "PATCH /api/enterprise/data-governance/subject-requests/:id",
   "PATCH /api/enterprise/curriculum/standards/:id",
@@ -153,7 +154,6 @@ const expectedWorkerOnlyRoutes = [
 
 const expectedWorkerMissingWriteRoutes = [
   "PATCH /api/enterprise/billing/plan",
-  "PATCH /api/enterprise/branding",
   "PATCH /api/enterprise/compliance/policies/:id",
   "PATCH /api/enterprise/customer-success/milestones/:id",
   "PATCH /api/enterprise/export-policy",
@@ -475,6 +475,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL",
     "ENABLE_WORKER_ACCESSIBILITY_READ_MODEL",
     "ENABLE_WORKER_ANALYTICS_READ_MODEL",
+    "ENABLE_WORKER_BRANDING_WRITE_MODEL",
     "ENABLE_WORKER_AI_BUDGET_READ_MODEL",
     "ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL",
     "ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL",
@@ -561,6 +562,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_BRANDING_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL !== "false"
@@ -631,6 +633,7 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL,
       accessibilityReadModelEnabled: productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL,
       analyticsReadModelEnabled: productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL,
+      brandingWriteModelEnabled: productionVars.ENABLE_WORKER_BRANDING_WRITE_MODEL,
       aiBudgetReadModelEnabled: productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL,
       aiEvaluationRegressionsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL,
@@ -820,6 +823,15 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/support-sla",
     "/api/enterprise/accessibility",
     "/api/enterprise/legal-privacy",
+    "/api/enterprise/branding",
+    "ENABLE_WORKER_BRANDING_WRITE_MODEL",
+    "schoolBrandingInputFromRequest",
+    "schoolBrandingUpdateSql",
+    "updateSchoolBrandingInPostgres",
+    "worker_branding_write_model_route_disabled",
+    "branding.updated",
+    "branding_unavailable",
+    "branding.manage",
     "/api/enterprise/sessions/:id/revoke",
     "/api/enterprise/sessions/:id/policy-exception-approvals",
     "/api/enterprise/session-policy-exceptions/:id/status",
@@ -1662,6 +1674,12 @@ function checkApiWorkerTests(source) {
     "rolls back launch work-order SLA reviews when persistence fails",
     "worker_support_sla_read_model_route_disabled",
     "worker_accessibility_read_model_route_disabled",
+    "worker_branding_write_model_route_disabled",
+    "keeps branding writes disabled by default",
+    "validates branding bodies before opening PostgreSQL",
+    "requires branding.manage before branding writes can persist",
+    "updates branding settings with sealed audit evidence",
+    "rolls back branding writes when tenant settings persistence fails",
     "worker_ai_operations_evidence_read_model_route_disabled",
     "worker_legal_privacy_read_model_route_disabled",
     "worker_lms_sync_queue_read_model_route_disabled",

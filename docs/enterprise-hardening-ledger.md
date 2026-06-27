@@ -32,6 +32,24 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the school branding write route into the
+  Cloudflare/Hono API Worker as IMPL-005. `PATCH /api/enterprise/branding` is
+  now production-disabled by default behind `ENABLE_WORKER_BRANDING_WRITE_MODEL`,
+  rejects enabled tenant-data Hyperdrive cache, missing Hyperdrive, missing
+  tenant headers, invalid JSON/content types, unsafe text, non-HTTPS logo URLs,
+  malformed colors, and unknown fields before PostgreSQL mutation, then uses
+  tenant-scoped session-token hash authority, `branding.manage`, RLS context, a
+  tenant-scoped `enterprise_tenants.settings.branding` JSONB update, sealed
+  `branding.updated` audit metadata, narrow response output, and
+  rollback-on-failure behavior. Focused Worker coverage now includes
+  disabled/cache/Hyperdrive/tenant/body/permission/success/rollback cases for
+  the route; `npm run test:unit -- cloudflare/api-worker.test.ts` passed
+  466/466, `npm run verify:cloudflare-api-worker` passed with 141 canonical
+  routes, 76 moved routes, and 65 missing write routes, and `npm run typecheck`,
+  `npm run lint`, and `git diff --check` passed. No Cloudflare deployment,
+  production flag enablement, live Hyperdrive probe, or external mutation was
+  performed.
+
 - 2026-06-28: Migrated the launch operations policy write route into the
   Cloudflare/Hono API Worker as IMPL-004. `PATCH
   /api/enterprise/launch-operations-policy` is now production-disabled by

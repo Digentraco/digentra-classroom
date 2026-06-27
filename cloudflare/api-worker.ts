@@ -43,6 +43,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL?: string;
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
   ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
+  ENABLE_WORKER_BRANDING_WRITE_MODEL?: string;
   ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL?: string;
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL?: string;
@@ -153,6 +154,7 @@ type ApiWorkerConfig = {
   accessReviewCreationWriteModelEnabled: boolean;
   accessibilityReadModelEnabled: boolean;
   analyticsReadModelEnabled: boolean;
+  brandingWriteModelEnabled: boolean;
   curriculumCoverageReadModelEnabled: boolean;
   aiBudgetReadModelEnabled: boolean;
   aiEvaluationRegressionsReadModelEnabled: boolean;
@@ -2607,6 +2609,24 @@ type WorkerLaunchOperationsPolicyInput = {
   notifyOnOverdue: boolean;
 };
 
+type SchoolBranding = {
+  accentColor?: string;
+  displayName: string;
+  footerNote: string;
+  logoUrl?: string;
+  primaryColor: string;
+  secondaryColor?: string;
+};
+
+type WorkerSchoolBrandingInput = {
+  accentColor?: string;
+  displayName: string;
+  footerNote: string;
+  logoUrl?: string;
+  primaryColor: string;
+  secondaryColor?: string;
+};
+
 type LaunchWorkOrderQueueSummary = {
   assignedToMe: number;
   averageHoursOpen: number;
@@ -3920,6 +3940,18 @@ const launchOperationsPolicyUpdateSql = `
 UPDATE enterprise_tenants
 SET settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object(
     'launchOperationsPolicy',
+    $2::jsonb
+  ),
+  updated_at = now()
+WHERE id = $1
+  AND external_key = $3
+  AND deleted_at IS NULL
+RETURNING settings
+`;
+const schoolBrandingUpdateSql = `
+UPDATE enterprise_tenants
+SET settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object(
+    'branding',
     $2::jsonb
   ),
   updated_at = now()
@@ -6414,6 +6446,7 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     accessibilityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL, false),
     analyticsReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ANALYTICS_READ_MODEL, false),
+    brandingWriteModelEnabled: boolEnabled(env.ENABLE_WORKER_BRANDING_WRITE_MODEL, false),
     curriculumCoverageReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL,
       false
@@ -8045,6 +8078,172 @@ async function launchSlaMonitorInputFromRequest(
   return {
     ...(note ? { note } : {}),
     ...(trigger ? { trigger: trigger as LaunchSlaMonitorTrigger } : {})
+  };
+}
+
+const brandingTextPattern = /^[^\u0000-\u001F\u007F]*$/;
+const brandingHexPattern = /^#[0-9a-f]{6}$/i;
+
+function requiredBrandingText(value: unknown, minLength: number, maxLength: number): string {
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const text = value.trim();
+
+  if (
+    text.length < minLength ||
+    text.length > maxLength ||
+    !brandingTextPattern.test(text)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return text;
+}
+
+function optionalBrandingHttpsUrl(value: unknown): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const raw = value.trim();
+
+  if (!raw) {
+    return undefined;
+  }
+
+  if (raw.length > 500) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let url: URL;
+
+  try {
+    url = new URL(raw);
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (url.protocol !== "https:") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  url.username = "";
+  url.password = "";
+  url.hash = "";
+
+  return url.toString();
+}
+
+function requiredBrandingHex(value: unknown): string {
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const color = value.trim();
+
+  if (!brandingHexPattern.test(color)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return color.toLowerCase();
+}
+
+function optionalBrandingHex(value: unknown, fallback: string): string {
+  if (value === undefined || value === null) {
+    return fallback;
+  }
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const color = value.trim();
+
+  if (!color) {
+    return fallback;
+  }
+
+  if (!brandingHexPattern.test(color)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return color.toLowerCase();
+}
+
+async function schoolBrandingInputFromRequest(
+  request: Request
+): Promise<WorkerSchoolBrandingInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = [
+    "accentColor",
+    "displayName",
+    "footerNote",
+    "logoUrl",
+    "primaryColor",
+    "secondaryColor"
+  ];
+  const keys = Object.keys(parsed);
+
+  if (
+    !keys.includes("displayName") ||
+    !keys.includes("footerNote") ||
+    !keys.includes("primaryColor") ||
+    keys.some((key) => !allowedKeys.includes(key))
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const primaryColor = requiredBrandingHex(parsed.primaryColor);
+  const logoUrl = optionalBrandingHttpsUrl(parsed.logoUrl);
+
+  return {
+    accentColor: optionalBrandingHex(
+      parsed.accentColor,
+      defaultSchoolBranding.accentColor ?? primaryColor
+    ),
+    displayName: requiredBrandingText(parsed.displayName, 2, 120),
+    footerNote: requiredBrandingText(parsed.footerNote, 4, 240),
+    ...(logoUrl ? { logoUrl } : {}),
+    primaryColor,
+    secondaryColor: optionalBrandingHex(
+      parsed.secondaryColor,
+      defaultSchoolBranding.secondaryColor ?? primaryColor
+    )
   };
 }
 
@@ -14196,6 +14395,13 @@ const defaultLaunchOperationsPolicy: LaunchOperationsPolicy = {
   notifyOnDueSoon: true,
   notifyOnOverdue: true
 };
+const defaultSchoolBranding: SchoolBranding = {
+  accentColor: "#f3b449",
+  displayName: "Northview Learning Group",
+  footerNote: "Prepared for classroom use. Review before distribution.",
+  primaryColor: "#167c7a",
+  secondaryColor: "#0d5d5a"
+};
 
 function policyIntegerHours(
   value: unknown,
@@ -14246,6 +14452,30 @@ function launchOperationsPolicyFromRow(row: QueryResultRow | undefined): LaunchO
     ...(typeof policy.updatedAt === "string" && policy.updatedAt.trim()
       ? { updatedAt: policy.updatedAt.trim() }
       : {})
+  };
+}
+
+function schoolBrandingFromRow(row: QueryResultRow | undefined): SchoolBranding {
+  const rawSettings = (row as LaunchOperationsPolicyRow | undefined)?.settings;
+  const settings: Record<string, unknown> = isRecord(rawSettings) ? rawSettings : {};
+  const rawBranding = settings.branding;
+  const branding = isRecord(rawBranding) ? rawBranding : {};
+  const displayName = nonEmptyString(branding.displayName);
+  const footerNote = nonEmptyString(branding.footerNote);
+  const primaryColor = nonEmptyString(branding.primaryColor);
+  const secondaryColor = nonEmptyString(branding.secondaryColor);
+  const accentColor = nonEmptyString(branding.accentColor);
+  const logoUrl = nonEmptyString(branding.logoUrl);
+
+  return {
+    ...(accentColor ? { accentColor } : { accentColor: defaultSchoolBranding.accentColor }),
+    displayName: displayName ?? defaultSchoolBranding.displayName,
+    footerNote: footerNote ?? defaultSchoolBranding.footerNote,
+    ...(logoUrl ? { logoUrl } : {}),
+    primaryColor: primaryColor ?? defaultSchoolBranding.primaryColor,
+    ...(secondaryColor
+      ? { secondaryColor }
+      : { secondaryColor: defaultSchoolBranding.secondaryColor })
   };
 }
 
@@ -30036,6 +30266,119 @@ function launchOperationsPolicyUpdatedAuditMetadata(
   };
 }
 
+function schoolBrandingUpdatedAuditMetadata(
+  branding: SchoolBranding
+): Record<string, string | number | boolean | null> {
+  return {
+    displayName: branding.displayName,
+    logoUrl: branding.logoUrl ?? null,
+    primaryColor: branding.primaryColor
+  };
+}
+
+async function updateSchoolBrandingInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerSchoolBrandingInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<SchoolBranding> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "branding.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const updateResult = await client.query(schoolBrandingUpdateSql, [
+      tenantUuid,
+      input.requestBody,
+      input.tenantExternalKey
+    ]);
+
+    if (updateResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "tenant_settings_not_found");
+    }
+
+    const persistedBranding = schoolBrandingFromRow(updateResult.rows[0]);
+
+    await appendWorkerAuditLogEntry({
+      action: "branding.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: "school-branding",
+      entityType: "branding",
+      metadata: schoolBrandingUpdatedAuditMetadata(persistedBranding),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return persistedBranding;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "branding_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "branding_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function updateLaunchOperationsPolicyInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -39061,6 +39404,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "launch_operations_policy_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/branding", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.brandingWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_branding_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await schoolBrandingInputFromRequest(c.req.raw);
+      const branding = await updateSchoolBrandingInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          branding
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "branding_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "branding_unavailable",
           requestId,
           success: false
         },

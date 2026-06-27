@@ -1675,6 +1675,18 @@ function launchOperationsPolicyPreviewEnv(
   };
 }
 
+function schoolBrandingPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_BRANDING_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function launchOperationsPolicyRequestBody(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
@@ -1684,6 +1696,20 @@ function launchOperationsPolicyRequestBody(
     escalateOverdueHours: 96,
     notifyOnDueSoon: true,
     notifyOnOverdue: true,
+    ...overrides
+  };
+}
+
+function schoolBrandingRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    accentColor: "#f3b449",
+    displayName: "Northview Learning Group",
+    footerNote: "Prepared for classroom use. Review before distribution.",
+    logoUrl: "https://cdn.digentra.example/northview/logo.png",
+    primaryColor: "#167c7a",
+    secondaryColor: "#0d5d5a",
     ...overrides
   };
 }
@@ -3598,6 +3624,7 @@ function fakePostgresClient(input: {
   failAccessReviewComplete?: boolean;
   failAccessReviewInsert?: boolean;
   failAnalyticsSelect?: boolean;
+  failBrandingUpdate?: boolean;
   failCurriculumStandardOperationalUpdate?: boolean;
   failDataSubjectRequestStatusOperationalUpdate?: boolean;
   failRolePermissionsOperationalUpdate?: boolean;
@@ -3774,6 +3801,7 @@ function fakePostgresClient(input: {
   riskRegisterOperationalRows?: QueryResultRow[];
   riskRegisterTenantProfileRows?: QueryResultRow[];
   rows?: QueryResultRow[];
+  schoolBrandingUpdateRows?: QueryResultRow[];
   sessionPolicyExceptionApprovalDuplicateRows?: QueryResultRow[];
   sessionPolicyExceptionApprovalSessionRows?: QueryResultRow[];
   sessionPolicyExceptionStatusApprovalRows?: QueryResultRow[];
@@ -4385,6 +4413,14 @@ function fakePostgresClient(input: {
         text.includes("UPDATE enterprise_tenants")
       ) {
         throw new Error("simulated launch operations policy update failure");
+      }
+
+      if (
+        input.failBrandingUpdate &&
+        text.includes("UPDATE enterprise_tenants") &&
+        text.includes("'branding'")
+      ) {
+        throw new Error("simulated branding update failure");
       }
 
       if (
@@ -6657,6 +6693,21 @@ function fakePostgresClient(input: {
         };
       }
 
+      if (
+        text.includes("UPDATE enterprise_tenants") &&
+        text.includes("'branding'")
+      ) {
+        return {
+          rows: input.schoolBrandingUpdateRows ?? [
+            {
+              settings: {
+                branding: values?.[1]
+              }
+            }
+          ]
+        };
+      }
+
       if (text.includes("FROM enterprise_tenants") && text.includes("settings")) {
         return {
           rows: input.launchOperationsPolicyRows ?? []
@@ -8788,6 +8839,288 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "launch_operations_policy_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps branding writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/branding", {
+        body: JSON.stringify(schoolBrandingRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_branding_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects branding writes when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/branding", {
+        body: JSON.stringify(schoolBrandingRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      schoolBrandingPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires Hyperdrive before branding writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/branding", {
+        body: JSON.stringify(schoolBrandingRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      schoolBrandingPreviewEnv({
+        HYPERDRIVE: undefined
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "hyperdrive_binding_required",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a tenant header before branding writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/branding", {
+        body: JSON.stringify(schoolBrandingRequestBody()),
+        headers: {
+          "Content-Type": "application/json"
+        },
+        method: "PATCH"
+      }),
+      schoolBrandingPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates branding bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/branding", {
+        body: JSON.stringify(schoolBrandingRequestBody({ forceSchoolBranding: true })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      schoolBrandingPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires branding.manage before branding writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/branding", {
+        body: JSON.stringify(schoolBrandingRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      schoolBrandingPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "branding.manage"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) => call.text.includes("UPDATE enterprise_tenants") && call.text.includes("'branding'")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("updates branding settings with sealed audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/branding", {
+        body: JSON.stringify(
+          schoolBrandingRequestBody({
+            accentColor: " #ABCDEF ",
+            displayName: "  Northview Academy  ",
+            footerNote: "  Review before distribution.  ",
+            primaryColor: " #123ABC ",
+            secondaryColor: ""
+          })
+        ),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_branding_update",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      schoolBrandingPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: { branding: Record<string, unknown> };
+      success: boolean;
+    };
+    const settingsUpdate = fakeClient.calls.find(
+      (call) => call.text.includes("UPDATE enterprise_tenants") && call.text.includes("'branding'")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        branding: {
+          accentColor: "#abcdef",
+          displayName: "Northview Academy",
+          footerNote: "Review before distribution.",
+          logoUrl: "https://cdn.digentra.example/northview/logo.png",
+          primaryColor: "#123abc",
+          secondaryColor: "#0d5d5a"
+        }
+      },
+      success: true
+    });
+    expect(settingsUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      {
+        accentColor: "#abcdef",
+        displayName: "Northview Academy",
+        footerNote: "Review before distribution.",
+        logoUrl: "https://cdn.digentra.example/northview/logo.png",
+        primaryColor: "#123abc",
+        secondaryColor: "#0d5d5a"
+      },
+      "tenant_northview"
+    ]);
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]?.values?.[5]).toBe("branding.updated");
+    expect(auditWrites[0]?.values?.[6]).toBe("branding");
+    expect(auditWrites[0]?.values?.[7]).toBe("school-branding");
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      displayName: "Northview Academy",
+      logoUrl: "https://cdn.digentra.example/northview/logo.png",
+      primaryColor: "#123abc"
+    });
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back branding writes when tenant settings persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failBrandingUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/branding", {
+        body: JSON.stringify(schoolBrandingRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      schoolBrandingPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "branding_unavailable",
       success: false
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
