@@ -53,6 +53,7 @@ const env = {
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL: "false",
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL: "false",
+  ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL: "false",
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL: "false",
@@ -1265,6 +1266,20 @@ function implementationReadinessPreviewEnv(
     ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL: "true",
     ...overrides
   };
+}
+
+function implementationChecklistWritePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
 }
 
 function launchEvidencePreviewEnv(
@@ -3275,6 +3290,7 @@ function fakePostgresClient(input: {
   failAuditLogIntegritySelect?: boolean;
   failAccessibilitySelect?: boolean;
   failAnalyticsSelect?: boolean;
+  failImplementationChecklistOperationalUpdate?: boolean;
   failRosterImportIssueStatusOperationalUpdate?: boolean;
   failAdminNotificationStatusOperationalUpdate?: boolean;
   failApprovalSubmissionAuditInsert?: boolean;
@@ -3369,6 +3385,7 @@ function fakePostgresClient(input: {
   failTemplateLineageAssignmentsSelect?: boolean;
   failTemplateLineageAuditSelect?: boolean;
   failTemplateLineageTemplateSelect?: boolean;
+  implementationChecklistStatusRows?: QueryResultRow[];
   rosterImportIssueStatusRows?: QueryResultRow[];
   adminNotificationStatusRows?: QueryResultRow[];
   legalPrivacyRows?: QueryResultRow[];
@@ -3950,6 +3967,13 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_audit_log")
       ) {
         throw new Error("simulated approval submission audit insert failure");
+      }
+
+      if (
+        input.failImplementationChecklistOperationalUpdate &&
+        text.includes("INSERT INTO enterprise_operational_records")
+      ) {
+        throw new Error("simulated implementation checklist operational update failure");
       }
 
       if (
@@ -4901,6 +4925,16 @@ function fakePostgresClient(input: {
           rows: input.sessionPolicyExceptionApprovalSessionRows ??
             input.sessionRevokeSelectRows ??
             []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'implementation_checklist_item'") &&
+        text.includes("records.external_key = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.implementationChecklistStatusRows ?? []
         };
       }
 
@@ -16544,6 +16578,288 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "approval_submission_unavailable",
       requestId: "req_approval_submission_persist_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker implementation checklist updates disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation-checklist/checklist_identity_sso", {
+        body: JSON.stringify({
+          status: "blocked"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_implementation_checklist_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker implementation checklist bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation-checklist/checklist_identity_sso", {
+        body: JSON.stringify({
+          blockerNote: "Waiting on IdP metadata.",
+          secret: "should_not_cross_boundary",
+          status: "blocked"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      implementationChecklistWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker implementation checklist path ids before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation-checklist/bad,secret", {
+        body: JSON.stringify({
+          status: "completed"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      implementationChecklistWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_path_parameter",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("updates Worker implementation checklist items through Hyperdrive with sealed audit", async () => {
+    const itemId = "checklist_identity_sso";
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T16:40:00.000Z";
+    const fakeClient = fakePostgresClient({
+      implementationChecklistStatusRows: [
+        snapshotImplementationChecklistOperationalRow({
+          externalKey: itemId,
+          payload: {
+            category: "identity_security",
+            description: "Complete SSO, SCIM, and session authority checks before launch.",
+            dueAt: "2026-06-30T00:00:00.000Z",
+            id: itemId,
+            ownerRole: "school_admin",
+            required: true,
+            status: "in_progress",
+            tenantId: "tenant_northview",
+            title: "Identity launch gate",
+            updatedAt: "2026-06-24T10:00:00.000Z"
+          },
+          status: "in_progress"
+        })
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_implementation_checklist_audit_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/implementation-checklist/${itemId}`, {
+        body: JSON.stringify({
+          blockerNote: "  Waiting on district IdP metadata. ",
+          status: "blocked"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-implementation-checklist",
+          "X-Digentra-Request-Id": "req_implementation_checklist_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      implementationChecklistWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        item: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const itemWrite = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "implementation_checklist_item"
+    );
+    const itemPayload = itemWrite?.values?.[15] as Record<string, unknown>;
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      result: {
+        item: expect.objectContaining({
+          blockerNote: "Waiting on district IdP metadata.",
+          id: itemId,
+          status: "blocked",
+          tenantId: "tenant_northview",
+          updatedAt: now
+        })
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "implementation.manage"
+    ]);
+    expect(calls[4]?.text).toContain("record_type = 'implementation_checklist_item'");
+    expect(calls[4]?.text).toContain("FOR UPDATE");
+    expect(calls[4]?.values).toEqual([expectedTenantUuid, itemId]);
+    expect(itemPayload).toMatchObject({
+      blockerNote: "Waiting on district IdP metadata.",
+      category: "identity_security",
+      id: itemId,
+      required: true,
+      status: "blocked",
+      tenantId: "tenant_northview",
+      updatedAt: now
+    });
+    expect(itemWrite?.values?.[4]).toBe("blocked");
+    expect(itemWrite?.values?.[11]).toBe("2026-06-30T00:00:00.000Z");
+    expect(itemWrite?.values?.[14]).toBe(now);
+    expect(itemWrite?.values?.[16]).toBe(operationalRecordPayloadDigest(itemPayload));
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_implementation_step_updated_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_implementation_checklist_001",
+      "implementation.step.updated",
+      "implementation_step",
+      itemId,
+      null,
+      "unit-implementation-checklist",
+      {
+        blockerNote: "Waiting on district IdP metadata.",
+        category: "identity_security",
+        required: true,
+        status: "blocked"
+      },
+      "previous_implementation_checklist_audit_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker implementation checklist updates when operational persistence fails", async () => {
+    const itemId = "checklist_identity_sso";
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failImplementationChecklistOperationalUpdate: true,
+      implementationChecklistStatusRows: [
+        snapshotImplementationChecklistOperationalRow({
+          externalKey: itemId,
+          status: "in_progress"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T16:45:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/implementation-checklist/${itemId}`, {
+        body: JSON.stringify({
+          blockerNote: "Escalated to IdP owner.",
+          status: "blocked"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_implementation_checklist_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      implementationChecklistWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "implementation_checklist_unavailable",
+      requestId: "req_implementation_checklist_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");

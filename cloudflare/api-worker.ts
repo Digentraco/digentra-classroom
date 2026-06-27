@@ -70,6 +70,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL?: string;
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL?: string;
+  ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL?: string;
   ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL?: string;
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL?: string;
@@ -166,6 +167,7 @@ type ApiWorkerConfig = {
   continuityReadModelEnabled: boolean;
   generatedResourcesReadModelEnabled: boolean;
   incidentQueueReadModelEnabled: boolean;
+  implementationChecklistWriteModelEnabled: boolean;
   implementationReadinessReadModelEnabled: boolean;
   districtLaunchConsoleReadModelEnabled: boolean;
   launchEvidenceReadModelEnabled: boolean;
@@ -2451,6 +2453,12 @@ type AdminNotificationOperationalRow = OperationalRecordDigestRow & {
   updated_at: Date | string | null;
 };
 
+type ImplementationChecklistOperationalRow = OperationalRecordDigestRow & {
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
+
 type AnalyticsRow = OperationalRecordDigestRow & {
   record_type: string;
   updated_at: Date | string | null;
@@ -2737,6 +2745,38 @@ type WorkerAdminNotificationStatusInput = {
   status: Exclude<WorkerAdminNotificationStatus, "unread">;
 };
 
+type WorkerImplementationStepStatus = "not_started" | "in_progress" | "blocked" | "completed";
+
+type WorkerImplementationStepCategory =
+  | "tenant_setup"
+  | "identity_security"
+  | "organization"
+  | "roster"
+  | "billing"
+  | "data_governance"
+  | "lms"
+  | "training";
+
+type WorkerImplementationChecklistItem = {
+  blockerNote?: string;
+  category: WorkerImplementationStepCategory;
+  completedAt?: string;
+  description: string;
+  dueAt?: string;
+  id: string;
+  ownerRole: EnterpriseRole;
+  required: boolean;
+  status: WorkerImplementationStepStatus;
+  tenantId: string;
+  title: string;
+  updatedAt?: string;
+};
+
+type WorkerImplementationChecklistStatusInput = {
+  blockerNote?: string;
+  status: WorkerImplementationStepStatus;
+};
+
 type ApprovalStatusInput = {
   status: ApprovalStatus;
 };
@@ -2981,6 +3021,22 @@ const adminNotificationCategories = new Set<WorkerAdminNotificationCategory>([
   "security",
   "policy",
   "billing"
+]);
+const implementationStepStatuses = new Set<WorkerImplementationStepStatus>([
+  "not_started",
+  "in_progress",
+  "blocked",
+  "completed"
+]);
+const implementationStepCategories = new Set<WorkerImplementationStepCategory>([
+  "tenant_setup",
+  "identity_security",
+  "organization",
+  "roster",
+  "billing",
+  "data_governance",
+  "lms",
+  "training"
 ]);
 const sessionPolicyExceptionApprovalStatuses = new Set<SessionPolicyExceptionApprovalStatus>([
   "pending",
@@ -4947,6 +5003,16 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const implementationChecklistItemForStatusForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'implementation_checklist_item'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE
+`;
 const approvalTemplateForUpdateSql = `
 SELECT templates.external_key, templates.name, templates.visibility, templates.lifecycle_status,
   templates.current_version, templates.template, templates.governance
@@ -5396,6 +5462,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     incidentQueueReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL,
+      false
+    ),
+    implementationChecklistWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL,
       false
     ),
     implementationReadinessReadModelEnabled: boolEnabled(
@@ -6434,6 +6504,69 @@ async function adminNotificationStatusInputFromRequest(
 
   return {
     status: parsed.status as WorkerAdminNotificationStatusInput["status"]
+  };
+}
+
+async function implementationChecklistStatusInputFromRequest(
+  request: Request
+): Promise<WorkerImplementationChecklistStatusInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (keys.some((key) => key !== "status" && key !== "blockerNote")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!implementationStepStatuses.has(parsed.status as WorkerImplementationStepStatus)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const blockerNote = parsed.blockerNote;
+
+  if (
+    blockerNote !== undefined &&
+    (
+      typeof blockerNote !== "string" ||
+      blockerNote.trim().length > 500
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    ...(typeof blockerNote === "string" && blockerNote.trim()
+      ? { blockerNote: blockerNote.trim() }
+      : {}),
+    status: parsed.status as WorkerImplementationStepStatus
   };
 }
 
@@ -8963,6 +9096,201 @@ function adminNotificationAuditMetadata(
     category: notification.category,
     severity: notification.severity,
     status
+  };
+}
+
+function implementationChecklistInvalidPayload(): Error {
+  return new Error("invalid_implementation_checklist_operational_payload");
+}
+
+function implementationChecklistCategory(value: unknown): WorkerImplementationStepCategory {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !implementationStepCategories.has(candidate as WorkerImplementationStepCategory)) {
+    throw implementationChecklistInvalidPayload();
+  }
+
+  return candidate as WorkerImplementationStepCategory;
+}
+
+function implementationChecklistStatus(
+  value: unknown,
+  fallback: unknown
+): WorkerImplementationStepStatus {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  if (!candidate || !implementationStepStatuses.has(candidate as WorkerImplementationStepStatus)) {
+    throw implementationChecklistInvalidPayload();
+  }
+
+  return candidate as WorkerImplementationStepStatus;
+}
+
+function implementationChecklistOwnerRole(value: unknown): EnterpriseRole {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !enterpriseRoles.has(candidate as EnterpriseRole)) {
+    throw implementationChecklistInvalidPayload();
+  }
+
+  return candidate as EnterpriseRole;
+}
+
+function requiredImplementationChecklistText(value: unknown, maxLength = 1000): string {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || candidate.length > maxLength) {
+    throw implementationChecklistInvalidPayload();
+  }
+
+  return candidate;
+}
+
+function optionalImplementationChecklistText(value: unknown, maxLength = 500): string | undefined {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate) {
+    return undefined;
+  }
+
+  if (candidate.length > maxLength) {
+    throw implementationChecklistInvalidPayload();
+  }
+
+  return candidate;
+}
+
+function implementationChecklistBoolean(value: unknown): boolean {
+  if (typeof value !== "boolean") {
+    throw implementationChecklistInvalidPayload();
+  }
+
+  return value;
+}
+
+function optionalImplementationChecklistTimestamp(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw implementationChecklistInvalidPayload();
+  }
+
+  return timestamp;
+}
+
+async function implementationChecklistItemFromOperationalRow(input: {
+  row: ImplementationChecklistOperationalRow;
+  tenantExternalKey: string;
+}): Promise<WorkerImplementationChecklistItem> {
+  await assertOperationalRecordPayloadDigest(input.row);
+
+  if (
+    input.row.record_type !== "implementation_checklist_item" ||
+    !isRecord(input.row.payload)
+  ) {
+    throw implementationChecklistInvalidPayload();
+  }
+
+  const payload = input.row.payload;
+  const id = requiredImplementationChecklistText(payload.id);
+  const tenantId = requiredImplementationChecklistText(payload.tenantId);
+  const status = implementationChecklistStatus(payload.status, input.row.status);
+  const rowStatus = nonEmptyString(input.row.status);
+  const dueAt = optionalImplementationChecklistTimestamp(payload.dueAt);
+  const completedAt = optionalImplementationChecklistTimestamp(payload.completedAt);
+  const updatedAt = optionalImplementationChecklistTimestamp(payload.updatedAt) ??
+    optionalImplementationChecklistTimestamp(input.row.updated_at);
+  const completedAtMs = completedAt ? timestampMs(completedAt) : undefined;
+  const updatedAtMs = updatedAt ? timestampMs(updatedAt) : undefined;
+
+  if (
+    id !== input.row.external_key ||
+    tenantId !== input.tenantExternalKey ||
+    (rowStatus && rowStatus !== status) ||
+    !updatedAt ||
+    updatedAtMs === undefined ||
+    updatedAtMs > Date.now() + 300_000 ||
+    (completedAtMs !== undefined && completedAtMs > Date.now() + 300_000) ||
+    (status === "completed" && !completedAt)
+  ) {
+    throw implementationChecklistInvalidPayload();
+  }
+
+  return {
+    category: implementationChecklistCategory(payload.category),
+    ...(optionalImplementationChecklistText(payload.blockerNote)
+      ? { blockerNote: optionalImplementationChecklistText(payload.blockerNote) }
+      : {}),
+    ...(completedAt ? { completedAt } : {}),
+    description: requiredImplementationChecklistText(payload.description, 2000),
+    ...(dueAt ? { dueAt } : {}),
+    id,
+    ownerRole: implementationChecklistOwnerRole(payload.ownerRole),
+    required: implementationChecklistBoolean(payload.required),
+    status,
+    tenantId,
+    title: requiredImplementationChecklistText(payload.title, 240),
+    updatedAt
+  };
+}
+
+function applyWorkerImplementationChecklistStatusUpdate(input: {
+  item: WorkerImplementationChecklistItem;
+  now: string;
+  request: WorkerImplementationChecklistStatusInput;
+}): WorkerImplementationChecklistItem {
+  const { blockerNote: _blockerNote, completedAt: _completedAt, ...itemWithoutStatusFields } =
+    input.item;
+  const blockerNote = input.request.status === "blocked"
+    ? input.request.blockerNote ?? input.item.blockerNote
+    : undefined;
+  const completedAt = input.request.status === "completed"
+    ? input.item.completedAt ?? input.now
+    : undefined;
+
+  return {
+    ...itemWithoutStatusFields,
+    ...(blockerNote ? { blockerNote } : {}),
+    ...(completedAt ? { completedAt } : {}),
+    status: input.request.status,
+    updatedAt: input.now
+  };
+}
+
+function workerImplementationChecklistRecordWrite(input: {
+  item: WorkerImplementationChecklistItem;
+  occurredAt: string;
+}): WorkerOperationalRecordWrite {
+  return {
+    completedAt: input.item.completedAt ?? null,
+    dueAt: input.item.dueAt ?? null,
+    externalKey: input.item.id,
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: { ...input.item },
+    recordType: "implementation_checklist_item",
+    relatedEntityId: input.item.category,
+    relatedEntityType: "implementation_category",
+    status: input.item.status,
+    title: input.item.title
+  };
+}
+
+function implementationChecklistAuditMetadata(
+  item: WorkerImplementationChecklistItem,
+  request: WorkerImplementationChecklistStatusInput
+): Record<string, string | number | boolean | null> {
+  return {
+    blockerNote: request.status === "blocked"
+      ? request.blockerNote ?? item.blockerNote ?? null
+      : null,
+    category: item.category,
+    required: item.required,
+    status: request.status
   };
 }
 
@@ -14992,6 +15320,128 @@ async function updateAdminNotificationStatusInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "admin_notification_status_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function updateImplementationChecklistItemInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  itemId: string;
+  now: Date;
+  request: Request;
+  requestBody: WorkerImplementationChecklistStatusInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerImplementationChecklistItem> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const itemResult = await client.query(implementationChecklistItemForStatusForUpdateSql, [
+      tenantUuid,
+      input.itemId
+    ]);
+    const existingItem = itemResult.rows[0]
+      ? await implementationChecklistItemFromOperationalRow({
+          row: itemResult.rows[0] as ImplementationChecklistOperationalRow,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+
+    if (!existingItem) {
+      throw new WorkerAuthorizationError(404, "implementation_checklist_item_not_found");
+    }
+
+    const occurredAt = input.now.toISOString();
+    const item = applyWorkerImplementationChecklistStatusUpdate({
+      item: existingItem,
+      now: occurredAt,
+      request: input.requestBody
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerImplementationChecklistRecordWrite({
+        item,
+        occurredAt
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "implementation.step.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: item.id,
+      entityType: "implementation_step",
+      metadata: implementationChecklistAuditMetadata(existingItem, input.requestBody),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return item;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "implementation_checklist_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "implementation_checklist_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -28996,6 +29446,104 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "session_policy_exception_status_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/implementation-checklist/:id", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.implementationChecklistWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_implementation_checklist_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const itemId = workerPathParam(c.req.param("id"));
+      const requestBody = await implementationChecklistStatusInputFromRequest(c.req.raw);
+      const item = await updateImplementationChecklistItemInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        itemId,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          item
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "implementation_checklist_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "implementation_checklist_unavailable",
           requestId,
           success: false
         },
