@@ -68,6 +68,7 @@ const env = {
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL: "false",
+  ENABLE_WORKER_USER_ROLES_WRITE_MODEL: "false",
   ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL: "false",
@@ -316,6 +317,24 @@ function snapshotTeacherUserRow(overrides: QueryResultRow = {}): QueryResultRow 
     user_type: "staff",
     ...overrides
   };
+}
+
+function userRoleAccountRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    organization_unit_external_key: "org_school_northview_elementary",
+    organization_unit_name: "Northview Elementary",
+    user_email: "teacher@northview.edu",
+    user_external_key: "teacher_northview_001",
+    user_name: "Ava Teacher",
+    user_status: "active",
+    user_type: "staff",
+    user_uuid: legacyIdToUuid("enterprise_user", "teacher_northview_001"),
+    ...overrides
+  };
+}
+
+function userRoleRows(roles: string[]): QueryResultRow[] {
+  return roles.map((role) => ({ role }));
 }
 
 function snapshotStudentUserRow(overrides: QueryResultRow = {}): QueryResultRow {
@@ -1313,6 +1332,20 @@ function rolePermissionsWritePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function userRolesWritePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_USER_ROLES_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_USER_ROLES_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -3356,6 +3389,8 @@ function fakePostgresClient(input: {
   failCurriculumStandardOperationalUpdate?: boolean;
   failDataSubjectRequestStatusOperationalUpdate?: boolean;
   failRolePermissionsOperationalUpdate?: boolean;
+  failUserRolesDelete?: boolean;
+  failUserRolesInsert?: boolean;
   failPolicyViolationStatusOperationalUpdate?: boolean;
   failImplementationChecklistOperationalUpdate?: boolean;
   failRosterImportIssueStatusOperationalUpdate?: boolean;
@@ -3456,6 +3491,9 @@ function fakePostgresClient(input: {
   curriculumStandardUpdateRows?: QueryResultRow[];
   dataSubjectRequestStatusRows?: QueryResultRow[];
   rolePermissionUpdateRows?: QueryResultRow[];
+  userRoleAccountRows?: QueryResultRow[];
+  userRoleRows?: QueryResultRow[];
+  userRolesInsertRows?: QueryResultRow[];
   policyViolationStatusRows?: QueryResultRow[];
   implementationChecklistStatusRows?: QueryResultRow[];
   rosterImportIssueStatusRows?: QueryResultRow[];
@@ -4554,6 +4592,54 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.rolePermissionUpdateRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_users users") &&
+        text.includes("users.external_key = $2") &&
+        text.includes("FOR UPDATE OF users")
+      ) {
+        return {
+          rows: input.userRoleAccountRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_user_roles") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.userRoleRows ?? []
+        };
+      }
+
+      if (
+        input.failUserRolesDelete &&
+        text.includes("DELETE FROM enterprise_user_roles")
+      ) {
+        throw new Error("simulated user roles delete failure");
+      }
+
+      if (text.includes("DELETE FROM enterprise_user_roles")) {
+        return {
+          rows: []
+        };
+      }
+
+      if (
+        input.failUserRolesInsert &&
+        text.includes("INSERT INTO enterprise_user_roles")
+      ) {
+        throw new Error("simulated user roles insert failure");
+      }
+
+      if (text.includes("INSERT INTO enterprise_user_roles")) {
+        return {
+          rows: input.userRolesInsertRows ??
+            (Array.isArray(values?.[4])
+              ? (values[4] as unknown[]).map((role) => ({ role }))
+              : [])
         };
       }
 
@@ -17636,6 +17722,298 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "role_permissions_unavailable",
       requestId: "req_role_permissions_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker user role updates disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/users/teacher_northview_001/roles", {
+        body: JSON.stringify({
+          roles: ["teacher", "reviewer"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_user_roles_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker user role bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/users/teacher_northview_001/roles", {
+        body: JSON.stringify({
+          roles: ["teacher"],
+          token: "should_not_cross_boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      userRolesWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects tenant owner role removal inside the PostgreSQL transaction", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const ownerUuid = legacyIdToUuid("enterprise_user", "user_admin");
+    const sessionProof = createWorkerSessionProof({
+      userId: "user_admin"
+    });
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner", "school_admin"] })],
+      userRoleAccountRows: [
+        userRoleAccountRow({
+          user_email: "admin@northview.edu",
+          user_external_key: "user_admin",
+          user_name: "Northview Admin",
+          user_uuid: ownerUuid
+        })
+      ],
+      userRoleRows: userRoleRows(["owner", "school_admin"])
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/users/user_admin/roles", {
+        body: JSON.stringify({
+          roles: ["school_admin"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      userRolesWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "tenant_owner_role_required",
+      success: false
+    });
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[4]?.text).toContain("FOR UPDATE OF users");
+    expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid, "user_admin"]);
+    expect(fakeClient.calls[5]?.text).toContain("FROM enterprise_user_roles");
+    expect(fakeClient.calls[5]?.text).toContain("FOR UPDATE");
+    expect(fakeClient.calls[5]?.values).toEqual([expectedTenantUuid, ownerUuid]);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((entry) => entry.includes("DELETE FROM enterprise_user_roles"))).toBe(false);
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_user_roles"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("updates Worker user roles through Hyperdrive with sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const teacherUuid = legacyIdToUuid("enterprise_user", "teacher_northview_001");
+    const actorUuid = legacyIdToUuid("enterprise_user", "user_admin");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T18:10:00.000Z";
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_user_roles_audit_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      userRoleAccountRows: [userRoleAccountRow()],
+      userRoleRows: userRoleRows(["teacher"])
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/users/teacher_northview_001/roles", {
+        body: JSON.stringify({
+          roles: ["teacher", "curriculum_lead", "student", "teacher"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-user-roles",
+          "X-Digentra-Request-Id": "req_user_roles_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      userRolesWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        user: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const deleteCall = calls.find((call) =>
+      call.text.includes("DELETE FROM enterprise_user_roles")
+    );
+    const insertCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_user_roles")
+    );
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      result: {
+        user: {
+          email: "teacher@northview.edu",
+          id: "teacher_northview_001",
+          name: "Ava Teacher",
+          organizationUnitId: "org_school_northview_elementary",
+          organizationUnitName: "Northview Elementary",
+          roles: ["teacher", "curriculum_lead"],
+          status: "active",
+          tenantId: "tenant_northview",
+          userType: "staff"
+        }
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(calls[4]?.text).toContain("FROM enterprise_users users");
+    expect(calls[4]?.text).toContain("FOR UPDATE OF users");
+    expect(calls[4]?.values).toEqual([expectedTenantUuid, "teacher_northview_001"]);
+    expect(calls[5]?.text).toContain("FROM enterprise_user_roles");
+    expect(calls[5]?.text).toContain("FOR UPDATE");
+    expect(calls[5]?.values).toEqual([expectedTenantUuid, teacherUuid]);
+    expect(deleteCall?.values).toEqual([expectedTenantUuid, teacherUuid]);
+    expect(insertCall?.values).toEqual([
+      expectedTenantUuid,
+      teacherUuid,
+      actorUuid,
+      now,
+      ["teacher", "curriculum_lead"]
+    ]);
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_rbac_user_roles_updated_[a-f0-9]{32}$/),
+      actorUuid,
+      "req_user_roles_001",
+      "rbac.user_roles.updated",
+      "teacher",
+      "teacher_northview_001",
+      null,
+      "unit-user-roles",
+      {
+        roles: "teacher,curriculum_lead"
+      },
+      "previous_user_roles_audit_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(auditCall?.values?.[13]).toBe(now);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker user role updates when role persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failUserRolesInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      userRoleAccountRows: [userRoleAccountRow()],
+      userRoleRows: userRoleRows(["teacher"])
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:15:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/users/teacher_northview_001/roles", {
+        body: JSON.stringify({
+          roles: ["teacher", "reviewer"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_user_roles_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      userRolesWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "user_roles_unavailable",
+      requestId: "req_user_roles_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");

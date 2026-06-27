@@ -86,6 +86,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL?: string;
+  ENABLE_WORKER_USER_ROLES_WRITE_MODEL?: string;
   ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL?: string;
@@ -187,6 +188,7 @@ type ApiWorkerConfig = {
   reviewTaskQueueReadModelEnabled: boolean;
   renewalEvidenceReadModelEnabled: boolean;
   rolePermissionsWriteModelEnabled: boolean;
+  userRolesWriteModelEnabled: boolean;
   rosterImportIssueStatusWriteModelEnabled: boolean;
   adminNotificationStatusWriteModelEnabled: boolean;
   approvalSubmissionWriteModelEnabled: boolean;
@@ -1001,6 +1003,22 @@ type WorkerRolePermission = {
 type WorkerRolePermissionsInput = {
   permissions: EnterprisePermission[];
 };
+type WorkerUserRolesInput = {
+  roles: EnterpriseRole[];
+};
+type WorkerUserRoleAccount = {
+  email?: string;
+  id: string;
+  name: string;
+  organizationUnitId?: string;
+  organizationUnitName?: string;
+  roles: EnterpriseRole[];
+  status: string;
+  tenantId: string;
+  userType: "staff" | "student" | "service";
+  userUuid: string;
+};
+type WorkerUserRoleAccountResponse = Omit<WorkerUserRoleAccount, "userUuid">;
 
 type WorkerCurriculumCoverageReport = {
   assessedStandards: number;
@@ -4837,6 +4855,64 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const userRoleAccountForUpdateSql = `
+SELECT users.id::text AS user_uuid,
+  users.external_key AS user_external_key,
+  users.email::text AS user_email,
+  users.name AS user_name,
+  users.status AS user_status,
+  users.user_type,
+  organizations.external_key AS organization_unit_external_key,
+  organizations.name AS organization_unit_name
+FROM enterprise_users users
+LEFT JOIN enterprise_organization_units organizations
+  ON organizations.id = users.organization_unit_id
+  AND organizations.tenant_id = users.tenant_id
+  AND organizations.deleted_at IS NULL
+WHERE users.tenant_id = $1
+  AND users.external_key = $2
+  AND users.deleted_at IS NULL
+FOR UPDATE OF users
+`;
+const userRolesForUpdateSql = `
+SELECT role
+FROM enterprise_user_roles
+WHERE tenant_id = $1
+  AND user_id = $2
+FOR UPDATE
+`;
+const userRolesDeleteSql = `
+DELETE FROM enterprise_user_roles
+WHERE tenant_id = $1
+  AND user_id = $2
+`;
+const userRolesInsertSql = `
+WITH requested_roles AS (
+  SELECT role, ordinality
+  FROM unnest($5::text[]) WITH ORDINALITY AS requested(role, ordinality)
+),
+inserted_roles AS (
+  INSERT INTO enterprise_user_roles (
+    tenant_id,
+    user_id,
+    role,
+    granted_by_user_id,
+    granted_at
+  )
+  SELECT $1::uuid,
+    $2::uuid,
+    requested_roles.role,
+    $3::uuid,
+    $4::timestamptz
+  FROM requested_roles
+  RETURNING role
+)
+SELECT inserted_roles.role
+FROM inserted_roles
+JOIN requested_roles
+  ON requested_roles.role = inserted_roles.role
+ORDER BY requested_roles.ordinality
+`;
 const studentAssignmentsStudentReadModelSql = `
 SELECT students.external_key AS student_external_key,
   students.name AS student_name,
@@ -5683,6 +5759,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     rolePermissionsWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL,
+      false
+    ),
+    userRolesWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_USER_ROLES_WRITE_MODEL,
       false
     ),
     rosterImportIssueStatusWriteModelEnabled: boolEnabled(
@@ -7033,6 +7113,75 @@ async function rolePermissionsInputFromRequest(
   return {
     permissions: normalized
   };
+}
+
+async function userRolesInputFromRequest(
+  request: Request
+): Promise<WorkerUserRolesInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed) || Object.keys(parsed).some((key) => key !== "roles")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!Array.isArray(parsed.roles) || parsed.roles.length < 1 || parsed.roles.length > 6) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const roles = parsed.roles.map((role) => {
+    const candidate = nonEmptyString(role);
+
+    if (!candidate || !enterpriseRoles.has(candidate as EnterpriseRole)) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    return candidate as EnterpriseRole;
+  });
+
+  return {
+    roles
+  };
+}
+
+function normalizeWorkerStaffRoles(
+  roles: EnterpriseRole[],
+  allowOwner: boolean
+): EnterpriseRole[] {
+  const normalized = Array.from(new Set(roles)).filter((role) => role !== "student");
+
+  if (!normalized.length) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!allowOwner && normalized.includes("owner")) {
+    throw new WorkerAuthorizationError(409, "owner_role_not_assignable");
+  }
+
+  return normalized;
 }
 
 const workerPathParamPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
@@ -16356,6 +16505,236 @@ function rolePermissionsAuditMetadata(
     permissions: rolePermission.permissions.join(","),
     role: rolePermission.role
   };
+}
+
+function userRoleAccountText(value: unknown, authorityName: string): string {
+  const text = nonEmptyString(value);
+
+  if (!text) {
+    throw new Error(`${authorityName}_authority_invalid`);
+  }
+
+  return text;
+}
+
+function userRoleAccountType(value: unknown): WorkerUserRoleAccount["userType"] {
+  const candidate = nonEmptyString(value);
+
+  if (candidate === "staff" || candidate === "student" || candidate === "service") {
+    return candidate;
+  }
+
+  throw new Error("user_role_account_type_authority_invalid");
+}
+
+function userRoleFromRow(row: QueryResultRow): EnterpriseRole {
+  const role = nonEmptyString(row.role);
+
+  if (!role || !enterpriseRoles.has(role as EnterpriseRole)) {
+    throw new Error("user_role_authority_invalid");
+  }
+
+  return role as EnterpriseRole;
+}
+
+function workerUserRoleAccountFromRow(input: {
+  row: QueryResultRow;
+  roles: EnterpriseRole[];
+  tenantExternalKey: string;
+}): WorkerUserRoleAccount {
+  const email = nonEmptyString(input.row.user_email);
+  const organizationUnitId = nonEmptyString(input.row.organization_unit_external_key);
+  const organizationUnitName = nonEmptyString(input.row.organization_unit_name);
+
+  return {
+    ...(email ? { email } : {}),
+    ...(organizationUnitId ? { organizationUnitId } : {}),
+    ...(organizationUnitName ? { organizationUnitName } : {}),
+    id: userRoleAccountText(input.row.user_external_key, "user_role_account_external_key"),
+    name: userRoleAccountText(input.row.user_name, "user_role_account_name"),
+    roles: input.roles,
+    status: userRoleAccountText(input.row.user_status, "user_role_account_status"),
+    tenantId: input.tenantExternalKey,
+    userType: userRoleAccountType(input.row.user_type),
+    userUuid: userRoleAccountText(input.row.user_uuid, "user_role_account_uuid")
+  };
+}
+
+function workerUserRoleAccountResponse(
+  account: WorkerUserRoleAccount
+): WorkerUserRoleAccountResponse {
+  return {
+    ...(account.email ? { email: account.email } : {}),
+    id: account.id,
+    name: account.name,
+    ...(account.organizationUnitId ? { organizationUnitId: account.organizationUnitId } : {}),
+    ...(account.organizationUnitName ? { organizationUnitName: account.organizationUnitName } : {}),
+    roles: account.roles,
+    status: account.status,
+    tenantId: account.tenantId,
+    userType: account.userType
+  };
+}
+
+function userRolesAuditMetadata(roles: EnterpriseRole[]): Record<string, string | number | boolean | null> {
+  return {
+    roles: roles.join(",")
+  };
+}
+
+async function updateUserRolesInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerUserRolesInput;
+  requestId: string;
+  tenantExternalKey: string;
+  userId: string;
+}): Promise<WorkerUserRoleAccountResponse> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const accountResult = await client.query(userRoleAccountForUpdateSql, [
+      tenantUuid,
+      input.userId
+    ]);
+    const accountRow = accountResult.rows[0];
+
+    if (!accountRow) {
+      throw new WorkerAuthorizationError(404, "staff_account_not_found");
+    }
+
+    const roleResult = await client.query(userRolesForUpdateSql, [
+      tenantUuid,
+      userRoleAccountText(accountRow.user_uuid, "user_role_account_uuid")
+    ]);
+    const existingRoles = roleResult.rows.map(userRoleFromRow);
+    const isTenantOwner = existingRoles.includes("owner");
+    const target = workerUserRoleAccountFromRow({
+      row: accountRow,
+      roles: existingRoles,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    if (target.userType !== "staff" || target.status === "deprovisioned") {
+      throw new WorkerAuthorizationError(404, "staff_account_not_found");
+    }
+
+    const roles = normalizeWorkerStaffRoles(input.requestBody.roles, isTenantOwner);
+
+    if (isTenantOwner && !roles.includes("owner")) {
+      throw new WorkerAuthorizationError(409, "tenant_owner_role_required");
+    }
+
+    const grantedAt = input.now.toISOString();
+    const grantedByUserUuid = authority.userUuid === target.userUuid
+      ? null
+      : authority.userUuid;
+
+    await client.query(userRolesDeleteSql, [
+      tenantUuid,
+      target.userUuid
+    ]);
+
+    const insertResult = await client.query(userRolesInsertSql, [
+      tenantUuid,
+      target.userUuid,
+      grantedByUserUuid,
+      grantedAt,
+      roles
+    ]);
+    const persistedRoles = insertResult.rows.map(userRoleFromRow);
+
+    if (
+      persistedRoles.length !== roles.length ||
+      persistedRoles.some((role, index) => role !== roles[index])
+    ) {
+      throw new WorkerAuthorizationError(409, "user_roles_not_persisted");
+    }
+
+    const updatedUser = {
+      ...target,
+      roles: persistedRoles
+    };
+
+    await appendWorkerAuditLogEntry({
+      action: "rbac.user_roles.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: updatedUser.id,
+      entityType: "teacher",
+      metadata: userRolesAuditMetadata(updatedUser.roles),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return workerUserRoleAccountResponse(updatedUser);
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "user_roles_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "user_roles_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
 }
 
 async function updateRolePermissionsInPostgres(input: {
@@ -31169,6 +31548,104 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "role_permissions_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/access-control/users/:userId/roles", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.userRolesWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_user_roles_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const userId = workerPathParam(c.req.param("userId"));
+      const requestBody = await userRolesInputFromRequest(c.req.raw);
+      const user = await updateUserRolesInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey,
+        userId
+      });
+
+      return c.json({
+        result: {
+          user
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "user_roles_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "user_roles_unavailable",
           requestId,
           success: false
         },

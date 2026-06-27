@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 76,
-  movedRoutes: 65,
+  missingWriteRoutes: 75,
+  movedRoutes: 66,
   total: 141,
-  workerDeclarations: 69,
-  workerEffectiveRoutes: 72,
+  workerDeclarations: 70,
+  workerEffectiveRoutes: 73,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    PATCH: 7,
+    PATCH: 8,
     POST: 11,
     PUT: 2
   }
@@ -110,6 +110,7 @@ const expectedWorkerApiRoutes = [
   "GET /metrics",
   "GET /ready",
   "PATCH /api/enterprise/access-control/roles/:role",
+  "PATCH /api/enterprise/access-control/users/:userId/roles",
   "PATCH /api/enterprise/roster/import-issues/:id",
   "PATCH /api/enterprise/admin-notifications/:id",
   "PATCH /api/enterprise/implementation-checklist/:id",
@@ -142,7 +143,6 @@ const expectedWorkerOnlyRoutes = [
 ];
 
 const expectedWorkerMissingWriteRoutes = [
-  "PATCH /api/enterprise/access-control/users/:userId/roles",
   "PATCH /api/enterprise/billing/plan",
   "PATCH /api/enterprise/branding",
   "PATCH /api/enterprise/compliance/policies/:id",
@@ -507,6 +507,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL",
     "ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL",
+    "ENABLE_WORKER_USER_ROLES_WRITE_MODEL",
     "ENABLE_WORKER_SNAPSHOT_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
@@ -919,6 +920,12 @@ function checkApiWorkerSource(source) {
     "worker_role_permissions_write_model_route_disabled",
     "rbac.role_permissions.updated",
     "role_permissions_unavailable",
+    "ENABLE_WORKER_USER_ROLES_WRITE_MODEL",
+    "userRoleAccountForUpdateSql",
+    "userRolesInputFromRequest",
+    "worker_user_roles_write_model_route_disabled",
+    "rbac.user_roles.updated",
+    "user_roles_unavailable",
     "ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL",
     "curriculumStandardForUpdateSql",
     "curriculumStandardDuplicateCodeForUpdateSql",
