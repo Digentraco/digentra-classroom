@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the launch SLA monitor write route into the
+  Cloudflare/Hono API Worker as IMPL-003. `POST
+  /api/enterprise/launch-work-orders/sla-monitor` is now production-disabled by
+  default behind `ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL`,
+  rejects enabled tenant-data Hyperdrive cache, missing tenant headers, and
+  invalid request bodies before mutation, then uses tenant-scoped session-token
+  hash authority, `implementation.manage`, RLS context, locked launch
+  work-order records, launch operations policy settings, scheduled
+  auto-review-paused skip handling, manual review event/notification writes,
+  launch SLA digest operational records, sealed review and monitor audit
+  metadata, and rollback-on-failure behavior. Focused Worker coverage now
+  includes disabled/cache/tenant/body/permission/scheduled-skip/manual-success/
+  rollback cases for the route; `npm run test:unit -- cloudflare/api-worker.test.ts`
+  passed 450/450, `npm run verify:cloudflare-api-worker` passed with 141
+  canonical routes, 74 moved routes, and 67 missing write routes, and
+  `npm run typecheck`, `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, `npm run lint`, and
+  `git diff --check` passed, `npm run test` passed with 380/380 files and
+  2830/2830 tests, and `npm audit` found 0 vulnerabilities. No Cloudflare
+  deployment, production flag enablement, or live Hyperdrive probe was
+  performed.
+
 - 2026-06-28: Migrated the launch work-order SLA review write route into the
   Cloudflare/Hono API Worker as IMPL-002. `POST
   /api/enterprise/launch-work-orders/sla-review` is now production-disabled by

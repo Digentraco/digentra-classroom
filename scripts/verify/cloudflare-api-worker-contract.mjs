@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 68,
-  movedRoutes: 73,
+  missingWriteRoutes: 67,
+  movedRoutes: 74,
   total: 141,
-  workerDeclarations: 77,
-  workerEffectiveRoutes: 80,
+  workerDeclarations: 78,
+  workerEffectiveRoutes: 81,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 9,
-    POST: 17,
+    POST: 18,
     PUT: 2
   }
 };
@@ -118,6 +118,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/curriculum/standards/:id",
   "PATCH /api/enterprise/compliance/violations/:id/status",
   "PATCH /api/enterprise/launch-work-orders/:id",
+  "POST /api/enterprise/launch-work-orders/sla-monitor",
   "POST /api/enterprise/launch-work-orders/sla-review",
   "POST /api/enterprise/access-control/reviews/:id/complete",
   "POST /api/enterprise/access-control/reviews",
@@ -184,7 +185,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/implementation/launch-readiness-hardening",
   "POST /api/enterprise/implementation/sign-off",
   "POST /api/enterprise/incidents",
-  "POST /api/enterprise/launch-work-orders/sla-monitor",
   "POST /api/enterprise/lms-sync-runs/:id/retry",
   "POST /api/enterprise/lms/readiness-hardening",
   "POST /api/enterprise/organization-units",
@@ -501,6 +501,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL",
     "ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL",
     "ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL",
+    "ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL",
     "ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL",
@@ -585,6 +586,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL !== "false"
@@ -676,6 +678,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL,
       launchEvidenceReadModelEnabled:
         productionVars.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL,
+      launchWorkOrderSlaMonitorWriteModelEnabled:
+        productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL,
       launchWorkOrderSlaReviewWriteModelEnabled:
         productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL,
       launchWorkOrderQueueReadModelEnabled:
@@ -1099,6 +1103,10 @@ function checkApiWorkerSource(source) {
     "worker_continuity_read_model_route_disabled",
     "worker_incident_queue_read_model_route_disabled",
     "worker_launch_work_order_queue_read_model_route_disabled",
+    "worker_launch_work_order_sla_monitor_write_model_route_disabled",
+    "runLaunchSlaMonitorInPostgres",
+    "launch_sla_digest",
+    "launch.sla_monitor.run",
     "worker_launch_work_order_sla_review_write_model_route_disabled",
     "launchWorkOrderSlaReviewForUpdateSql",
     "reviewLaunchWorkOrderSlaInPostgres",
@@ -1644,6 +1652,10 @@ function checkApiWorkerTests(source) {
     "worker_continuity_read_model_route_disabled",
     "worker_incident_queue_read_model_route_disabled",
     "worker_launch_work_order_queue_read_model_route_disabled",
+    "worker_launch_work_order_sla_monitor_write_model_route_disabled",
+    "keeps launch SLA monitor writes disabled by default",
+    "runs launch SLA monitor review and digest writes in one tenant-scoped transaction",
+    "rolls back launch SLA monitors when digest persistence fails",
     "worker_launch_work_order_sla_review_write_model_route_disabled",
     "keeps launch work-order SLA review writes disabled by default",
     "reviews launch work-order SLA in a tenant-scoped transaction with audit evidence",
