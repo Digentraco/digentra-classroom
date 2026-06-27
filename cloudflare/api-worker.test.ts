@@ -60,6 +60,7 @@ const env = {
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL: "false",
+  ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL: "false",
@@ -1619,6 +1620,18 @@ function launchWorkOrderQueuePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function launchWorkOrderUpdatePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -3564,6 +3577,7 @@ function fakePostgresClient(input: {
   failDistrictLaunchOrganizationUnitsSelect?: boolean;
   failLaunchEvidenceOperationalSelect?: boolean;
   failLaunchEvidenceTenantProfileSelect?: boolean;
+  failLaunchWorkOrderUpdateOperationalUpdate?: boolean;
   failLaunchOperationsPolicySelect?: boolean;
   failLaunchWorkOrderOrganizationUnitsSelect?: boolean;
   failLaunchWorkOrderQueueSelect?: boolean;
@@ -3680,6 +3694,7 @@ function fakePostgresClient(input: {
   launchEvidenceTenantProfileRows?: QueryResultRow[];
   launchOperationsPolicyRows?: QueryResultRow[];
   launchWorkOrderOrganizationUnitRows?: QueryResultRow[];
+  launchWorkOrderOrganizationUnitUuidRows?: QueryResultRow[];
   launchWorkOrderRows?: QueryResultRow[];
   latestAuditHashRows?: QueryResultRow[];
   lmsSyncRows?: QueryResultRow[];
@@ -4298,6 +4313,13 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
         throw new Error("simulated admin notification status operational update failure");
+      }
+
+      if (
+        input.failLaunchWorkOrderUpdateOperationalUpdate &&
+        text.includes("INSERT INTO enterprise_operational_records")
+      ) {
+        throw new Error("simulated launch work-order update operational update failure");
       }
 
       if (
@@ -6531,6 +6553,16 @@ function fakePostgresClient(input: {
       }
 
       if (
+        text.includes("FROM enterprise_organization_units") &&
+        text.includes("external_key = $2") &&
+        text.includes("organization_unit_uuid")
+      ) {
+        return {
+          rows: input.launchWorkOrderOrganizationUnitUuidRows ?? []
+        };
+      }
+
+      if (
         text.includes("FROM enterprise_classrooms classrooms") &&
         text.includes("organization_unit_external_key")
       ) {
@@ -7387,6 +7419,263 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects launch work-order updates when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/work_order_001", {
+        body: JSON.stringify({ status: "blocked", note: "Waiting on SIS owner." }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      launchWorkOrderUpdatePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a tenant header before launch work-order updates can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/work_order_001", {
+        body: JSON.stringify({ status: "blocked", note: "Waiting on SIS owner." }),
+        headers: {
+          "Content-Type": "application/json"
+        },
+        method: "PATCH"
+      }),
+      launchWorkOrderUpdatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates launch work-order update bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/work_order_001", {
+        body: JSON.stringify({ note: "Note alone is not an update." }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      launchWorkOrderUpdatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires implementation.manage before launch work-order updates can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/work_order_001", {
+        body: JSON.stringify({ status: "blocked", note: "Waiting on SIS owner." }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      launchWorkOrderUpdatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "implementation.manage"
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("updates launch work orders in a tenant-scoped transaction with audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const workOrderRow = {
+      ...snapshotLaunchWorkOrderOperationalRow({
+        externalKey: "work_order_001",
+        payload: {
+          category: "incident_response",
+          createdAt: "2026-06-25T10:05:00.000Z",
+          description: "Coordinate launch response for SIS blocker.",
+          dueAt: "2026-06-25T16:00:00.000Z",
+          id: "work_order_001",
+          organizationUnitId: "org_northview_high",
+          organizationUnitName: "Northview High",
+          ownerName: "Northview Admin",
+          ownerUserId: "user_admin",
+          priority: "urgent",
+          sourceAction: "open_review_triage",
+          sourceNotificationId: "admin_notification_incident_open",
+          status: "in_progress",
+          tenantId: "tenant_northview",
+          title: "Incident response launch work order",
+          updatedAt: "2026-06-25T10:10:00.000Z"
+        }
+      }),
+      organization_unit_external_key: "org_northview_high",
+      organization_unit_name: "Northview High",
+      organization_unit_uuid: legacyIdToUuid(
+        "enterprise_organization_unit",
+        "org_northview_high"
+      )
+    };
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_northview_high",
+          name: "Northview High",
+          parent_external_key: null,
+          status: "active",
+          type: "school"
+        }
+      ],
+      launchWorkOrderRows: [workOrderRow],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/work_order_001", {
+        body: JSON.stringify({ status: "blocked", note: "Waiting on SIS owner." }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_launch_update",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      launchWorkOrderUpdatePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: { workOrder: { escalationHistory: unknown[]; status: string; updatedAt: string } };
+      success: boolean;
+    };
+    const operationalWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.result.workOrder).toMatchObject({
+      status: "blocked",
+      updatedAt: "2026-06-25T11:00:00.000Z"
+    });
+    expect(body.result.workOrder.escalationHistory).toHaveLength(1);
+    expect(operationalWrites.map((call) => call.values?.[3])).toEqual([
+      "launch_work_order",
+      "admin_notification"
+    ]);
+    expect(operationalWrites[0]?.values?.[7]).toBe(
+      legacyIdToUuid("enterprise_organization_unit", "org_northview_high")
+    );
+    expect(auditWrites).toHaveLength(1);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back launch work-order updates when persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failLaunchWorkOrderUpdateOperationalUpdate: true,
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_northview_high",
+          name: "Northview High",
+          parent_external_key: null,
+          status: "active",
+          type: "school"
+        }
+      ],
+      launchWorkOrderRows: [
+        {
+          ...snapshotLaunchWorkOrderOperationalRow({ externalKey: "work_order_001" }),
+          organization_unit_external_key: "org_northview_high",
+          organization_unit_name: "Northview High",
+          organization_unit_uuid: legacyIdToUuid(
+            "enterprise_organization_unit",
+            "org_northview_high"
+          )
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/work_order_001", {
+        body: JSON.stringify({ status: "blocked", note: "Waiting on SIS owner." }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      launchWorkOrderUpdatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "launch_work_order_update_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
   it("rejects procurement readiness tenant reads when Hyperdrive tenant-data cache is enabled", async () => {
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
     const worker = createApiWorkerApp({ createPostgresClient });
@@ -8022,6 +8311,30 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(response.status).toBe(503);
+  });
+
+  it("keeps the launch work-order update write model disabled in production by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-work-orders/work_order_001", {
+        body: JSON.stringify({ status: "blocked", note: "Waiting on SIS owner." }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_launch_work_order_update_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
   it("keeps the review task queue read model disabled in production by default", async () => {

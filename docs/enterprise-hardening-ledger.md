@@ -11114,3 +11114,32 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 428/428;
   `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
   passed; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `PATCH /api/enterprise/launch-work-orders/:id`. The route is
+  production disabled by `ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL=false`
+  in Worker config and `wrangler.api.jsonc`, rejects unsafe tenant-data
+  Hyperdrive cache mode, missing Hyperdrive binding, missing tenant header,
+  invalid path ids, invalid/extra body fields, note-only updates, unsafe owner
+  ids/text, and invalid ISO due dates before PostgreSQL mutation. The Worker
+  transaction sets `app.tenant_id`, validates the presented session token hash
+  against PostgreSQL `enterprise_sessions` authority, requires
+  `implementation.manage`, loads organization-unit scope authority, locks the
+  launch work-order operational record with `FOR UPDATE`, preserves or resolves
+  the organization-unit FK for the write model, enforces scoped visibility and
+  owner assignment boundaries, writes the updated `launch_work_order`
+  operational record, creates the blocked-work-order escalation
+  `admin_notification` operational record when applicable, resolves a linked
+  `policy_violation` only when a completion note is present, and appends sealed
+  `launch.work_order.updated` plus optional `policy.violation.resolved` audit
+  entries before commit. Permission failures and persistence failures roll back
+  without leaking the Hyperdrive connection string or token material. The
+  response is intentionally narrow (`{ success, result: { workOrder } }`) and
+  does not return snapshot fallback data. Route inventory after this slice:
+  Express API 141 total (`GET` 44, write 97); Worker/Hono declarations 76
+  total; Express-equivalent routes moved 72 total (`GET` 44, write 28);
+  Express remaining 69 total (`GET` 0, write 69). Verification before docs
+  logging: `npm run test:unit -- cloudflare/api-worker.test.ts` passed
+  435/435; `npm run verify:cloudflare-api-worker` passed 7/7;
+  `npm run typecheck` passed; `npm run lint` passed; and scoped
+  `git diff --check` passed.

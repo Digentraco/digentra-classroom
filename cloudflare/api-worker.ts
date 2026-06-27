@@ -78,6 +78,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL?: string;
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
@@ -185,6 +186,7 @@ type ApiWorkerConfig = {
   implementationReadinessReadModelEnabled: boolean;
   districtLaunchConsoleReadModelEnabled: boolean;
   launchEvidenceReadModelEnabled: boolean;
+  launchWorkOrderUpdateWriteModelEnabled: boolean;
   launchWorkOrderQueueReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
   lmsSyncQueueReadModelEnabled: boolean;
@@ -2541,6 +2543,22 @@ type LaunchWorkOrder = {
   updatedAt?: string;
 };
 
+type WorkerLaunchWorkOrderUpdateInput = {
+  dueAt?: string;
+  note?: string;
+  ownerName?: string;
+  ownerUserId?: string;
+  priority?: LaunchWorkOrderPriority;
+  status?: LaunchWorkOrderStatus;
+};
+
+type WorkerLaunchWorkOrderTargetOwner = {
+  id: string;
+  name: string;
+  organizationUnitId?: string;
+  status: string;
+};
+
 type LaunchOperationsPolicy = {
   dueSoonHours: number;
   escalateOverdueHours: number;
@@ -3762,6 +3780,44 @@ WHERE records.tenant_id = $1
   AND records.record_type = 'launch_work_order'
   AND records.deleted_at IS NULL
 ORDER BY records.order_index ASC, records.updated_at DESC, records.external_key ASC
+`;
+const launchWorkOrderForUpdateSql = `
+SELECT records.external_key, records.status, records.title, records.payload,
+  records.updated_at, records.organization_unit_id::text AS organization_unit_uuid,
+  org.external_key AS organization_unit_external_key,
+  org.name AS organization_unit_name
+FROM enterprise_operational_records records
+LEFT JOIN enterprise_organization_units org
+  ON org.id = records.organization_unit_id
+  AND org.tenant_id = records.tenant_id
+WHERE records.tenant_id = $1
+  AND records.record_type = 'launch_work_order'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE
+`;
+const launchWorkOrderOrganizationUnitUuidSql = `
+SELECT id::text AS organization_unit_uuid
+FROM enterprise_organization_units
+WHERE tenant_id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+LIMIT 1
+`;
+const launchWorkOrderTargetOwnerForUpdateSql = `
+SELECT users.external_key AS user_external_key,
+  users.name AS user_name,
+  users.status AS user_status,
+  organizations.external_key AS organization_unit_external_key
+FROM enterprise_users users
+LEFT JOIN enterprise_organization_units organizations
+  ON organizations.id = users.organization_unit_id
+  AND organizations.tenant_id = users.tenant_id
+  AND organizations.deleted_at IS NULL
+WHERE users.tenant_id = $1
+  AND users.external_key = $2
+  AND users.deleted_at IS NULL
+FOR UPDATE OF users
 `;
 const launchWorkOrderOrganizationUnitsSql = `
 SELECT unit.external_key, unit.name, parent.external_key AS parent_external_key,
@@ -6406,6 +6462,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL,
       false
     ),
+    launchWorkOrderUpdateWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL,
+      false
+    ),
     launchWorkOrderQueueReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL,
       false
@@ -7635,6 +7695,124 @@ async function policyViolationStatusInputFromRequest(
       ? { resolutionNote: resolutionNote.trim() }
       : {}),
     status: parsed.status
+  };
+}
+
+function launchWorkOrderUpdateSafeText(
+  value: unknown,
+  maxLength: number
+): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const trimmed = value.trim();
+
+  if (trimmed.length > maxLength || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return trimmed || undefined;
+}
+
+async function launchWorkOrderUpdateInputFromRequest(
+  request: Request
+): Promise<WorkerLaunchWorkOrderUpdateInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (
+    keys.some((key) =>
+      key !== "status" &&
+      key !== "priority" &&
+      key !== "ownerUserId" &&
+      key !== "ownerName" &&
+      key !== "dueAt" &&
+      key !== "note"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    parsed.status === undefined &&
+    parsed.priority === undefined &&
+    parsed.ownerUserId === undefined &&
+    parsed.dueAt === undefined
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    parsed.status !== undefined &&
+    !launchWorkOrderStatuses.has(parsed.status as LaunchWorkOrderStatus)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    parsed.priority !== undefined &&
+    !launchWorkOrderPriorities.has(parsed.priority as LaunchWorkOrderPriority)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const ownerUserId = launchWorkOrderUpdateSafeText(parsed.ownerUserId, 160);
+  const ownerName = launchWorkOrderUpdateSafeText(parsed.ownerName, 160);
+  const dueAt = parsed.dueAt === undefined
+    ? undefined
+    : optionalLaunchWorkOrderTimestamp(parsed.dueAt);
+  const note = launchWorkOrderUpdateSafeText(parsed.note, 600);
+
+  if (
+    (parsed.ownerUserId !== undefined &&
+      (!ownerUserId || !workerPathParamPattern.test(ownerUserId))) ||
+    (parsed.ownerName !== undefined && !ownerName) ||
+    (parsed.dueAt !== undefined && !dueAt)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    ...(dueAt ? { dueAt } : {}),
+    ...(note ? { note } : {}),
+    ...(ownerName ? { ownerName } : {}),
+    ...(ownerUserId ? { ownerUserId } : {}),
+    ...(parsed.priority ? { priority: parsed.priority as LaunchWorkOrderPriority } : {}),
+    ...(parsed.status ? { status: parsed.status as LaunchWorkOrderStatus } : {})
   };
 }
 
@@ -9563,6 +9741,7 @@ async function workerOperationalRecordDatabaseId(
 
 async function upsertWorkerOperationalRecord(input: {
   client: PostgresClientLike;
+  organizationUnitUuid?: string | null;
   record: WorkerOperationalRecordWrite;
   tenantUuid: string;
 }): Promise<void> {
@@ -9578,7 +9757,7 @@ async function upsertWorkerOperationalRecord(input: {
     input.record.status ?? null,
     input.record.title ?? input.record.externalKey,
     input.record.severity ?? null,
-    null,
+    input.organizationUnitUuid ?? null,
     input.record.relatedEntityType ?? null,
     input.record.relatedEntityId ?? null,
     input.record.orderIndex,
@@ -13981,6 +14160,263 @@ function buildLaunchWorkOrderQueueSummary(input: {
     visibleOrganizationUnitName: visibleOrganizationUnit?.name,
     visibleScope,
     workOrders: sortedWorkOrders
+  };
+}
+
+function launchWorkOrderScopeIdsForUnit(
+  organizationUnits: WorkerOrganizationUnit[],
+  unit: WorkerOrganizationUnit
+): Set<string> {
+  if (unit.type !== "district") {
+    return new Set([unit.id]);
+  }
+
+  return new Set([
+    unit.id,
+    ...organizationUnits
+      .filter((candidate) => candidate.parentId === unit.id && candidate.status !== "archived")
+      .map((candidate) => candidate.id)
+  ]);
+}
+
+async function resolveLaunchWorkOrderOrganizationUnitUuid(input: {
+  client: PostgresClientLike;
+  existingOrganizationUnitUuid?: string | null;
+  organizationUnitId: string;
+  tenantUuid: string;
+}): Promise<string> {
+  if (input.existingOrganizationUnitUuid) {
+    return input.existingOrganizationUnitUuid;
+  }
+
+  const result = await input.client.query(launchWorkOrderOrganizationUnitUuidSql, [
+    input.tenantUuid,
+    input.organizationUnitId
+  ]);
+  const organizationUnitUuid = nonEmptyString(result.rows[0]?.organization_unit_uuid);
+
+  if (!organizationUnitUuid) {
+    throw new WorkerAuthorizationError(409, "launch_work_order_organization_unit_not_found");
+  }
+
+  return organizationUnitUuid;
+}
+
+async function resolveLaunchWorkOrderTargetOwner(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  organizationUnits: WorkerOrganizationUnit[];
+  requestBody: WorkerLaunchWorkOrderUpdateInput;
+  tenantUuid: string;
+  workOrder: LaunchWorkOrder;
+}): Promise<WorkerLaunchWorkOrderTargetOwner | undefined> {
+  const ownerChangeRequested =
+    input.requestBody.ownerUserId !== undefined || input.requestBody.ownerName !== undefined;
+
+  if (!ownerChangeRequested) {
+    return undefined;
+  }
+
+  if (!input.requestBody.ownerUserId) {
+    throw new WorkerAuthorizationError(400, "launch_work_order_owner_required");
+  }
+
+  if (
+    input.requestBody.ownerUserId !== input.authority.userExternalKey &&
+    !canManageAllLaunchWorkOrdersForAuthority(input.authority)
+  ) {
+    throw new WorkerAuthorizationError(403, "launch_work_order_scope_denied");
+  }
+
+  const targetOwner =
+    input.requestBody.ownerUserId === input.authority.userExternalKey
+      ? {
+          id: input.authority.userExternalKey,
+          name: input.authority.userName,
+          organizationUnitId: input.authority.organizationUnitId,
+          status: "active"
+        }
+      : undefined;
+
+  if (targetOwner) {
+    return targetOwner;
+  }
+
+  const result = await input.client.query(launchWorkOrderTargetOwnerForUpdateSql, [
+    input.tenantUuid,
+    input.requestBody.ownerUserId
+  ]);
+  const row = result.rows[0];
+  const ownerId = nonEmptyString(row?.user_external_key);
+  const ownerName = nonEmptyString(row?.user_name);
+  const status = nonEmptyString(row?.user_status);
+
+  if (!ownerId || !ownerName || !status) {
+    throw new WorkerAuthorizationError(404, "launch_work_order_owner_not_found");
+  }
+
+  if (status !== "active") {
+    throw new WorkerAuthorizationError(409, "launch_work_order_owner_inactive");
+  }
+
+  const owner: WorkerLaunchWorkOrderTargetOwner = {
+    id: ownerId,
+    name: ownerName,
+    organizationUnitId: nonEmptyString(row?.organization_unit_external_key),
+    status
+  };
+
+  if (owner.organizationUnitId) {
+    const ownerUnit = input.organizationUnits.find((unit) => unit.id === owner.organizationUnitId);
+    const ownerScopeIds = ownerUnit
+      ? launchWorkOrderScopeIdsForUnit(input.organizationUnits, ownerUnit)
+      : new Set<string>();
+
+    if (!ownerScopeIds.has(input.workOrder.organizationUnitId)) {
+      throw new WorkerAuthorizationError(409, "launch_work_order_owner_scope_mismatch");
+    }
+  }
+
+  return owner;
+}
+
+function launchWorkOrderEscalationNotificationForUpdate(input: {
+  authority: WorkerSessionAuthority;
+  now: string;
+  requestBody: WorkerLaunchWorkOrderUpdateInput;
+  tenantExternalKey: string;
+  workOrder: LaunchWorkOrder;
+}): WorkerAdminNotification | undefined {
+  return input.requestBody.status === "blocked" && input.workOrder.status !== "blocked"
+    ? {
+        category: "launch_readiness",
+        createdAt: input.now,
+        entityId: input.workOrder.id,
+        entityType: "launch_work_order",
+        id: `notification_launch_work_order_blocked_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
+        message:
+          input.requestBody.note?.trim() ||
+          `${input.workOrder.organizationUnitName} has a blocked launch work order that needs escalation.`,
+        severity: "critical",
+        status: "unread",
+        tenantId: input.tenantExternalKey,
+        title: `Launch work order blocked: ${input.workOrder.title}`
+      }
+    : undefined;
+}
+
+function applyWorkerLaunchWorkOrderUpdate(input: {
+  authority: WorkerSessionAuthority;
+  escalationNotification?: WorkerAdminNotification;
+  now: string;
+  requestBody: WorkerLaunchWorkOrderUpdateInput;
+  targetOwner?: WorkerLaunchWorkOrderTargetOwner;
+  workOrder: LaunchWorkOrder;
+}): LaunchWorkOrder {
+  const assignmentEvent =
+    input.targetOwner
+      ? {
+          actorId: input.authority.userExternalKey,
+          actorName: input.authority.userName,
+          createdAt: input.now,
+          id: `launch_assignment_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
+          nextOwnerName: input.targetOwner.name,
+          nextOwnerUserId: input.targetOwner.id,
+          note: input.requestBody.note?.trim(),
+          previousOwnerName: input.workOrder.ownerName,
+          previousOwnerUserId: input.workOrder.ownerUserId
+        }
+      : undefined;
+  const escalationEvent =
+    input.escalationNotification
+      ? {
+          actorId: input.authority.userExternalKey,
+          actorName: input.authority.userName,
+          createdAt: input.now,
+          id: `launch_escalation_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
+          level: (input.workOrder.escalationLevel ?? 0) + 1,
+          notificationId: input.escalationNotification.id,
+          reason:
+            input.requestBody.note?.trim() ||
+            `${input.workOrder.organizationUnitName} has a blocked launch work order.`
+        }
+      : undefined;
+
+  return {
+    ...input.workOrder,
+    assignmentHistory: assignmentEvent
+      ? [assignmentEvent, ...(input.workOrder.assignmentHistory ?? [])]
+      : input.workOrder.assignmentHistory,
+    completedAt:
+      input.requestBody.status === undefined
+        ? input.workOrder.completedAt
+        : input.requestBody.status === "completed"
+          ? input.now
+          : undefined,
+    dueAt: input.requestBody.dueAt ?? input.workOrder.dueAt,
+    escalationHistory: escalationEvent
+      ? [escalationEvent, ...(input.workOrder.escalationHistory ?? [])]
+      : input.workOrder.escalationHistory,
+    escalationLevel: escalationEvent?.level ?? input.workOrder.escalationLevel,
+    ownerName: input.targetOwner?.name ?? input.workOrder.ownerName,
+    ownerUserId: input.targetOwner?.id ?? input.workOrder.ownerUserId,
+    priority: input.requestBody.priority ?? input.workOrder.priority,
+    status: input.requestBody.status ?? input.workOrder.status,
+    updatedAt: input.now
+  };
+}
+
+function workerLaunchWorkOrderRecordWrite(input: {
+  occurredAt: string;
+  workOrder: LaunchWorkOrder;
+}): WorkerOperationalRecordWrite {
+  return {
+    completedAt: input.workOrder.completedAt ?? null,
+    dueAt: input.workOrder.dueAt,
+    externalKey: input.workOrder.id,
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: { ...input.workOrder },
+    recordType: "launch_work_order",
+    relatedEntityId:
+      input.workOrder.sourcePolicyViolationId ??
+      input.workOrder.sourceApprovalRequirementId ??
+      input.workOrder.sourceNotificationId ??
+      null,
+    relatedEntityType: input.workOrder.sourcePolicyViolationId
+      ? "policy_violation"
+      : input.workOrder.sourceApprovalRequirementId
+        ? "approval_requirement"
+        : input.workOrder.sourceNotificationId
+          ? "admin_notification"
+          : null,
+    severity: input.workOrder.priority,
+    status: input.workOrder.status,
+    title: input.workOrder.title
+  };
+}
+
+function launchWorkOrderUpdatedAuditMetadata(input: {
+  escalationNotification?: WorkerAdminNotification;
+  requestBody: WorkerLaunchWorkOrderUpdateInput;
+  targetOwner?: WorkerLaunchWorkOrderTargetOwner;
+  workOrder: LaunchWorkOrder;
+}): Record<string, boolean | null | number | string> {
+  return {
+    dueAt: input.requestBody.dueAt ?? input.workOrder.dueAt ?? null,
+    escalationNotificationId: input.escalationNotification?.id ?? null,
+    escalationLevel: input.escalationNotification
+      ? (input.workOrder.escalationLevel ?? 0) + 1
+      : input.workOrder.escalationLevel ?? 0,
+    note: input.requestBody.note?.trim() || null,
+    ownerName: input.targetOwner?.name ?? input.workOrder.ownerName ?? null,
+    policyViolationResolved:
+      input.requestBody.status === "completed" &&
+      Boolean(input.workOrder.sourcePolicyViolationId),
+    previousStatus: input.workOrder.status,
+    priority: input.requestBody.priority ?? input.workOrder.priority,
+    sourcePolicyViolationId: input.workOrder.sourcePolicyViolationId ?? null,
+    status: input.requestBody.status ?? input.workOrder.status
   };
 }
 
@@ -28618,6 +29054,250 @@ async function readLaunchWorkOrderQueueFromPostgres(input: {
   }
 }
 
+async function updateLaunchWorkOrderInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerLaunchWorkOrderUpdateInput;
+  requestId: string;
+  tenantExternalKey: string;
+  workOrderId: string;
+}): Promise<LaunchWorkOrder> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const organizationUnitResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
+      tenantUuid
+    ]);
+    const organizationUnits = organizationUnitResult.rows.map(workerOrganizationUnitFromRow);
+    const workOrderResult = await client.query(launchWorkOrderForUpdateSql, [
+      tenantUuid,
+      input.workOrderId
+    ]);
+    const workOrderRow = workOrderResult.rows[0] as
+      | (LaunchWorkOrderRow & { organization_unit_uuid?: string | null })
+      | undefined;
+    const workOrder = workOrderRow
+      ? launchWorkOrderFromRow(workOrderRow, input.tenantExternalKey)
+      : undefined;
+
+    if (!workOrder) {
+      throw new WorkerAuthorizationError(404, "launch_work_order_not_found");
+    }
+
+    if (
+      workOrder.id !== input.workOrderId ||
+      workOrder.tenantId !== input.tenantExternalKey ||
+      !isLaunchWorkOrderVisibleToAuthority({
+        authority,
+        organizationUnits,
+        workOrder
+      })
+    ) {
+      throw new WorkerAuthorizationError(403, "launch_work_order_scope_denied");
+    }
+
+    const organizationUnitUuid = await resolveLaunchWorkOrderOrganizationUnitUuid({
+      client,
+      existingOrganizationUnitUuid: workOrderRow?.organization_unit_uuid,
+      organizationUnitId: workOrder.organizationUnitId,
+      tenantUuid
+    });
+    const targetOwner = await resolveLaunchWorkOrderTargetOwner({
+      authority,
+      client,
+      organizationUnits,
+      requestBody: input.requestBody,
+      tenantUuid,
+      workOrder
+    });
+    const nowIso = input.now.toISOString();
+    const escalationNotification = launchWorkOrderEscalationNotificationForUpdate({
+      authority,
+      now: nowIso,
+      requestBody: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey,
+      workOrder
+    });
+    const shouldResolvePolicyViolation =
+      input.requestBody.status === "completed" && Boolean(workOrder.sourcePolicyViolationId);
+    let resolvedPolicyViolation: WorkerPolicyViolation | undefined;
+
+    if (shouldResolvePolicyViolation) {
+      if (!input.requestBody.note?.trim()) {
+        throw new WorkerAuthorizationError(400, "launch_work_order_policy_resolution_note_required");
+      }
+
+      const violationResult = await client.query(policyViolationForStatusForUpdateSql, [
+        tenantUuid,
+        workOrder.sourcePolicyViolationId
+      ]);
+      const existingRow = violationResult.rows[0] as UsageOperationalRecordRow | undefined;
+      const linkedViolation = existingRow
+        ? await policyViolationFromRow(existingRow, input.tenantExternalKey)
+        : undefined;
+
+      if (!linkedViolation) {
+        throw new WorkerAuthorizationError(409, "launch_work_order_policy_violation_not_found");
+      }
+
+      if (linkedViolation.status !== "resolved") {
+        resolvedPolicyViolation = {
+          ...linkedViolation,
+          resolutionNote: `${input.requestBody.note.trim()} Remediated through work order ${workOrder.id}.`,
+          resolvedAt: nowIso,
+          resolvedBy: authority.userName,
+          status: "resolved"
+        };
+      }
+    }
+
+    const updatedWorkOrder = applyWorkerLaunchWorkOrderUpdate({
+      authority,
+      escalationNotification,
+      now: nowIso,
+      requestBody: input.requestBody,
+      targetOwner,
+      workOrder
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      organizationUnitUuid,
+      record: workerLaunchWorkOrderRecordWrite({
+        occurredAt: nowIso,
+        workOrder: updatedWorkOrder
+      }),
+      tenantUuid
+    });
+
+    if (escalationNotification) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerAdminNotificationRecordWrite({
+          notification: escalationNotification,
+          occurredAt: nowIso
+        }),
+        tenantUuid
+      });
+    }
+
+    if (resolvedPolicyViolation) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerPolicyViolationRecordWrite({
+          occurredAt: nowIso,
+          violation: resolvedPolicyViolation
+        }),
+        tenantUuid
+      });
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "launch.work_order.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: updatedWorkOrder.id,
+      entityType: "launch_work_order",
+      metadata: launchWorkOrderUpdatedAuditMetadata({
+        escalationNotification,
+        requestBody: input.requestBody,
+        targetOwner,
+        workOrder
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    if (resolvedPolicyViolation) {
+      await appendWorkerAuditLogEntry({
+        action: "policy.violation.resolved",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: resolvedPolicyViolation.id,
+        entityType: "policy_violation",
+        metadata: {
+          resolutionNote: input.requestBody.note?.trim() ?? null,
+          sourceWorkOrderId: workOrder.id,
+          status: "resolved"
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return updatedWorkOrder;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "launch_work_order_update_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "launch_work_order_update_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readEnterpriseIncidentQueueFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -37000,6 +37680,104 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "launch_work_order_queue_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/launch-work-orders/:id", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.launchWorkOrderUpdateWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_launch_work_order_update_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const workOrderId = workerPathParam(c.req.param("id"));
+      const requestBody = await launchWorkOrderUpdateInputFromRequest(c.req.raw);
+      const workOrder = await updateLaunchWorkOrderInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey,
+        workOrderId
+      });
+
+      return c.json({
+        result: {
+          workOrder
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "launch_work_order_update_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "launch_work_order_update_unavailable",
           requestId,
           success: false
         },
