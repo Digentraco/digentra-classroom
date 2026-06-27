@@ -49,11 +49,19 @@ const allowedGitleaksFixtureFindings = new Map([
 ]);
 
 const allowedHistoricalFixtureFingerprints = new Set([
-  // Non-secret fixture false positives removed from the current tree; retained
-  // here only so history scanning stays deterministic without broad file allows.
+  // Non-secret fixture false positives discovered by git history scanning;
+  // retained here only as exact fingerprints without broad file allows.
   "14b67d95c4d07d508b7b8a58418037c9b8d70c86:server/api/generate-resource.metrics.test.ts:generic-api-key:25",
   "14b67d95c4d07d508b7b8a58418037c9b8d70c86:server/api/enterpriseRuntimeReadiness.test.ts:generic-api-key:30",
-  "6c09beab42ad5b0da420f4e0cee57cc65f965fa9:scripts/verify/enterprise-observability-evidence-contract.mjs:generic-api-key:29"
+  "6c09beab42ad5b0da420f4e0cee57cc65f965fa9:scripts/verify/enterprise-observability-evidence-contract.mjs:generic-api-key:29",
+  "02e6f056c404b90bd5965fe48dc875c93ff7ffd3:server/config/productionRuntime.test.ts:generic-api-key:36",
+  "e9cb33f570a373f24d31eef8a7c1904624f229c2:cloudflare/api-worker.test.ts:generic-api-key:3854",
+  "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:284",
+  "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:7478",
+  "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:12604",
+  "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:12931",
+  "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:12942",
+  "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:13184"
 ]);
 
 const allowedLedgerSecretLines = new Set([75, 4419]);
