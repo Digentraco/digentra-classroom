@@ -10917,3 +10917,28 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 391/391;
   `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
   passed; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-27: Extended the Cloudflare API Worker write strangler migration
+  with `PATCH /api/enterprise/access-control/roles/:role`. The route is
+  production disabled by `ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL=false` in
+  Worker config and `wrangler.api.jsonc`, rejects unsafe tenant-data
+  Hyperdrive cache mode, missing Hyperdrive binding, missing tenant header,
+  invalid role path values, invalid/extra body fields, unsupported
+  permissions, oversized payloads, and locked role permission matrices before
+  mutation. The Worker transaction sets `app.tenant_id`, validates the
+  presented session token hash against PostgreSQL `enterprise_sessions`
+  authority, requires `security.manage`, locks the target `role_permission`
+  operational record with `FOR UPDATE`, verifies its
+  `canonical-json-sha256-v1` payload digest, requires row role authority to
+  match the path role, writes the updated digest-sealed operational record,
+  and appends a sealed `rbac.role_permissions.updated` audit entry before
+  commit. Locked-role conflicts and operational failures roll back without
+  leaking the Hyperdrive connection string or token material. The response is
+  intentionally narrow (`{ success, result: { rolePermission } }`) and does
+  not return snapshot fallback data. Route inventory after this slice: Express
+  API 141 total (`GET` 44, write 97); Worker/Hono declarations 69 total;
+  Express-equivalent routes moved 65 total (`GET` 44, write 21); Express
+  remaining 76 total (`GET` 0, write 76). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 397/397;
+  `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
+  passed; `npm run lint` passed; and scoped `git diff --check` passed.
