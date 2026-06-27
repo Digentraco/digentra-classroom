@@ -81,6 +81,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL?: string;
   ENABLE_WORKER_APPROVAL_STATUS_WRITE_MODEL?: string;
@@ -176,6 +177,7 @@ type ApiWorkerConfig = {
   riskRegisterReadModelEnabled: boolean;
   reviewTaskQueueReadModelEnabled: boolean;
   renewalEvidenceReadModelEnabled: boolean;
+  rosterImportIssueStatusWriteModelEnabled: boolean;
   adminNotificationStatusWriteModelEnabled: boolean;
   approvalSubmissionWriteModelEnabled: boolean;
   approvalStatusWriteModelEnabled: boolean;
@@ -252,6 +254,9 @@ type LegalDocumentCategory =
 type LegalDocumentStatus = "accepted" | "pending" | "needs_review" | "expired";
 type LegalPrivacyStatus = "ready" | "needs_attention" | "blocked";
 type LmsSyncRunStatus = "queued" | "synced" | "failed" | "retrying";
+type WorkerRosterImportIssueRowType = "teacher" | "classroom" | "student";
+type WorkerRosterImportIssueLevel = "warning" | "error";
+type WorkerRosterImportIssueStatus = "open" | "resolved" | "ignored";
 type EnterpriseRole =
   | "owner"
   | "school_admin"
@@ -2434,6 +2439,12 @@ type IdpDirectoryReadinessRow = OperationalRecordDigestRow & {
   updated_at: Date | string | null;
 };
 
+type RosterImportIssueOperationalRow = OperationalRecordDigestRow & {
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
+
 type AdminNotificationOperationalRow = OperationalRecordDigestRow & {
   status: string | null;
   title: string | null;
@@ -2665,6 +2676,32 @@ type WorkerApprovalPolicyDecision = {
   tenantId: string;
 };
 
+type WorkerRosterImportIssue = {
+  field?: string;
+  level: WorkerRosterImportIssueLevel;
+  message: string;
+  rowIndex: number;
+  rowType: WorkerRosterImportIssueRowType;
+};
+
+type WorkerRosterImportIssueQueueItem = {
+  createdAt: string;
+  id: string;
+  importRunId: string;
+  issue: WorkerRosterImportIssue;
+  resolutionNote?: string;
+  resolvedAt?: string;
+  resolvedByName?: string;
+  status: WorkerRosterImportIssueStatus;
+  tenantId: string;
+  updatedAt?: string;
+};
+
+type WorkerRosterImportIssueStatusInput = {
+  resolutionNote?: string;
+  status: Exclude<WorkerRosterImportIssueStatus, "open">;
+};
+
 type WorkerAdminNotificationStatus = "unread" | "read" | "resolved";
 
 type WorkerAdminNotificationSeverity = "info" | "warning" | "critical";
@@ -2824,6 +2861,25 @@ const lmsSyncRunStatuses = new Set<LmsSyncRunStatus>([
   "failed",
   "retrying"
 ]);
+const rosterImportIssueRowTypes = new Set<WorkerRosterImportIssueRowType>([
+  "teacher",
+  "classroom",
+  "student"
+]);
+const rosterImportIssueLevels = new Set<WorkerRosterImportIssueLevel>([
+  "warning",
+  "error"
+]);
+const rosterImportIssueStatuses = new Set<WorkerRosterImportIssueStatus>([
+  "open",
+  "resolved",
+  "ignored"
+]);
+const rosterImportIssueWritableStatuses =
+  new Set<WorkerRosterImportIssueStatusInput["status"]>([
+    "resolved",
+    "ignored"
+  ]);
 const enterpriseRoles = new Set<EnterpriseRole>([
   "owner",
   "school_admin",
@@ -4871,6 +4927,16 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const rosterImportIssueForStatusForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'roster_import_issue'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE
+`;
 const adminNotificationForStatusForUpdateSql = `
 SELECT records.external_key, records.record_type, records.status, records.title,
   records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
@@ -5368,6 +5434,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     renewalEvidenceReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL,
+      false
+    ),
+    rosterImportIssueStatusWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL,
       false
     ),
     adminNotificationStatusWriteModelEnabled: boolEnabled(
@@ -6253,6 +6323,69 @@ async function approvalStatusInputFromRequest(request: Request): Promise<Approva
 
   return {
     status: parsed.status as ApprovalStatus
+  };
+}
+
+async function rosterImportIssueStatusInputFromRequest(
+  request: Request
+): Promise<WorkerRosterImportIssueStatusInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (keys.some((key) => key !== "status" && key !== "resolutionNote")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!rosterImportIssueWritableStatuses.has(parsed.status as WorkerRosterImportIssueStatusInput["status"])) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const resolutionNote = parsed.resolutionNote;
+
+  if (
+    resolutionNote !== undefined &&
+    (
+      typeof resolutionNote !== "string" ||
+      resolutionNote.trim().length > 500
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    ...(typeof resolutionNote === "string" && resolutionNote.trim()
+      ? { resolutionNote: resolutionNote.trim() }
+      : {}),
+    status: parsed.status as WorkerRosterImportIssueStatusInput["status"]
   };
 }
 
@@ -8497,6 +8630,187 @@ async function syncWorkerTemplateApprovalStatus(input: {
   if (!updateResult.rows[0]) {
     throw approvalStatusError(404, "approval_template_not_found");
   }
+}
+
+function rosterImportIssueInvalidPayload(): Error {
+  return new Error("invalid_roster_import_issue_operational_payload");
+}
+
+function rosterImportIssueStatus(
+  value: unknown,
+  fallback: unknown
+): WorkerRosterImportIssueStatus {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  if (!candidate || !rosterImportIssueStatuses.has(candidate as WorkerRosterImportIssueStatus)) {
+    throw rosterImportIssueInvalidPayload();
+  }
+
+  return candidate as WorkerRosterImportIssueStatus;
+}
+
+function rosterImportIssueRowType(value: unknown): WorkerRosterImportIssueRowType {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !rosterImportIssueRowTypes.has(candidate as WorkerRosterImportIssueRowType)) {
+    throw rosterImportIssueInvalidPayload();
+  }
+
+  return candidate as WorkerRosterImportIssueRowType;
+}
+
+function rosterImportIssueLevel(value: unknown): WorkerRosterImportIssueLevel {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !rosterImportIssueLevels.has(candidate as WorkerRosterImportIssueLevel)) {
+    throw rosterImportIssueInvalidPayload();
+  }
+
+  return candidate as WorkerRosterImportIssueLevel;
+}
+
+function requiredRosterImportIssueText(value: unknown, maxLength = 240): string {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || candidate.length > maxLength) {
+    throw rosterImportIssueInvalidPayload();
+  }
+
+  return candidate;
+}
+
+function optionalRosterImportIssueText(value: unknown, maxLength = 500): string | undefined {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate) {
+    return undefined;
+  }
+
+  if (candidate.length > maxLength) {
+    throw rosterImportIssueInvalidPayload();
+  }
+
+  return candidate;
+}
+
+function rosterImportIssueTimestamp(value: unknown, fallback?: unknown): string {
+  const timestamp = isoTimestamp(value) ?? isoTimestamp(fallback);
+
+  if (!timestamp) {
+    throw rosterImportIssueInvalidPayload();
+  }
+
+  return timestamp;
+}
+
+function rosterImportIssueRowIndex(value: unknown): number {
+  const index = typeof value === "number" ? value : Number(value);
+
+  if (!Number.isSafeInteger(index) || index < 0 || index > 1_000_000) {
+    throw rosterImportIssueInvalidPayload();
+  }
+
+  return index;
+}
+
+function rosterImportIssueDetailFromPayload(payload: Record<string, unknown>): WorkerRosterImportIssue {
+  return {
+    ...(optionalRosterImportIssueText(payload.field, 120)
+      ? { field: optionalRosterImportIssueText(payload.field, 120) }
+      : {}),
+    level: rosterImportIssueLevel(payload.level),
+    message: requiredRosterImportIssueText(payload.message, 1000),
+    rowIndex: rosterImportIssueRowIndex(payload.rowIndex),
+    rowType: rosterImportIssueRowType(payload.rowType)
+  };
+}
+
+async function rosterImportIssueFromOperationalRow(input: {
+  row: RosterImportIssueOperationalRow;
+  tenantExternalKey: string;
+}): Promise<WorkerRosterImportIssueQueueItem> {
+  await assertOperationalRecordPayloadDigest(input.row);
+
+  if (input.row.record_type !== "roster_import_issue" || !isRecord(input.row.payload)) {
+    throw rosterImportIssueInvalidPayload();
+  }
+
+  const payload = input.row.payload;
+  const id = requiredRosterImportIssueText(payload.id);
+  const tenantId = requiredRosterImportIssueText(payload.tenantId);
+
+  if (id !== input.row.external_key || tenantId !== input.tenantExternalKey) {
+    throw rosterImportIssueInvalidPayload();
+  }
+
+  if (!isRecord(payload.issue)) {
+    throw rosterImportIssueInvalidPayload();
+  }
+
+  const updatedAt = isoTimestamp(payload.updatedAt) ?? isoTimestamp(input.row.updated_at);
+  const issue: WorkerRosterImportIssueQueueItem = {
+    createdAt: rosterImportIssueTimestamp(payload.createdAt, input.row.updated_at),
+    id,
+    importRunId: requiredRosterImportIssueText(payload.importRunId),
+    issue: rosterImportIssueDetailFromPayload(payload.issue),
+    ...(optionalRosterImportIssueText(payload.resolutionNote)
+      ? { resolutionNote: optionalRosterImportIssueText(payload.resolutionNote) }
+      : {}),
+    ...(isoTimestamp(payload.resolvedAt) ? { resolvedAt: isoTimestamp(payload.resolvedAt) } : {}),
+    ...(optionalRosterImportIssueText(payload.resolvedByName, 120)
+      ? { resolvedByName: optionalRosterImportIssueText(payload.resolvedByName, 120) }
+      : {}),
+    status: rosterImportIssueStatus(payload.status, input.row.status),
+    tenantId,
+    ...(updatedAt ? { updatedAt } : {})
+  };
+
+  return issue;
+}
+
+function applyWorkerRosterImportIssueStatusUpdate(input: {
+  actorName: string;
+  issue: WorkerRosterImportIssueQueueItem;
+  now: string;
+  request: WorkerRosterImportIssueStatusInput;
+}): WorkerRosterImportIssueQueueItem {
+  const { resolutionNote: _resolutionNote, ...issueWithoutResolutionNote } = input.issue;
+
+  return {
+    ...issueWithoutResolutionNote,
+    ...(input.request.resolutionNote ? { resolutionNote: input.request.resolutionNote } : {}),
+    resolvedAt: input.now,
+    resolvedByName: input.actorName,
+    status: input.request.status,
+    updatedAt: input.now
+  };
+}
+
+function workerRosterImportIssueRecordWrite(input: {
+  issue: WorkerRosterImportIssueQueueItem;
+  occurredAt: string;
+}): WorkerOperationalRecordWrite {
+  return {
+    externalKey: input.issue.id,
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: { ...input.issue },
+    recordType: "roster_import_issue",
+    relatedEntityId: input.issue.importRunId,
+    relatedEntityType: "roster_import",
+    severity: input.issue.issue.level,
+    status: input.issue.status,
+    title: "Roster issue"
+  };
+}
+
+function rosterImportIssueAuditMetadata(
+  request: WorkerRosterImportIssueStatusInput
+): Record<string, string | number | boolean | null> {
+  return {
+    resolutionNote: request.resolutionNote ?? null,
+    status: request.status
+  };
 }
 
 function adminNotificationInvalidPayload(): Error {
@@ -14433,6 +14747,129 @@ async function revokeEnterpriseSessionInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "session_revoke_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function updateRosterImportIssueStatusInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  issueId: string;
+  now: Date;
+  request: Request;
+  requestBody: WorkerRosterImportIssueStatusInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerRosterImportIssueQueueItem> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "roster.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const issueResult = await client.query(rosterImportIssueForStatusForUpdateSql, [
+      tenantUuid,
+      input.issueId
+    ]);
+    const existingIssue = issueResult.rows[0]
+      ? await rosterImportIssueFromOperationalRow({
+          row: issueResult.rows[0] as RosterImportIssueOperationalRow,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+
+    if (!existingIssue) {
+      throw new WorkerAuthorizationError(404, "roster_import_issue_not_found");
+    }
+
+    const occurredAt = input.now.toISOString();
+    const issue = applyWorkerRosterImportIssueStatusUpdate({
+      actorName: authority.userName,
+      issue: existingIssue,
+      now: occurredAt,
+      request: input.requestBody
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerRosterImportIssueRecordWrite({
+        issue,
+        occurredAt
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "roster.import_issue.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: issue.id,
+      entityType: "roster_import",
+      metadata: rosterImportIssueAuditMetadata(input.requestBody),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return issue;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "roster_import_issue_status_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "roster_import_issue_status_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -28559,6 +28996,104 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "session_policy_exception_status_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/roster/import-issues/:id", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.rosterImportIssueStatusWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_roster_import_issue_status_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const issueId = workerPathParam(c.req.param("id"));
+      const requestBody = await rosterImportIssueStatusInputFromRequest(c.req.raw);
+      const issue = await updateRosterImportIssueStatusInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        issueId,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          issue
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "roster_import_issue_status_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "roster_import_issue_status_unavailable",
           requestId,
           success: false
         },
