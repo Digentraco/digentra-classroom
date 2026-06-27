@@ -78,6 +78,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL?: string;
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL?: string;
@@ -188,6 +189,7 @@ type ApiWorkerConfig = {
   implementationReadinessReadModelEnabled: boolean;
   districtLaunchConsoleReadModelEnabled: boolean;
   launchEvidenceReadModelEnabled: boolean;
+  launchOperationsPolicyWriteModelEnabled: boolean;
   launchWorkOrderSlaMonitorWriteModelEnabled: boolean;
   launchWorkOrderSlaReviewWriteModelEnabled: boolean;
   launchWorkOrderUpdateWriteModelEnabled: boolean;
@@ -2594,6 +2596,15 @@ type LaunchOperationsPolicy = {
   escalateOverdueHours: number;
   notifyOnDueSoon: boolean;
   notifyOnOverdue: boolean;
+  updatedAt?: string;
+};
+
+type WorkerLaunchOperationsPolicyInput = {
+  autoReviewEnabled: boolean;
+  dueSoonHours: number;
+  escalateOverdueHours: number;
+  notifyOnDueSoon: boolean;
+  notifyOnOverdue: boolean;
 };
 
 type LaunchWorkOrderQueueSummary = {
@@ -3904,6 +3915,18 @@ SELECT settings
 FROM enterprise_tenants
 WHERE id = $1
 LIMIT 1
+`;
+const launchOperationsPolicyUpdateSql = `
+UPDATE enterprise_tenants
+SET settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object(
+    'launchOperationsPolicy',
+    $2::jsonb
+  ),
+  updated_at = now()
+WHERE id = $1
+  AND external_key = $3
+  AND deleted_at IS NULL
+RETURNING settings
 `;
 const procurementTenantProfileSql = `
 SELECT external_key, name, settings
@@ -6532,6 +6555,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL,
       false
     ),
+    launchOperationsPolicyWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL,
+      false
+    ),
     launchWorkOrderSlaMonitorWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL,
       false
@@ -8018,6 +8045,80 @@ async function launchSlaMonitorInputFromRequest(
   return {
     ...(note ? { note } : {}),
     ...(trigger ? { trigger: trigger as LaunchSlaMonitorTrigger } : {})
+  };
+}
+
+async function launchOperationsPolicyInputFromRequest(
+  request: Request
+): Promise<WorkerLaunchOperationsPolicyInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = [
+    "autoReviewEnabled",
+    "dueSoonHours",
+    "escalateOverdueHours",
+    "notifyOnDueSoon",
+    "notifyOnOverdue"
+  ];
+  const keys = Object.keys(parsed);
+
+  if (keys.length !== allowedKeys.length || keys.some((key) => !allowedKeys.includes(key))) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const dueSoonHours = parsed.dueSoonHours;
+  const escalateOverdueHours = parsed.escalateOverdueHours;
+
+  if (
+    typeof parsed.autoReviewEnabled !== "boolean" ||
+    typeof parsed.notifyOnDueSoon !== "boolean" ||
+    typeof parsed.notifyOnOverdue !== "boolean" ||
+    typeof dueSoonHours !== "number" ||
+    !Number.isInteger(dueSoonHours) ||
+    dueSoonHours < 1 ||
+    dueSoonHours > 168 ||
+    typeof escalateOverdueHours !== "number" ||
+    !Number.isInteger(escalateOverdueHours) ||
+    escalateOverdueHours < 1 ||
+    escalateOverdueHours > 720
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    autoReviewEnabled: parsed.autoReviewEnabled,
+    dueSoonHours,
+    escalateOverdueHours,
+    notifyOnDueSoon: parsed.notifyOnDueSoon,
+    notifyOnOverdue: parsed.notifyOnOverdue
   };
 }
 
@@ -14141,7 +14242,10 @@ function launchOperationsPolicyFromRow(row: QueryResultRow | undefined): LaunchO
     notifyOnOverdue:
       typeof policy.notifyOnOverdue === "boolean"
         ? policy.notifyOnOverdue
-        : defaultLaunchOperationsPolicy.notifyOnOverdue
+        : defaultLaunchOperationsPolicy.notifyOnOverdue,
+    ...(typeof policy.updatedAt === "string" && policy.updatedAt.trim()
+      ? { updatedAt: policy.updatedAt.trim() }
+      : {})
   };
 }
 
@@ -29920,6 +30024,124 @@ async function updateLaunchWorkOrderInPostgres(input: {
   }
 }
 
+function launchOperationsPolicyUpdatedAuditMetadata(
+  policy: LaunchOperationsPolicy
+): Record<string, string | number | boolean | null> {
+  return {
+    autoReviewEnabled: policy.autoReviewEnabled,
+    dueSoonHours: policy.dueSoonHours,
+    escalateOverdueHours: policy.escalateOverdueHours,
+    notifyOnDueSoon: policy.notifyOnDueSoon,
+    notifyOnOverdue: policy.notifyOnOverdue
+  };
+}
+
+async function updateLaunchOperationsPolicyInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerLaunchOperationsPolicyInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<LaunchOperationsPolicy> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const launchOperationsPolicy: LaunchOperationsPolicy = {
+      ...input.requestBody,
+      updatedAt: input.now.toISOString()
+    };
+    const updateResult = await client.query(launchOperationsPolicyUpdateSql, [
+      tenantUuid,
+      launchOperationsPolicy,
+      input.tenantExternalKey
+    ]);
+    const persistedPolicy = launchOperationsPolicyFromRow(updateResult.rows[0]);
+
+    if (updateResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "tenant_settings_not_found");
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "launch.operations_policy.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: "launch-operations-policy",
+      entityType: "enterprise",
+      metadata: launchOperationsPolicyUpdatedAuditMetadata(persistedPolicy),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return persistedPolicy;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "launch_operations_policy_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "launch_operations_policy_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function reviewLaunchWorkOrderSlaInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -38743,6 +38965,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "launch_work_order_queue_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/launch-operations-policy", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.launchOperationsPolicyWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_launch_operations_policy_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await launchOperationsPolicyInputFromRequest(c.req.raw);
+      const launchOperationsPolicy = await updateLaunchOperationsPolicyInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          launchOperationsPolicy
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "launch_operations_policy_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "launch_operations_policy_unavailable",
           requestId,
           success: false
         },

@@ -60,6 +60,7 @@ const env = {
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL: "false",
+  ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL: "false",
@@ -1658,6 +1659,31 @@ function launchSlaMonitorPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
+function launchOperationsPolicyPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
+function launchOperationsPolicyRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    autoReviewEnabled: true,
+    dueSoonHours: 24,
+    escalateOverdueHours: 96,
+    notifyOnDueSoon: true,
+    notifyOnOverdue: true,
     ...overrides
   };
 }
@@ -3606,6 +3632,7 @@ function fakePostgresClient(input: {
   failLaunchSlaMonitorOperationalUpdate?: boolean;
   failLaunchWorkOrderSlaReviewOperationalUpdate?: boolean;
   failLaunchWorkOrderUpdateOperationalUpdate?: boolean;
+  failLaunchOperationsPolicyUpdate?: boolean;
   failLaunchOperationsPolicySelect?: boolean;
   failLaunchWorkOrderOrganizationUnitsSelect?: boolean;
   failLaunchWorkOrderQueueSelect?: boolean;
@@ -3721,6 +3748,7 @@ function fakePostgresClient(input: {
   launchEvidenceOperationalRows?: QueryResultRow[];
   launchEvidenceTenantProfileRows?: QueryResultRow[];
   launchOperationsPolicyRows?: QueryResultRow[];
+  launchOperationsPolicyUpdateRows?: QueryResultRow[];
   launchWorkOrderOrganizationUnitRows?: QueryResultRow[];
   launchWorkOrderOrganizationUnitUuidRows?: QueryResultRow[];
   launchWorkOrderRows?: QueryResultRow[];
@@ -4350,6 +4378,13 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
         throw new Error("simulated launch work-order update operational update failure");
+      }
+
+      if (
+        input.failLaunchOperationsPolicyUpdate &&
+        text.includes("UPDATE enterprise_tenants")
+      ) {
+        throw new Error("simulated launch operations policy update failure");
       }
 
       if (
@@ -6607,6 +6642,21 @@ function fakePostgresClient(input: {
         };
       }
 
+      if (
+        text.includes("UPDATE enterprise_tenants") &&
+        text.includes("launchOperationsPolicy")
+      ) {
+        return {
+          rows: input.launchOperationsPolicyUpdateRows ?? [
+            {
+              settings: {
+                launchOperationsPolicy: values?.[1]
+              }
+            }
+          ]
+        };
+      }
+
       if (text.includes("FROM enterprise_tenants") && text.includes("settings")) {
         return {
           rows: input.launchOperationsPolicyRows ?? []
@@ -8459,6 +8509,285 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "launch_sla_monitor_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps launch operations policy writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-operations-policy", {
+        body: JSON.stringify(launchOperationsPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_launch_operations_policy_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects launch operations policy writes when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-operations-policy", {
+        body: JSON.stringify(launchOperationsPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      launchOperationsPolicyPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires Hyperdrive before launch operations policy writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-operations-policy", {
+        body: JSON.stringify(launchOperationsPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      launchOperationsPolicyPreviewEnv({
+        HYPERDRIVE: undefined
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "hyperdrive_binding_required",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a tenant header before launch operations policy writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-operations-policy", {
+        body: JSON.stringify(launchOperationsPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json"
+        },
+        method: "PATCH"
+      }),
+      launchOperationsPolicyPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates launch operations policy bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-operations-policy", {
+        body: JSON.stringify(launchOperationsPolicyRequestBody({ dueSoonHours: 0 })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      launchOperationsPolicyPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires implementation.manage before launch operations policy writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-operations-policy", {
+        body: JSON.stringify(launchOperationsPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      launchOperationsPolicyPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "implementation.manage"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some((call) => call.text.includes("UPDATE enterprise_tenants"))
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("updates launch operations policy settings with sealed audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-operations-policy", {
+        body: JSON.stringify(
+          launchOperationsPolicyRequestBody({
+            autoReviewEnabled: false,
+            dueSoonHours: 12,
+            notifyOnDueSoon: false
+          })
+        ),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_launch_policy_update",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      launchOperationsPolicyPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: { launchOperationsPolicy: Record<string, unknown> };
+      success: boolean;
+    };
+    const settingsUpdate = fakeClient.calls.find((call) =>
+      call.text.includes("UPDATE enterprise_tenants")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        launchOperationsPolicy: {
+          autoReviewEnabled: false,
+          dueSoonHours: 12,
+          escalateOverdueHours: 96,
+          notifyOnDueSoon: false,
+          notifyOnOverdue: true,
+          updatedAt: "2026-06-25T11:00:00.000Z"
+        }
+      },
+      success: true
+    });
+    expect(settingsUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      {
+        autoReviewEnabled: false,
+        dueSoonHours: 12,
+        escalateOverdueHours: 96,
+        notifyOnDueSoon: false,
+        notifyOnOverdue: true,
+        updatedAt: "2026-06-25T11:00:00.000Z"
+      },
+      "tenant_northview"
+    ]);
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]?.values?.[5]).toBe("launch.operations_policy.updated");
+    expect(auditWrites[0]?.values?.[7]).toBe("launch-operations-policy");
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      autoReviewEnabled: false,
+      dueSoonHours: 12,
+      escalateOverdueHours: 96,
+      notifyOnDueSoon: false,
+      notifyOnOverdue: true
+    });
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back launch operations policy writes when tenant settings persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failLaunchOperationsPolicyUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/launch-operations-policy", {
+        body: JSON.stringify(launchOperationsPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      launchOperationsPolicyPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "launch_operations_policy_unavailable",
       success: false
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);

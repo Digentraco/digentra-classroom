@@ -32,6 +32,27 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the launch operations policy write route into the
+  Cloudflare/Hono API Worker as IMPL-004. `PATCH
+  /api/enterprise/launch-operations-policy` is now production-disabled by
+  default behind `ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL`, rejects
+  enabled tenant-data Hyperdrive cache, missing Hyperdrive, missing tenant
+  headers, and invalid policy bodies before PostgreSQL mutation, then uses
+  tenant-scoped session-token hash authority, `implementation.manage`, RLS
+  context, a tenant-scoped `enterprise_tenants.settings.launchOperationsPolicy`
+  update, sealed `launch.operations_policy.updated` audit metadata, narrow
+  response output, and rollback-on-failure behavior. Focused Worker coverage now
+  includes disabled/cache/Hyperdrive/tenant/body/permission/success/rollback
+  cases for the route; `npm run test:unit -- cloudflare/api-worker.test.ts`
+  passed 458/458, `npm run verify:cloudflare-api-worker` passed with 141
+  canonical routes, 75 moved routes, and 66 missing write routes, and
+  `npm run typecheck`, `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, `npm run lint`, and
+  `git diff --check` passed, `npm run test` passed with 380/380 files and
+  2838/2838 tests, and `npm audit` found 0 vulnerabilities. No Cloudflare
+  deployment, production flag enablement, live Hyperdrive probe, or external
+  mutation was performed.
+
 - 2026-06-28: Migrated the launch SLA monitor write route into the
   Cloudflare/Hono API Worker as IMPL-003. `POST
   /api/enterprise/launch-work-orders/sla-monitor` is now production-disabled by

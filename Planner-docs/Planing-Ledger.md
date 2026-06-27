@@ -35,7 +35,7 @@ This ledger records CodexQB planning and future implementation continuity for Di
 | Planner-docs/Faz-1-Plans/Faz1.2-continuity-ledger-goal-queue.md | draft | ready | PLAN-002 | none | Step 2 generated from user goal chaining request | none | none | Execute or audit in Step 3 | none | 2026-06-28 |
 | Planner-docs/Faz-2-Plans/Faz2.1-worker-route-matrix.md | draft | ready | PLAN-002 | none | Worker contract and API contract evidence | none | none | Execute or audit in Step 3 | none | 2026-06-28 |
 | Planner-docs/Faz-2-Plans/Faz2.2-first-write-slice-selection.md | draft | ready | PLAN-002 | none | Worker missing-write route list | none | none | Execute or audit in Step 3 | none | 2026-06-28 |
-| Planner-docs/Faz-2-Plans/Faz2.3-worker-slice-execution-contract.md | draft | verified | PLAN-002 | IMPL-001, IMPL-002, IMPL-003 | Worker migration invariants and route tests | `PATCH /api/enterprise/launch-work-orders/:id`, `POST /api/enterprise/launch-work-orders/sla-review`, and `POST /api/enterprise/launch-work-orders/sla-monitor` Worker write routes added and verified | none | Continue next READY write-route slice or re-audit if plan changes | none | 2026-06-28 |
+| Planner-docs/Faz-2-Plans/Faz2.3-worker-slice-execution-contract.md | draft | verified | PLAN-002 | IMPL-001, IMPL-002, IMPL-003, IMPL-004 | Worker migration invariants and route tests | `PATCH /api/enterprise/launch-work-orders/:id`, `POST /api/enterprise/launch-work-orders/sla-review`, `POST /api/enterprise/launch-work-orders/sla-monitor`, and `PATCH /api/enterprise/launch-operations-policy` Worker write routes added and verified | none | Continue next READY write-route slice or re-audit if plan changes | none | 2026-06-28 |
 
 ## 5. Planning Evidence
 
@@ -71,6 +71,15 @@ This ledger records CodexQB planning and future implementation continuity for Di
 - `git diff --check` passed after IMPL-003 on 2026-06-28 local time.
 - `npm run test` passed with 380/380 files and 2830/2830 tests after IMPL-003 on 2026-06-28 local time.
 - `npm audit` found 0 vulnerabilities after IMPL-003 on 2026-06-28 local time.
+- `npm run test:unit -- cloudflare/api-worker.test.ts` passed with 458/458 tests after IMPL-004 on 2026-06-28 local time.
+- `npm run verify:cloudflare-api-worker` passed with 141 canonical routes, 75 moved routes, and 66 missing write routes after IMPL-004 on 2026-06-28 local time.
+- `npm run typecheck` passed after IMPL-004 on 2026-06-28 local time.
+- `npm run verify:enterprise-security-baseline` passed after IMPL-004 on 2026-06-28 local time.
+- `npm run verify:enterprise-continuity-ledger` passed after IMPL-004 on 2026-06-28 local time.
+- `npm run lint` passed after IMPL-004 on 2026-06-28 local time.
+- `git diff --check` passed after IMPL-004 on 2026-06-28 local time.
+- `npm run test` passed with 380/380 files and 2838/2838 tests after IMPL-004 on 2026-06-28 local time.
+- `npm audit` found 0 vulnerabilities after IMPL-004 on 2026-06-28 local time.
 
 ## 6. Implementation Evidence
 
@@ -83,6 +92,9 @@ IMPL-002 implemented the next Step 4 Worker write-route slice from Phase 2:
 IMPL-003 implemented the final launch work-order lifecycle route from the Phase 2
 candidate group: `POST /api/enterprise/launch-work-orders/sla-monitor`.
 
+IMPL-004 implemented the next launch operations settings route from the Phase 2
+READY queue: `PATCH /api/enterprise/launch-operations-policy`.
+
 ## 7. Implementation Runs
 
 | Run ID | Date | Scope | Files | Verification | Status |
@@ -90,10 +102,11 @@ candidate group: `POST /api/enterprise/launch-work-orders/sla-monitor`.
 | IMPL-001 | 2026-06-28 | Phase 2 Worker route migration: launch work-order update write slice | `cloudflare/api-worker.ts`, `cloudflare/api-worker.test.ts`, `scripts/verify/cloudflare-api-worker-contract.mjs`, `wrangler.api.jsonc`, `docs/enterprise-hardening-ledger.md`, `docs/enterprise-security-baseline.md`, `Planner-docs/Planing-Ledger.md` | `npm run test:unit -- cloudflare/api-worker.test.ts`; `npm run verify:cloudflare-api-worker`; `npm run typecheck`; `npm run verify:enterprise-security-baseline`; `npm run verify:enterprise-continuity-ledger` | verified |
 | IMPL-002 | 2026-06-28 | Phase 2 Worker route migration: launch work-order SLA review write slice | `cloudflare/api-worker.ts`, `cloudflare/api-worker.test.ts`, `scripts/verify/cloudflare-api-worker-contract.mjs`, `wrangler.api.jsonc`, `docs/enterprise-hardening-ledger.md`, `docs/enterprise-security-baseline.md`, `Planner-docs/Planing-Ledger.md` | `npm run test:unit -- cloudflare/api-worker.test.ts`; `npm run verify:cloudflare-api-worker`; `npm run typecheck`; `npm run verify:enterprise-security-baseline`; `npm run verify:enterprise-continuity-ledger`; `npm run lint`; `git diff --check`; `npm run test`; `npm audit` | verified |
 | IMPL-003 | 2026-06-28 | Phase 2 Worker route migration: launch SLA monitor write slice | `cloudflare/api-worker.ts`, `cloudflare/api-worker.test.ts`, `scripts/verify/cloudflare-api-worker-contract.mjs`, `wrangler.api.jsonc`, `docs/enterprise-hardening-ledger.md`, `docs/enterprise-security-baseline.md`, `Planner-docs/Planing-Ledger.md` | `npm run test:unit -- cloudflare/api-worker.test.ts`; `npm run verify:cloudflare-api-worker`; `npm run typecheck`; `npm run verify:enterprise-security-baseline`; `npm run verify:enterprise-continuity-ledger`; `npm run lint`; `git diff --check`; `npm run test`; `npm audit` | verified |
+| IMPL-004 | 2026-06-28 | Phase 2 Worker route migration: launch operations policy write slice | `cloudflare/api-worker.ts`, `cloudflare/api-worker.test.ts`, `scripts/verify/cloudflare-api-worker-contract.mjs`, `wrangler.api.jsonc`, `docs/enterprise-hardening-ledger.md`, `docs/enterprise-security-baseline.md`, `Planner-docs/Planing-Ledger.md` | `npm run test:unit -- cloudflare/api-worker.test.ts`; `npm run verify:cloudflare-api-worker`; `npm run typecheck`; `npm run verify:enterprise-security-baseline`; `npm run verify:enterprise-continuity-ledger`; `npm run lint`; `git diff --check`; `npm run test`; `npm audit` | verified |
 
 ## 8. Current State Snapshot
 
-Current planning state: Step 2 Wave 1 focuses on planning continuity and Cloudflare/Hono Worker route migration. The current verified migration state has 141 canonical routes, 74 moved routes, and 67 missing write routes. The launch work-order lifecycle candidate group is now migrated locally; the main next implementation candidate should come from the remaining READY write-route queue, not a live external deployment.
+Current planning state: Step 2 Wave 1 focuses on planning continuity and Cloudflare/Hono Worker route migration. The current verified migration state has 141 canonical routes, 75 moved routes, and 66 missing write routes. The launch work-order lifecycle candidate group and launch operations policy settings write route are now migrated locally; the main next implementation candidate should come from the remaining READY write-route queue, not a live external deployment.
 
 ## 9. Replanning Inputs
 
@@ -116,3 +129,4 @@ Future replanning should read, in order:
 | GOAL-Q-005 | validation | queued | Run full local enterprise gate set for the selected implementation slice. | no | Exact commands depend on slice. |
 | GOAL-Q-006 | live_probe | blocked | Execute Cloudflare/DigitalOcean/DB/IdP/mobile live evidence probes. | yes | External mutation or live credentials require explicit approval. |
 | GOAL-Q-007 | implementation | verified | Evaluate and, if safe, implement the remaining launch work-order lifecycle route `POST /api/enterprise/launch-work-orders/sla-monitor`. | no for local code; yes before external deploy | IMPL-003 migrated the monitor route with scheduled-skip, manual review+digest, audit, and rollback coverage; no external deploy performed. |
+| GOAL-Q-008 | implementation | verified | Implement the launch operations policy settings route `PATCH /api/enterprise/launch-operations-policy`. | no for local code; yes before external deploy | IMPL-004 migrated the route with strict body validation, tenant settings update, sealed audit, rollback coverage, and production-disabled flag posture; no external deploy performed. |
