@@ -68,6 +68,26 @@ async function getFreePort() {
   });
 }
 
+async function fetchWithTimeout(url, options = {}, timeoutMs = 20_000) {
+  const abortController = new AbortController();
+  const timeout = setTimeout(() => abortController.abort(), timeoutMs);
+
+  try {
+    return await fetch(url, {
+      ...options,
+      signal: abortController.signal
+    });
+  } catch (error) {
+    if (abortController.signal.aborted) {
+      throw new Error(`Request timed out after ${timeoutMs}ms: ${options.method ?? "GET"} ${url}`);
+    }
+
+    throw error;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 async function waitForHealth(port, serverProcess) {
   const startedAt = Date.now();
   let lastError;
@@ -78,7 +98,7 @@ async function waitForHealth(port, serverProcess) {
     }
 
     try {
-      const response = await fetch(`http://127.0.0.1:${port}/health`);
+      const response = await fetchWithTimeout(`http://127.0.0.1:${port}/health`, {}, 1_000);
       if (response.ok) {
         return;
       }
@@ -186,19 +206,31 @@ export function stopEnterpriseApi(serverProcess, { graceMs = 1500 } = {}) {
 }
 
 export async function request(baseUrl, pathName, options = {}) {
-  const response = await fetch(`${baseUrl}${pathName}`, {
-    method: options.method ?? "GET",
-    headers: {
-      "content-type": "application/json",
-      "x-digentra-user-id": "user_001",
-      "x-digentra-tenant-id": "tenant_northview",
-      "x-digentra-request-id": `${options.requestPrefix ?? "enterprise_smoke"}_${Date.now()}`,
-      ...(options.headers ?? {})
-    },
-    body: options.body ? JSON.stringify(options.body) : undefined
-  });
-  const payload = await response.json().catch(() => ({}));
-  return { status: response.status, payload };
+  const timeoutMs = Number(options.timeoutMs ?? process.env.ENTERPRISE_SMOKE_REQUEST_TIMEOUT_MS ?? 20_000);
+
+  try {
+    const response = await fetchWithTimeout(`${baseUrl}${pathName}`, {
+      method: options.method ?? "GET",
+      headers: {
+        "content-type": "application/json",
+        "x-digentra-user-id": "user_001",
+        "x-digentra-tenant-id": "tenant_northview",
+        "x-digentra-request-id": `${options.requestPrefix ?? "enterprise_smoke"}_${Date.now()}`,
+        ...(options.headers ?? {})
+      },
+      body: options.body ? JSON.stringify(options.body) : undefined
+    }, timeoutMs);
+    const payload = await response.json().catch(() => ({}));
+    return { status: response.status, payload };
+  } catch (error) {
+    if (error.message?.includes("Request timed out")) {
+      throw new Error(
+        `Enterprise smoke request timed out after ${timeoutMs}ms: ${options.method ?? "GET"} ${pathName}`
+      );
+    }
+
+    throw error;
+  }
 }
 
 export function printSmokeResult(checks) {

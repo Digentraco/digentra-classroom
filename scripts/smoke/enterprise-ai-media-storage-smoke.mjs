@@ -7,6 +7,7 @@ import {
   startEnterpriseApi,
   stopEnterpriseApi
 } from "./enterprise-smoke-utils.mjs";
+import { postgresClientConfig } from "./postgres-client-config.mjs";
 import { readTenantWithRlsContext } from "./postgres-tenant-context.mjs";
 
 const quarantineReason = "Smoke quarantine before moderation review.";
@@ -21,10 +22,7 @@ function hasPostgresMediaStorageConfig() {
 }
 
 async function withClient(work) {
-  const client = new Client({
-    connectionString: process.env.DATABASE_URL,
-    ssl: false
-  });
+  const client = new Client(postgresClientConfig());
   await client.connect();
 
   try {

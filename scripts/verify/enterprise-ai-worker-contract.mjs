@@ -178,11 +178,16 @@ async function main() {
   pushResult(
     results,
     "ai-worker-production-config",
-    containsAll(runtimeConfigSource, [
+    containsAll(workerSource, [
       "ENTERPRISE_AI_WORKER_ENABLED",
       "ENTERPRISE_AI_WORKER_TENANTS",
-      "requireProductionBoolean(env, \"ENTERPRISE_AI_WORKER_ENABLED\", true, errors)",
-      "requireProductionValue(env, \"ENTERPRISE_AI_WORKER_TENANTS\", errors)"
+      "loadEnterpriseAiWorkerConfig",
+      "enabled",
+      "tenantExternalKeys"
+    ]) &&
+      containsAll(runtimeConfigSource, [
+        "ENTERPRISE_AI_WORKER_ENABLED?: string",
+        "ENTERPRISE_AI_WORKER_TENANTS?: string"
     ]) &&
       envExample.ENTERPRISE_AI_WORKER_ENABLED === "true" &&
       Boolean(envExample.ENTERPRISE_AI_WORKER_TENANTS),

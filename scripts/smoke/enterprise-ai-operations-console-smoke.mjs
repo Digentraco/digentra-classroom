@@ -7,9 +7,19 @@ import {
   startEnterpriseApi,
   stopEnterpriseApi
 } from "./enterprise-smoke-utils.mjs";
+import { postgresClientConfig } from "./postgres-client-config.mjs";
 import { readTenantWithRlsContext } from "./postgres-tenant-context.mjs";
 
 const outboxWebhookSecret = "northview-ai-outbox-ops-smoke-secret-2026";
+const roleNamePattern = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
+
+function sqlIdentifier(value) {
+  if (!roleNamePattern.test(value || "")) {
+    throw new Error("DB_OWNER_ROLE must be a valid PostgreSQL role identifier.");
+  }
+
+  return `"${value.replaceAll("\"", "\"\"")}"`;
+}
 
 function hasPostgresOperationsConfig() {
   return process.env.ENTERPRISE_STATE_BACKEND === "postgres" && Boolean(process.env.DATABASE_URL);
@@ -68,10 +78,7 @@ async function startOutboxReceiver() {
 }
 
 async function seedOutboxEvents() {
-  const client = new Client({
-    connectionString: process.env.DATABASE_URL,
-    ssl: false
-  });
+  const client = new Client(postgresClientConfig());
   await client.connect();
 
   try {
@@ -79,8 +86,6 @@ async function seedOutboxEvents() {
     const tenant = await readTenantWithRlsContext(client, "tenant_northview");
     const tenantId = tenant?.id;
     assert(tenantId, "Tenant tenant_northview was not found in PostgreSQL.");
-
-    await deleteSmokeOutboxEvents(client, tenantId);
 
     const marker = `ai_ops_${Date.now()}`;
     const pending = await client.query(
@@ -137,14 +142,22 @@ async function seedOutboxEvents() {
 }
 
 async function cleanupSeededOutboxEvents(seed) {
-  const client = new Client({
-    connectionString: process.env.DATABASE_URL,
-    ssl: false
-  });
+  const maintenanceUrl = process.env.DATABASE_MIGRATION_URL?.trim();
+  const ownerRole = process.env.DB_OWNER_ROLE?.trim();
+  const client = new Client(
+    maintenanceUrl && ownerRole
+      ? postgresClientConfig(process.env, "DATABASE_MIGRATION_URL")
+      : postgresClientConfig()
+  );
+  let roleSet = false;
   await client.connect();
 
   try {
     await client.query("BEGIN");
+    if (maintenanceUrl && ownerRole) {
+      await client.query(`SET ROLE ${sqlIdentifier(ownerRole)}`);
+      roleSet = true;
+    }
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [seed.tenantId]);
     await deleteSmokeOutboxEvents(client, seed.tenantId, seed.marker);
     await client.query("COMMIT");
@@ -152,6 +165,9 @@ async function cleanupSeededOutboxEvents(seed) {
     await client.query("ROLLBACK").catch(() => {});
     throw error;
   } finally {
+    if (roleSet) {
+      await client.query("RESET ROLE").catch(() => {});
+    }
     await client.end();
   }
 }

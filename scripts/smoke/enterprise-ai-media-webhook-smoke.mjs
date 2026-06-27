@@ -8,7 +8,8 @@ import {
   startEnterpriseApi,
   stopEnterpriseApi
 } from "./enterprise-smoke-utils.mjs";
-import { readTenantWithRlsContext } from "./postgres-tenant-context.mjs";
+import { postgresClientConfig } from "./postgres-client-config.mjs";
+import { legacyTenantId, readTenantWithRlsContext } from "./postgres-tenant-context.mjs";
 
 const webhookSecret = "northview-fal-webhook-smoke-secret-2026";
 
@@ -39,10 +40,7 @@ function signWebhook({ body, timestamp }) {
 }
 
 async function seedFalJob({ externalRequestId }) {
-  const client = new Client({
-    connectionString: process.env.DATABASE_URL,
-    ssl: false
-  });
+  const client = new Client(postgresClientConfig());
   await client.connect();
 
   try {
@@ -104,13 +102,13 @@ function assertNoUnsafeFalWebhookPersistence(value, unsafeValues, label) {
 }
 
 async function assertFalWebhookPersistenceRedaction({ externalEventId, jobId, unsafeValues }) {
-  const client = new Client({
-    connectionString: process.env.DATABASE_URL,
-    ssl: false
-  });
+  const client = new Client(postgresClientConfig());
   await client.connect();
 
   try {
+    await client.query("SELECT set_config('app.tenant_id', $1, false)", [
+      legacyTenantId("tenant_northview")
+    ]);
     const job = await client.query(
       `
         SELECT output, metadata
@@ -285,7 +283,7 @@ async function main() {
       method: "POST",
       body,
       headers: {
-        "x-digentra-ai-signature": "sha256=deadbeef",
+        "x-digentra-ai-signature": `sha256=${"0".repeat(64)}`,
         "x-digentra-ai-timestamp": new Date().toISOString()
       },
       requestPrefix: "ai_media_webhook_smoke"

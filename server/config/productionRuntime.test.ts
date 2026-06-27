@@ -33,7 +33,7 @@ function productionEnv(overrides: Record<string, string> = {}) {
     ENTERPRISE_SSO_JWT_PUBLIC_KEY: "-----BEGIN PUBLIC KEY-----test-----END PUBLIC KEY-----",
     ENTERPRISE_SSO_JWT_TENANT_CLAIM: "digentra_tenant_id",
     ENTERPRISE_STATE_BACKEND: "postgres",
-    FAL_KEY: "fal_key_1234567890",
+    FAL_KEY: "fixture-fal-provider-token",
     GEMINI_API_KEY: "gemini_key_1234567890",
     GEMINI_TEXT_MODEL: "gemini-3.5-flash",
     NODE_ENV: "production",

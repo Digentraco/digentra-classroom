@@ -2,6 +2,8 @@ import {
   assert,
   printSmokeResult
 } from "./enterprise-smoke-utils.mjs";
+import { postgresClientConfig } from "./postgres-client-config.mjs";
+import { Client } from "pg";
 import { dispatchEnterpriseAiOutboxBatch } from "../../server/ai/aiOutboxDispatcher";
 import { legacyIdToUuid } from "../../server/db/legacyIds";
 import { migrateToLatest } from "../../server/db/migrate";
@@ -25,6 +27,16 @@ interface OutboxEventState {
   last_error: string | null;
   processed_at: Date | string | null;
   status: "pending" | "processing" | "sent" | "failed";
+}
+
+const roleNamePattern = /^[A-Za-z_][A-Za-z0-9_]{0,62}$/;
+
+function sqlIdentifier(value: string): string {
+  if (!roleNamePattern.test(value)) {
+    throw new Error("DB_OWNER_ROLE must be a valid PostgreSQL role identifier.");
+  }
+
+  return `"${value.replace(/"/g, '""')}"`;
 }
 
 function hasPostgresOutboxConfig() {
@@ -108,8 +120,22 @@ async function readOutboxStates(input: SeededOutboxEvents): Promise<OutboxEventS
 }
 
 async function cleanupSeededOutboxEvents(input: SeededOutboxEvents): Promise<void> {
-  await withPostgresTransaction(async (client) => {
+  const cleanupTenantRows = async (client: {
+    query: (text: string, values?: unknown[]) => Promise<unknown>;
+  }) => {
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [input.tenantId]);
+    await client.query(
+      `
+        DELETE FROM enterprise_outbox_events
+        WHERE tenant_id = $1
+          AND id = ANY($2::uuid[])
+          AND payload->>'smoke' = 'enterprise-ai-outbox-dispatcher'
+      `,
+      [
+        input.tenantId,
+        [input.deadLetterEventId, input.retryEventId, input.successEventId]
+      ]
+    );
     await client.query(
       `
         DELETE FROM enterprise_tenants
@@ -119,6 +145,37 @@ async function cleanupSeededOutboxEvents(input: SeededOutboxEvents): Promise<voi
       `,
       [input.tenantId, input.tenantExternalKey]
     );
+  };
+
+  const migrationUrl = process.env.DATABASE_MIGRATION_URL?.trim();
+  const ownerRole = process.env.DB_OWNER_ROLE?.trim();
+
+  if (migrationUrl && ownerRole) {
+    const client = new Client(postgresClientConfig(process.env, "DATABASE_MIGRATION_URL"));
+    let roleSet = false;
+
+    await client.connect();
+
+    try {
+      await client.query("BEGIN");
+      await client.query(`SET ROLE ${sqlIdentifier(ownerRole)}`);
+      roleSet = true;
+      await cleanupTenantRows(client);
+      await client.query("COMMIT");
+      return;
+    } catch (error) {
+      await client.query("ROLLBACK").catch(() => {});
+      throw error;
+    } finally {
+      if (roleSet) {
+        await client.query("RESET ROLE").catch(() => {});
+      }
+      await client.end();
+    }
+  }
+
+  await withPostgresTransaction(async (client) => {
+    await cleanupTenantRows(client);
   });
 }
 

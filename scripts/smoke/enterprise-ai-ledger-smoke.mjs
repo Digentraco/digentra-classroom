@@ -79,7 +79,7 @@ async function main() {
         },
         costPolicy: {
           billingMode: "demo",
-          costCentsPerRun: 0,
+          costCentsPerRun: 1,
           monthlyBudgetCents: 99999999
         }
       },

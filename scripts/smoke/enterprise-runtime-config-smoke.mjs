@@ -11,6 +11,7 @@ import {
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const allowedOrigin = "https://school.example";
 const blockedOrigin = "https://untrusted.example";
+const metricsAccessToken = "smoke_metrics_token_12345678901234567890";
 
 function runProductionBootFailure() {
   return new Promise((resolve, reject) => {
@@ -103,6 +104,11 @@ async function main() {
       DATABASE_PRODUCT_DATABASE_NAME: "digentra_classroom",
       DATABASE_URL: databaseUrl,
       ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET: "smoke_outbox_secret_12345678901234567890",
+      ENTERPRISE_AI_OUTBOX_WEBHOOK_URL: "https://webhooks.digentra.example/ai-outbox",
+      ENTERPRISE_AI_WORKER_ENABLED: "true",
+      ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS: "true",
+      ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS: "60",
+      ENTERPRISE_AI_WORKER_TENANTS: "tenant_northview",
       ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
       ENTERPRISE_SESSION_TOKEN_SECRET: "smoke_session_secret_12345678901234567890",
       ENTERPRISE_SSO_JWKS_JSON: "{\"keys\":[]}",
@@ -110,13 +116,17 @@ async function main() {
       ENTERPRISE_SSO_JWT_ISSUER: "https://idp.smoke.example",
       ENTERPRISE_SSO_JWT_TENANT_CLAIM: "digentra_tenant_id",
       ENTERPRISE_EVIDENCE_TENANT_ID: "tenant_northview",
+      ENTERPRISE_INTEGRATION_ALLOWED_HOSTS: "https://integrations.digentra.example",
+      ENTERPRISE_METRICS_ACCESS_TOKEN: metricsAccessToken,
       ENTERPRISE_RUNTIME_TENANT_ID: "tenant_northview",
       ENTERPRISE_STATE_BACKEND: "postgres",
       FAL_KEY: "smoke_fal_key",
       GEMINI_API_KEY: "smoke_gemini_key",
+      GEMINI_TEXT_MODEL: "gemini-3.5-flash",
       NODE_ENV: "production",
       OPENAI_API_KEY: "smoke_openai_key",
       OPENAI_IMAGE_MODEL: "gpt-image-2",
+      RATE_LIMIT_STORE: "postgres",
       REQUIRE_ENTERPRISE_SESSION: "true",
       REQUIRE_ENTERPRISE_SSO_JWT: "true",
       REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM: "true",
@@ -150,6 +160,7 @@ async function main() {
     const readyPayload = await ready.json();
     const metrics = await fetch(`${api.baseUrl}/metrics`, {
       headers: {
+        authorization: `Bearer ${metricsAccessToken}`,
         origin: allowedOrigin
       }
     });

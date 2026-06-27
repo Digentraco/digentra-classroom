@@ -12,6 +12,13 @@ function hasPostgresPolicyPreflightConfig() {
 
 const aiPreflightPolicyId = "policy_ai_generation_preflight";
 
+function summarizeResponse(label, result, api) {
+  const payload = JSON.stringify(result.payload).slice(0, 1000);
+  const serverOutput = api.output().slice(-1200);
+
+  return `${label} expected success, got ${result.status}. Payload: ${payload}. Server output: ${serverOutput}`;
+}
+
 function resourceInput(topic) {
   return {
     resourceType: "worksheet",
@@ -46,13 +53,13 @@ async function upsertDemoModelAndCredential(api) {
       },
       costPolicy: {
         billingMode: "demo",
-        costCentsPerRun: 0,
+        costCentsPerRun: 1,
         monthlyBudgetCents: 99999999
       }
     },
     requestPrefix: "ai_policy_preflight_smoke"
   });
-  assert(model.status === 200, `Demo model upsert expected 200, got ${model.status}.`);
+  assert(model.status === 200, summarizeResponse("Demo model upsert", model, api));
 
   const credential = await request(api.baseUrl, "/api/enterprise/ai/provider-credentials", {
     method: "PUT",
@@ -70,7 +77,7 @@ async function upsertDemoModelAndCredential(api) {
     },
     requestPrefix: "ai_policy_preflight_smoke"
   });
-  assert(credential.status === 200, `Provider credential upsert expected 200, got ${credential.status}.`);
+  assert(credential.status === 200, summarizeResponse("Provider credential upsert", credential, api));
 }
 
 async function assertAiPreflightPolicyExists(api) {
@@ -162,7 +169,10 @@ async function main() {
       },
       requestPrefix: "ai_policy_preflight_smoke"
     });
-    assert(policyBlocked.status === 409, `Policy-controlled short topic expected 409, got ${policyBlocked.status}.`);
+    assert(
+      policyBlocked.status === 409,
+      summarizeResponse("Policy-controlled short topic block", policyBlocked, api)
+    );
 
     const policyBlockedDecisions = await request(api.baseUrl, "/api/enterprise/ai/policy-decisions?limit=50", {
       requestPrefix: "ai_policy_preflight_smoke"
@@ -194,7 +204,10 @@ async function main() {
       },
       requestPrefix: "ai_policy_preflight_smoke"
     });
-    assert(policyAllowed.status === 200, `Policy-controlled short topic expected 200, got ${policyAllowed.status}.`);
+    assert(
+      policyAllowed.status === 200,
+      summarizeResponse("Policy-controlled short topic allow", policyAllowed, api)
+    );
     const policyAllowedDecisions = await request(api.baseUrl, "/api/enterprise/ai/policy-decisions?limit=50", {
       requestPrefix: "ai_policy_preflight_smoke"
     });
