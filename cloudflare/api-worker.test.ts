@@ -895,7 +895,11 @@ function snapshotPolicyViolationOperationalRow(input: {
     payload,
     payload_integrity_version: "canonical-json-sha256-v1",
     payload_sha256: input.tamperDigest ? "0".repeat(64) : operationalRecordPayloadDigest(payload),
-    record_type: "policy_violation"
+    record_type: "policy_violation",
+    severity: payload.severity ?? "warning",
+    status: payload.status ?? "open",
+    title: "Generated resource requires review",
+    updated_at: new Date("2026-06-25T09:00:00.000Z")
   };
 }
 
@@ -1293,6 +1297,20 @@ function dataSubjectRequestStatusPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function policyViolationStatusPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_POLICY_VIOLATION_STATUS_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_POLICY_VIOLATION_STATUS_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -3306,6 +3324,7 @@ function fakePostgresClient(input: {
   failAccessibilitySelect?: boolean;
   failAnalyticsSelect?: boolean;
   failDataSubjectRequestStatusOperationalUpdate?: boolean;
+  failPolicyViolationStatusOperationalUpdate?: boolean;
   failImplementationChecklistOperationalUpdate?: boolean;
   failRosterImportIssueStatusOperationalUpdate?: boolean;
   failAdminNotificationStatusOperationalUpdate?: boolean;
@@ -3402,6 +3421,7 @@ function fakePostgresClient(input: {
   failTemplateLineageAuditSelect?: boolean;
   failTemplateLineageTemplateSelect?: boolean;
   dataSubjectRequestStatusRows?: QueryResultRow[];
+  policyViolationStatusRows?: QueryResultRow[];
   implementationChecklistStatusRows?: QueryResultRow[];
   rosterImportIssueStatusRows?: QueryResultRow[];
   adminNotificationStatusRows?: QueryResultRow[];
@@ -3991,6 +4011,13 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
         throw new Error("simulated data subject request status operational update failure");
+      }
+
+      if (
+        input.failPolicyViolationStatusOperationalUpdate &&
+        text.includes("INSERT INTO enterprise_operational_records")
+      ) {
+        throw new Error("simulated policy violation status operational update failure");
       }
 
       if (
@@ -4959,6 +4986,16 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.dataSubjectRequestStatusRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'policy_violation'") &&
+        text.includes("records.external_key = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.policyViolationStatusRows ?? []
         };
       }
 
@@ -17184,6 +17221,292 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "data_subject_request_status_unavailable",
       requestId: "req_data_subject_request_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker policy violation status updates disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/compliance/violations/policy_violation_resource_ela/status", {
+        body: JSON.stringify({
+          resolutionNote: "Reviewed by security owner.",
+          status: "resolved"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_policy_violation_status_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker policy violation status bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/compliance/violations/policy_violation_resource_ela/status", {
+        body: JSON.stringify({
+          status: "resolved"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      policyViolationStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker policy violation path ids before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/compliance/violations/bad,secret/status", {
+        body: JSON.stringify({
+          status: "acknowledged"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      policyViolationStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_path_parameter",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("updates Worker policy violation statuses through Hyperdrive with sealed audit", async () => {
+    const violationId = "policy_violation_resource_ela";
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T17:20:00.000Z";
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_policy_violation_audit_hash"
+        }
+      ],
+      policyViolationStatusRows: [
+        snapshotPolicyViolationOperationalRow({
+          externalKey: violationId,
+          payload: {
+            action: "resource.generate",
+            actorId: "teacher_northview_001",
+            actorName: "Ava Teacher",
+            createdAt: "2026-06-21T10:00:45.000Z",
+            decisionId: "policy_decision_resource_ela",
+            entityId: "resource_ela_central_idea",
+            entityType: "resource",
+            id: violationId,
+            reasons: ["Generated resource requires curriculum lead review."],
+            severity: "warning",
+            status: "open",
+            tenantId: "tenant_northview"
+          }
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/compliance/violations/${violationId}/status`, {
+        body: JSON.stringify({
+          resolutionNote: "  Security owner attached reviewer approval evidence. ",
+          status: "resolved"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-policy-violation",
+          "X-Digentra-Request-Id": "req_policy_violation_status_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      policyViolationStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        violation: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const violationWrite = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "policy_violation"
+    );
+    const violationPayload = violationWrite?.values?.[15] as Record<string, unknown>;
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      result: {
+        violation: expect.objectContaining({
+          id: violationId,
+          resolutionNote: "Security owner attached reviewer approval evidence.",
+          resolvedAt: now,
+          resolvedBy: "Northview Admin",
+          status: "resolved",
+          tenantId: "tenant_northview"
+        })
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(calls[4]?.text).toContain("record_type = 'policy_violation'");
+    expect(calls[4]?.text).toContain("FOR UPDATE");
+    expect(calls[4]?.values).toEqual([expectedTenantUuid, violationId]);
+    expect(violationPayload).toMatchObject({
+      action: "resource.generate",
+      entityId: "resource_ela_central_idea",
+      entityType: "resource",
+      id: violationId,
+      resolutionNote: "Security owner attached reviewer approval evidence.",
+      resolvedAt: now,
+      resolvedBy: "Northview Admin",
+      severity: "warning",
+      status: "resolved",
+      tenantId: "tenant_northview"
+    });
+    expect(violationWrite?.values?.[4]).toBe("resolved");
+    expect(violationWrite?.values?.[6]).toBe("warning");
+    expect(violationWrite?.values?.[8]).toBe("resource");
+    expect(violationWrite?.values?.[9]).toBe("resource_ela_central_idea");
+    expect(violationWrite?.values?.[14]).toBe(now);
+    expect(violationWrite?.values?.[16]).toBe(operationalRecordPayloadDigest(violationPayload));
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_policy_violation_resolved_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_policy_violation_status_001",
+      "policy.violation.resolved",
+      "policy_violation",
+      violationId,
+      null,
+      "unit-policy-violation",
+      {
+        action: "resource.generate",
+        resolutionNote: "Security owner attached reviewer approval evidence.",
+        severity: "warning",
+        status: "resolved"
+      },
+      "previous_policy_violation_audit_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker policy violation status updates when operational persistence fails", async () => {
+    const violationId = "policy_violation_resource_ela";
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failPolicyViolationStatusOperationalUpdate: true,
+      policyViolationStatusRows: [
+        snapshotPolicyViolationOperationalRow({
+          externalKey: violationId
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T17:25:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/compliance/violations/${violationId}/status`, {
+        body: JSON.stringify({
+          status: "acknowledged"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_policy_violation_status_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      policyViolationStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "policy_violation_status_unavailable",
+      requestId: "req_policy_violation_status_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");

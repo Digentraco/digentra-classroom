@@ -79,6 +79,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL?: string;
+  ENABLE_WORKER_POLICY_VIOLATION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
@@ -177,6 +178,7 @@ type ApiWorkerConfig = {
   legalPrivacyReadModelEnabled: boolean;
   lmsSyncQueueReadModelEnabled: boolean;
   progressAnalyticsReadModelEnabled: boolean;
+  policyViolationStatusWriteModelEnabled: boolean;
   procurementReadinessReadModelEnabled: boolean;
   riskRegisterReadModelEnabled: boolean;
   reviewTaskQueueReadModelEnabled: boolean;
@@ -1452,6 +1454,10 @@ type WorkerPolicyViolation = {
   severity: PolicySeverity;
   status: PolicyViolationStatus;
   tenantId: string;
+};
+type WorkerPolicyViolationStatusInput = {
+  resolutionNote?: string;
+  status: Exclude<PolicyViolationStatus, "open">;
 };
 
 type WorkerPolicyRemediationEvidenceItem = {
@@ -5057,6 +5063,17 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const policyViolationForStatusForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.severity, records.payload, records.payload_sha256,
+  records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'policy_violation'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE
+`;
 const approvalTemplateForUpdateSql = `
 SELECT templates.external_key, templates.name, templates.visibility, templates.lifecycle_status,
   templates.current_version, templates.template, templates.governance
@@ -5536,6 +5553,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     lmsSyncQueueReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL, false),
     progressAnalyticsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL,
+      false
+    ),
+    policyViolationStatusWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_POLICY_VIOLATION_STATUS_WRITE_MODEL,
       false
     ),
     procurementReadinessReadModelEnabled: boolEnabled(
@@ -6663,6 +6684,76 @@ async function dataSubjectRequestStatusInputFromRequest(
 
   return {
     status: parsed.status as DataSubjectRequestStatus
+  };
+}
+
+async function policyViolationStatusInputFromRequest(
+  request: Request
+): Promise<WorkerPolicyViolationStatusInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (keys.some((key) => key !== "status" && key !== "resolutionNote")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (parsed.status !== "acknowledged" && parsed.status !== "resolved") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const resolutionNote = parsed.resolutionNote;
+
+  if (
+    resolutionNote !== undefined &&
+    (
+      typeof resolutionNote !== "string" ||
+      resolutionNote.trim().length > 500
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (parsed.status === "resolved" && (
+    typeof resolutionNote !== "string" ||
+    !resolutionNote.trim()
+  )) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    ...(typeof resolutionNote === "string" && resolutionNote.trim()
+      ? { resolutionNote: resolutionNote.trim() }
+      : {}),
+    status: parsed.status
   };
 }
 
@@ -15848,6 +15939,204 @@ async function updateDataSubjectRequestStatusInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "data_subject_request_status_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+function applyWorkerPolicyViolationStatusUpdate(input: {
+  actorName: string;
+  now: string;
+  request: WorkerPolicyViolationStatusInput;
+  violation: WorkerPolicyViolation;
+}): WorkerPolicyViolation {
+  if (input.violation.status === "resolved") {
+    throw new WorkerAuthorizationError(409, "policy_violation_not_updateable");
+  }
+
+  return {
+    ...input.violation,
+    acknowledgedAt:
+      input.request.status === "acknowledged" ? input.now : input.violation.acknowledgedAt,
+    acknowledgedBy:
+      input.request.status === "acknowledged" ? input.actorName : input.violation.acknowledgedBy,
+    resolutionNote:
+      input.request.status === "resolved"
+        ? input.request.resolutionNote?.trim()
+        : input.violation.resolutionNote,
+    resolvedAt: input.request.status === "resolved" ? input.now : input.violation.resolvedAt,
+    resolvedBy: input.request.status === "resolved" ? input.actorName : input.violation.resolvedBy,
+    status: input.request.status
+  };
+}
+
+function workerPolicyViolationRecordWrite(input: {
+  occurredAt: string;
+  violation: WorkerPolicyViolation;
+}): WorkerOperationalRecordWrite {
+  return {
+    externalKey: input.violation.id,
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: input.violation,
+    recordType: "policy_violation",
+    relatedEntityId: input.violation.entityId ?? null,
+    relatedEntityType: input.violation.entityType,
+    severity: input.violation.severity,
+    status: input.violation.status,
+    title: `Policy violation ${input.violation.id}`
+  };
+}
+
+function policyViolationStatusAuditAction(
+  request: WorkerPolicyViolationStatusInput
+): string {
+  return request.status === "resolved"
+    ? "policy.violation.resolved"
+    : "policy.violation.acknowledged";
+}
+
+function policyViolationStatusAuditMetadata(input: {
+  request: WorkerPolicyViolationStatusInput;
+  violation: WorkerPolicyViolation;
+}): Record<string, string | number | boolean | null> {
+  return {
+    action: input.violation.action,
+    resolutionNote: input.request.resolutionNote?.trim() || null,
+    severity: input.violation.severity,
+    status: input.request.status
+  };
+}
+
+async function updatePolicyViolationStatusInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  policyViolationId: string;
+  request: Request;
+  requestBody: WorkerPolicyViolationStatusInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerPolicyViolation> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const violationResult = await client.query(policyViolationForStatusForUpdateSql, [
+      tenantUuid,
+      input.policyViolationId
+    ]);
+    const existingRow = violationResult.rows[0] as UsageOperationalRecordRow | undefined;
+    const existingViolation = existingRow
+      ? await policyViolationFromRow(
+          existingRow,
+          input.tenantExternalKey
+        )
+      : undefined;
+
+    if (!existingRow || !existingViolation) {
+      throw new WorkerAuthorizationError(404, "policy_violation_not_found");
+    }
+
+    if (
+      existingRow.external_key !== input.policyViolationId ||
+      existingViolation.id !== input.policyViolationId
+    ) {
+      throw new Error("invalid_policy_violation_authority");
+    }
+
+    const occurredAt = input.now.toISOString();
+    const violation = applyWorkerPolicyViolationStatusUpdate({
+      actorName: authority.userName,
+      now: occurredAt,
+      request: input.requestBody,
+      violation: existingViolation
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerPolicyViolationRecordWrite({
+        occurredAt,
+        violation
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: policyViolationStatusAuditAction(input.requestBody),
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: violation.id,
+      entityType: "policy_violation",
+      metadata: policyViolationStatusAuditMetadata({
+        request: input.requestBody,
+        violation: existingViolation
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return violation;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "policy_violation_status_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "policy_violation_status_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -30048,6 +30337,104 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "data_subject_request_status_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/compliance/violations/:id/status", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.policyViolationStatusWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_policy_violation_status_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const policyViolationId = workerPathParam(c.req.param("id"));
+      const requestBody = await policyViolationStatusInputFromRequest(c.req.raw);
+      const violation = await updatePolicyViolationStatusInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        policyViolationId,
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          violation
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "policy_violation_status_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "policy_violation_status_unavailable",
           requestId,
           success: false
         },
