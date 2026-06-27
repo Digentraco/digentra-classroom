@@ -64,6 +64,7 @@ const env = {
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL: "false",
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL: "false",
+  ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL: "false",
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL: "false",
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL: "false",
@@ -453,6 +454,78 @@ function snapshotResourceCoreRow(overrides: QueryResultRow = {}): QueryResultRow
     subject: "english_language_arts",
     title: "Central Idea Practice",
     updated_at: new Date("2026-06-21T10:05:00.000Z"),
+    ...overrides
+  };
+}
+
+function generatedResourceFixture(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    answerKey: [
+      {
+        answer: "The central idea is supported by repeated details.",
+        explanation: "Students cite evidence from the passage.",
+        number: 1
+      }
+    ],
+    createdAt: "2026-06-21T10:00:00.000Z",
+    governance: {
+      checkedAt: "2026-06-21T10:00:30.000Z",
+      copyrightNotice: "Teacher-created classroom use only.",
+      evaluationId: "eval_resource_ela_central_idea",
+      flags: [],
+      modelProvider: "google",
+      provenance: {
+        inputFingerprint: "resource-fixture-fingerprint",
+        promptPolicyVersion: "digentra-resource-policy-2026-06",
+        source: "structured_prompt"
+      },
+      riskLevel: "low",
+      safetyNotice: "Reviewed for classroom suitability.",
+      status: "cleared",
+      teacherReviewRequired: false
+    },
+    gradeLevel: "Grade 4",
+    id: "resource_ela_central_idea",
+    input: {
+      colorMode: "black_white",
+      detailLevel: "standard",
+      difficulty: "medium",
+      gradeLevel: "Grade 4",
+      includeAnswerKey: true,
+      questionCount: 6,
+      resourceType: "worksheet",
+      subject: "english_language_arts",
+      topic: "Central idea",
+      visualStyle: "clean"
+    },
+    questions: [
+      {
+        answer: "Central idea",
+        number: 1,
+        question: "What is the central idea of the passage?",
+        type: "short_answer"
+      }
+    ],
+    resourceType: "worksheet",
+    sections: [
+      {
+        body: "Read the passage and identify the central idea.",
+        heading: "Close Reading",
+        items: ["Underline two supporting details."]
+      }
+    ],
+    studentInstructions: "Answer each question using evidence from the text.",
+    subject: "english_language_arts",
+    teacherNote: "Use this for small-group instruction.",
+    title: "Central Idea Practice",
+    vocabulary: [
+      {
+        definition: "The most important point in a text.",
+        term: "central idea"
+      }
+    ],
     ...overrides
   };
 }
@@ -1459,6 +1532,20 @@ function approvalStatusPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_APPROVAL_STATUS_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function approvalSubmissionPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -3158,6 +3245,9 @@ function fakePostgresClient(input: {
   failAuditLogIntegritySelect?: boolean;
   failAccessibilitySelect?: boolean;
   failAnalyticsSelect?: boolean;
+  failApprovalSubmissionAuditInsert?: boolean;
+  failApprovalSubmissionOperationalInsert?: boolean;
+  failApprovalSubmissionPolicyDecisionInsert?: boolean;
   failApprovalStatusApprovalSelect?: boolean;
   failApprovalStatusAuditInsert?: boolean;
   failApprovalStatusOperationalUpdate?: boolean;
@@ -3805,6 +3895,27 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_audit_log")
       ) {
         throw new Error("simulated student assignments audit insert failure");
+      }
+
+      if (
+        input.failApprovalSubmissionPolicyDecisionInsert &&
+        text.includes("INSERT INTO enterprise_policy_decisions")
+      ) {
+        throw new Error("simulated approval submission policy decision insert failure");
+      }
+
+      if (
+        input.failApprovalSubmissionOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records")
+      ) {
+        throw new Error("simulated approval submission operational insert failure");
+      }
+
+      if (
+        input.failApprovalSubmissionAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log")
+      ) {
+        throw new Error("simulated approval submission audit insert failure");
       }
 
       if (
@@ -16026,6 +16137,345 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "session_policy_exception_status_unavailable",
       requestId: "req_session_policy_exception_status_persist_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker approval submissions disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/approvals", {
+        body: JSON.stringify({
+          resource: generatedResourceFixture(),
+          resourceType: "worksheet",
+          subject: "english_language_arts",
+          title: "Central Idea Worksheet Review"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_approval_submission_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker approval submission bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/approvals", {
+        body: JSON.stringify({
+          resource: generatedResourceFixture(),
+          resourceType: "worksheet",
+          secret: "should_not_cross_boundary",
+          subject: "english_language_arts",
+          title: "Central Idea Worksheet Review"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      approvalSubmissionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("creates Worker approval submissions through Hyperdrive with policy decision and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof({
+      userId: "teacher_northview_001"
+    });
+    const now = "2026-06-25T14:45:00.000Z";
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_approval_submission_audit_hash"
+        }
+      ],
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "org_school_northview_elementary",
+          organizationUnitName: "Northview Elementary",
+          proof: sessionProof,
+          roles: ["teacher"]
+        })
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/approvals", {
+        body: JSON.stringify({
+          resource: generatedResourceFixture(),
+          resourceType: "worksheet",
+          riskFlags: ["District curriculum review"],
+          subject: "english_language_arts",
+          title: "Central Idea Worksheet Review"
+        }),
+        headers: {
+          "CF-Connecting-IP": "203.0.113.55",
+          "Content-Type": "application/json",
+          "User-Agent": "unit-approval-submission",
+          "X-Digentra-Request-Id": "req_approval_submission_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      approvalSubmissionPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        approval: {
+          id: string;
+          requesterId: string;
+          status: string;
+          tenantId: string;
+        };
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const policyInsert = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_policy_decisions")
+    );
+    const operationalWrites = calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditInserts = calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+    const approvalWrite = operationalWrites.find((call) => call.values?.[3] === "approval_request");
+    const taskWrite = operationalWrites.find((call) => call.values?.[3] === "review_task");
+    const notificationWrite = operationalWrites.find((call) => call.values?.[3] === "admin_notification");
+    const approvalPayload = approvalWrite?.values?.[15] as Record<string, unknown>;
+    const taskPayload = taskWrite?.values?.[15] as Record<string, unknown>;
+    const notificationPayload = notificationWrite?.values?.[15] as Record<string, unknown>;
+    const approvalId = String(approvalPayload.id);
+
+    expect(response.status).toBe(201);
+    expect(body).toEqual({
+      result: {
+        approval: expect.objectContaining({
+          id: expect.stringMatching(/^approval_\d+_[a-f0-9-]{8}$/),
+          requesterId: "teacher_northview_001",
+          status: "pending",
+          tenantId: "tenant_northview"
+        })
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain("token_hash");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["teacher"],
+      "approval.submit"
+    ]);
+    expect(policyInsert?.values?.[1]).toBe(expectedTenantUuid);
+    expect(policyInsert?.values?.[4]).toBe("teacher_northview_001");
+    expect(policyInsert?.values?.[5]).toBe("resource.share");
+    expect(policyInsert?.values?.[6]).toBe("require_approval");
+    expect(policyInsert?.values?.[7]).toBe("warning");
+    expect(policyInsert?.values?.[8]).toEqual([
+      "Tenant policy requires curriculum approval before school-wide sharing."
+    ]);
+    expect(policyInsert?.values?.[9]).toMatchObject({
+      allowed: false,
+      entityId: "resource_ela_central_idea",
+      entityType: "resource",
+      requiresApproval: true
+    });
+    expect(operationalWrites).toHaveLength(3);
+    expect(approvalPayload).toMatchObject({
+      id: approvalId,
+      organizationUnitId: "org_school_northview_elementary",
+      organizationUnitName: "Northview Elementary",
+      requestType: "resource",
+      requesterId: "teacher_northview_001",
+      requesterName: "Northview Admin",
+      resourceType: "worksheet",
+      riskFlags: ["District curriculum review"],
+      status: "pending",
+      subject: "english_language_arts",
+      submittedAt: now,
+      tenantId: "tenant_northview",
+      title: "Central Idea Worksheet Review"
+    });
+    expect(approvalWrite?.values?.[1]).toBe(expectedTenantUuid);
+    expect(approvalWrite?.values?.[2]).toBe(approvalId);
+    expect(approvalWrite?.values?.[4]).toBe("pending");
+    expect(approvalWrite?.values?.[14]).toBe(now);
+    expect(approvalWrite?.values?.[16]).toBe(operationalRecordPayloadDigest(approvalPayload));
+    expect(taskPayload).toMatchObject({
+      approvalId,
+      approvalRequestType: "resource",
+      assignedRole: "curriculum_lead",
+      dueAt: "2026-06-27T14:45:00.000Z",
+      id: `task_review_${approvalId}`,
+      notificationId: `notification_review_${approvalId}`,
+      organizationUnitId: "org_school_northview_elementary",
+      organizationUnitName: "Northview Elementary",
+      priority: "low",
+      slaHours: 48,
+      status: "open",
+      taskType: "resource_approval",
+      title: "Review Central Idea Worksheet Review"
+    });
+    expect(taskWrite?.values?.[4]).toBe("open");
+    expect(taskWrite?.values?.[11]).toBe("2026-06-27T14:45:00.000Z");
+    expect(notificationPayload).toMatchObject({
+      category: "review_queue",
+      entityId: `task_review_${approvalId}`,
+      entityType: "review_task",
+      id: `notification_review_${approvalId}`,
+      message: "Central Idea Worksheet Review is waiting for resource review.",
+      severity: "info",
+      status: "unread",
+      title: "Curriculum review queued"
+    });
+    expect(notificationWrite?.values?.[4]).toBe("unread");
+    expect(auditInserts.map((call) => call.values?.[5])).toEqual([
+      "policy.decision.recorded",
+      "review.task.created",
+      "approval.submitted"
+    ]);
+    expect(auditInserts[0]?.values?.[8]).toBeNull();
+    expect(auditInserts[0]?.values?.[9]).toBe("unit-approval-submission");
+    expect(auditInserts[0]?.values?.[11]).toBe("previous_approval_submission_audit_hash");
+    expect(auditInserts[2]?.values?.[11]).toMatch(/^worker_audit_/);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects template version Worker approval submissions without template authority fields", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/approvals", {
+        body: JSON.stringify({
+          requestType: "template_version",
+          resource: generatedResourceFixture(),
+          resourceType: "worksheet",
+          subject: "english_language_arts",
+          title: "Central Idea Template Review"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      approvalSubmissionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rolls back Worker approval submissions when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "teacher_northview_001"
+    });
+    const fakeClient = fakePostgresClient({
+      failApprovalSubmissionOperationalInsert: true,
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "org_school_northview_elementary",
+          organizationUnitName: "Northview Elementary",
+          proof: sessionProof,
+          roles: ["teacher"]
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T14:45:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/approvals", {
+        body: JSON.stringify({
+          resource: generatedResourceFixture(),
+          resourceType: "worksheet",
+          subject: "english_language_arts",
+          title: "Central Idea Worksheet Review"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_approval_submission_persist_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      approvalSubmissionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "approval_submission_unavailable",
+      requestId: "req_approval_submission_persist_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
