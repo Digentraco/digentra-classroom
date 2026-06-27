@@ -12,6 +12,10 @@ import {
   scopeEnterpriseSnapshotForActor,
   type EnterpriseSnapshotScopeActor
 } from "./enterpriseSnapshotScope";
+import {
+  sanitizeEnterpriseSnapshotSecrets as sanitizeSharedEnterpriseSnapshotSecrets,
+  scopeEnterpriseSnapshotForActor as scopeSharedEnterpriseSnapshotForActor
+} from "../../src/features/enterprise/enterpriseSnapshotSecurity";
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -59,6 +63,37 @@ function hiddenValue(...parts: string[]): string {
 }
 
 describe("enterprise snapshot scoping", () => {
+  it("keeps the Worker-safe shared snapshot security helpers in parity with the server helpers", () => {
+    const actor: EnterpriseSnapshotScopeActor = {
+      id: "teacher_001",
+      name: "Aylin Demir",
+      roles: ["teacher"],
+      organizationUnitId: "org_school_northview_elementary"
+    };
+    const snapshot = testSnapshot({
+      idpDirectorySyncJobs: [idpJobWithSecret()],
+      templates: [
+        template({
+          id: "template_same_school",
+          visibility: "school",
+          organizationUnitId: "org_school_northview_elementary"
+        }),
+        template({
+          id: "template_district",
+          visibility: "district",
+          organizationUnitId: "org_district_northview"
+        })
+      ]
+    });
+
+    expect(sanitizeSharedEnterpriseSnapshotSecrets(snapshot)).toEqual(
+      sanitizeEnterpriseSnapshotSecrets(snapshot)
+    );
+    expect(scopeSharedEnterpriseSnapshotForActor(snapshot, actor)).toEqual(
+      scopeEnterpriseSnapshotForActor(snapshot, actor)
+    );
+  });
+
   it("limits student snapshots to student-visible classroom data", () => {
     const actor: EnterpriseSnapshotScopeActor = {
       id: "student_001",

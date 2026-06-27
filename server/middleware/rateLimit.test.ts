@@ -278,6 +278,7 @@ describe("rate limit middleware", () => {
   });
 
   it("fails closed when the configured shared rate-limit store is unavailable", async () => {
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
     const unavailableStore: RateLimitStore = {
       increment: vi.fn().mockRejectedValue(new Error("database unavailable"))
     };
@@ -292,6 +293,10 @@ describe("rate limit middleware", () => {
       code: "rate_limit_unavailable",
       status: 503
     });
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining("\"code\":\"rate_limit_store_error\"")
+    );
+    expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining("database unavailable"));
   });
 
   it("writes distributed counters with atomic PostgreSQL upsert semantics", async () => {
@@ -322,6 +327,7 @@ describe("rate limit middleware", () => {
     expect(query).toHaveBeenCalledTimes(1);
     expect(String(query.mock.calls[0]?.[0])).toContain("ON CONFLICT (scope_key_hash, window_start_at)");
     expect(String(query.mock.calls[0]?.[0])).toContain("blocked_count");
+    expect(String(query.mock.calls[0]?.[0])).toContain("first_seen_at");
     expect(query.mock.calls[0]?.[1]).toEqual(
       expect.arrayContaining([
         "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -335,6 +341,8 @@ describe("rate limit middleware", () => {
         "req_pg_rate_limit"
       ])
     );
+    expect(query.mock.calls[0]?.[1]).toHaveLength(12);
+    expect(query.mock.calls[0]?.[1]?.[11]).toBe(Date.parse("2026-06-23T00:00:10.000Z"));
     expect(decision.allowed).toBe(false);
     expect(decision.backend).toBe("postgres");
     expect(decision.remaining).toBe(0);

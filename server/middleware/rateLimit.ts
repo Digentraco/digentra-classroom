@@ -260,6 +260,7 @@ export function createPostgresRateLimitStore(pool: Pool = getPostgresPool()): Ra
             request_count,
             blocked_count,
             last_request_id,
+            first_seen_at,
             last_seen_at,
             last_blocked_at
           )
@@ -268,6 +269,7 @@ export function createPostgresRateLimitStore(pool: Pool = getPostgresPool()): Ra
             1,
             CASE WHEN 1 > $9 THEN 1 ELSE 0 END,
             $11,
+            to_timestamp($12 / 1000.0),
             to_timestamp($12 / 1000.0),
             CASE WHEN 1 > $9 THEN to_timestamp($12 / 1000.0) ELSE NULL END
           )
@@ -430,7 +432,23 @@ export function createRateLimitMiddleware(
       }
 
       next();
-    } catch {
+    } catch (error) {
+      const postgresError =
+        typeof error === "object" && error !== null
+          ? (error as { code?: unknown; constraint?: unknown; message?: unknown })
+          : undefined;
+
+      console.warn(
+        JSON.stringify({
+          code: typeof postgresError?.code === "string" ? postgresError.code : "rate_limit_store_error",
+          constraint:
+            typeof postgresError?.constraint === "string" ? postgresError.constraint : undefined,
+          level: "warn",
+          message: "Rate limit store increment failed.",
+          reason: error instanceof Error ? error.message : "Rate limit store increment failed.",
+          requestId
+        })
+      );
       sendRateLimitUnavailable(request, response);
     }
   };
