@@ -137,6 +137,7 @@ function deprovisionSnapshot(): EnterpriseSnapshot {
 
 describe("enterprise repository identity access PostgreSQL authority", () => {
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.resetModules();
     vi.restoreAllMocks();
@@ -559,6 +560,8 @@ describe("enterprise repository identity access PostgreSQL authority", () => {
   });
 
   it("writes production invitation acceptance through PostgreSQL identity authority without JSON mutation", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(new Date("2026-06-20T12:00:00.000Z"));
     vi.stubEnv("APP_ENV", "production");
     vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
 
