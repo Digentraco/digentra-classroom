@@ -10993,3 +10993,31 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 406/406;
   `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
   passed; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-27: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/access-control/reviews/:id/complete`. The route
+  is production disabled by
+  `ENABLE_WORKER_ACCESS_REVIEW_COMPLETION_WRITE_MODEL=false` in Worker config
+  and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache mode,
+  missing Hyperdrive binding, missing tenant header, invalid path ids,
+  invalid/extra body fields, oversized completion payloads, invalid resolved
+  finding ids, already-completed reviews, future-created review rows, and
+  open critical findings before PostgreSQL mutation. The Worker transaction
+  sets `app.tenant_id`, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions` authority, requires `security.manage`,
+  locks the target `enterprise_access_reviews` row with `FOR UPDATE OF
+  reviews`, revalidates status, timestamps, roles, counts, and finding JSON,
+  updates only an open review to completed through `UPDATE ... RETURNING`,
+  verifies the returned row matches the requested review, completion note,
+  completion timestamp, and resolved finding count, and appends a sealed
+  `access.review.completed` audit entry before commit. Critical-finding
+  blocks, update failures, and operational failures roll back without leaking
+  the Hyperdrive connection string or token material. The response is
+  intentionally narrow (`{ success, result: { review } }`) and does not
+  return snapshot fallback data. Route inventory after this slice: Express
+  API 141 total (`GET` 44, write 97); Worker/Hono declarations 72 total;
+  Express-equivalent routes moved 68 total (`GET` 44, write 24); Express
+  remaining 73 total (`GET` 0, write 73). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 411/411;
+  `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
+  passed; `npm run lint` passed; and scoped `git diff --check` passed.

@@ -22,6 +22,7 @@ const env = {
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "true",
   ENABLE_WORKER_AUDIT_LOG_READ_MODEL: "false",
   ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL: "false",
+  ENABLE_WORKER_ACCESS_REVIEW_COMPLETION_WRITE_MODEL: "false",
   ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL: "false",
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL: "false",
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
@@ -1366,6 +1367,20 @@ function userRolesWritePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_USER_ROLES_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function accessReviewCompletionWritePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_ACCESS_REVIEW_COMPLETION_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_ACCESS_REVIEW_COMPLETION_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -3419,6 +3434,7 @@ function fakePostgresClient(input: {
   failAuditLogSelect?: boolean;
   failAuditLogIntegritySelect?: boolean;
   failAccessibilitySelect?: boolean;
+  failAccessReviewComplete?: boolean;
   failAccessReviewInsert?: boolean;
   failAnalyticsSelect?: boolean;
   failCurriculumStandardOperationalUpdate?: boolean;
@@ -3525,6 +3541,8 @@ function fakePostgresClient(input: {
   curriculumStandardDuplicateRows?: QueryResultRow[];
   curriculumStandardUpdateRows?: QueryResultRow[];
   accessReviewCountsRows?: QueryResultRow[];
+  accessReviewCompletionRows?: QueryResultRow[];
+  accessReviewCompleteRows?: QueryResultRow[];
   accessReviewInsertRows?: QueryResultRow[];
   accessReviewSessionRows?: QueryResultRow[];
   accessReviewUserRows?: QueryResultRow[];
@@ -4729,6 +4747,40 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.accessReviewPrivilegedRolePermissionRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_access_reviews reviews") &&
+        text.includes("FOR UPDATE OF reviews")
+      ) {
+        return {
+          rows: input.accessReviewCompletionRows ?? []
+        };
+      }
+
+      if (
+        input.failAccessReviewComplete &&
+        text.includes("UPDATE enterprise_access_reviews")
+      ) {
+        throw new Error("simulated access review completion failure");
+      }
+
+      if (text.includes("UPDATE enterprise_access_reviews")) {
+        const existing = input.accessReviewCompletionRows?.[0] ?? snapshotAccessReviewCoreRow();
+
+        return {
+          rows: input.accessReviewCompleteRows ??
+            [
+              {
+                ...existing,
+                completed_at: values?.[5],
+                completion_note: values?.[4],
+                findings: values?.[2],
+                resolved_finding_count: values?.[3],
+                status: "completed"
+              }
+            ]
         };
       }
 
@@ -18407,6 +18459,306 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "access_review_creation_unavailable",
       requestId: "req_access_review_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker access review completion disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/reviews/access_review_q2/complete", {
+        body: JSON.stringify({
+          completionNote: "Quarterly access review completed."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_access_review_completion_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker access review completion bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/reviews/access_review_q2/complete", {
+        body: JSON.stringify({
+          completionNote: "ok",
+          resolvedFindingIds: ["finding_valid"],
+          unsafe: "should_not_cross_boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      accessReviewCompletionWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("completes Worker access reviews through Hyperdrive with row lock and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T19:10:00.000Z";
+    const existingReview = snapshotAccessReviewCoreRow({
+      created_at: new Date("2026-06-20T08:00:00.000Z"),
+      findings: [
+        {
+          id: "finding_device_critical",
+          issue: "Active session is on an untrusted device.",
+          recommendedAction: "Require device attestation before attestation.",
+          severity: "critical",
+          status: "open",
+          userId: "user_teacher",
+          userName: "Teacher One",
+          userType: "session"
+        },
+        {
+          id: "finding_role_warning",
+          issue: "Reviewer role requires confirmation.",
+          recommendedAction: "Confirm reviewer access with the tenant owner.",
+          severity: "warning",
+          status: "open",
+          userId: "reviewer_001",
+          userName: "Review Lead",
+          userType: "role"
+        }
+      ]
+    });
+    const fakeClient = fakePostgresClient({
+      accessReviewCompletionRows: [existingReview],
+      latestAuditHashRows: [
+        {
+          hash: "previous_access_review_completion_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/reviews/access_review_q2/complete", {
+        body: JSON.stringify({
+          completionNote: "Quarterly privileged access reviewed and attested.",
+          resolvedFindingIds: ["finding_device_critical", "finding_device_critical"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-access-review-complete",
+          "X-Digentra-Request-Id": "req_access_review_complete_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      accessReviewCompletionWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        review: {
+          completedAt: string;
+          completionNote: string;
+          findings: { id: string; status: string }[];
+          resolvedFindingCount: number;
+          status: string;
+        };
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const selectCall = calls.find((call) =>
+      call.text.includes("FROM enterprise_access_reviews reviews") &&
+      call.text.includes("FOR UPDATE OF reviews")
+    );
+    const updateCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_access_reviews")
+    );
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(body.result.review).toMatchObject({
+      completedAt: now,
+      completionNote: "Quarterly privileged access reviewed and attested.",
+      resolvedFindingCount: 1,
+      status: "completed"
+    });
+    expect(body.result.review.findings).toEqual([
+      expect.objectContaining({ id: "finding_device_critical", status: "resolved" }),
+      expect.objectContaining({ id: "finding_role_warning", status: "open" })
+    ]);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(selectCall?.values).toEqual([expectedTenantUuid, "access_review_q2"]);
+    expect(updateCall?.values?.slice(0, 6)).toEqual([
+      expectedTenantUuid,
+      "access_review_q2",
+      body.result.review.findings,
+      1,
+      "Quarterly privileged access reviewed and attested.",
+      now
+    ]);
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_access_review_completed_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_access_review_complete_001",
+      "access.review.completed",
+      "enterprise",
+      "access_review_q2",
+      null,
+      "unit-access-review-complete",
+      {
+        completionNote: "Quarterly privileged access reviewed and attested.",
+        findingCount: 2,
+        openFindingCount: 1,
+        resolvedFindingCount: 1
+      },
+      "previous_access_review_completion_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("blocks Worker access review completion while critical findings remain open", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      accessReviewCompletionRows: [
+        snapshotAccessReviewCoreRow({
+          findings: [
+            {
+              id: "finding_device_critical",
+              issue: "Active session is on an untrusted device.",
+              recommendedAction: "Require device attestation before attestation.",
+              severity: "critical",
+              status: "open",
+              userType: "session"
+            }
+          ]
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:15:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/reviews/access_review_q2/complete", {
+        body: JSON.stringify({
+          completionNote: "Quarterly privileged access reviewed and attested."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      accessReviewCompletionWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "access_review_critical_findings_open",
+      success: false
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("UPDATE enterprise_access_reviews"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker access review completion when PostgreSQL update fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      accessReviewCompletionRows: [snapshotAccessReviewCoreRow()],
+      failAccessReviewComplete: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:20:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/reviews/access_review_q2/complete", {
+        body: JSON.stringify({
+          completionNote: "Quarterly privileged access reviewed and attested."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_access_review_complete_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      accessReviewCompletionWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "access_review_completion_unavailable",
+      requestId: "req_access_review_complete_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");

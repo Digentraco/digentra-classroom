@@ -39,6 +39,7 @@ type ApiWorkerBindings = {
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA?: string;
   ENABLE_WORKER_AUDIT_LOG_READ_MODEL?: string;
   ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL?: string;
+  ENABLE_WORKER_ACCESS_REVIEW_COMPLETION_WRITE_MODEL?: string;
   ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL?: string;
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
   ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
@@ -141,6 +142,7 @@ type ApiWorkerConfig = {
   releaseChannel: string;
   auditLogReadModelEnabled: boolean;
   auditLogIntegrityReadModelEnabled: boolean;
+  accessReviewCompletionWriteModelEnabled: boolean;
   accessReviewCreationWriteModelEnabled: boolean;
   accessibilityReadModelEnabled: boolean;
   analyticsReadModelEnabled: boolean;
@@ -382,6 +384,8 @@ type WorkerAccessReviewFinding = {
 };
 type WorkerAccessReview = {
   activeSessions: number;
+  completedAt?: string;
+  completionNote?: string;
   createdAt: string;
   deprovisionedAccounts: number;
   findings: WorkerAccessReviewFinding[];
@@ -396,6 +400,11 @@ type WorkerAccessReview = {
   tenantId: string;
   totalStaffAccounts: number;
   totalStudentAccounts: number;
+  resolvedFindingCount?: number;
+};
+type WorkerAccessReviewCompletionInput = {
+  completionNote: string;
+  resolvedFindingIds?: string[];
 };
 type WorkerAccessReviewCreationInput = {
   periodEnd?: string;
@@ -3099,6 +3108,18 @@ const workerPrivilegedReviewPermissions = [
 ] as const satisfies readonly EnterprisePermission[];
 const workerPrivilegedReviewPermissionSet =
   new Set<EnterprisePermission>(workerPrivilegedReviewPermissions);
+const workerAccessReviewFindingSeverities = new Set<AccessReviewFindingSeverity>([
+  "critical",
+  "info",
+  "warning"
+]);
+const workerAccessReviewFindingUserTypes = new Set<AccessReviewFindingUserType>([
+  "owner",
+  "role",
+  "session",
+  "student",
+  "teacher"
+]);
 const tenantWideTemplateRoles = new Set<EnterpriseRole>([
   "owner",
   "school_admin",
@@ -5146,6 +5167,63 @@ RETURNING external_key,
   findings,
   created_at
 `;
+const accessReviewForCompletionForUpdateSql = `
+SELECT reviews.external_key,
+  reviews.status,
+  reviews.period_start,
+  reviews.period_end,
+  reviewers.external_key AS reviewer_external_key,
+  reviews.reviewer_name,
+  reviews.reviewer_roles,
+  reviews.total_staff_accounts,
+  reviews.total_student_accounts,
+  reviews.active_sessions,
+  reviews.privileged_accounts,
+  reviews.deprovisioned_accounts,
+  reviews.findings,
+  reviews.resolved_finding_count,
+  reviews.completion_note,
+  reviews.completed_at,
+  reviews.created_at
+FROM enterprise_access_reviews reviews
+LEFT JOIN enterprise_users reviewers
+  ON reviewers.id = reviews.reviewer_user_id
+  AND reviewers.tenant_id = reviews.tenant_id
+  AND reviewers.deleted_at IS NULL
+WHERE reviews.tenant_id = $1
+  AND reviews.external_key = $2
+  AND reviews.deleted_at IS NULL
+FOR UPDATE OF reviews
+`;
+const accessReviewCompleteSql = `
+UPDATE enterprise_access_reviews
+SET status = 'completed',
+  findings = $3::jsonb,
+  resolved_finding_count = $4,
+  completion_note = $5,
+  completed_at = $6::timestamptz,
+  updated_at = $6::timestamptz
+WHERE tenant_id = $1
+  AND external_key = $2
+  AND status = 'open'
+  AND deleted_at IS NULL
+RETURNING external_key,
+  status,
+  period_start,
+  period_end,
+  reviewer_name,
+  reviewer_roles,
+  total_staff_accounts,
+  total_student_accounts,
+  active_sessions,
+  privileged_accounts,
+  deprovisioned_accounts,
+  findings,
+  resolved_finding_count,
+  completion_note,
+  completed_at,
+  created_at
+`;
 const studentAssignmentsStudentReadModelSql = `
 SELECT students.external_key AS student_external_key,
   students.name AS student_name,
@@ -5815,6 +5893,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     auditLogIntegrityReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL,
+      false
+    ),
+    accessReviewCompletionWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_ACCESS_REVIEW_COMPLETION_WRITE_MODEL,
       false
     ),
     accessReviewCreationWriteModelEnabled: boolEnabled(
@@ -7486,6 +7568,72 @@ async function accessReviewCreationInputFromRequest(
   return {
     ...(periodEnd ? { periodEnd } : {}),
     ...(periodStart ? { periodStart } : {})
+  };
+}
+
+async function accessReviewCompletionInputFromRequest(
+  request: Request
+): Promise<WorkerAccessReviewCompletionInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 65_536) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 65_536) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) => key !== "completionNote" && key !== "resolvedFindingIds")
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const completionNote = nonEmptyString(parsed.completionNote);
+
+  if (!completionNote || completionNote.length < 3 || completionNote.length > 800) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (parsed.resolvedFindingIds === undefined) {
+    return { completionNote };
+  }
+
+  if (!Array.isArray(parsed.resolvedFindingIds) || parsed.resolvedFindingIds.length > 200) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const resolvedFindingIds = Array.from(new Set(parsed.resolvedFindingIds.map((id) => {
+    const candidate = nonEmptyString(id);
+
+    if (!candidate || candidate.length > 140 || !workerPathParamPattern.test(candidate)) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    return candidate;
+  })));
+
+  return {
+    completionNote,
+    resolvedFindingIds
   };
 }
 
@@ -17144,6 +17292,268 @@ function assertAccessReviewPersisted(input: {
   }
 }
 
+function accessReviewRowText(value: unknown, authorityName: string, maxLength = 800): string {
+  const text = nonEmptyString(value);
+
+  if (!text || text.length > maxLength) {
+    throw new WorkerAuthorizationError(409, `${authorityName}_invalid`);
+  }
+
+  return text;
+}
+
+function accessReviewRowIso(value: unknown, authorityName: string): string {
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw new WorkerAuthorizationError(409, `${authorityName}_invalid`);
+  }
+
+  return timestamp;
+}
+
+function accessReviewRowOptionalIso(value: unknown, authorityName: string): string | undefined {
+  if (value === null || value === undefined) {
+    return undefined;
+  }
+
+  return accessReviewRowIso(value, authorityName);
+}
+
+function accessReviewRowCount(value: unknown, authorityName: string): number {
+  const parsed = typeof value === "number"
+    ? value
+    : typeof value === "string" && value.trim()
+      ? Number(value)
+      : Number.NaN;
+
+  if (!Number.isInteger(parsed) || parsed < 0) {
+    throw new WorkerAuthorizationError(409, `${authorityName}_invalid`);
+  }
+
+  return parsed;
+}
+
+function accessReviewRowStatus(value: unknown): "open" | "completed" {
+  const status = nonEmptyString(value);
+
+  if (status !== "open" && status !== "completed") {
+    throw new WorkerAuthorizationError(409, "access_review_status_invalid");
+  }
+
+  return status;
+}
+
+function accessReviewFindingStatus(value: unknown): "open" | "resolved" {
+  const status = nonEmptyString(value);
+
+  if (status !== "open" && status !== "resolved") {
+    throw new WorkerAuthorizationError(409, "access_review_finding_status_invalid");
+  }
+
+  return status;
+}
+
+function accessReviewFindingSeverity(value: unknown): AccessReviewFindingSeverity {
+  const severity = nonEmptyString(value);
+
+  if (!severity || !workerAccessReviewFindingSeverities.has(severity as AccessReviewFindingSeverity)) {
+    throw new WorkerAuthorizationError(409, "access_review_finding_severity_invalid");
+  }
+
+  return severity as AccessReviewFindingSeverity;
+}
+
+function accessReviewFindingUserType(value: unknown): AccessReviewFindingUserType {
+  const userType = nonEmptyString(value);
+
+  if (!userType || !workerAccessReviewFindingUserTypes.has(userType as AccessReviewFindingUserType)) {
+    throw new WorkerAuthorizationError(409, "access_review_finding_user_type_invalid");
+  }
+
+  return userType as AccessReviewFindingUserType;
+}
+
+function accessReviewFindingsFromRow(value: unknown): WorkerAccessReviewFinding[] {
+  if (!Array.isArray(value) || value.length > 500) {
+    throw new WorkerAuthorizationError(409, "access_review_findings_invalid");
+  }
+
+  return value.map((finding) => {
+    if (
+      !isRecord(finding) ||
+      Object.keys(finding).some((key) =>
+        ![
+          "id",
+          "issue",
+          "recommendedAction",
+          "severity",
+          "status",
+          "userId",
+          "userName",
+          "userType"
+        ].includes(key)
+      )
+    ) {
+      throw new WorkerAuthorizationError(409, "access_review_finding_invalid");
+    }
+
+    const userId = nonEmptyString(finding.userId);
+    const userName = nonEmptyString(finding.userName);
+
+    return {
+      id: accessReviewRowText(finding.id, "access_review_finding_id", 140),
+      issue: accessReviewRowText(finding.issue, "access_review_finding_issue", 500),
+      recommendedAction: accessReviewRowText(
+        finding.recommendedAction,
+        "access_review_finding_recommended_action",
+        500
+      ),
+      severity: accessReviewFindingSeverity(finding.severity),
+      status: accessReviewFindingStatus(finding.status),
+      ...(userId ? { userId } : {}),
+      ...(userName ? { userName } : {}),
+      userType: accessReviewFindingUserType(finding.userType)
+    };
+  });
+}
+
+function accessReviewResolvedFindingCount(value: unknown): number | undefined {
+  if (value === null || value === undefined) {
+    return undefined;
+  }
+
+  return accessReviewRowCount(value, "access_review_resolved_finding_count");
+}
+
+function workerAccessReviewFromRow(input: {
+  row: QueryResultRow;
+  tenantExternalKey: string;
+}): WorkerAccessReview {
+  const status = accessReviewRowStatus(input.row.status);
+  const completedAt = accessReviewRowOptionalIso(
+    input.row.completed_at,
+    "access_review_completed_at"
+  );
+  const completionNote = input.row.completion_note === null || input.row.completion_note === undefined
+    ? undefined
+    : accessReviewRowText(input.row.completion_note, "access_review_completion_note", 800);
+  const resolvedFindingCount = accessReviewResolvedFindingCount(
+    input.row.resolved_finding_count
+  );
+
+  return {
+    activeSessions: accessReviewRowCount(input.row.active_sessions, "access_review_active_sessions"),
+    ...(completedAt ? { completedAt } : {}),
+    ...(completionNote ? { completionNote } : {}),
+    createdAt: accessReviewRowIso(input.row.created_at, "access_review_created_at"),
+    deprovisionedAccounts: accessReviewRowCount(
+      input.row.deprovisioned_accounts,
+      "access_review_deprovisioned_accounts"
+    ),
+    findings: accessReviewFindingsFromRow(input.row.findings),
+    id: accessReviewRowText(input.row.external_key, "access_review_external_key", 160),
+    periodEnd: accessReviewRowIso(input.row.period_end, "access_review_period_end"),
+    periodStart: accessReviewRowIso(input.row.period_start, "access_review_period_start"),
+    privilegedAccounts: accessReviewRowCount(
+      input.row.privileged_accounts,
+      "access_review_privileged_accounts"
+    ),
+    ...(resolvedFindingCount !== undefined ? { resolvedFindingCount } : {}),
+    reviewerId: accessReviewRowText(
+      input.row.reviewer_external_key,
+      "access_review_reviewer_external_key",
+      160
+    ),
+    reviewerName: accessReviewRowText(input.row.reviewer_name, "access_review_reviewer_name", 120),
+    reviewerRoles: accessReviewUserRoles(input.row.reviewer_roles),
+    status,
+    tenantId: input.tenantExternalKey,
+    totalStaffAccounts: accessReviewRowCount(
+      input.row.total_staff_accounts,
+      "access_review_total_staff_accounts"
+    ),
+    totalStudentAccounts: accessReviewRowCount(
+      input.row.total_student_accounts,
+      "access_review_total_student_accounts"
+    )
+  };
+}
+
+function accessReviewFindingsWithResolvedIds(input: {
+  review: WorkerAccessReview;
+  resolvedFindingIds: Set<string>;
+}): WorkerAccessReviewFinding[] {
+  return input.review.findings.map((finding) =>
+    input.resolvedFindingIds.has(finding.id)
+      ? {
+          ...finding,
+          status: "resolved" as const
+        }
+      : finding
+  );
+}
+
+function assertWorkerAccessReviewCompletionAllowed(input: {
+  completionNote: string;
+  now: Date;
+  review: WorkerAccessReview;
+  nextFindings: WorkerAccessReviewFinding[];
+}): void {
+  if (input.review.status === "completed") {
+    throw new WorkerAuthorizationError(409, "access_review_already_completed");
+  }
+
+  if (timestampMs(input.review.createdAt)! > input.now.getTime()) {
+    throw new WorkerAuthorizationError(409, "access_review_temporal_integrity_violation");
+  }
+
+  if (!input.completionNote) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const openCriticalFindings = input.nextFindings.filter((finding) =>
+    finding.status === "open" && finding.severity === "critical"
+  );
+
+  if (openCriticalFindings.length) {
+    throw new WorkerAuthorizationError(409, "access_review_critical_findings_open");
+  }
+}
+
+function accessReviewCompletedAuditMetadata(input: {
+  completionNote: string;
+  nextFindings: WorkerAccessReviewFinding[];
+}): Record<string, string | number | boolean | null> {
+  return {
+    completionNote: input.completionNote,
+    findingCount: input.nextFindings.length,
+    openFindingCount: input.nextFindings.filter((finding) => finding.status === "open").length,
+    resolvedFindingCount: input.nextFindings.filter((finding) => finding.status === "resolved").length
+  };
+}
+
+function assertAccessReviewCompletionPersisted(input: {
+  completedAt: string;
+  completionNote: string;
+  resolvedFindingCount: number;
+  review: WorkerAccessReview | undefined;
+  reviewId: string;
+}): WorkerAccessReview {
+  if (
+    !input.review ||
+    input.review.id !== input.reviewId ||
+    input.review.status !== "completed" ||
+    input.review.completedAt !== input.completedAt ||
+    input.review.completionNote !== input.completionNote ||
+    input.review.resolvedFindingCount !== input.resolvedFindingCount
+  ) {
+    throw new WorkerAuthorizationError(409, "access_review_completion_not_persisted");
+  }
+
+  return input.review;
+}
+
 async function createAccessReviewInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -17290,6 +17700,157 @@ async function createAccessReviewInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "access_review_creation_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function completeAccessReviewInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAccessReviewCompletionInput;
+  requestId: string;
+  reviewId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerAccessReview> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const existingResult = await client.query(accessReviewForCompletionForUpdateSql, [
+      tenantUuid,
+      input.reviewId
+    ]);
+    const existingReview = existingResult.rows[0]
+      ? workerAccessReviewFromRow({
+          row: existingResult.rows[0],
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+
+    if (!existingReview) {
+      throw new WorkerAuthorizationError(404, "access_review_not_found");
+    }
+
+    const nextFindings = accessReviewFindingsWithResolvedIds({
+      resolvedFindingIds: new Set(input.requestBody.resolvedFindingIds ?? []),
+      review: existingReview
+    });
+
+    assertWorkerAccessReviewCompletionAllowed({
+      completionNote: input.requestBody.completionNote,
+      nextFindings,
+      now: input.now,
+      review: existingReview
+    });
+
+    const completedAt = input.now.toISOString();
+    const resolvedFindingCount = nextFindings.filter((finding) =>
+      finding.status === "resolved"
+    ).length;
+    const updateResult = await client.query(accessReviewCompleteSql, [
+      tenantUuid,
+      input.reviewId,
+      nextFindings,
+      resolvedFindingCount,
+      input.requestBody.completionNote,
+      completedAt
+    ]);
+    const completedReview = updateResult.rows[0]
+      ? workerAccessReviewFromRow({
+          row: {
+            ...updateResult.rows[0],
+            reviewer_external_key: existingReview.reviewerId
+          },
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+    const persistedReview = assertAccessReviewCompletionPersisted({
+      completedAt,
+      completionNote: input.requestBody.completionNote,
+      resolvedFindingCount,
+      review: completedReview,
+      reviewId: input.reviewId
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "access.review.completed",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: persistedReview.id,
+      entityType: "enterprise",
+      metadata: accessReviewCompletedAuditMetadata({
+        completionNote: input.requestBody.completionNote,
+        nextFindings
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return persistedReview;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "access_review_completion_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "access_review_completion_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -32536,6 +33097,104 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "access_review_creation_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/access-control/reviews/:id/complete", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.accessReviewCompletionWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_access_review_completion_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const reviewId = workerPathParam(c.req.param("id"));
+      const requestBody = await accessReviewCompletionInputFromRequest(c.req.raw);
+      const review = await completeAccessReviewInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        reviewId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          review
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "access_review_completion_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "access_review_completion_unavailable",
           requestId,
           success: false
         },
