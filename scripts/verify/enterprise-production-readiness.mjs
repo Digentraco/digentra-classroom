@@ -13,35 +13,6 @@ const includePostgres =
   process.argv.includes("--include-postgres") || process.argv.includes("--postgres-live");
 const protectedRelease = process.argv.includes("--protected-release");
 
-const staticDatabaseContractEnv = {
-  DATABASE_BACKUP_ENCRYPTION_KEY: "",
-  DATABASE_BACKUP_RETENTION_DAYS: "",
-  DATABASE_BACKUP_URL: "",
-  DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES: "",
-  DATABASE_MIGRATION_URL: "",
-  DATABASE_PITR_ENABLED: "",
-  DATABASE_PITR_RPO_MINUTES: "",
-  DATABASE_PITR_RTO_MINUTES: "",
-  DATABASE_RESTORE_ADMIN_URL: "",
-  DATABASE_RESTORE_URL: "",
-  DATABASE_RESTORE_DRILL_CADENCE_DAYS: "",
-  DATABASE_ROLE_DRILL_URL: "",
-  DATABASE_SSL: "",
-  DATABASE_URL: "",
-  DATABASE_WAL_ARCHIVE_ENABLED: "",
-  DB_CONNECTION_TIMEOUT_MS: "",
-  DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS: "",
-  DB_IDLE_TIMEOUT_MS: "",
-  DB_LOCK_TIMEOUT_MS: "",
-  DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS: "",
-  DB_MIGRATION_LOCK_TIMEOUT_MS: "",
-  DB_MIGRATION_STATEMENT_TIMEOUT_MS: "",
-  DB_POOL_MAX: "",
-  DB_STATEMENT_TIMEOUT_MS: "",
-  ENTERPRISE_STATE_BACKEND: "file",
-  REQUIRE_DB_ROLE_DRILL: ""
-};
-
 const staticRuntimeContractEnv = {
   ENTERPRISE_STATE_BACKEND: "file"
 };
@@ -331,7 +302,9 @@ const baseChecks = [
   },
   {
     command: ["run", "verify:enterprise-db"],
-    env: staticDatabaseContractEnv,
+    env: {
+      ENTERPRISE_STATE_BACKEND: "postgres"
+    },
     name: "enterprise-db",
     required: true,
     title: "Enterprise database readiness static contract"
@@ -1038,6 +1011,9 @@ function runCheck(check) {
 
   return new Promise((resolve) => {
     const startedAt = Date.now();
+    const timeoutMs = Number(
+      check.timeoutMs ?? process.env.ENTERPRISE_READINESS_CHECK_TIMEOUT_MS ?? 20 * 60 * 1000
+    );
     const checkEnv =
       includePostgres &&
       check.env !== postgresCheckEnv &&
@@ -1055,6 +1031,7 @@ function runCheck(check) {
       : {};
     const child = spawn(npmCommand, check.command, {
       cwd: rootDir,
+      detached: process.platform !== "win32",
       env: {
         ...process.env,
         ...checkEnv,
@@ -1067,6 +1044,33 @@ function runCheck(check) {
     let stdout = "";
     let stderr = "";
     let spawnError;
+    let timedOut = false;
+
+    const signalChild = (signal) => {
+      if (process.platform !== "win32" && Number.isInteger(child.pid)) {
+        try {
+          process.kill(-child.pid, signal);
+          return;
+        } catch (error) {
+          if (error?.code !== "ESRCH") {
+            child.kill(signal);
+          }
+          return;
+        }
+      }
+
+      child.kill(signal);
+    };
+
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      signalChild("SIGTERM");
+      setTimeout(() => {
+        if (child.exitCode === null) {
+          signalChild("SIGKILL");
+        }
+      }, 2_000).unref();
+    }, timeoutMs);
 
     child.stdout.on("data", (chunk) => {
       stdout += chunk.toString();
@@ -1081,7 +1085,8 @@ function runCheck(check) {
     });
 
     child.on("close", (code, signal) => {
-      const passed = code === 0 && !spawnError;
+      clearTimeout(timeout);
+      const passed = code === 0 && !spawnError && !timedOut;
 
       resolve({
         command: [npmCommand, ...check.command].join(" "),
@@ -1096,6 +1101,7 @@ function runCheck(check) {
         stderrExcerpt: excerpt(stderr),
         stdoutExcerpt: excerpt(stdout),
         title: check.title,
+        ...(timedOut ? { error: `Readiness check timed out after ${timeoutMs}ms.` } : {}),
         ...(spawnError ? { error: spawnError.message } : {})
       });
     });

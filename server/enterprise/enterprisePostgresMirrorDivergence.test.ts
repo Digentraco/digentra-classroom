@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import {
   assertNoEnterprisePostgresMirrorFailures,
   clearEnterprisePostgresMirrorFailure,
+  clearEnterprisePostgresMirrorFailures,
   enterprisePostgresMirrorFailurePath,
   recordEnterprisePostgresMirrorFailure
 } from "./enterprisePostgresMirrorDivergence";
@@ -75,5 +76,60 @@ describe("enterprise Postgres mirror divergence marker", () => {
     await expect(fs.stat(enterprisePostgresMirrorFailurePath(stateFilePath))).rejects.toMatchObject({
       code: "ENOENT"
     });
+  });
+
+  it("serializes concurrent marker clears so repaired scopes are not restored by stale writes", async () => {
+    process.env.ENTERPRISE_STATE_BACKEND = "postgres";
+    const stateFilePath = await createStatePath();
+
+    await recordEnterprisePostgresMirrorFailure({
+      error: new Error("identity failed"),
+      scope: "identity",
+      stateFilePath
+    });
+    await recordEnterprisePostgresMirrorFailure({
+      error: new Error("operational failed"),
+      scope: "operational",
+      stateFilePath
+    });
+
+    await Promise.all([
+      clearEnterprisePostgresMirrorFailure("identity", { stateFilePath }),
+      clearEnterprisePostgresMirrorFailure("operational", { stateFilePath })
+    ]);
+
+    await expect(
+      assertNoEnterprisePostgresMirrorFailures({ stateFilePath })
+    ).resolves.toBeUndefined();
+    await expect(fs.stat(enterprisePostgresMirrorFailurePath(stateFilePath))).rejects.toMatchObject({
+      code: "ENOENT"
+    });
+  });
+
+  it("clears a reconciled marker scope set without clearing unrelated pending failures", async () => {
+    process.env.ENTERPRISE_STATE_BACKEND = "postgres";
+    const stateFilePath = await createStatePath();
+
+    await recordEnterprisePostgresMirrorFailure({
+      error: new Error("identity failed"),
+      scope: "identity",
+      stateFilePath
+    });
+    await recordEnterprisePostgresMirrorFailure({
+      error: new Error("operational failed"),
+      scope: "operational",
+      stateFilePath
+    });
+    await recordEnterprisePostgresMirrorFailure({
+      error: new Error("learning failed"),
+      scope: "learning",
+      stateFilePath
+    });
+
+    await clearEnterprisePostgresMirrorFailures(["identity", "operational"], { stateFilePath });
+
+    await expect(
+      assertNoEnterprisePostgresMirrorFailures({ stateFilePath })
+    ).rejects.toThrow("learning");
   });
 });

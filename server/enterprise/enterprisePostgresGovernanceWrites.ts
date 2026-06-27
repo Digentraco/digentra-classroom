@@ -9,7 +9,10 @@ import type {
   PolicyDecision
 } from "../../src/features/enterprise/types";
 import { loadState } from "./enterpriseRepositoryKernel";
-import { mirrorEnterpriseIdentityStateToPostgres } from "./enterprisePostgresIdentityWrites";
+import {
+  mirrorEnterpriseIdentityStateToPostgres,
+  syncAuditLog
+} from "./enterprisePostgresIdentityWrites";
 import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
 import { enterpriseJsonStringForPostgres } from "./enterprisePersistenceJson";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
@@ -310,6 +313,66 @@ export async function mirrorEnterpriseGovernanceStateToPostgres(
     await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client);
     await syncEnterpriseGovernanceSnapshotToPostgres(snapshot, client);
   }, getPostgresPool());
+}
+
+export async function persistAiGenerationPolicyPreflightToPostgres(input: {
+  auditLog: AuditLogEntry[];
+  snapshot: EnterpriseSnapshot;
+  client?: PoolClient;
+}): Promise<EnterpriseSnapshot> {
+  const persist = async (client: PoolClient) => {
+    const tenantId = await resolveTenantId(client, input.snapshot.tenant.id);
+    const policyDecisionIds = new Set(
+      input.auditLog
+        .filter((entry) => entry.action === "policy.decision.recorded")
+        .map((entry) => entry.entityId)
+        .filter((entityId): entityId is string => typeof entityId === "string" && entityId.length > 0)
+    );
+    const policyDecisions = input.snapshot.policyDecisions.filter((decision) =>
+      policyDecisionIds.has(decision.id)
+    );
+
+    await syncPolicyDecisions(client, tenantId, policyDecisions);
+    await syncAuditLog(client, tenantId, input.auditLog);
+  };
+
+  if (input.client) {
+    await persist(input.client);
+  } else {
+    await withPostgresTransaction(persist, getPostgresPool());
+  }
+
+  return input.snapshot;
+}
+
+export async function persistAiSafetyEvaluationRecordToPostgres(input: {
+  auditLog: AuditLogEntry[];
+  snapshot: EnterpriseSnapshot;
+  client?: PoolClient;
+}): Promise<EnterpriseSnapshot> {
+  const persist = async (client: PoolClient) => {
+    const tenantId = await resolveTenantId(client, input.snapshot.tenant.id);
+    const evaluationIds = new Set(
+      input.auditLog
+        .filter((entry) => entry.action === "ai.safety.evaluated")
+        .map((entry) => entry.entityId)
+        .filter((entityId): entityId is string => typeof entityId === "string" && entityId.length > 0)
+    );
+    const evaluations = input.snapshot.aiSafetyEvaluations.filter((evaluation) =>
+      evaluationIds.has(evaluation.id)
+    );
+
+    await syncAiSafetyEvaluations(client, tenantId, evaluations);
+    await syncAuditLog(client, tenantId, input.auditLog);
+  };
+
+  if (input.client) {
+    await persist(input.client);
+  } else {
+    await withPostgresTransaction(persist, getPostgresPool());
+  }
+
+  return input.snapshot;
 }
 
 export async function maybeMirrorEnterpriseGovernanceSnapshotToPostgres(

@@ -1020,7 +1020,7 @@ const sourceContracts = [
           "database-observability-snapshot",
           "runRestoreDrillMigrationSql",
           "if (migration.noTransaction) {",
-          "splitMigrationSqlStatements(sql)",
+          "splitMigrationSqlStatements(restoreSql)",
           "audit-log-append-only-postgres",
           "core-foundation-integrity-postgres",
           "tenant-relationship-integrity-postgres",
@@ -2037,8 +2037,10 @@ const sourceContracts = [
         name: "learning-generated-resource-postgres-auditlog-authority",
         tokens: [
           "auditLog?: AuditLogEntry[]",
-          "const auditLogForMirror = auditLog ?? (await loadState({ bypassCache: true })).auditLog",
-          "await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLogForMirror, client)"
+          "const auditLogForMirror = auditLog ?? []",
+          "await syncAuditLog(client, tenantId, auditLogForMirror)",
+          "await upsertResourceMirrorRow(",
+          "await syncAiSafetyEvaluations(client, tenantId, [evaluation])"
         ]
       }
     ]
@@ -5768,7 +5770,7 @@ const sourceContracts = [
         tokens: [
           "function shouldUsePostgresAuthoritativeAiPolicyPreflightWrites",
           "persistAiGenerationPolicyPreflightToPostgres: async ({ auditLog, snapshot }) =>",
-          "await mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog)",
+          "return persistAiGenerationPolicyPreflightToPostgres({ auditLog, snapshot })",
           "if (!shouldUsePostgresAuthoritativeAiPolicyPreflightWrites()) {",
           "await maybeMirrorEnterpriseGovernanceSnapshotToPostgres(result.snapshot)"
         ]
@@ -5787,7 +5789,7 @@ const sourceContracts = [
           "runAiGenerationPolicyPreflightWorkflow",
           "persistAiGenerationPolicyPreflightToPostgres",
           "expect(runAiGenerationPolicyPreflightWorkflow).toHaveBeenCalledTimes(1)",
-          "expect(mirrorEnterpriseGovernanceStateToPostgres).toHaveBeenCalledTimes(1)",
+          "expect(persistAiGenerationPolicyPreflightToPostgres).toHaveBeenCalledTimes(1)",
           "expect(maybeMirrorEnterpriseGovernanceSnapshotToPostgres).not.toHaveBeenCalled()"
         ]
       }
@@ -5857,7 +5859,7 @@ const sourceContracts = [
           "function shouldUsePostgresAuthoritativeAiSafetyEvaluationWrites",
           "createPostgresAuthoritativeStateAdapter",
           "persist: ({ auditLog, snapshot }) =>",
-          "mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog)",
+          "persistAiSafetyEvaluationRecordToPostgres({ auditLog, snapshot })",
           "enterpriseStateFileFromPostgresSnapshot({ snapshot: baseSnapshot })",
           "postgresState?.updateState ?? updateState",
           "postgresState?.getAuditLog()"
@@ -5874,7 +5876,7 @@ const sourceContracts = [
         tokens: [
           "records production AI safety evaluations through PostgreSQL authority without JSON mutation",
           "Production AI safety evaluation must not update JSON state.",
-          "expect(mirrorEnterpriseGovernanceStateToPostgres).toHaveBeenCalledTimes(1)",
+          "expect(persistAiSafetyEvaluationRecordToPostgres).toHaveBeenCalledWith",
           "expect(maybeMirrorGeneratedResourceToPostgres).toHaveBeenCalledWith"
         ]
       }
@@ -7370,7 +7372,8 @@ const sourceContracts = [
         tokens: [
           "function shouldUsePostgresAuthoritativeCompliancePolicyRuleWrites",
           "persistCompliancePolicyRuleUpdateToPostgres: async ({ auditLog, snapshot }) =>",
-          "await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog)",
+          "await persistEnterpriseOperationalRecordsToPostgres({",
+          "recordType: \"compliance_policy\"",
           "if (shouldUsePostgresAuthoritativeCompliancePolicyRuleWrites()) {",
           "return snapshot;",
           "return maybeMirrorEnterpriseOperationalSnapshotToPostgres(snapshot)"
@@ -7386,11 +7389,12 @@ const sourceContracts = [
         name: "compliance-policy-repository-postgres-authoritative-writer-tests",
         tokens: [
           "routes production compliance policy rule updates through PostgreSQL authority without mirror fallback",
-          "Production compliance policy updates must not use mirror fallback.",
+          "Production compliance policy updates must not use full operational mirror.",
           "runCompliancePolicyRuleUpdateWorkflow",
           "persistCompliancePolicyRuleUpdateToPostgres",
+          "persistEnterpriseOperationalRecordsToPostgres",
           "expect(runCompliancePolicyRuleUpdateWorkflow).toHaveBeenCalledTimes(1)",
-          "expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(1)",
+          "expect(mirrorEnterpriseOperationalStateToPostgres).not.toHaveBeenCalled()",
           "expect(maybeMirrorEnterpriseOperationalSnapshotToPostgres).not.toHaveBeenCalled()"
         ]
       }
@@ -9047,7 +9051,7 @@ const sourceContracts = [
           "verify:enterprise-db",
           "verify:enterprise-database-promotion-evidence",
           "enterprise-db",
-          "staticDatabaseContractEnv",
+          "postgresProfileStaticCheckEnv",
           "ENTERPRISE_STATE_BACKEND: \"file\"",
           "staticRuntimeContractEnv",
           "Enterprise database readiness static contract",
@@ -9465,17 +9469,34 @@ function runPackageScript(scriptName) {
 }
 
 function runPackageScriptWithLocalPostgresEnv(scriptName) {
-  const command = process.execPath;
+  const databaseUrl = process.env.DATABASE_URL?.trim();
+  const isLocalDatabase = (() => {
+    if (!databaseUrl) {
+      return false;
+    }
+
+    try {
+      const parsed = new URL(databaseUrl);
+
+      return ["127.0.0.1", "localhost"].includes(parsed.hostname);
+    } catch {
+      return false;
+    }
+  })();
   const localPostgresEnvWrapper = "scripts/dev/run-with-local-postgres-env.mjs";
   const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
-  const args = [localPostgresEnvWrapper, "--", npmCommand, "run", scriptName];
+  const command = isLocalDatabase ? process.execPath : npmCommand;
+  const args = isLocalDatabase
+    ? [localPostgresEnvWrapper, "--", npmCommand, "run", scriptName]
+    : ["run", scriptName];
   const startedAt = Date.now();
   const result = spawnSync(command, args, {
     cwd: rootDir,
     encoding: "utf8",
     env: {
       ...process.env,
-      CI: "true"
+      CI: "true",
+      ENTERPRISE_STATE_BACKEND: "postgres"
     },
     maxBuffer: 1024 * 1024 * 20
   });
@@ -9483,10 +9504,11 @@ function runPackageScriptWithLocalPostgresEnv(scriptName) {
 
   return {
     command: [command, ...args].join(" "),
+    connectionMode: isLocalDatabase ? "local-postgres-wrapper" : "current-postgres-env",
     durationMs: Date.now() - startedAt,
     error: result.error?.message,
     exitCode: result.status,
-    localPostgresEnvWrapper,
+    localPostgresEnvWrapper: isLocalDatabase ? localPostgresEnvWrapper : undefined,
     outputTail: outputTail(output),
     scriptName,
     signal: result.signal
@@ -10626,7 +10648,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "109_runtime_schema_migration_observability_grant.sql";
+  const expectedLatestMigration = "112_runtime_role_grant_restore_drill_reconciliation.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

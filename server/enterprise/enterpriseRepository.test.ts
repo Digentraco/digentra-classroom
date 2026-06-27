@@ -546,8 +546,8 @@ describe("enterprise repository hardening", () => {
         tenantId: actor.tenantId
       })
     );
-    const mirrorEnterpriseGovernanceStateToPostgres = vi.fn(
-      async (_snapshot: EnterpriseSnapshot, _auditLog: AuditLogEntry[]) => undefined
+    const persistAiSafetyEvaluationRecordToPostgres = vi.fn(
+      async (input: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) => input.snapshot
     );
     const maybeMirrorGeneratedResourceToPostgres = vi.fn(
       async (
@@ -582,7 +582,7 @@ describe("enterprise repository hardening", () => {
 
       return {
         ...original,
-        mirrorEnterpriseGovernanceStateToPostgres
+        persistAiSafetyEvaluationRecordToPostgres
       };
     });
     vi.doMock("./enterprisePostgresLearningWrites", async (importOriginal) => {
@@ -606,22 +606,22 @@ describe("enterprise repository hardening", () => {
         tenantId: ownerActor.tenantId
       })
     );
-    expect(mirrorEnterpriseGovernanceStateToPostgres).toHaveBeenCalledWith(
-      expect.objectContaining({
+    expect(persistAiSafetyEvaluationRecordToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "ai.safety.evaluated",
+          entityId: "ai_eval_repo_pg"
+        })
+      ],
+      snapshot: expect.objectContaining({
         aiSafetyEvaluations: [
           expect.objectContaining({
             id: "ai_eval_repo_pg",
             resourceId: "resource_repo_pg"
           })
         ]
-      }),
-      [
-        expect.objectContaining({
-          action: "ai.safety.evaluated",
-          entityId: "ai_eval_repo_pg"
-        })
-      ]
-    );
+      })
+    });
     expect(maybeMirrorGeneratedResourceToPostgres).toHaveBeenCalledWith(
       expect.objectContaining({
         aiSafetyEvaluations: [
@@ -1041,7 +1041,9 @@ describe("enterprise repository hardening", () => {
       },
       snapshot: decisionSnapshot
     } as unknown as AiGenerationPolicyPreflightResult;
-    const mirrorEnterpriseGovernanceStateToPostgres = vi.fn(async () => undefined);
+    const persistAiGenerationPolicyPreflightToPostgres = vi.fn(
+      async (input: { auditLog: AuditLogEntry[]; snapshot: EnterpriseSnapshot }) => input.snapshot
+    );
     const maybeMirrorEnterpriseGovernanceSnapshotToPostgres = vi.fn(async () => {
       throw new Error("Production AI policy preflight must not use governance mirror fallback.");
     });
@@ -1098,7 +1100,7 @@ describe("enterprise repository hardening", () => {
 
       return {
         ...original,
-        mirrorEnterpriseGovernanceStateToPostgres,
+        persistAiGenerationPolicyPreflightToPostgres,
         maybeMirrorEnterpriseGovernanceSnapshotToPostgres
       };
     });
@@ -1113,16 +1115,16 @@ describe("enterprise repository hardening", () => {
 
     expect(result).toBe(preflightResult);
     expect(runAiGenerationPolicyPreflightWorkflow).toHaveBeenCalledTimes(1);
-    expect(mirrorEnterpriseGovernanceStateToPostgres).toHaveBeenCalledTimes(1);
-    expect(mirrorEnterpriseGovernanceStateToPostgres).toHaveBeenCalledWith(
-      decisionSnapshot,
-      expect.arrayContaining([
+    expect(persistAiGenerationPolicyPreflightToPostgres).toHaveBeenCalledTimes(1);
+    expect(persistAiGenerationPolicyPreflightToPostgres).toHaveBeenCalledWith({
+      auditLog: expect.arrayContaining([
         expect.objectContaining({
           action: "policy.decision.recorded",
           tenantId: ownerActor.tenantId
         })
-      ])
-    );
+      ]),
+      snapshot: decisionSnapshot
+    });
     expect(maybeMirrorEnterpriseGovernanceSnapshotToPostgres).not.toHaveBeenCalled();
   });
 
@@ -1557,11 +1559,11 @@ describe("enterprise repository hardening", () => {
     vi.resetModules();
 
     const baseSnapshot = clone(enterpriseSnapshot);
-    const mirrorEnterpriseOperationalStateToPostgres = vi.fn(async () => ({
-      collections: 1,
-      records: 1,
-      singletons: 0
-    }));
+    const policyId = baseSnapshot.compliancePolicies[0]?.id ?? "policy_ai_generation_preflight";
+    const mirrorEnterpriseOperationalStateToPostgres = vi.fn(async () => {
+      throw new Error("Production compliance policy updates must not use full operational mirror.");
+    });
+    const persistEnterpriseOperationalRecordsToPostgres = vi.fn(async () => []);
     const maybeMirrorEnterpriseOperationalSnapshotToPostgres = vi.fn(async () => {
       throw new Error("Production compliance policy updates must not use mirror fallback.");
     });
@@ -1581,7 +1583,7 @@ describe("enterprise repository hardening", () => {
         expect(input.baseSnapshot).toBe(baseSnapshot);
         expect(input.request).toEqual({
           effect: "block",
-          id: "policy_privacy_retention",
+          id: policyId,
           severity: "critical",
           status: "enabled"
         });
@@ -1594,9 +1596,9 @@ describe("enterprise repository hardening", () => {
               actorName: ownerActor.name,
               actorRoles: ownerActor.roles,
               createdAt: "2026-06-18T00:00:00.000Z",
-              entityId: "policy_privacy_retention",
+              entityId: policyId,
               entityType: "policy",
-              id: "audit_policy_privacy_retention",
+              id: `audit_${policyId}`,
               metadata: {},
               tenantId: ownerActor.tenantId
             }
@@ -1624,7 +1626,8 @@ describe("enterprise repository hardening", () => {
       return {
         ...original,
         mirrorEnterpriseOperationalStateToPostgres,
-        maybeMirrorEnterpriseOperationalSnapshotToPostgres
+        maybeMirrorEnterpriseOperationalSnapshotToPostgres,
+        persistEnterpriseOperationalRecordsToPostgres
       };
     });
 
@@ -1634,7 +1637,7 @@ describe("enterprise repository hardening", () => {
       updateCompliancePolicyRule(
         {
           effect: "block",
-          id: "policy_privacy_retention",
+          id: policyId,
           severity: "critical",
           status: "enabled"
         },
@@ -1644,7 +1647,23 @@ describe("enterprise repository hardening", () => {
     ).resolves.toBe(baseSnapshot);
 
     expect(runCompliancePolicyRuleUpdateWorkflow).toHaveBeenCalledTimes(1);
-    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(1);
+    expect(mirrorEnterpriseOperationalStateToPostgres).not.toHaveBeenCalled();
+    expect(persistEnterpriseOperationalRecordsToPostgres).toHaveBeenCalledTimes(1);
+    expect(persistEnterpriseOperationalRecordsToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "policy.rule.updated",
+          entityId: policyId
+        })
+      ],
+      records: [
+        expect.objectContaining({
+          externalKey: policyId,
+          recordType: "compliance_policy"
+        })
+      ],
+      tenantExternalKey: baseSnapshot.tenant.id
+    });
     expect(maybeMirrorEnterpriseOperationalSnapshotToPostgres).not.toHaveBeenCalled();
   });
 

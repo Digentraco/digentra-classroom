@@ -66,13 +66,16 @@ import {
   mirrorEnterpriseOperationalStateToPostgres,
   maybeMirrorEnterpriseOperationalResultToPostgres,
   maybeMirrorEnterpriseOperationalSnapshotToPostgres,
+  persistEnterpriseOperationalRecordsToPostgres,
   syncEnterpriseOperationalRecordsSnapshotToPostgres
 } from "./enterprisePostgresOperationalRecords";
 import { mirrorEnterpriseIdentityStateToPostgres } from "./enterprisePostgresIdentityWrites";
 import { mirrorTenantAdminSnapshotToPostgres } from "./enterprisePostgresTenantAdminWrites";
 import {
   mirrorEnterpriseGovernanceStateToPostgres,
-  maybeMirrorEnterpriseGovernanceSnapshotToPostgres
+  maybeMirrorEnterpriseGovernanceSnapshotToPostgres,
+  persistAiSafetyEvaluationRecordToPostgres,
+  persistAiGenerationPolicyPreflightToPostgres
 } from "./enterprisePostgresGovernanceWrites";
 import {
   maybeMirrorGeneratedResourceToPostgres,
@@ -269,11 +272,11 @@ function shouldUsePostgresAuthoritativeAiSafetyReadinessWrites(): boolean {
 }
 
 function shouldUsePostgresAuthoritativeAiSafetyEvaluationWrites(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function shouldUsePostgresAuthoritativeAiPolicyPreflightWrites(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function shouldUsePostgresAuthoritativeLaunchReadinessWrites(): boolean {
@@ -301,7 +304,7 @@ function shouldUsePostgresAuthoritativeReportExportWrites(): boolean {
 }
 
 function shouldUsePostgresAuthoritativeCompliancePolicyRuleWrites(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function shouldUsePostgresAuthoritativeAdminNotificationStatusWrites(): boolean {
@@ -557,7 +560,7 @@ export async function recordAiSafetyEvaluation(
   const postgresState = shouldUsePostgresAuthoritativeAiSafetyEvaluationWrites()
     ? createPostgresAuthoritativeStateAdapter({
         persist: ({ auditLog, snapshot }) =>
-          mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog),
+          persistAiSafetyEvaluationRecordToPostgres({ auditLog, snapshot }),
         state: baseSnapshot
           ? enterpriseStateFileFromPostgresSnapshot({ snapshot: baseSnapshot })
           : await loadPostgresAuthoritativeRepositoryState()
@@ -592,8 +595,7 @@ export async function enforceAiGenerationPolicyPreflight(
       assertTenantScoped,
       createAuditLogEntry,
       persistAiGenerationPolicyPreflightToPostgres: async ({ auditLog, snapshot }) => {
-        await mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog);
-        return snapshot;
+        return persistAiGenerationPolicyPreflightToPostgres({ auditLog, snapshot });
       },
       updateState
     },
@@ -1619,7 +1621,24 @@ export async function updateCompliancePolicyRule(
       createAuditLogEntry,
       loadState,
       persistCompliancePolicyRuleUpdateToPostgres: async ({ auditLog, snapshot }) => {
-        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
+        const policyIds = new Set(
+          auditLog
+            .filter((entry) => entry.action === "policy.rule.updated")
+            .map((entry) => entry.entityId)
+            .filter((entityId): entityId is string => typeof entityId === "string" && entityId.length > 0)
+        );
+        const policies = snapshot.compliancePolicies.filter((policy) => policyIds.has(policy.id));
+
+        await persistEnterpriseOperationalRecordsToPostgres({
+          auditLog,
+          records: policies.map((policy, orderIndex) => ({
+            externalKey: policy.id,
+            orderIndex,
+            payload: policy as unknown as Record<string, unknown>,
+            recordType: "compliance_policy"
+          })),
+          tenantExternalKey: snapshot.tenant.id
+        });
         return snapshot;
       },
       updateState

@@ -12,6 +12,7 @@ import type {
   EnterpriseAiOperationsEvidenceStatus
 } from "../../src/features/enterprise/enterpriseAiJobs";
 import { loadState } from "./enterpriseRepositoryKernel";
+import { syncAuditLog } from "./enterprisePostgresIdentityWrites";
 import { mirrorEnterpriseGovernanceStateToPostgres } from "./enterprisePostgresGovernanceWrites";
 import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
 import { enterpriseJsonForPostgres } from "./enterprisePersistenceJson";
@@ -666,9 +667,18 @@ export async function upsertEnterpriseOperationalRecordsToPostgres(input: {
   records: OperationalRecordUpsertInput[];
   tenantExternalKey: string;
 }): Promise<OperationalRecordUpsertResult[]> {
+  return persistEnterpriseOperationalRecordsToPostgres(input);
+}
+
+export async function persistEnterpriseOperationalRecordsToPostgres(input: {
+  auditLog?: AuditLogEntry[];
+  client?: PoolClient;
+  records: OperationalRecordUpsertInput[];
+  tenantExternalKey: string;
+}): Promise<OperationalRecordUpsertResult[]> {
   assertOperationalRecordsUpsertInput(input);
 
-  return withPostgresTransaction(async (client) => {
+  const persist = async (client: PoolClient) => {
     const tenantId = await resolveTenantId(client, input.tenantExternalKey);
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
     const results: OperationalRecordUpsertResult[] = [];
@@ -689,8 +699,18 @@ export async function upsertEnterpriseOperationalRecordsToPostgres(input: {
       });
     }
 
+    if (input.auditLog?.length) {
+      await syncAuditLog(client, tenantId, input.auditLog);
+    }
+
     return results;
-  }, getPostgresPool());
+  };
+
+  if (input.client) {
+    return persist(input.client);
+  }
+
+  return withPostgresTransaction(persist, getPostgresPool());
 }
 
 async function syncOperationalCollection(

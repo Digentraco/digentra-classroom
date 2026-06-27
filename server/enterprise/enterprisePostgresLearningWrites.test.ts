@@ -230,4 +230,22 @@ describe("learning PostgreSQL mirror lifecycle", () => {
     expect(source).not.toContain("mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);");
     expect(source).not.toContain("syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);");
   });
+
+  it("keeps runtime generated-resource persistence narrow instead of replaying full mirrors", () => {
+    const source = readFileSync(
+      new URL("./enterprisePostgresLearningWrites.ts", import.meta.url),
+      "utf8"
+    );
+    const start = source.indexOf("export async function maybeMirrorGeneratedResourceToPostgres");
+    const end = source.indexOf("export async function maybeMirrorEnterpriseLearningResultToPostgres");
+    const runtimeMirrorSource = source.slice(start, end);
+
+    expect(runtimeMirrorSource).toContain("const auditLogForMirror = auditLog ?? []");
+    expect(runtimeMirrorSource).toContain("syncAuditLog(client, tenantId, auditLogForMirror)");
+    expect(runtimeMirrorSource).toContain("upsertResourceMirrorRow(");
+    expect(runtimeMirrorSource).toContain("syncAiSafetyEvaluations(client, tenantId, [evaluation])");
+    expect(runtimeMirrorSource).not.toContain("mirrorEnterpriseIdentityStateToPostgres");
+    expect(runtimeMirrorSource).not.toContain("syncEnterpriseOperationalRecordsSnapshotToPostgres");
+    expect(runtimeMirrorSource).not.toContain("loadState({ bypassCache: true })");
+  });
 });

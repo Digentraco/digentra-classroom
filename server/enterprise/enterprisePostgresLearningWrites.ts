@@ -13,7 +13,10 @@ import {
   syncAiSafetyEvaluations,
   syncEnterpriseGovernanceSnapshotToPostgres
 } from "./enterprisePostgresGovernanceWrites";
-import { mirrorEnterpriseIdentityStateToPostgres } from "./enterprisePostgresIdentityWrites";
+import {
+  mirrorEnterpriseIdentityStateToPostgres,
+  syncAuditLog
+} from "./enterprisePostgresIdentityWrites";
 import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
 import { syncEnterpriseOperationalRecordsSnapshotToPostgres } from "./enterprisePostgresOperationalRecords";
 import { enterpriseJsonStringForPostgres } from "./enterprisePersistenceJson";
@@ -592,21 +595,18 @@ export async function maybeMirrorGeneratedResourceToPostgres(
         throw new Error("Generated resource AI safety evaluation was not found for PostgreSQL mirror.");
       }
 
-      const auditLogForMirror = auditLog ?? (await loadState({ bypassCache: true })).auditLog;
+      const auditLogForMirror = auditLog ?? [];
 
       await withPostgresTransaction(async (client) => {
-        await mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLogForMirror, client);
-
         const tenantId = await resolveTenantId(client, snapshot.tenant.id);
         await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+        await syncAuditLog(client, tenantId, auditLogForMirror);
         await upsertResourceMirrorRow(
           client,
           tenantId,
           buildGeneratedResourceMirrorRow(resource, actor)
         );
         await syncAiSafetyEvaluations(client, tenantId, [evaluation]);
-
-        await syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot, client);
       }, getPostgresPool());
 
       return snapshot;

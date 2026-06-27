@@ -7,6 +7,8 @@ import type {
 } from "../../src/features/enterprise/types";
 import {
   buildGovernanceMirrorSummary,
+  persistAiSafetyEvaluationRecordToPostgres,
+  persistAiGenerationPolicyPreflightToPostgres,
   syncEnterpriseGovernanceSnapshotToPostgres,
   syncAiSafetyEvaluations
 } from "./enterprisePostgresGovernanceWrites";
@@ -149,6 +151,136 @@ describe("governance PostgreSQL mirror lifecycle", () => {
     ]) {
       expect(persisted).not.toContain(unsafe);
     }
+  });
+
+  it("persists AI generation preflight with a narrow policy-decision and audit write", async () => {
+    const { client, queries } = createCapturingGovernanceClient();
+    const snapshot = {
+      aiSafetyEvaluations: [{ id: "eval_should_not_sync" }],
+      integrations: [{ id: "integration_should_not_sync" }],
+      policyDecisions: [
+        {
+          id: "policy_decision_ai_preflight_target",
+          tenantId: "tenant_northview",
+          action: "resource.generate",
+          effect: "allow",
+          allowed: true,
+          requiresApproval: false,
+          actorId: "user_001",
+          actorName: "Owner",
+          entityType: "resource",
+          entityId: "fingerprint_001",
+          ruleIds: [],
+          reasons: ["AI generation preflight passed."],
+          createdAt: "2026-06-26T01:00:00.000Z"
+        },
+        {
+          id: "policy_decision_unrelated",
+          tenantId: "tenant_northview",
+          action: "student.access",
+          effect: "block",
+          allowed: false,
+          requiresApproval: false,
+          actorId: "user_001",
+          actorName: "Owner",
+          entityType: "student",
+          entityId: "student_001",
+          ruleIds: ["policy_student_access_toggle"],
+          reasons: ["Unrelated decision should not be rewritten."],
+          createdAt: "2026-06-26T01:00:00.000Z"
+        }
+      ],
+      tenant: {
+        id: "tenant_northview"
+      }
+    } as unknown as EnterpriseSnapshot;
+
+    await persistAiGenerationPolicyPreflightToPostgres({
+      auditLog: [
+        {
+          id: "audit_ai_preflight_target",
+          tenantId: "tenant_northview",
+          actorId: "user_001",
+          actorName: "Owner",
+          actorRoles: ["owner"],
+          action: "policy.decision.recorded",
+          entityType: "policy",
+          entityId: "policy_decision_ai_preflight_target",
+          createdAt: "2026-06-26T01:00:00.000Z"
+        }
+      ],
+      client,
+      snapshot
+    });
+
+    const persisted = JSON.stringify(queries);
+
+    expect(persisted).toContain("policy_decision_ai_preflight_target");
+    expect(persisted).toContain("audit_ai_preflight_target");
+    expect(persisted).not.toContain("policy_decision_unrelated");
+    expect(persisted).not.toContain("eval_should_not_sync");
+    expect(persisted).not.toContain("integration_should_not_sync");
+    expect(persisted).not.toContain("UPDATE enterprise_integrations");
+  });
+
+  it("persists AI safety evaluation records without replaying identity and governance mirrors", async () => {
+    const { client, queries } = createCapturingGovernanceClient();
+    const snapshot = {
+      aiSafetyEvaluations: [
+        {
+          id: "eval_runtime_target",
+          checkedAt: "2026-06-26T01:10:00.000Z",
+          generatedById: "user_001",
+          inputFingerprint: "fingerprint-runtime-target",
+          modelProvider: "demo",
+          resourceId: "resource_runtime_target",
+          resourceTitle: "Runtime Target",
+          sourceTopic: "Runtime target"
+        },
+        {
+          id: "eval_unrelated",
+          checkedAt: "2026-06-26T01:10:00.000Z",
+          generatedById: "user_001",
+          inputFingerprint: "fingerprint-unrelated",
+          modelProvider: "demo",
+          resourceId: "resource_unrelated",
+          resourceTitle: "Unrelated",
+          sourceTopic: "Unrelated"
+        }
+      ],
+      integrations: [{ id: "integration_should_not_sync" }],
+      policyDecisions: [{ id: "policy_decision_should_not_sync" }],
+      tenant: {
+        id: "tenant_northview"
+      }
+    } as unknown as EnterpriseSnapshot;
+
+    await persistAiSafetyEvaluationRecordToPostgres({
+      auditLog: [
+        {
+          id: "audit_ai_safety_target",
+          tenantId: "tenant_northview",
+          actorId: "user_001",
+          actorName: "Owner",
+          actorRoles: ["owner"],
+          action: "ai.safety.evaluated",
+          entityType: "ai_safety_evaluation",
+          entityId: "eval_runtime_target",
+          createdAt: "2026-06-26T01:10:00.000Z"
+        }
+      ],
+      client,
+      snapshot
+    });
+
+    const persisted = JSON.stringify(queries);
+
+    expect(persisted).toContain("eval_runtime_target");
+    expect(persisted).toContain("audit_ai_safety_target");
+    expect(persisted).not.toContain("eval_unrelated");
+    expect(persisted).not.toContain("integration_should_not_sync");
+    expect(persisted).not.toContain("policy_decision_should_not_sync");
+    expect(persisted).not.toContain("UPDATE enterprise_integrations");
   });
 
   it("redacts secret-bearing integration config JSON before PostgreSQL persistence", async () => {

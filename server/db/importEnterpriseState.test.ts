@@ -230,6 +230,17 @@ describe("enterprise state import validation", () => {
     );
   });
 
+  it("clears only the mirror divergence scopes reconciled by full snapshot import", () => {
+    const source = readFileSync(new URL("./importEnterpriseState.ts", import.meta.url), "utf8");
+
+    expect(source).toContain(
+      "clearEnterprisePostgresMirrorFailures([\"identity\", \"operational\"], { stateFilePath })"
+    );
+    expect(source).not.toContain("\"governance\", \"learning\"");
+    expect(source).not.toContain("\"tenant_admin\"");
+    expect(source).not.toContain("\"generated_resource\"");
+  });
+
   it("resolves imported policy and audit actors through current tenant users", () => {
     const source = readFileSync(new URL("./importEnterpriseState.ts", import.meta.url), "utf8");
 

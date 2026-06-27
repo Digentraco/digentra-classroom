@@ -704,7 +704,7 @@ async function syncAccessReviews(
   );
 }
 
-async function syncAuditLog(
+export async function syncAuditLog(
   client: PoolClient,
   tenantId: string,
   auditLog: AuditLogEntry[]

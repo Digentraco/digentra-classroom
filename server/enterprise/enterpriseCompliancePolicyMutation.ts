@@ -12,10 +12,7 @@ import {
 } from "../../src/features/enterprise/enterpriseCompliancePolicyLifecycle";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import { validateUpdateCompliancePolicyRuleInput } from "./enterprisePolicyValidation";
-import {
-  isEnterpriseProductionRuntime,
-  shouldUsePostgresEnterpriseState
-} from "./enterpriseRuntimeBackend";
+import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 import { validateTenantAdminActor } from "./enterpriseTenantAdminValidation";
 
@@ -115,7 +112,7 @@ function compliancePolicyRuleUpdatedAuditMetadata(input: {
 }
 
 function shouldUsePostgresAuthoritativeCompliancePolicyRuleUpdate(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function assertCompliancePolicyRuleUpdateAuthority(input: {

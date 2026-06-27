@@ -191,7 +191,7 @@ const sourceContracts = [
           "promotion-evidence-semantic-",
           "writeReadinessReport(report)",
           "results.push(await runCheck(promotionEvidenceCheck))",
-          "staticDatabaseContractEnv",
+          "postgresProfileStaticCheckEnv",
           "ENTERPRISE_STATE_BACKEND=postgres",
           "DATABASE_PITR_ENABLED",
           "DATABASE_WAL_ARCHIVE_ENABLED",

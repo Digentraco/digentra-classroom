@@ -1,7 +1,31 @@
 import { describe, expect, it } from "vitest";
-import { buildStaticDatabaseReadiness } from "./verifyEnterpriseDatabase";
+import {
+  buildStaticDatabaseReadiness,
+  rewriteMigrationSqlForSchemaRestoreDrill
+} from "./verifyEnterpriseDatabase";
 
 describe("enterprise database readiness verifier", () => {
+  it("rewrites restore-drill migration SQL away from live public schema grants", () => {
+    const rewritten = rewriteMigrationSqlForSchemaRestoreDrill(
+      `
+        GRANT SELECT ON TABLE public.enterprise_schema_migrations TO digentra_app;
+        REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public FROM digentra_app;
+        ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public
+          GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO digentra_app;
+        IF public.digentra_jsonb_has_sensitive_key(entry_value) THEN
+          RAISE EXCEPTION 'blocked';
+        END IF;
+      `,
+      '"digentra_restore_drill_test"'
+    );
+
+    expect(rewritten).toContain('"digentra_restore_drill_test".enterprise_schema_migrations');
+    expect(rewritten).toContain('SCHEMA "digentra_restore_drill_test"');
+    expect(rewritten).toContain('"digentra_restore_drill_test".digentra_jsonb_has_sensitive_key');
+    expect(rewritten).not.toContain("SCHEMA public");
+    expect(rewritten).not.toContain("public.");
+  });
+
   it("proves migration order, reversibility, concurrent index safety, checksums, and tenant RLS coverage statically", async () => {
     const readiness = await buildStaticDatabaseReadiness();
 

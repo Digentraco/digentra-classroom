@@ -8,6 +8,9 @@
 -- Restore drills use DATABASE_RESTORE_ADMIN_URL for controlled create/drop of
 -- disposable restore databases, then connect with digentra_restore through
 -- DATABASE_RESTORE_URL to restore into only that disposable database.
+-- Production grant drills connect with digentra_role_drill. It is not an
+-- application role; it exists only for rollback-only verification of disposable
+-- production-style roles, schemas, grants, and RLS policy drift.
 
 BEGIN;
 
@@ -63,6 +66,16 @@ BEGIN
       NOSUPERUSER
       NOCREATEDB
       NOCREATEROLE
+      NOINHERIT
+      NOBYPASSRLS;
+  END IF;
+
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'digentra_role_drill') THEN
+    CREATE ROLE digentra_role_drill
+      LOGIN
+      NOSUPERUSER
+      NOCREATEDB
+      CREATEROLE
       NOINHERIT
       NOBYPASSRLS;
   END IF;
@@ -122,6 +135,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public
 
 GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup;
 GRANT CREATE ON DATABASE digentra_classroom TO digentra_owner;
+GRANT CONNECT, CREATE ON DATABASE digentra_classroom TO digentra_role_drill WITH GRANT OPTION;
 GRANT USAGE ON SCHEMA public TO digentra_app, digentra_migrator, digentra_backup;
 GRANT USAGE, CREATE ON SCHEMA public TO digentra_owner;
 GRANT digentra_owner TO digentra_migrator;
@@ -187,6 +201,8 @@ BEGIN
   END LOOP;
 END
 $$;
+
+SET LOCAL ROLE digentra_owner;
 
 DO $$
 DECLARE
@@ -254,5 +270,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public
   GRANT SELECT ON TABLES TO digentra_backup;
 ALTER DEFAULT PRIVILEGES FOR ROLE digentra_owner IN SCHEMA public
   GRANT USAGE, SELECT ON SEQUENCES TO digentra_backup;
+
+RESET ROLE;
 
 COMMIT;

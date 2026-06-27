@@ -483,6 +483,44 @@ describe("enterprise AI policy preflight", () => {
     expect(result.snapshot).toBe(persisted.snapshot);
   });
 
+  it("uses PostgreSQL authoritative preflight when the runtime backend is postgres", async () => {
+    vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
+    const decisionSnapshot = {
+      ...(enterpriseSnapshot as EnterpriseSnapshot),
+      policyDecisions: [],
+      policyViolations: []
+    };
+    const updateState = vi.fn(async () => {
+      throw new Error("PostgreSQL AI policy preflight must not update JSON state.");
+    });
+    const persistAiGenerationPolicyPreflightToPostgres = vi.fn(async (input: {
+      auditLog: AuditLogEntry[];
+      snapshot: EnterpriseSnapshot;
+    }) => input.snapshot);
+
+    await runAiGenerationPolicyPreflightWorkflow({
+      actor,
+      decisionSnapshot,
+      dependencies: {
+        assertTenantScoped: vi.fn(),
+        createAuditLogEntry: (entryActor, action, entityType, entityId, metadata) =>
+          auditEntry({
+            action,
+            actor: entryActor,
+            entityId,
+            entityType,
+            metadata
+          }),
+        persistAiGenerationPolicyPreflightToPostgres,
+        updateState
+      },
+      resourceInput: defaultResourceInput
+    });
+
+    expect(updateState).not.toHaveBeenCalled();
+    expect(persistAiGenerationPolicyPreflightToPostgres).toHaveBeenCalledTimes(1);
+  });
+
   it("requires PostgreSQL authority before production AI policy preflight state access", async () => {
     vi.stubEnv("APP_ENV", "production");
     vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");

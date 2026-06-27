@@ -546,12 +546,15 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
     "CREATE ROLE digentra_app",
     "CREATE ROLE digentra_backup",
     "CREATE ROLE digentra_restore",
+    "CREATE ROLE digentra_role_drill",
+    "CREATEROLE NOINHERIT NOBYPASSRLS",
     "ALTER ROLE digentra_migrator LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "ALTER ROLE digentra_app LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "ALTER ROLE digentra_backup LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "ALTER ROLE digentra_restore LOGIN NOCREATEDB NOCREATEROLE NOINHERIT NOBYPASSRLS",
     "GRANT CONNECT ON DATABASE digentra_classroom TO digentra_app, digentra_migrator, digentra_backup",
     "GRANT CREATE ON DATABASE digentra_classroom TO digentra_owner",
+    "GRANT CONNECT, CREATE ON DATABASE digentra_classroom TO digentra_role_drill WITH GRANT OPTION",
     "REVOKE ALL ON DATABASE digentra_classroom FROM PUBLIC",
     "REVOKE ALL ON DATABASE digentra_classroom FROM digentra_restore",
     "REVOKE ALL ON SCHEMA public FROM digentra_restore",
@@ -653,6 +656,7 @@ async function checkProductionRoleBootstrapContract(): Promise<ReadinessCheck> {
       "digentra_backup",
       "digentra_migrator",
       "digentra_owner",
+      "digentra_role_drill",
       "digentra_restore"
     ]
   });
@@ -4141,8 +4145,50 @@ async function checkProductionRoleBootstrapReconciliation(): Promise<ReadinessCh
   return withRoleDrillPostgresClient(async (client) => {
     try {
       const bootstrapSql = await fs.readFile(productionRoleBootstrapPath, "utf8");
+      const missingBootstrapFragments = [
+        "CREATE ROLE digentra_role_drill",
+        "GRANT CONNECT, CREATE ON DATABASE digentra_classroom TO digentra_role_drill WITH GRANT OPTION"
+      ].filter((fragment) => !bootstrapSql.includes(fragment));
 
-      await client.query(bootstrapSql);
+      if (missingBootstrapFragments.length) {
+        return failed("production-role-bootstrap-reconciliation", {
+          missingBootstrapFragments,
+          roleBootstrapSql: "server/db/production-role-bootstrap.sql"
+        });
+      }
+
+      const grantResult = await client.query<{
+        owner_can_create_database: boolean;
+        owner_can_create_public_schema: boolean;
+        role_drill_can_grant_connect: boolean;
+        role_drill_can_grant_create: boolean;
+      }>(
+        `
+          SELECT
+            has_database_privilege('digentra_owner', current_database(), 'CREATE')
+              AS owner_can_create_database,
+            has_schema_privilege('digentra_owner', 'public', 'CREATE')
+              AS owner_can_create_public_schema,
+            has_database_privilege(current_user, current_database(), 'CONNECT WITH GRANT OPTION')
+              AS role_drill_can_grant_connect,
+            has_database_privilege(current_user, current_database(), 'CREATE WITH GRANT OPTION')
+              AS role_drill_can_grant_create
+        `
+      );
+      const grants = grantResult.rows[0];
+
+      if (
+        !grants?.owner_can_create_database ||
+        !grants.owner_can_create_public_schema ||
+        !grants.role_drill_can_grant_connect ||
+        !grants.role_drill_can_grant_create
+      ) {
+        return failed("production-role-bootstrap-reconciliation", {
+          connectionSource: roleDrillConnectionSource(),
+          grants,
+          reason: "Production role bootstrap grants are not reconciled."
+        });
+      }
 
       const policyResult = await client.query<{ policy_count: string; table_count: string }>(
         `
@@ -4179,6 +4225,7 @@ async function checkProductionRoleBootstrapReconciliation(): Promise<ReadinessCh
       return passed("production-role-bootstrap-reconciliation", {
         backupPolicyCount: policyCount,
         connectionSource: roleDrillConnectionSource(),
+        reconciliationMode: "admin-bootstrap-state-verified",
         roleBootstrapSql: "server/db/production-role-bootstrap.sql",
         rlsTableCount: tableCount
       });
@@ -4824,12 +4871,29 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
 
   return withRoleDrillPostgresClient(async (client) => {
     const sessionRoleResult = await client.query<{
+      can_create_database: boolean;
+      can_grant_database_connect: boolean;
+      can_grant_database_create: boolean;
       current_user: string;
       rolcreaterole: boolean;
       rolsuper: boolean;
     }>(
       `
-        SELECT current_user, rolsuper, rolcreaterole
+        SELECT
+          current_user,
+          rolsuper,
+          rolcreaterole,
+          has_database_privilege(current_user, current_database(), 'CREATE') AS can_create_database,
+          has_database_privilege(
+            current_user,
+            current_database(),
+            'CONNECT WITH GRANT OPTION'
+          ) AS can_grant_database_connect,
+          has_database_privilege(
+            current_user,
+            current_database(),
+            'CREATE WITH GRANT OPTION'
+          ) AS can_grant_database_create
         FROM pg_roles
         WHERE rolname = current_user
       `
@@ -4843,6 +4907,42 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
           "Current PostgreSQL role cannot create disposable roles for the production grant drill.",
         requireDrill,
         sessionRole: sessionRole?.current_user ?? null
+      };
+
+      return requireDrill
+        ? failed("disposable-production-role-drill", details)
+        : skipped("disposable-production-role-drill", details);
+    }
+
+    if (!sessionRole.can_grant_database_connect || !sessionRole.can_grant_database_create) {
+      const details = {
+        canGrantConnect: sessionRole.can_grant_database_connect,
+        canGrantCreate: sessionRole.can_grant_database_create,
+        connectionSource,
+        reason:
+          "Current PostgreSQL role cannot grant disposable database privileges for the production grant drill.",
+        requireDrill,
+        requiredGrant:
+          "GRANT CONNECT, CREATE ON DATABASE digentra_classroom TO digentra_role_drill WITH GRANT OPTION",
+        roleBootstrapSql: "server/db/production-role-bootstrap.sql",
+        sessionRole: sessionRole.current_user
+      };
+
+      return requireDrill
+        ? failed("disposable-production-role-drill", details)
+        : skipped("disposable-production-role-drill", details);
+    }
+
+    if (!sessionRole.can_create_database) {
+      const details = {
+        connectionSource,
+        reason:
+          "Current PostgreSQL role cannot create disposable schemas for the production grant drill.",
+        requireDrill,
+        requiredGrant:
+          "GRANT CONNECT, CREATE ON DATABASE digentra_classroom TO digentra_role_drill",
+        roleBootstrapSql: "server/db/production-role-bootstrap.sql",
+        sessionRole: sessionRole.current_user
       };
 
       return requireDrill
@@ -4939,6 +5039,7 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
       await client.query(
         `GRANT ${sqlIdentifier(roleNames.owner)} TO ${sqlIdentifier(roleNames.migration)}`
       );
+      await client.query(`SET LOCAL ROLE ${sqlIdentifier(roleNames.owner)}`);
       await client.query(`CREATE SCHEMA ${sqlIdentifier(schemaName)}`);
       await client.query(`REVOKE ALL ON SCHEMA ${sqlIdentifier(schemaName)} FROM PUBLIC`);
       await client.query(
@@ -4955,7 +5056,6 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
           roleNames.owner
         )}`
       );
-      await client.query(`SET LOCAL ROLE ${sqlIdentifier(roleNames.owner)}`);
       await client.query(`
         CREATE TABLE ${qualifiedTableName} (
           id UUID PRIMARY KEY,
@@ -4972,7 +5072,6 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
         TO ${sqlIdentifier(roleNames.backup)}
         USING (true)
       `);
-      await client.query("RESET ROLE");
       await client.query(
         `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE ${qualifiedTableName} TO ${sqlIdentifier(
           roleNames.runtime
@@ -5016,6 +5115,8 @@ async function checkDisposableProductionRoleDrill(): Promise<ReadinessCheck> {
           reason: "The production grant drift evaluator did not detect intentional table grant drift."
         });
       }
+
+      await client.query("RESET ROLE");
 
       return passed("disposable-production-role-drill", {
         checkedRoles: Object.values(roleNames),
@@ -5262,6 +5363,15 @@ function sqlIdentifier(value: string): string {
   return `"${value.replace(/"/g, '""')}"`;
 }
 
+export function rewriteMigrationSqlForSchemaRestoreDrill(
+  sql: string,
+  restoreSchemaIdentifier: string
+): string {
+  return sql
+    .replace(/\bpublic\./giu, `${restoreSchemaIdentifier}.`)
+    .replace(/\bSCHEMA\s+public\b/giu, `SCHEMA ${restoreSchemaIdentifier}`);
+}
+
 const postgresRoleIdentifierPattern = /^[a-z_][a-z0-9_]{2,62}$/;
 
 function sqlRoleIdentifier(value: string, envKey: string): string {
@@ -5320,16 +5430,19 @@ async function runSchemaRestoreDrill(): Promise<ReadinessCheck> {
   const runRestoreDrillMigrationSql = async (
     client: PoolClient,
     migration: MigrationFile,
-    sql: string
+    sql: string,
+    schemaIdentifier: string
   ) => {
+    const restoreSql = rewriteMigrationSqlForSchemaRestoreDrill(sql, schemaIdentifier);
+
     if (migration.noTransaction) {
-      for (const statement of splitMigrationSqlStatements(sql)) {
+      for (const statement of splitMigrationSqlStatements(restoreSql)) {
         await client.query(statement);
       }
       return;
     }
 
-    await client.query(sql);
+    await client.query(restoreSql);
   };
 
   return withMigrationPostgresClient(async (client, ownerRole) => {
@@ -5341,7 +5454,7 @@ async function runSchemaRestoreDrill(): Promise<ReadinessCheck> {
       await client.query(`SET search_path TO ${schema}, public`);
 
       for (const migration of migrations) {
-        await runRestoreDrillMigrationSql(client, migration, migration.upSql);
+        await runRestoreDrillMigrationSql(client, migration, migration.upSql, schema);
       }
 
       const tableCountResult = await client.query<{ count: string }>(
@@ -5359,7 +5472,7 @@ async function runSchemaRestoreDrill(): Promise<ReadinessCheck> {
           throw new Error(`${migration.name} does not define a down migration.`);
         }
 
-        await runRestoreDrillMigrationSql(client, migration, migration.downSql);
+        await runRestoreDrillMigrationSql(client, migration, migration.downSql, schema);
       }
 
       const remainingTablesResult = await client.query<{ count: string }>(
@@ -7015,9 +7128,9 @@ async function checkOutboxDispatchStatePostgres(): Promise<ReadinessCheck> {
 }
 
 async function checkOutboxSmokeTenantHygienePostgres(): Promise<ReadinessCheck> {
-  const connectionSource = roleDrillConnectionSource();
+  const connectionSource = backupConnectionSource();
 
-  return withRoleDrillPostgresClient(async (client) => {
+  return withBackupPostgresClient(async (client) => {
     try {
       const result = await client.query<{
         created_at: Date | string;
@@ -12998,7 +13111,7 @@ async function expectAuditMutationBlocked(
   operationName: string,
   sql: string,
   values: unknown[]
-): Promise<boolean> {
+): Promise<{ blocked: boolean; enforcement: "permission" | "trigger" | "none"; error?: string }> {
   const savepointName = `audit_${operationName}_blocked`;
 
   await client.query(`SAVEPOINT ${savepointName}`);
@@ -13007,12 +13120,25 @@ async function expectAuditMutationBlocked(
     await client.query(sql, values);
     await client.query(`ROLLBACK TO SAVEPOINT ${savepointName}`);
     await client.query(`RELEASE SAVEPOINT ${savepointName}`);
-    return false;
+    return { blocked: false, enforcement: "none" };
   } catch (error) {
     await client.query(`ROLLBACK TO SAVEPOINT ${savepointName}`).catch(() => undefined);
     await client.query(`RELEASE SAVEPOINT ${savepointName}`).catch(() => undefined);
+    const postgresErrorCode =
+      typeof error === "object" && error !== null && "code" in error
+        ? (error as { code?: string }).code
+        : undefined;
+    const errorMessage = error instanceof Error ? error.message : String(error);
 
-    return error instanceof Error && /enterprise_audit_log is append-only/.test(error.message);
+    if (postgresErrorCode === "42501" && /enterprise_audit_log/.test(errorMessage)) {
+      return { blocked: true, enforcement: "permission", error: errorMessage };
+    }
+
+    if (/enterprise_audit_log is append-only/.test(errorMessage)) {
+      return { blocked: true, enforcement: "trigger", error: errorMessage };
+    }
+
+    return { blocked: false, enforcement: "none", error: errorMessage };
   }
 }
 
@@ -13099,14 +13225,32 @@ async function checkAuditLogAppendOnlyPostgres(): Promise<ReadinessCheck> {
         ]
       );
 
-      await client.query(
+      const privilegeResult = await client.query<{
+        can_delete: boolean;
+        can_update: boolean;
+      }>(
         `
-          UPDATE enterprise_audit_log
-          SET metadata = metadata
-          WHERE id = $1
-        `,
-        [auditId]
+          SELECT
+            has_table_privilege(current_user, 'public.enterprise_audit_log', 'UPDATE')
+              AS can_update,
+            has_table_privilege(current_user, 'public.enterprise_audit_log', 'DELETE')
+              AS can_delete
+        `
       );
+      const auditPrivileges = privilegeResult.rows[0];
+      let noOpUpdateAllowed = false;
+
+      if (auditPrivileges?.can_update) {
+        await client.query(
+          `
+            UPDATE enterprise_audit_log
+            SET metadata = metadata
+            WHERE id = $1
+          `,
+          [auditId]
+        );
+        noOpUpdateAllowed = true;
+      }
 
       const updateBlocked = await expectAuditMutationBlocked(
         client,
@@ -13128,7 +13272,7 @@ async function checkAuditLogAppendOnlyPostgres(): Promise<ReadinessCheck> {
         [auditId]
       );
 
-      if (!updateBlocked || !deleteBlocked) {
+      if (!updateBlocked.blocked || !deleteBlocked.blocked) {
         return failed("audit-log-append-only-postgres", {
           deleteBlocked,
           updateBlocked
@@ -13137,12 +13281,16 @@ async function checkAuditLogAppendOnlyPostgres(): Promise<ReadinessCheck> {
 
       return passed("audit-log-append-only-postgres", {
         deleteBlocked,
-        noOpUpdateAllowed: true,
+        noOpUpdateAllowed,
         rollbackOnly: true,
         structuredExternalKey: true,
         tenantOnlyRlsPolicy: true,
         tenantExternalKey: tenant.external_key,
         trigger: "enterprise_audit_log_append_only",
+        runtimePrivileges: {
+          canDelete: Boolean(auditPrivileges?.can_delete),
+          canUpdate: Boolean(auditPrivileges?.can_update)
+        },
         updateBlocked
       });
     } catch (error) {
@@ -13594,6 +13742,7 @@ async function buildLiveDatabaseReadiness(
 
     if (options.includeRestoreDrill) {
       checks.push(await runSchemaRestoreDrill());
+      checks.push(await checkLiveProductionGrantDrift());
     }
 
     if (options.includeImportIdempotency) {

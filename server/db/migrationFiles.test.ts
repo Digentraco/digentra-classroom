@@ -58,4 +58,34 @@ DROP INDEX CONCURRENTLY example_idx;
     expect(migrations[0]?.upSql).toContain("CREATE TABLE enterprise_tenants");
     expect(migrations[0]?.upSql).toContain("ENABLE ROW LEVEL SECURITY");
   });
+
+  it("keeps operational usage report period indexes outside migration transactions", async () => {
+    const migrations = await loadMigrationFiles();
+    const migration = migrations.find(
+      (candidate) => candidate.name === "110_operational_usage_report_period_indexes.sql"
+    );
+
+    expect(migration?.noTransaction).toBe(true);
+    expect(migration?.upSql).toContain("CREATE INDEX CONCURRENTLY");
+    expect(migration?.downSql).toContain("DROP INDEX CONCURRENTLY");
+  });
+
+  it("keeps runtime role grant reconciliation rollbacks fail closed", async () => {
+    const migrations = await loadMigrationFiles();
+    const grantMigrations = migrations.filter((candidate) =>
+      [
+        "111_runtime_role_grant_drift_reconciliation.sql",
+        "112_runtime_role_grant_restore_drill_reconciliation.sql"
+      ].includes(candidate.name)
+    );
+
+    expect(grantMigrations).toHaveLength(2);
+
+    for (const migration of grantMigrations) {
+      expect(migration.downSql).toContain("Runtime-role grant rollback must remain fail-closed.");
+      expect(migration.downSql).toContain("REVOKE SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public FROM digentra_app");
+      expect(migration.downSql).not.toContain("GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO digentra_app");
+      expect(migration.downSql).not.toContain("GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA public TO digentra_app");
+    }
+  });
 });

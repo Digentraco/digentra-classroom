@@ -21,7 +21,6 @@ import type { PolicyDecisionActor } from "./enterprisePolicyDecision";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import { validateAiGenerationPolicyPreflightResourceInput } from "./enterpriseAiPolicyPreflightValidation";
 import {
-  isEnterpriseProductionRuntime,
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
 
@@ -68,7 +67,7 @@ export interface AiGenerationPolicyPreflightDependencies<
 }
 
 function shouldUsePostgresAuthoritativeAiGenerationPolicyPreflight(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function assertPostgresAiGenerationPolicyPreflightAuthority<

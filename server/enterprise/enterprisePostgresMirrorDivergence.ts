@@ -4,6 +4,7 @@ import type { EnterpriseSnapshot } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import { stateFilePath as defaultStateFilePath } from "./enterpriseRepositoryKernel";
 import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
+import { withFileLock } from "./stateFileLock";
 
 export type EnterprisePostgresMirrorScope =
   | "generated_resource"
@@ -93,41 +94,60 @@ async function writeFailureFile(
   await fs.rename(tmpPath, markerPath);
 }
 
+async function updateFailureFile(
+  markerPath: string,
+  mutate: (marker: EnterprisePostgresMirrorFailureFile) => void
+): Promise<void> {
+  await withFileLock(markerPath, async () => {
+    const marker = await readFailureFile(markerPath);
+    mutate(marker);
+
+    if (Object.keys(marker.failures).length === 0) {
+      await fs.unlink(markerPath).catch((error) => {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
+          throw error;
+        }
+      });
+      return;
+    }
+
+    await writeFailureFile(markerPath, marker);
+  });
+}
+
 export async function recordEnterprisePostgresMirrorFailure(
   input: EnterprisePostgresMirrorFailureInput
 ): Promise<void> {
   const markerPath = enterprisePostgresMirrorFailurePath(input.stateFilePath);
-  const marker = await readFailureFile(markerPath);
 
-  marker.failures[input.scope] = {
-    errorMessage: errorMessage(input.error),
-    failedAt: new Date().toISOString(),
-    scope: input.scope,
-    tenantId: input.snapshot?.tenant.id
-  };
-
-  await writeFailureFile(markerPath, marker);
+  await updateFailureFile(markerPath, (marker) => {
+    marker.failures[input.scope] = {
+      errorMessage: errorMessage(input.error),
+      failedAt: new Date().toISOString(),
+      scope: input.scope,
+      tenantId: input.snapshot?.tenant.id
+    };
+  });
 }
 
 export async function clearEnterprisePostgresMirrorFailure(
   scope: EnterprisePostgresMirrorScope,
   options: EnterprisePostgresMirrorFailureOptions = {}
 ): Promise<void> {
+  await clearEnterprisePostgresMirrorFailures([scope], options);
+}
+
+export async function clearEnterprisePostgresMirrorFailures(
+  scopes: EnterprisePostgresMirrorScope[],
+  options: EnterprisePostgresMirrorFailureOptions = {}
+): Promise<void> {
   const markerPath = enterprisePostgresMirrorFailurePath(options.stateFilePath);
-  const marker = await readFailureFile(markerPath);
 
-  delete marker.failures[scope];
-
-  if (Object.keys(marker.failures).length === 0) {
-    await fs.unlink(markerPath).catch((error) => {
-      if ((error as NodeJS.ErrnoException).code !== "ENOENT") {
-        throw error;
-      }
-    });
-    return;
-  }
-
-  await writeFailureFile(markerPath, marker);
+  await updateFailureFile(markerPath, (marker) => {
+    for (const scope of scopes) {
+      delete marker.failures[scope];
+    }
+  });
 }
 
 export async function assertNoEnterprisePostgresMirrorFailures(

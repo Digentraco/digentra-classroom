@@ -14,6 +14,7 @@ import {
   readEnterpriseStateFromDisk
 } from "../enterprise/enterpriseStatePersistence";
 import { mirrorEnterpriseIdentityStateToPostgres } from "../enterprise/enterprisePostgresIdentityWrites";
+import { clearEnterprisePostgresMirrorFailures } from "../enterprise/enterprisePostgresMirrorDivergence";
 import {
   countOperationalRecords,
   syncEnterpriseOperationalRecordsSnapshotToPostgres
@@ -1513,6 +1514,8 @@ export async function importEnterpriseStateFile(
       tenantId
     };
   }, getPostgresPool());
+
+  await clearEnterprisePostgresMirrorFailures(["identity", "operational"], { stateFilePath });
 
   return result;
 }
