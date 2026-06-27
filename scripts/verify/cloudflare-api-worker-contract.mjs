@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 71,
-  movedRoutes: 70,
+  missingWriteRoutes: 70,
+  movedRoutes: 71,
   total: 141,
-  workerDeclarations: 74,
-  workerEffectiveRoutes: 77,
+  workerDeclarations: 75,
+  workerEffectiveRoutes: 78,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 8,
-    POST: 15,
+    POST: 16,
     PUT: 2
   }
 };
@@ -120,6 +120,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/access-control/reviews/:id/complete",
   "POST /api/enterprise/access-control/reviews",
   "POST /api/enterprise/users/:userId/deprovision",
+  "POST /api/enterprise/invitations",
   "POST /api/enterprise/invitations/:id/revoke",
   "POST /api/enterprise/approvals",
   "POST /api/enterprise/approvals/:id/status",
@@ -182,7 +183,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/implementation/launch-readiness-hardening",
   "POST /api/enterprise/implementation/sign-off",
   "POST /api/enterprise/incidents",
-  "POST /api/enterprise/invitations",
   "POST /api/enterprise/launch-work-orders/sla-monitor",
   "POST /api/enterprise/launch-work-orders/sla-review",
   "POST /api/enterprise/lms-sync-runs/:id/retry",
@@ -471,6 +471,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL",
     "ENABLE_WORKER_ACCESS_REVIEW_COMPLETION_WRITE_MODEL",
     "ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL",
+    "ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL",
     "ENABLE_WORKER_ACCESSIBILITY_READ_MODEL",
     "ENABLE_WORKER_ANALYTICS_READ_MODEL",
@@ -595,6 +596,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SSO_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL !== "false"
@@ -694,6 +696,8 @@ function checkWranglerApiConfig(config) {
       serviceHealthReadModelEnabled: productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL,
       idpDirectoryReadinessReadModelEnabled:
         productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL,
+      invitationCreateWriteModelEnabled:
+        productionVars.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL,
       ssoReadinessReadModelEnabled: productionVars.ENABLE_WORKER_SSO_READINESS_READ_MODEL,
       userDeprovisionWriteModelEnabled:
         productionVars.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL,
@@ -951,6 +955,12 @@ function checkApiWorkerSource(source) {
     "worker_access_review_completion_write_model_route_disabled",
     "access.review.completed",
     "access_review_completion_unavailable",
+    "ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL",
+    "enterpriseInvitationCreateEmailLockSql",
+    "createEnterpriseInvitationInputFromRequest",
+    "worker_invitation_create_write_model_route_disabled",
+    "invitation.created",
+    "invitation_create_unavailable",
     "ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL",
     "enterpriseInvitationForRevokeForUpdateSql",
     "emptyJsonObjectInputFromRequest",
@@ -1635,6 +1645,15 @@ function checkApiWorkerTests(source) {
     "worker_review_task_queue_read_model_route_disabled",
     "worker_sso_readiness_read_model_route_disabled",
     "worker_student_assignments_read_model_route_disabled",
+    "keeps Worker invitation creation disabled by default in production config",
+    "rejects invalid Worker invitation creation bodies before opening PostgreSQL",
+    "rejects Worker invitation creation for disallowed email domains inside the PostgreSQL transaction",
+    "rejects duplicate Worker invitation creation inside the PostgreSQL transaction",
+    "rejects Worker invitation creation for active staff conflicts inside the PostgreSQL transaction",
+    "creates Worker invitations through Hyperdrive with staff seat upsert and sealed audit",
+    "rolls back Worker invitation creation when invitation persistence fails",
+    "failInvitationCreateInsert",
+    "invitationCreateStaffRows",
     "worker_session_revoke_write_model_route_disabled",
     "revokes enterprise sessions through Hyperdrive with active-session authority and sealed audit",
     "rejects non-active Worker session revoke requests without mutating or auditing",

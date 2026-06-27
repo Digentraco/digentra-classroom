@@ -100,6 +100,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL?: string;
+  ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_SSO_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL?: string;
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL?: string;
@@ -209,6 +210,7 @@ type ApiWorkerConfig = {
   sessionTokenAudience: string;
   idpDirectoryReadinessReadModelEnabled: boolean;
   invitationRevokeWriteModelEnabled: boolean;
+  invitationCreateWriteModelEnabled: boolean;
   ssoReadinessReadModelEnabled: boolean;
   userDeprovisionWriteModelEnabled: boolean;
   studentAssignmentsReadModelEnabled: boolean;
@@ -439,6 +441,31 @@ type WorkerEnterpriseInvitation = {
   status: WorkerEnterpriseInvitationStatus;
   tenantId: string;
   tokenPreview: string;
+};
+type WorkerCreateEnterpriseInvitationInput = {
+  email: string;
+  expiresInDays: number;
+  name?: string;
+  organizationUnitId?: string;
+  roles: EnterpriseRole[];
+};
+type WorkerInvitationExistingStaff = {
+  createdAt: string;
+  email: string;
+  externalKey: string;
+  metadata: Record<string, unknown>;
+  name: string;
+  organizationUnitId?: string;
+  roles: EnterpriseRole[];
+  status: "active" | "invited" | "suspended" | "deprovisioned";
+  userUuid: string;
+};
+type WorkerInvitationOrganizationUnit = {
+  externalKey: string;
+  name: string;
+  status: string;
+  type: string;
+  uuid: string;
 };
 type AiSafetyEvaluationStatus = "cleared" | "needs_review" | "blocked";
 type AiSafetyRiskLevel = "low" | "medium" | "high";
@@ -3180,6 +3207,12 @@ const workerEnterpriseInvitationRoles = new Set<EnterpriseRole>([
   "school_admin",
   "teacher"
 ]);
+const workerInvitationStaffStatuses = new Set<WorkerInvitationExistingStaff["status"]>([
+  "active",
+  "deprovisioned",
+  "invited",
+  "suspended"
+]);
 const tenantWideTemplateRoles = new Set<EnterpriseRole>([
   "owner",
   "school_admin",
@@ -5296,6 +5329,114 @@ WHERE invitations.tenant_id = $1
   AND invitations.deleted_at IS NULL
 FOR UPDATE OF invitations
 `;
+const enterpriseInvitationCreateEmailLockSql = `
+SELECT pg_advisory_xact_lock(hashtext($1::text || ':' || $2::text))
+`;
+const enterpriseInvitationOrganizationUnitForUpdateSql = `
+SELECT id::text AS organization_unit_uuid,
+  external_key,
+  name,
+  status,
+  type
+FROM enterprise_organization_units
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+  AND ($2::text IS NULL OR external_key = $2)
+ORDER BY
+  CASE
+    WHEN $2::text IS NOT NULL AND external_key = $2 THEN 0
+    WHEN type = 'school' AND status <> 'archived' THEN 1
+    ELSE 2
+  END,
+  name ASC,
+  external_key ASC
+LIMIT 1
+FOR UPDATE
+`;
+const enterpriseInvitationExistingPendingForUpdateSql = `
+SELECT ${enterpriseInvitationAuthoritySelectColumns}
+FROM enterprise_invitations invitations
+${enterpriseInvitationAuthorityJoins}
+WHERE invitations.tenant_id = $1
+  AND lower(invitations.email::text) = $2
+  AND invitations.status = 'pending'
+  AND invitations.deleted_at IS NULL
+ORDER BY invitations.created_at DESC, invitations.external_key ASC
+LIMIT 1
+FOR UPDATE OF invitations
+`;
+const enterpriseInvitationExistingStaffForUpdateSql = `
+SELECT users.id::text AS user_uuid,
+  users.external_key,
+  users.email::text AS email,
+  users.name,
+  users.status,
+  users.metadata,
+  users.created_at,
+  organization_units.external_key AS organization_unit_external_key,
+  COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS roles
+FROM enterprise_users users
+LEFT JOIN enterprise_organization_units organization_units
+  ON organization_units.id = users.organization_unit_id
+  AND organization_units.tenant_id = users.tenant_id
+  AND organization_units.deleted_at IS NULL
+LEFT JOIN enterprise_user_roles roles
+  ON roles.user_id = users.id
+  AND roles.tenant_id = users.tenant_id
+WHERE users.tenant_id = $1
+  AND lower(users.email::text) = $2
+  AND users.user_type = 'staff'
+  AND users.deleted_at IS NULL
+GROUP BY users.id, organization_units.id
+ORDER BY users.created_at DESC, users.external_key ASC
+LIMIT 1
+FOR UPDATE OF users
+`;
+const enterpriseInvitationUserUpsertSql = `
+INSERT INTO enterprise_users (
+  id, tenant_id, organization_unit_id, external_key, email, name,
+  user_type, status, metadata, created_at, updated_at, deprovisioned_at,
+  deleted_at
+)
+VALUES (
+  $1::uuid, $2::uuid, $3::uuid, $4, $5, $6,
+  'staff', 'invited', $7::jsonb, $8::timestamptz, $8::timestamptz, NULL,
+  NULL
+)
+ON CONFLICT (id) DO UPDATE SET
+  organization_unit_id = EXCLUDED.organization_unit_id,
+  external_key = EXCLUDED.external_key,
+  email = EXCLUDED.email,
+  name = EXCLUDED.name,
+  user_type = 'staff',
+  status = 'invited',
+  metadata = enterprise_users.metadata || EXCLUDED.metadata,
+  updated_at = EXCLUDED.updated_at,
+  deprovisioned_at = NULL,
+  deleted_at = NULL
+RETURNING id::text AS user_uuid, external_key, email::text AS email,
+  name, status, metadata, created_at
+`;
+const enterpriseInvitationCreateSql = `
+WITH inserted AS (
+  INSERT INTO enterprise_invitations (
+    id, tenant_id, organization_unit_id, invited_by_user_id,
+    accepted_by_user_id, external_key, email, name, roles, status,
+    token_preview, expires_at, accepted_at, revoked_at, metadata,
+    created_at, updated_at, deleted_at
+  )
+  VALUES (
+    $1::uuid, $2::uuid, $3::uuid, $4::uuid,
+    NULL, $5, $6, $7, $8::jsonb, 'pending',
+    $9, $10::timestamptz, NULL, NULL, $11::jsonb,
+    $12::timestamptz, $12::timestamptz, NULL
+  )
+  RETURNING *
+)
+SELECT ${enterpriseInvitationAuthoritySelectColumns}
+FROM inserted invitations
+${enterpriseInvitationAuthorityJoins}
+`;
 const enterpriseInvitationRevokeSql = `
 WITH updated AS (
   UPDATE enterprise_invitations
@@ -6348,6 +6489,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     invitationRevokeWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL,
+      false
+    ),
+    invitationCreateWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL,
       false
     ),
     ssoReadinessReadModelEnabled: boolEnabled(
@@ -7762,6 +7907,126 @@ async function userDeprovisionInputFromRequest(
   return {
     reason,
     userType: parsed.userType
+  };
+}
+
+function workerInvitationEmail(value: unknown): string {
+  const email = nonEmptyString(value)?.toLowerCase();
+
+  if (
+    !email ||
+    email.length > 160 ||
+    !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return email;
+}
+
+function workerInvitationOptionalText(
+  value: unknown,
+  maxLength: number
+): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  const text = nonEmptyString(value);
+
+  if (!text || text.length > maxLength) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return text;
+}
+
+function workerInvitationInputRoles(value: unknown): EnterpriseRole[] {
+  const rawRoles = value === undefined ? ["teacher"] : value;
+
+  if (!Array.isArray(rawRoles) || rawRoles.length < 1 || rawRoles.length > 4) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const roles = rawRoles.map((role) => {
+    const candidate = nonEmptyString(role);
+
+    if (!candidate || !workerEnterpriseInvitationRoles.has(candidate as EnterpriseRole)) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    return candidate as EnterpriseRole;
+  });
+
+  return Array.from(new Set(roles));
+}
+
+async function createEnterpriseInvitationInputFromRequest(
+  request: Request
+): Promise<WorkerCreateEnterpriseInvitationInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 8192) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 8192) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) =>
+      key !== "email" &&
+      key !== "expiresInDays" &&
+      key !== "name" &&
+      key !== "organizationUnitId" &&
+      key !== "roles"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const expiresInDays = parsed.expiresInDays === undefined ? 7 : parsed.expiresInDays;
+
+  if (
+    typeof expiresInDays !== "number" ||
+    !Number.isInteger(expiresInDays) ||
+    expiresInDays < 1 ||
+    expiresInDays > 30
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const organizationUnitId = workerInvitationOptionalText(parsed.organizationUnitId, 160);
+  const name = workerInvitationOptionalText(parsed.name, 100);
+
+  if (organizationUnitId && !workerPathParamPattern.test(organizationUnitId)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    email: workerInvitationEmail(parsed.email),
+    expiresInDays,
+    ...(name ? { name } : {}),
+    ...(organizationUnitId ? { organizationUnitId } : {}),
+    roles: workerInvitationInputRoles(parsed.roles)
   };
 }
 
@@ -18075,6 +18340,482 @@ function invitationRevokedAuditMetadata(
     email: invitation.email,
     previousStatus: invitation.status
   };
+}
+
+function workerInvitationOrganizationUnitFromRow(
+  row: QueryResultRow | undefined
+): WorkerInvitationOrganizationUnit | undefined {
+  if (!row) {
+    return undefined;
+  }
+
+  return {
+    externalKey: invitationRowText(row.external_key, "invitation_organization_unit_external_key", 160),
+    name: invitationRowText(row.name, "invitation_organization_unit_name", 160),
+    status: invitationRowText(row.status, "invitation_organization_unit_status", 80),
+    type: invitationRowText(row.type, "invitation_organization_unit_type", 80),
+    uuid: invitationRowText(row.organization_unit_uuid, "invitation_organization_unit_uuid", 80)
+  };
+}
+
+function invitationExistingStaffStatus(value: unknown): WorkerInvitationExistingStaff["status"] {
+  const status = nonEmptyString(value);
+
+  if (!status || !workerInvitationStaffStatuses.has(status as WorkerInvitationExistingStaff["status"])) {
+    throw new WorkerAuthorizationError(409, "invitation_staff_status_invalid");
+  }
+
+  return status as WorkerInvitationExistingStaff["status"];
+}
+
+function workerInvitationExistingStaffFromRow(
+  row: QueryResultRow | undefined
+): WorkerInvitationExistingStaff | undefined {
+  if (!row) {
+    return undefined;
+  }
+
+  const metadata = invitationMetadata(row.metadata);
+  const organizationUnitId = invitationRowOptionalText(
+    row.organization_unit_external_key,
+    "invitation_staff_organization_unit_id",
+    160
+  );
+
+  return {
+    createdAt: invitationRowIso(row.created_at, "invitation_staff_created_at"),
+    email: invitationRowText(row.email, "invitation_staff_email", 320),
+    externalKey: invitationRowText(row.external_key, "invitation_staff_external_key", 160),
+    metadata,
+    name: invitationRowText(row.name, "invitation_staff_name", 120),
+    ...(organizationUnitId ? { organizationUnitId } : {}),
+    roles: invitationRoles(row.roles),
+    status: invitationExistingStaffStatus(row.status),
+    userUuid: invitationRowText(row.user_uuid, "invitation_staff_uuid", 80)
+  };
+}
+
+function generatedWorkerInvitationExternalKey(now: Date): string {
+  return `invite_${now.getTime()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+}
+
+function generatedWorkerInvitedTeacherExternalKey(now: Date): string {
+  return `teacher_${now.getTime()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+}
+
+function generatedWorkerInvitationCode(): string {
+  return crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase();
+}
+
+function assertWorkerInvitationOrganizationUnitAllowed(input: {
+  requestedOrganizationUnitId?: string;
+  organizationUnit: WorkerInvitationOrganizationUnit | undefined;
+}): WorkerInvitationOrganizationUnit | undefined {
+  if (!input.organizationUnit) {
+    if (input.requestedOrganizationUnitId) {
+      throw new WorkerAuthorizationError(404, "organization_unit_not_found");
+    }
+
+    return undefined;
+  }
+
+  if (input.organizationUnit.status === "archived") {
+    throw new WorkerAuthorizationError(409, "organization_unit_archived");
+  }
+
+  return input.organizationUnit;
+}
+
+function assertWorkerInvitationEmailDomain(input: {
+  email: string;
+  tenantProfile: EnterpriseTenantProcurementProfile;
+}): void {
+  const domain = input.email.split("@")[1]?.toLowerCase();
+
+  if (
+    domain &&
+    input.tenantProfile.allowedEmailDomains.length &&
+    !input.tenantProfile.allowedEmailDomains.includes(domain)
+  ) {
+    throw new WorkerAuthorizationError(403, "invitation_email_domain_not_allowed");
+  }
+}
+
+function assertWorkerInvitationCreationAllowed(input: {
+  existingPendingInvitation?: WorkerEnterpriseInvitation;
+  existingStaff?: WorkerInvitationExistingStaff;
+}): void {
+  if (input.existingPendingInvitation) {
+    throw new WorkerAuthorizationError(409, "invitation_pending_duplicate");
+  }
+
+  if (input.existingStaff?.status === "active") {
+    throw new WorkerAuthorizationError(409, "staff_seat_already_active");
+  }
+}
+
+function invitationAdditionalSeatCount(
+  existingStaff: WorkerInvitationExistingStaff | undefined
+): number {
+  if (!existingStaff) {
+    return 1;
+  }
+
+  return existingStaff.status === "active" || existingStaff.status === "invited" ? 0 : 1;
+}
+
+function assertWorkerInvitationSeatCapacity(input: {
+  additionalSeats: number;
+  organizationUnitId?: string;
+  planUsage: WorkerPlanUsageSnapshot;
+}): void {
+  if (input.additionalSeats <= 0) {
+    return;
+  }
+
+  const projectedTenantSeats = input.planUsage.teacherSeatsUsed + input.additionalSeats;
+
+  if (projectedTenantSeats > input.planUsage.teacherSeatLimit) {
+    throw new WorkerAuthorizationError(409, "teacher_seat_limit_reached");
+  }
+
+  const organizationUsage = input.organizationUnitId
+    ? input.planUsage.organizationUsage.find(
+        (usage) => usage.organizationUnitId === input.organizationUnitId
+      )
+    : undefined;
+
+  if (!organizationUsage) {
+    return;
+  }
+
+  const projectedOrganizationSeats =
+    organizationUsage.teacherSeatsUsed + input.additionalSeats;
+
+  if (projectedOrganizationSeats > organizationUsage.teacherSeatLimit) {
+    throw new WorkerAuthorizationError(409, "organization_teacher_seat_limit_reached");
+  }
+}
+
+function invitationCreatedAuditMetadata(
+  invitation: WorkerEnterpriseInvitation
+): Record<string, string | number | boolean | null> {
+  return {
+    email: invitation.email,
+    expiresAt: invitation.expiresAt,
+    organizationUnitId: invitation.organizationUnitId ?? null,
+    roles: invitation.roles.join(",")
+  };
+}
+
+function assertWorkerInvitationStaffPersisted(input: {
+  email: string;
+  row: QueryResultRow | undefined;
+  staffExternalKey: string;
+}): void {
+  if (
+    !input.row ||
+    input.row.external_key !== input.staffExternalKey ||
+    String(input.row.email).toLowerCase() !== input.email ||
+    input.row.status !== "invited"
+  ) {
+    throw new WorkerAuthorizationError(409, "invitation_staff_not_persisted");
+  }
+
+  const metadata = invitationMetadata(input.row.metadata);
+
+  if (metadata.source !== "worker.invitation") {
+    throw new WorkerAuthorizationError(409, "invitation_staff_not_persisted");
+  }
+}
+
+function assertWorkerInvitationPersisted(input: {
+  email: string;
+  expiresAt: string;
+  invitation: WorkerEnterpriseInvitation | undefined;
+  invitationId: string;
+  roles: EnterpriseRole[];
+}): WorkerEnterpriseInvitation {
+  if (
+    !input.invitation ||
+    input.invitation.id !== input.invitationId ||
+    input.invitation.email !== input.email ||
+    input.invitation.expiresAt !== input.expiresAt ||
+    input.invitation.status !== "pending" ||
+    input.invitation.roles.length !== input.roles.length ||
+    input.invitation.roles.some((role, index) => role !== input.roles[index])
+  ) {
+    throw new WorkerAuthorizationError(409, "invitation_create_not_persisted");
+  }
+
+  return input.invitation;
+}
+
+async function createEnterpriseInvitationInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerCreateEnterpriseInvitationInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerEnterpriseInvitation> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    await client.query(enterpriseInvitationCreateEmailLockSql, [
+      input.tenantExternalKey,
+      input.requestBody.email
+    ]);
+
+    const tenantResult = await client.query(procurementTenantProfileSql, [tenantUuid]);
+
+    if (!tenantResult.rows[0]) {
+      throw new WorkerAuthorizationError(503, "tenant_profile_authority_missing");
+    }
+
+    const tenantProfile = procurementTenantProfileFromRow(
+      tenantResult.rows[0],
+      input.tenantExternalKey
+    );
+
+    assertWorkerInvitationEmailDomain({
+      email: input.requestBody.email,
+      tenantProfile
+    });
+
+    const requestedOrganizationUnitId =
+      input.requestBody.organizationUnitId ?? authority.organizationUnitId;
+    const organizationUnitResult = await client.query(enterpriseInvitationOrganizationUnitForUpdateSql, [
+      tenantUuid,
+      requestedOrganizationUnitId ?? null
+    ]);
+    const organizationUnit = assertWorkerInvitationOrganizationUnitAllowed({
+      organizationUnit: workerInvitationOrganizationUnitFromRow(organizationUnitResult.rows[0]),
+      requestedOrganizationUnitId
+    });
+    const existingInvitationResult = await client.query(enterpriseInvitationExistingPendingForUpdateSql, [
+      tenantUuid,
+      input.requestBody.email
+    ]);
+    const existingPendingInvitation = existingInvitationResult.rows[0]
+      ? workerEnterpriseInvitationFromRow({
+          row: existingInvitationResult.rows[0],
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+    const existingStaffResult = await client.query(enterpriseInvitationExistingStaffForUpdateSql, [
+      tenantUuid,
+      input.requestBody.email
+    ]);
+    const existingStaff = workerInvitationExistingStaffFromRow(existingStaffResult.rows[0]);
+
+    assertWorkerInvitationCreationAllowed({
+      existingPendingInvitation,
+      existingStaff
+    });
+
+    const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
+
+    if (!planUsageResult.rows[0]) {
+      throw new WorkerAuthorizationError(503, "plan_usage_authority_missing");
+    }
+
+    const planUsage = await planUsageFromRow(
+      usageOperationalRecordRowFromQueryRow(
+        planUsageResult.rows[0],
+        "plan_usage_snapshot"
+      ),
+      input.tenantExternalKey
+    );
+    const additionalSeats = invitationAdditionalSeatCount(existingStaff);
+
+    assertWorkerInvitationSeatCapacity({
+      additionalSeats,
+      organizationUnitId: organizationUnit?.externalKey,
+      planUsage
+    });
+
+    const nowIso = input.now.toISOString();
+    const invitationId = generatedWorkerInvitationExternalKey(input.now);
+    const staffExternalKey = existingStaff?.externalKey ??
+      generatedWorkerInvitedTeacherExternalKey(input.now);
+    const staffUserUuid = existingStaff?.userUuid ??
+      await workerLegacyIdToUuid("enterprise_user", staffExternalKey);
+    const invitationUuid = await workerLegacyIdToUuid("enterprise_invitation", invitationId);
+    const expiresAt = new Date(
+      input.now.getTime() + input.requestBody.expiresInDays * 24 * 60 * 60 * 1000
+    ).toISOString();
+    const tokenPreview = generatedWorkerInvitationCode();
+    const invitedTeacherName =
+      input.requestBody.name ?? existingStaff?.name ?? input.requestBody.email.split("@")[0] ?? "Invited teacher";
+    const staffMetadata = {
+      invitationId,
+      lastActiveAt: nowIso,
+      resourcesCreated: typeof existingStaff?.metadata.resourcesCreated === "number"
+        ? existingStaff.metadata.resourcesCreated
+        : 0,
+      source: "worker.invitation"
+    };
+    const invitationMetadata = {
+      invitedByExternalKey: authority.userExternalKey,
+      invitedByName: authority.userName,
+      invitedTeacherId: staffExternalKey,
+      legacyId: invitationId,
+      tokenPreviewSource: "generated"
+    };
+
+    assertNoOutboxSecretFields(
+      staffMetadata,
+      () => new WorkerAuthorizationError(409, "invitation_staff_metadata_invalid")
+    );
+    assertNoOutboxSecretFields(
+      invitationMetadata,
+      () => new WorkerAuthorizationError(409, "invitation_metadata_invalid")
+    );
+
+    const staffResult = await client.query(enterpriseInvitationUserUpsertSql, [
+      staffUserUuid,
+      tenantUuid,
+      organizationUnit?.uuid ?? null,
+      staffExternalKey,
+      input.requestBody.email,
+      invitedTeacherName,
+      staffMetadata,
+      nowIso
+    ]);
+
+    assertWorkerInvitationStaffPersisted({
+      email: input.requestBody.email,
+      row: staffResult.rows[0],
+      staffExternalKey
+    });
+
+    await client.query(userRolesDeleteSql, [
+      tenantUuid,
+      staffUserUuid
+    ]);
+    const insertRolesResult = await client.query(userRolesInsertSql, [
+      tenantUuid,
+      staffUserUuid,
+      authority.userUuid === staffUserUuid ? null : authority.userUuid,
+      nowIso,
+      input.requestBody.roles
+    ]);
+    const persistedRoles = insertRolesResult.rows.map(userRoleFromRow);
+
+    if (
+      persistedRoles.length !== input.requestBody.roles.length ||
+      persistedRoles.some((role, index) => role !== input.requestBody.roles[index])
+    ) {
+      throw new WorkerAuthorizationError(409, "invitation_staff_roles_not_persisted");
+    }
+
+    const invitationResult = await client.query(enterpriseInvitationCreateSql, [
+      invitationUuid,
+      tenantUuid,
+      organizationUnit?.uuid ?? null,
+      authority.userUuid,
+      invitationId,
+      input.requestBody.email,
+      input.requestBody.name ?? null,
+      JSON.stringify(input.requestBody.roles),
+      tokenPreview,
+      expiresAt,
+      invitationMetadata,
+      nowIso
+    ]);
+    const createdInvitation = invitationResult.rows[0]
+      ? workerEnterpriseInvitationFromRow({
+          row: invitationResult.rows[0],
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+    const persistedInvitation = assertWorkerInvitationPersisted({
+      email: input.requestBody.email,
+      expiresAt,
+      invitation: createdInvitation,
+      invitationId,
+      roles: input.requestBody.roles
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "invitation.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: persistedInvitation.id,
+      entityType: "invitation",
+      metadata: invitationCreatedAuditMetadata(persistedInvitation),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return persistedInvitation;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "invitation_create_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "invitation_create_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
 }
 
 async function revokeEnterpriseInvitationInPostgres(input: {
@@ -34380,6 +35121,105 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "access_review_completion_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/invitations", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.invitationCreateWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_invitation_create_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await createEnterpriseInvitationInputFromRequest(c.req.raw);
+      const invitation = await createEnterpriseInvitationInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result: {
+            invitation
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "invitation_create_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "invitation_create_unavailable",
           requestId,
           success: false
         },

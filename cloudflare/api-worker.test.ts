@@ -81,6 +81,7 @@ const env = {
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL: "false",
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL: "false",
+  ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_SSO_READINESS_READ_MODEL: "false",
   ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL: "false",
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL: "false",
@@ -351,6 +352,38 @@ function userDeprovisionTargetRow(overrides: QueryResultRow = {}): QueryResultRo
     user_name: "Ava Teacher",
     user_status: "active",
     user_type: "staff",
+    user_uuid: legacyIdToUuid("enterprise_user", "teacher_northview_001"),
+    ...overrides
+  };
+}
+
+function invitationOrganizationUnitRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    external_key: "org_school_northview_elementary",
+    name: "Northview Elementary",
+    organization_unit_uuid: legacyIdToUuid(
+      "enterprise_organization_unit",
+      "org_school_northview_elementary"
+    ),
+    status: "implementation",
+    type: "school",
+    ...overrides
+  };
+}
+
+function invitationExistingStaffRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    created_at: new Date("2026-06-01T00:00:00.000Z"),
+    email: "teacher@northview.edu",
+    external_key: "teacher_northview_001",
+    metadata: {
+      resourcesCreated: 8,
+      source: "snapshot.teachers"
+    },
+    name: "Ava Teacher",
+    organization_unit_external_key: "org_school_northview_elementary",
+    roles: ["teacher"],
+    status: "invited",
     user_uuid: legacyIdToUuid("enterprise_user", "teacher_northview_001"),
     ...overrides
   };
@@ -1402,6 +1435,20 @@ function userDeprovisionWritePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function invitationCreateWritePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -3493,6 +3540,8 @@ function fakePostgresClient(input: {
   failUserRolesInsert?: boolean;
   failUserDeprovisionSessionRevoke?: boolean;
   failUserDeprovisionUpdate?: boolean;
+  failInvitationCreateInsert?: boolean;
+  failInvitationCreateUserUpsert?: boolean;
   failPolicyViolationStatusOperationalUpdate?: boolean;
   failImplementationChecklistOperationalUpdate?: boolean;
   failRosterImportIssueStatusOperationalUpdate?: boolean;
@@ -3610,6 +3659,11 @@ function fakePostgresClient(input: {
   userDeprovisionUpdateRows?: QueryResultRow[];
   userRoleRows?: QueryResultRow[];
   userRolesInsertRows?: QueryResultRow[];
+  invitationCreateOrganizationUnitRows?: QueryResultRow[];
+  invitationCreatePendingRows?: QueryResultRow[];
+  invitationCreateRows?: QueryResultRow[];
+  invitationCreateStaffRows?: QueryResultRow[];
+  invitationCreateStaffUpsertRows?: QueryResultRow[];
   invitationRevokeRows?: QueryResultRow[];
   invitationRevokeUpdateRows?: QueryResultRow[];
   policyViolationStatusRows?: QueryResultRow[];
@@ -4710,6 +4764,117 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.rolePermissionUpdateRows ?? []
+        };
+      }
+
+      if (text.includes("pg_advisory_xact_lock")) {
+        return {
+          rows: []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_organization_units") &&
+        text.includes("organization_unit_uuid") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.invitationCreateOrganizationUnitRows ?? [invitationOrganizationUnitRow()]
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_invitations invitations") &&
+        text.includes("lower(invitations.email::text) = $2") &&
+        text.includes("FOR UPDATE OF invitations")
+      ) {
+        return {
+          rows: input.invitationCreatePendingRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_users users") &&
+        text.includes("lower(users.email::text) = $2") &&
+        text.includes("FOR UPDATE OF users")
+      ) {
+        return {
+          rows: input.invitationCreateStaffRows ?? []
+        };
+      }
+
+      if (
+        input.failInvitationCreateUserUpsert &&
+        text.includes("INSERT INTO enterprise_users") &&
+        text.includes("'staff', 'invited'")
+      ) {
+        throw new Error("simulated invitation staff upsert failure");
+      }
+
+      if (
+        text.includes("INSERT INTO enterprise_users") &&
+        text.includes("'staff', 'invited'")
+      ) {
+        const metadata = values?.[6] && typeof values[6] === "object"
+          ? values[6] as Record<string, unknown>
+          : {};
+
+        return {
+          rows: input.invitationCreateStaffUpsertRows ??
+            [
+              {
+                created_at: values?.[7],
+                email: values?.[4],
+                external_key: values?.[3],
+                metadata,
+                name: values?.[5],
+                status: "invited",
+                user_uuid: values?.[0]
+              }
+            ]
+        };
+      }
+
+      if (
+        input.failInvitationCreateInsert &&
+        text.includes("INSERT INTO enterprise_invitations") &&
+        text.includes("WITH inserted AS")
+      ) {
+        throw new Error("simulated invitation create insert failure");
+      }
+
+      if (
+        text.includes("INSERT INTO enterprise_invitations") &&
+        text.includes("WITH inserted AS")
+      ) {
+        const metadata = values?.[10] && typeof values[10] === "object"
+          ? values[10] as Record<string, unknown>
+          : {};
+        const roles = typeof values?.[7] === "string"
+          ? JSON.parse(values[7] as string) as string[]
+          : values?.[7];
+
+        return {
+          rows: input.invitationCreateRows ??
+            [
+              {
+                accepted_at: null,
+                accepted_by_external_key: null,
+                created_at: values?.[11],
+                email: values?.[5],
+                expires_at: values?.[9],
+                external_key: values?.[4],
+                invited_by_external_key: "user_admin",
+                invited_by_name: metadata.invitedByName ?? "Northview Admin",
+                metadata,
+                name: values?.[6],
+                organization_unit_external_key: "org_school_northview_elementary",
+                revoked_at: null,
+                roles,
+                status: "pending",
+                token_preview: values?.[8]
+              }
+            ]
         };
       }
 
@@ -18763,6 +18928,526 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "user_deprovision_unavailable",
       requestId: "req_user_deprovision_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker invitation creation disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations", {
+        body: JSON.stringify({
+          email: "new.teacher@northview.edu",
+          expiresInDays: 7,
+          name: "New Teacher",
+          organizationUnitId: "org_school_northview_elementary",
+          roles: ["teacher"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_invitation_create_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker invitation creation bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations", {
+        body: JSON.stringify({
+          email: "new.teacher@northview.edu",
+          expiresInDays: "7",
+          name: "New Teacher",
+          roles: ["teacher"],
+          token: "should_not_cross_boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects Worker invitation creation for disallowed email domains inside the PostgreSQL transaction", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations", {
+        body: JSON.stringify({
+          email: "outsider@example.com",
+          expiresInDays: 7,
+          name: "External Teacher",
+          organizationUnitId: "org_school_northview_elementary",
+          roles: ["teacher"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "invitation_email_domain_not_allowed",
+      success: false
+    });
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(sql.some((statement) => statement.includes("pg_advisory_xact_lock"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_users"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_invitations"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects duplicate Worker invitation creation inside the PostgreSQL transaction", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      invitationCreatePendingRows: [
+        snapshotInvitationCoreRow({
+          email: "new.teacher@northview.edu",
+          external_key: "invitation_existing_pending",
+          metadata: {
+            invitedByName: "Northview Admin"
+          },
+          roles: ["teacher"],
+          status: "pending"
+        })
+      ],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations", {
+        body: JSON.stringify({
+          email: "new.teacher@northview.edu",
+          expiresInDays: 7,
+          name: "New Teacher",
+          organizationUnitId: "org_school_northview_elementary",
+          roles: ["teacher"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+    const pendingLockCall = fakeClient.calls.find((call) =>
+      call.text.includes("FROM enterprise_invitations invitations") &&
+      call.text.includes("FOR UPDATE OF invitations")
+    );
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "invitation_pending_duplicate",
+      success: false
+    });
+    expect(pendingLockCall?.values).toEqual([expectedTenantUuid, "new.teacher@northview.edu"]);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_users"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_invitations"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects Worker invitation creation for active staff conflicts inside the PostgreSQL transaction", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      invitationCreateStaffRows: [
+        invitationExistingStaffRow({
+          email: "new.teacher@northview.edu",
+          external_key: "teacher_existing_active",
+          status: "active",
+          user_uuid: legacyIdToUuid("enterprise_user", "teacher_existing_active")
+        })
+      ],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations", {
+        body: JSON.stringify({
+          email: "new.teacher@northview.edu",
+          expiresInDays: 7,
+          name: "New Teacher",
+          organizationUnitId: "org_school_northview_elementary",
+          roles: ["teacher"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+    const staffLockCall = fakeClient.calls.find((call) =>
+      call.text.includes("FROM enterprise_users users") &&
+      call.text.includes("lower(users.email::text) = $2") &&
+      call.text.includes("FOR UPDATE OF users")
+    );
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "staff_seat_already_active",
+      success: false
+    });
+    expect(staffLockCall?.values).toEqual([expectedTenantUuid, "new.teacher@northview.edu"]);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_users"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_invitations"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("creates Worker invitations through Hyperdrive with staff seat upsert and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const expectedOrganizationUnitUuid = legacyIdToUuid(
+      "enterprise_organization_unit",
+      "org_school_northview_elementary"
+    );
+    const actorUuid = legacyIdToUuid("enterprise_user", "user_admin");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T19:20:00.000Z";
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_invitation_create_hash"
+        }
+      ],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      usageReportPlanUsageRows: [
+        snapshotPlanUsageOperationalRow({
+          payload: {
+            activeTeacherSeats: 20,
+            billingStatus: "active",
+            invitedTeacherSeats: 2,
+            organizationUsage: [
+              {
+                organizationUnitId: "org_school_northview_elementary",
+                organizationUnitName: "Northview Elementary",
+                studentLimit: 800,
+                studentsUsed: 420,
+                teacherSeatLimit: 40,
+                teacherSeatsUsed: 10
+              }
+            ],
+            plan: "district",
+            studentLimit: 1200,
+            studentsUsed: 420,
+            teacherSeatLimit: 60,
+            teacherSeatsUsed: 20,
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-25T08:30:00.000Z"
+          }
+        })
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations", {
+        body: JSON.stringify({
+          email: "New.Teacher@Northview.edu",
+          expiresInDays: 7,
+          name: "New Teacher",
+          organizationUnitId: "org_school_northview_elementary",
+          roles: ["teacher", "reviewer", "teacher"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-invitation-create",
+          "X-Digentra-Request-Id": "req_invitation_create_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        invitation: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const advisoryLockCall = calls.find((call) =>
+      call.text.includes("pg_advisory_xact_lock")
+    );
+    const organizationLockCall = calls.find((call) =>
+      call.text.includes("FROM enterprise_organization_units") &&
+      call.text.includes("FOR UPDATE")
+    );
+    const pendingLockCall = calls.find((call) =>
+      call.text.includes("FROM enterprise_invitations invitations") &&
+      call.text.includes("lower(invitations.email::text) = $2") &&
+      call.text.includes("FOR UPDATE OF invitations")
+    );
+    const staffLockCall = calls.find((call) =>
+      call.text.includes("FROM enterprise_users users") &&
+      call.text.includes("lower(users.email::text) = $2") &&
+      call.text.includes("FOR UPDATE OF users")
+    );
+    const staffUpsertCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_users") &&
+      call.text.includes("'staff', 'invited'")
+    );
+    const rolesDeleteCall = calls.find((call) =>
+      call.text.includes("DELETE FROM enterprise_user_roles")
+    );
+    const rolesInsertCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_user_roles")
+    );
+    const invitationInsertCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_invitations") &&
+      call.text.includes("WITH inserted AS")
+    );
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+    const staffUuid = staffUpsertCall?.values?.[0];
+
+    expect(response.status).toBe(201);
+    expect(body).toEqual({
+      result: {
+        invitation: {
+          createdAt: now,
+          email: "new.teacher@northview.edu",
+          expiresAt: "2026-07-02T19:20:00.000Z",
+          id: expect.stringMatching(/^invite_\d+_[a-f0-9]{8}$/),
+          invitedById: "user_admin",
+          invitedByName: "Northview Admin",
+          name: "New Teacher",
+          organizationUnitId: "org_school_northview_elementary",
+          roles: ["teacher", "reviewer"],
+          status: "pending",
+          tenantId: "tenant_northview",
+          tokenPreview: expect.stringMatching(/^[A-F0-9]{8}$/)
+        }
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(advisoryLockCall?.values).toEqual([
+      "tenant_northview",
+      "new.teacher@northview.edu"
+    ]);
+    expect(organizationLockCall?.values).toEqual([
+      expectedTenantUuid,
+      "org_school_northview_elementary"
+    ]);
+    expect(pendingLockCall?.values).toEqual([expectedTenantUuid, "new.teacher@northview.edu"]);
+    expect(staffLockCall?.values).toEqual([expectedTenantUuid, "new.teacher@northview.edu"]);
+    expect(staffUpsertCall?.values).toEqual([
+      expect.any(String),
+      expectedTenantUuid,
+      expectedOrganizationUnitUuid,
+      expect.stringMatching(/^teacher_\d+_[a-f0-9]{8}$/),
+      "new.teacher@northview.edu",
+      "New Teacher",
+      {
+        invitationId: body.result.invitation.id,
+        lastActiveAt: now,
+        resourcesCreated: 0,
+        source: "worker.invitation"
+      },
+      now
+    ]);
+    expect(rolesDeleteCall?.values).toEqual([
+      expectedTenantUuid,
+      staffUuid
+    ]);
+    expect(rolesInsertCall?.values).toEqual([
+      expectedTenantUuid,
+      staffUuid,
+      actorUuid,
+      now,
+      ["teacher", "reviewer"]
+    ]);
+    expect(invitationInsertCall?.values?.slice(0, 12)).toEqual([
+      expect.any(String),
+      expectedTenantUuid,
+      expectedOrganizationUnitUuid,
+      actorUuid,
+      body.result.invitation.id,
+      "new.teacher@northview.edu",
+      "New Teacher",
+      JSON.stringify(["teacher", "reviewer"]),
+      body.result.invitation.tokenPreview,
+      "2026-07-02T19:20:00.000Z",
+      {
+        invitedByExternalKey: "user_admin",
+        invitedByName: "Northview Admin",
+        invitedTeacherId: expect.stringMatching(/^teacher_\d+_[a-f0-9]{8}$/),
+        legacyId: body.result.invitation.id,
+        tokenPreviewSource: "generated"
+      },
+      now
+    ]);
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_invitation_created_[a-f0-9]{32}$/),
+      actorUuid,
+      "req_invitation_create_001",
+      "invitation.created",
+      "invitation",
+      body.result.invitation.id,
+      null,
+      "unit-invitation-create",
+      {
+        email: "new.teacher@northview.edu",
+        expiresAt: "2026-07-02T19:20:00.000Z",
+        organizationUnitId: "org_school_northview_elementary",
+        roles: "teacher,reviewer"
+      },
+      "previous_invitation_create_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(auditCall?.values?.[13]).toBe(now);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker invitation creation when invitation persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failInvitationCreateInsert: true,
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      usageReportPlanUsageRows: [snapshotPlanUsageOperationalRow()]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:25:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations", {
+        body: JSON.stringify({
+          email: "new.teacher@northview.edu",
+          expiresInDays: 7,
+          name: "New Teacher",
+          organizationUnitId: "org_school_northview_elementary",
+          roles: ["teacher"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_invitation_create_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "invitation_create_unavailable",
+      requestId: "req_invitation_create_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");

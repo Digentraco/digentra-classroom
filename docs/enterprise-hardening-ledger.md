@@ -11082,3 +11082,35 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 421/421;
   `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
   passed; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-27: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/invitations`. The route is production disabled
+  by `ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL=false` in Worker config and
+  `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache mode,
+  missing Hyperdrive binding, missing tenant header, invalid/extra body
+  fields, malformed emails, unsupported roles, oversized payloads, invalid
+  organization unit ids, non-numeric or out-of-range expiry windows,
+  disallowed tenant email domains, missing organization unit authority,
+  duplicate pending invitations, active staff conflicts, missing plan usage
+  authority, tenant teacher-seat limit breaches, and organization teacher-seat
+  limit breaches before durable invitation creation. The Worker transaction
+  sets `app.tenant_id`, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions` authority, requires `security.manage`,
+  takes a tenant+email advisory transaction lock, reads tenant profile email
+  domain policy from PostgreSQL authority, locks the selected organization
+  unit with `FOR UPDATE`, locks pending invitation and staff rows by normalized
+  email, reads plan usage authority, upserts an invited staff user, replaces
+  the invited staff role set, inserts the invitation through
+  `INSERT ... RETURNING`, verifies the returned row matches the generated id,
+  normalized email, expiry, pending status, and normalized roles, and appends
+  a sealed `invitation.created` audit entry before commit. Duplicate/staff
+  conflicts, persistence mismatches, and insert failures roll back without
+  leaking the Hyperdrive connection string or token material. The response is
+  intentionally narrow (`{ success, result: { invitation } }`) and does not
+  return snapshot fallback data. Route inventory after this slice: Express API
+  141 total (`GET` 44, write 97); Worker/Hono declarations 75 total;
+  Express-equivalent routes moved 71 total (`GET` 44, write 27); Express
+  remaining 70 total (`GET` 0, write 70). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 428/428;
+  `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
+  passed; `npm run lint` passed; and scoped `git diff --check` passed.
