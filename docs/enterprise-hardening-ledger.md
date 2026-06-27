@@ -33,7 +33,7 @@ context compaction.
 ## Latest Material Update
 
 - 2026-06-28: Migrated the school branding write route into the
-  Cloudflare/Hono API Worker as IMPL-005. `PATCH /api/enterprise/branding` is
+  Cloudflare/Hono API Worker as IMPL-005 (`8e0d52b`). `PATCH /api/enterprise/branding` is
   now production-disabled by default behind `ENABLE_WORKER_BRANDING_WRITE_MODEL`,
   rejects enabled tenant-data Hyperdrive cache, missing Hyperdrive, missing
   tenant headers, invalid JSON/content types, unsafe text, non-HTTPS logo URLs,
