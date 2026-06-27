@@ -39,6 +39,7 @@ type ApiWorkerBindings = {
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA?: string;
   ENABLE_WORKER_AUDIT_LOG_READ_MODEL?: string;
   ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL?: string;
+  ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL?: string;
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
   ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL?: string;
@@ -140,6 +141,7 @@ type ApiWorkerConfig = {
   releaseChannel: string;
   auditLogReadModelEnabled: boolean;
   auditLogIntegrityReadModelEnabled: boolean;
+  accessReviewCreationWriteModelEnabled: boolean;
   accessibilityReadModelEnabled: boolean;
   analyticsReadModelEnabled: boolean;
   curriculumCoverageReadModelEnabled: boolean;
@@ -366,6 +368,46 @@ type EnterpriseIncidentTimelineEventType =
   | "runbook_updated"
   | "work_order_created";
 type EnterpriseIncidentSlaStatus = "on_track" | "due_soon" | "breached" | "resolved";
+type AccessReviewFindingSeverity = "info" | "warning" | "critical";
+type AccessReviewFindingUserType = "owner" | "teacher" | "student" | "session" | "role";
+type WorkerAccessReviewFinding = {
+  id: string;
+  issue: string;
+  recommendedAction: string;
+  severity: AccessReviewFindingSeverity;
+  status: "open" | "resolved";
+  userId?: string;
+  userName?: string;
+  userType: AccessReviewFindingUserType;
+};
+type WorkerAccessReview = {
+  activeSessions: number;
+  createdAt: string;
+  deprovisionedAccounts: number;
+  findings: WorkerAccessReviewFinding[];
+  id: string;
+  periodEnd: string;
+  periodStart: string;
+  privilegedAccounts: number;
+  reviewerId: string;
+  reviewerName: string;
+  reviewerRoles: EnterpriseRole[];
+  status: "open" | "completed";
+  tenantId: string;
+  totalStaffAccounts: number;
+  totalStudentAccounts: number;
+};
+type WorkerAccessReviewCreationInput = {
+  periodEnd?: string;
+  periodStart?: string;
+};
+type WorkerAccessReviewCounts = {
+  activeSessions: number;
+  deprovisionedAccounts: number;
+  privilegedAccounts: number;
+  totalStaffAccounts: number;
+  totalStudentAccounts: number;
+};
 type AiSafetyEvaluationStatus = "cleared" | "needs_review" | "blocked";
 type AiSafetyRiskLevel = "low" | "medium" | "high";
 type AiSafetyFlagSeverity = "info" | "warning" | "critical";
@@ -3048,6 +3090,15 @@ const enterprisePermissions = new Set<EnterprisePermission>([
   "branding.manage",
   "student.access"
 ]);
+const workerPrivilegedReviewPermissions = [
+  "security.manage",
+  "data.manage",
+  "billing.manage",
+  "implementation.manage",
+  "reports.export"
+] as const satisfies readonly EnterprisePermission[];
+const workerPrivilegedReviewPermissionSet =
+  new Set<EnterprisePermission>(workerPrivilegedReviewPermissions);
 const tenantWideTemplateRoles = new Set<EnterpriseRole>([
   "owner",
   "school_admin",
@@ -4913,6 +4964,188 @@ JOIN requested_roles
   ON requested_roles.role = inserted_roles.role
 ORDER BY requested_roles.ordinality
 `;
+const accessReviewCountsSql = `
+WITH privileged_roles AS (
+  SELECT records.external_key AS role
+  FROM enterprise_operational_records records
+  WHERE records.tenant_id = $1
+    AND records.record_type = 'role_permission'
+    AND records.deleted_at IS NULL
+    AND records.payload->'permissions' ?| $2::text[]
+)
+SELECT
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_users users
+    WHERE users.tenant_id = $1
+      AND users.user_type = 'staff'
+      AND users.deleted_at IS NULL
+  ) AS total_staff_accounts,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_users users
+    WHERE users.tenant_id = $1
+      AND users.user_type = 'student'
+      AND users.deleted_at IS NULL
+  ) AS total_student_accounts,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_sessions sessions
+    WHERE sessions.tenant_id = $1
+      AND sessions.status = 'active'
+  ) AS active_sessions,
+  (
+    SELECT COUNT(DISTINCT users.id)::int
+    FROM enterprise_users users
+    JOIN enterprise_user_roles roles
+      ON roles.tenant_id = users.tenant_id
+      AND roles.user_id = users.id
+    JOIN privileged_roles
+      ON privileged_roles.role = roles.role
+    WHERE users.tenant_id = $1
+      AND users.user_type = 'staff'
+      AND users.status = 'active'
+      AND users.deleted_at IS NULL
+  ) AS privileged_accounts,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_users users
+    WHERE users.tenant_id = $1
+      AND users.user_type IN ('staff', 'student')
+      AND users.status = 'deprovisioned'
+      AND users.deleted_at IS NULL
+  ) AS deprovisioned_accounts
+`;
+const accessReviewSessionsSql = `
+SELECT sessions.external_key,
+  $2::text AS tenant_external_key,
+  users.external_key AS user_external_key,
+  users.email::text AS user_email,
+  users.name AS user_name,
+  COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS roles,
+  sessions.status,
+  sessions.device_name,
+  sessions.ip_address::text AS ip_address,
+  sessions.created_at,
+  sessions.last_seen_at,
+  sessions.expires_at,
+  sessions.revoked_at,
+  sessions.device_trust_level,
+  sessions.device_trust_attested_at,
+  sessions.token_hash,
+  sessions.metadata
+FROM enterprise_sessions sessions
+LEFT JOIN enterprise_users users
+  ON users.id = sessions.user_id
+  AND users.tenant_id = sessions.tenant_id
+  AND users.deleted_at IS NULL
+LEFT JOIN enterprise_user_roles roles
+  ON roles.user_id = users.id
+  AND roles.tenant_id = sessions.tenant_id
+WHERE sessions.tenant_id = $1
+  AND sessions.status = 'active'
+GROUP BY sessions.id, sessions.external_key, users.id, users.external_key, users.email, users.name
+ORDER BY sessions.last_seen_at DESC
+`;
+const accessReviewUsersSql = `
+SELECT users.external_key,
+  users.name,
+  users.status,
+  users.user_type,
+  COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS roles
+FROM enterprise_users users
+LEFT JOIN enterprise_user_roles roles
+  ON roles.user_id = users.id
+  AND roles.tenant_id = users.tenant_id
+WHERE users.tenant_id = $1
+  AND users.user_type IN ('staff', 'student')
+  AND users.deleted_at IS NULL
+GROUP BY users.id
+ORDER BY users.user_type ASC, users.name ASC
+`;
+const accessReviewExpiredInvitationsSql = `
+SELECT invitations.external_key,
+  invitations.email::text AS email,
+  invitations.name,
+  invitations.expires_at
+FROM enterprise_invitations invitations
+WHERE invitations.tenant_id = $1
+  AND invitations.status = 'pending'
+  AND invitations.deleted_at IS NULL
+  AND invitations.expires_at <= $2::timestamptz
+ORDER BY invitations.expires_at ASC, invitations.external_key ASC
+`;
+const accessReviewPrivilegedRolePermissionsSql = `
+SELECT records.external_key AS role,
+  records.payload->'permissions' AS permissions
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'role_permission'
+  AND records.deleted_at IS NULL
+  AND records.payload->'permissions' ?| $2::text[]
+ORDER BY records.external_key ASC
+`;
+const accessReviewInsertSql = `
+INSERT INTO enterprise_access_reviews (
+  id,
+  tenant_id,
+  reviewer_user_id,
+  external_key,
+  status,
+  period_start,
+  period_end,
+  reviewer_name,
+  reviewer_roles,
+  total_staff_accounts,
+  total_student_accounts,
+  active_sessions,
+  privileged_accounts,
+  deprovisioned_accounts,
+  findings,
+  resolved_finding_count,
+  completion_note,
+  completed_at,
+  created_at,
+  updated_at,
+  deleted_at
+)
+VALUES (
+  $1::uuid,
+  $2::uuid,
+  $3::uuid,
+  $4,
+  'open',
+  $5::timestamptz,
+  $6::timestamptz,
+  $7,
+  $8::jsonb,
+  $9,
+  $10,
+  $11,
+  $12,
+  $13,
+  $14::jsonb,
+  NULL,
+  NULL,
+  NULL,
+  $15::timestamptz,
+  $15::timestamptz,
+  NULL
+)
+RETURNING external_key,
+  status,
+  period_start,
+  period_end,
+  reviewer_name,
+  reviewer_roles,
+  total_staff_accounts,
+  total_student_accounts,
+  active_sessions,
+  privileged_accounts,
+  deprovisioned_accounts,
+  findings,
+  created_at
+`;
 const studentAssignmentsStudentReadModelSql = `
 SELECT students.external_key AS student_external_key,
   students.name AS student_name,
@@ -5582,6 +5815,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     auditLogIntegrityReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL,
+      false
+    ),
+    accessReviewCreationWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL,
       false
     ),
     accessibilityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL, false),
@@ -7182,6 +7419,74 @@ function normalizeWorkerStaffRoles(
   }
 
   return normalized;
+}
+
+function accessReviewIsoInput(value: unknown): string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+
+  const candidate = nonEmptyString(value);
+  const timestamp = candidate ? timestampMs(candidate) : undefined;
+
+  if (!candidate || timestamp === undefined) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return new Date(timestamp).toISOString();
+}
+
+async function accessReviewCreationInputFromRequest(
+  request: Request
+): Promise<WorkerAccessReviewCreationInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) => key !== "periodStart" && key !== "periodEnd")
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const periodStart = accessReviewIsoInput(parsed.periodStart);
+  const periodEnd = accessReviewIsoInput(parsed.periodEnd);
+
+  if (
+    periodStart &&
+    periodEnd &&
+    new Date(periodStart).getTime() > new Date(periodEnd).getTime()
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    ...(periodEnd ? { periodEnd } : {}),
+    ...(periodStart ? { periodStart } : {})
+  };
 }
 
 const workerPathParamPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
@@ -16505,6 +16810,492 @@ function rolePermissionsAuditMetadata(
     permissions: rolePermission.permissions.join(","),
     role: rolePermission.role
   };
+}
+
+function accessReviewCountsFromRow(row: QueryResultRow | undefined): WorkerAccessReviewCounts {
+  return {
+    activeSessions: nonNegativeInteger(row?.active_sessions, 0),
+    deprovisionedAccounts: nonNegativeInteger(row?.deprovisioned_accounts, 0),
+    privilegedAccounts: nonNegativeInteger(row?.privileged_accounts, 0),
+    totalStaffAccounts: nonNegativeInteger(row?.total_staff_accounts, 0),
+    totalStudentAccounts: nonNegativeInteger(row?.total_student_accounts, 0)
+  };
+}
+
+function accessReviewAuthorityText(value: unknown, authorityName: string): string {
+  const text = nonEmptyString(value);
+
+  if (!text) {
+    throw new Error(`${authorityName}_authority_invalid`);
+  }
+
+  return text;
+}
+
+function accessReviewUserRoles(value: unknown): EnterpriseRole[] {
+  return enterpriseSessionRoles(value);
+}
+
+function accessReviewRoleFromRow(row: QueryResultRow): EnterpriseRole {
+  const role = nonEmptyString(row.role);
+
+  if (!role || !enterpriseRoles.has(role as EnterpriseRole)) {
+    throw new Error("access_review_role_authority_invalid");
+  }
+
+  return role as EnterpriseRole;
+}
+
+function accessReviewPermissionArray(value: unknown): EnterprisePermission[] {
+  if (!Array.isArray(value)) {
+    throw new Error("access_review_permissions_authority_invalid");
+  }
+
+  return value.map((permission) => {
+    const candidate = nonEmptyString(permission);
+
+    if (!candidate || !enterprisePermissions.has(candidate as EnterprisePermission)) {
+      throw new Error("access_review_permissions_authority_invalid");
+    }
+
+    return candidate as EnterprisePermission;
+  });
+}
+
+async function accessReviewFinding(input: Omit<WorkerAccessReviewFinding, "id" | "status">): Promise<WorkerAccessReviewFinding> {
+  const hash = await sha256Hex([
+    input.severity,
+    input.userType,
+    input.userId ?? "",
+    input.userName ?? "",
+    input.issue,
+    input.recommendedAction
+  ].join(":"));
+
+  return {
+    ...input,
+    id: `access_finding_${hash.slice(0, 24)}`,
+    status: "open"
+  };
+}
+
+function accessReviewPrivilegedRoleSet(rows: QueryResultRow[]): Set<EnterpriseRole> {
+  return new Set(rows.map(accessReviewRoleFromRow));
+}
+
+async function accessReviewSessionFindings(input: {
+  nowMs: number;
+  sessions: EnterpriseSession[];
+}): Promise<WorkerAccessReviewFinding[]> {
+  const findings: WorkerAccessReviewFinding[] = [];
+
+  for (const session of input.sessions) {
+    const assessment = buildEnterpriseSessionRiskAssessment(session, input.nowMs);
+
+    if (assessment.reasonCodes.includes("expired_session")) {
+      findings.push(
+        await accessReviewFinding({
+          issue: "Active session has passed its expiration time.",
+          recommendedAction: "Revoke or expire the stale session before completing access review.",
+          severity: "warning",
+          userId: session.userId,
+          userName: session.userName,
+          userType: "session"
+        })
+      );
+    }
+
+    if (assessment.reasonCodes.includes("reauth_due")) {
+      findings.push(
+        await accessReviewFinding({
+          issue: "Active session is due for enterprise re-authentication.",
+          recommendedAction: "Force IdP re-authentication before completing access review.",
+          severity: "warning",
+          userId: session.userId,
+          userName: session.userName,
+          userType: "session"
+        })
+      );
+    }
+
+    if (
+      assessment.reasonCodes.includes("untrusted_device") ||
+      assessment.reasonCodes.includes("expired_policy_exception")
+    ) {
+      findings.push(
+        await accessReviewFinding({
+          issue: `Active session is on an ${session.deviceTrustLevel ?? "untrusted"} device.`,
+          recommendedAction: "Require device trust attestation or revoke the session before access review attestation.",
+          severity: session.roles.some((role) => role !== "student") ? "critical" : "warning",
+          userId: session.userId,
+          userName: session.userName,
+          userType: "session"
+        })
+      );
+    }
+  }
+
+  return findings;
+}
+
+async function accessReviewUserFindings(input: {
+  privilegedRoles: Set<EnterpriseRole>;
+  sessions: EnterpriseSession[];
+  userRows: QueryResultRow[];
+}): Promise<WorkerAccessReviewFinding[]> {
+  const sessionsByUserId = new Map<string, EnterpriseSession[]>();
+
+  input.sessions.forEach((session) => {
+    sessionsByUserId.set(session.userId, [
+      ...(sessionsByUserId.get(session.userId) ?? []),
+      session
+    ]);
+  });
+
+  const findings: WorkerAccessReviewFinding[] = [];
+
+  for (const row of input.userRows) {
+    const userId = accessReviewAuthorityText(row.external_key, "access_review_user_external_key");
+    const userName = accessReviewAuthorityText(row.name, "access_review_user_name");
+    const status = accessReviewAuthorityText(row.status, "access_review_user_status");
+    const userType = accessReviewAuthorityText(row.user_type, "access_review_user_type");
+    const roles = accessReviewUserRoles(row.roles);
+    const activeSessions = sessionsByUserId.get(userId) ?? [];
+
+    if (userType === "staff") {
+      if (status !== "active" && activeSessions.length) {
+        findings.push(
+          await accessReviewFinding({
+            issue: "Inactive staff account still has active sessions.",
+            recommendedAction: "Revoke active sessions or deprovision the account before attestation.",
+            severity: "critical",
+            userId,
+            userName,
+            userType: roles.includes("owner") ? "owner" : "teacher"
+          })
+        );
+      }
+
+      if (status === "active" && roles.some((role) => input.privilegedRoles.has(role))) {
+        const privilegedRoles = roles.filter((role) => input.privilegedRoles.has(role));
+
+        findings.push(
+          await accessReviewFinding({
+            issue: `Staff account holds privileged role(s): ${privilegedRoles.join(", ")}.`,
+            recommendedAction: "Confirm privileged access is still needed for this review period.",
+            severity:
+              roles.includes("school_admin") || roles.includes("curriculum_lead")
+                ? "info"
+                : "warning",
+            userId,
+            userName,
+            userType: roles.includes("owner") ? "owner" : "teacher"
+          })
+        );
+      }
+    }
+
+    if (userType === "student" && status !== "active" && activeSessions.length) {
+      findings.push(
+        await accessReviewFinding({
+          issue: "Inactive student account still has active sessions.",
+          recommendedAction: "Revoke active sessions before completing access review.",
+          severity: "critical",
+          userId,
+          userName,
+          userType: "student"
+        })
+      );
+    }
+  }
+
+  return findings;
+}
+
+async function accessReviewRolePermissionFindings(rows: QueryResultRow[]): Promise<WorkerAccessReviewFinding[]> {
+  const findings: WorkerAccessReviewFinding[] = [];
+
+  for (const row of rows) {
+    const role = accessReviewRoleFromRow(row);
+    const permissions = accessReviewPermissionArray(row.permissions);
+
+    if (
+      (role === "teacher" || role === "student" || role === "reviewer") &&
+      permissions.some((permission) => workerPrivilegedReviewPermissionSet.has(permission))
+    ) {
+      findings.push(
+        await accessReviewFinding({
+          issue: `${role} role includes privileged enterprise permission(s).`,
+          recommendedAction: "Remove privileged permissions from broad or student-facing roles.",
+          severity: "critical",
+          userType: "role"
+        })
+      );
+    }
+  }
+
+  return findings;
+}
+
+async function accessReviewExpiredInvitationFindings(rows: QueryResultRow[]): Promise<WorkerAccessReviewFinding[]> {
+  const findings: WorkerAccessReviewFinding[] = [];
+
+  for (const row of rows) {
+    const userName =
+      nonEmptyString(row.name) ??
+      nonEmptyString(row.email) ??
+      accessReviewAuthorityText(row.external_key, "access_review_invitation_external_key");
+
+    findings.push(
+      await accessReviewFinding({
+        issue: "Pending staff invitation is expired but still open.",
+        recommendedAction: "Revoke the expired invitation or issue a new invitation.",
+        severity: "warning",
+        userName,
+        userType: "teacher"
+      })
+    );
+  }
+
+  return findings;
+}
+
+async function buildWorkerAccessReview(input: {
+  authority: WorkerSessionAuthority;
+  counts: WorkerAccessReviewCounts;
+  expiredInvitationRows: QueryResultRow[];
+  now: Date;
+  periodEnd: string;
+  periodStart: string;
+  privilegedRolePermissionRows: QueryResultRow[];
+  sessions: EnterpriseSession[];
+  tenantExternalKey: string;
+  userRows: QueryResultRow[];
+}): Promise<WorkerAccessReview> {
+  const privilegedRoles = accessReviewPrivilegedRoleSet(input.privilegedRolePermissionRows);
+  const findings = [
+    ...(await accessReviewSessionFindings({
+      nowMs: input.now.getTime(),
+      sessions: input.sessions
+    })),
+    ...(await accessReviewUserFindings({
+      privilegedRoles,
+      sessions: input.sessions,
+      userRows: input.userRows
+    })),
+    ...(await accessReviewRolePermissionFindings(input.privilegedRolePermissionRows)),
+    ...(await accessReviewExpiredInvitationFindings(input.expiredInvitationRows))
+  ];
+  const reviewHash = await sha256Hex([
+    input.tenantExternalKey,
+    input.authority.userExternalKey,
+    input.periodStart,
+    input.periodEnd,
+    input.now.toISOString()
+  ].join(":"));
+
+  return {
+    activeSessions: input.counts.activeSessions,
+    createdAt: input.now.toISOString(),
+    deprovisionedAccounts: input.counts.deprovisionedAccounts,
+    findings,
+    id: `access_review_${reviewHash.slice(0, 24)}`,
+    periodEnd: input.periodEnd,
+    periodStart: input.periodStart,
+    privilegedAccounts: input.counts.privilegedAccounts,
+    reviewerId: input.authority.userExternalKey,
+    reviewerName: input.authority.userName,
+    reviewerRoles: workerAuditActorRoles(input.authority.roles)
+      .filter((role): role is EnterpriseRole => enterpriseRoles.has(role as EnterpriseRole)),
+    status: "open",
+    tenantId: input.tenantExternalKey,
+    totalStaffAccounts: input.counts.totalStaffAccounts,
+    totalStudentAccounts: input.counts.totalStudentAccounts
+  };
+}
+
+function accessReviewCreatedAuditMetadata(
+  review: WorkerAccessReview
+): Record<string, string | number | boolean | null> {
+  return {
+    activeSessions: review.activeSessions,
+    criticalFindings: review.findings.filter((finding) => finding.severity === "critical").length,
+    findingCount: review.findings.length,
+    notificationId: null,
+    privilegedAccounts: review.privilegedAccounts
+  };
+}
+
+function assertAccessReviewPersisted(input: {
+  review: WorkerAccessReview;
+  row: QueryResultRow | undefined;
+}): void {
+  if (
+    !input.row ||
+    input.row.external_key !== input.review.id ||
+    input.row.status !== "open" ||
+    Number(input.row.total_staff_accounts) !== input.review.totalStaffAccounts ||
+    Number(input.row.total_student_accounts) !== input.review.totalStudentAccounts ||
+    Number(input.row.active_sessions) !== input.review.activeSessions ||
+    Number(input.row.privileged_accounts) !== input.review.privilegedAccounts ||
+    Number(input.row.deprovisioned_accounts) !== input.review.deprovisionedAccounts
+  ) {
+    throw new WorkerAuthorizationError(409, "access_review_not_persisted");
+  }
+}
+
+async function createAccessReviewInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAccessReviewCreationInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerAccessReview> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const nowIso = input.now.toISOString();
+    const periodEnd = input.requestBody.periodEnd ?? nowIso;
+    const periodStart = input.requestBody.periodStart ??
+      new Date(input.now.getTime() - 90 * 24 * 60 * 60 * 1000).toISOString();
+
+    if (new Date(periodStart).getTime() > new Date(periodEnd).getTime()) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    const countsResult = await client.query(accessReviewCountsSql, [
+      tenantUuid,
+      workerPrivilegedReviewPermissions
+    ]);
+    const sessionResult = await client.query(accessReviewSessionsSql, [
+      tenantUuid,
+      input.tenantExternalKey
+    ]);
+    const userResult = await client.query(accessReviewUsersSql, [tenantUuid]);
+    const invitationResult = await client.query(accessReviewExpiredInvitationsSql, [
+      tenantUuid,
+      nowIso
+    ]);
+    const rolePermissionResult = await client.query(accessReviewPrivilegedRolePermissionsSql, [
+      tenantUuid,
+      workerPrivilegedReviewPermissions
+    ]);
+    const sessions = sessionResult.rows.map((row) =>
+      enterpriseSessionFromRow(row as EnterpriseSessionRow, input.tenantExternalKey)
+    );
+    const review = await buildWorkerAccessReview({
+      authority,
+      counts: accessReviewCountsFromRow(countsResult.rows[0]),
+      expiredInvitationRows: invitationResult.rows,
+      now: input.now,
+      periodEnd,
+      periodStart,
+      privilegedRolePermissionRows: rolePermissionResult.rows,
+      sessions,
+      tenantExternalKey: input.tenantExternalKey,
+      userRows: userResult.rows
+    });
+    const insertResult = await client.query(accessReviewInsertSql, [
+      await workerLegacyIdToUuid("enterprise_access_review", review.id),
+      tenantUuid,
+      authority.userUuid,
+      review.id,
+      review.periodStart,
+      review.periodEnd,
+      review.reviewerName,
+      review.reviewerRoles,
+      review.totalStaffAccounts,
+      review.totalStudentAccounts,
+      review.activeSessions,
+      review.privilegedAccounts,
+      review.deprovisionedAccounts,
+      review.findings,
+      review.createdAt
+    ]);
+
+    assertAccessReviewPersisted({
+      review,
+      row: insertResult.rows[0]
+    });
+    await appendWorkerAuditLogEntry({
+      action: "access.review.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: review.id,
+      entityType: "enterprise",
+      metadata: accessReviewCreatedAuditMetadata(review),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return review;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "access_review_creation_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "access_review_creation_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
 }
 
 function userRoleAccountText(value: unknown, authorityName: string): string {
@@ -31646,6 +32437,105 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "user_roles_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/access-control/reviews", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.accessReviewCreationWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_access_review_creation_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await accessReviewCreationInputFromRequest(c.req.raw);
+      const review = await createAccessReviewInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result: {
+            review
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "access_review_creation_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "access_review_creation_unavailable",
           requestId,
           success: false
         },

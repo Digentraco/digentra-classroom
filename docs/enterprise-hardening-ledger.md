@@ -10969,3 +10969,27 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 402/402;
   `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
   passed; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-27: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/access-control/reviews`. The route is production
+  disabled by `ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL=false` in
+  Worker config and `wrangler.api.jsonc`, rejects unsafe tenant-data
+  Hyperdrive cache mode, missing Hyperdrive binding, missing tenant header,
+  invalid/extra body fields, malformed ISO periods, and `periodStart` values
+  after `periodEnd` before PostgreSQL mutation. The Worker transaction sets
+  `app.tenant_id`, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions` authority, requires `security.manage`,
+  computes counts and findings from PostgreSQL authority inside the same
+  transaction, inserts an open `enterprise_access_reviews` row, verifies the
+  persisted `RETURNING` row matches the generated review, and appends a sealed
+  `access.review.created` audit entry before commit. Insert failures and
+  operational failures roll back without leaking the Hyperdrive connection
+  string or token material. The response is intentionally narrow
+  (`{ success, result: { review } }`) and does not return snapshot fallback
+  data. Route inventory after this slice: Express API 141 total (`GET` 44,
+  write 97); Worker/Hono declarations 71 total; Express-equivalent routes
+  moved 67 total (`GET` 44, write 23); Express remaining 74 total (`GET` 0,
+  write 74). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 406/406;
+  `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
+  passed; `npm run lint` passed; and scoped `git diff --check` passed.

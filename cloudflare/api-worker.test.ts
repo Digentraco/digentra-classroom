@@ -22,6 +22,7 @@ const env = {
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "true",
   ENABLE_WORKER_AUDIT_LOG_READ_MODEL: "false",
   ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL: "false",
+  ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL: "false",
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL: "false",
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_AI_BUDGET_READ_MODEL: "false",
@@ -393,6 +394,25 @@ function snapshotInvitationCoreRow(overrides: QueryResultRow = {}): QueryResultR
     roles: ["teacher"],
     status: "pending",
     token_preview: "invite_...c7f2",
+    ...overrides
+  };
+}
+
+function accessReviewCountsRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    active_sessions: 2,
+    deprovisioned_accounts: 1,
+    privileged_accounts: 2,
+    total_staff_accounts: 3,
+    total_student_accounts: 24,
+    ...overrides
+  };
+}
+
+function accessReviewPrivilegedRolePermissionRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    permissions: ["enterprise.read", "security.manage"],
+    role: "teacher",
     ...overrides
   };
 }
@@ -1346,6 +1366,20 @@ function userRolesWritePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_USER_ROLES_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function accessReviewCreationWritePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -3385,6 +3419,7 @@ function fakePostgresClient(input: {
   failAuditLogSelect?: boolean;
   failAuditLogIntegritySelect?: boolean;
   failAccessibilitySelect?: boolean;
+  failAccessReviewInsert?: boolean;
   failAnalyticsSelect?: boolean;
   failCurriculumStandardOperationalUpdate?: boolean;
   failDataSubjectRequestStatusOperationalUpdate?: boolean;
@@ -3489,6 +3524,12 @@ function fakePostgresClient(input: {
   failTemplateLineageTemplateSelect?: boolean;
   curriculumStandardDuplicateRows?: QueryResultRow[];
   curriculumStandardUpdateRows?: QueryResultRow[];
+  accessReviewCountsRows?: QueryResultRow[];
+  accessReviewInsertRows?: QueryResultRow[];
+  accessReviewSessionRows?: QueryResultRow[];
+  accessReviewUserRows?: QueryResultRow[];
+  accessReviewExpiredInvitationRows?: QueryResultRow[];
+  accessReviewPrivilegedRolePermissionRows?: QueryResultRow[];
   dataSubjectRequestStatusRows?: QueryResultRow[];
   rolePermissionUpdateRows?: QueryResultRow[];
   userRoleAccountRows?: QueryResultRow[];
@@ -4640,6 +4681,84 @@ function fakePostgresClient(input: {
             (Array.isArray(values?.[4])
               ? (values[4] as unknown[]).map((role) => ({ role }))
               : [])
+        };
+      }
+
+      if (
+        text.includes("WITH privileged_roles AS") &&
+        text.includes("total_staff_accounts") &&
+        text.includes("privileged_accounts")
+      ) {
+        return {
+          rows: input.accessReviewCountsRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_sessions sessions") &&
+        text.includes("$2::text AS tenant_external_key") &&
+        text.includes("sessions.status = 'active'")
+      ) {
+        return {
+          rows: input.accessReviewSessionRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_users users") &&
+        text.includes("users.user_type IN ('staff', 'student')") &&
+        text.includes("GROUP BY users.id")
+      ) {
+        return {
+          rows: input.accessReviewUserRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_invitations invitations") &&
+        text.includes("invitations.expires_at <= $2::timestamptz")
+      ) {
+        return {
+          rows: input.accessReviewExpiredInvitationRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'role_permission'") &&
+        text.includes("records.payload->'permissions' ?| $2::text[]")
+      ) {
+        return {
+          rows: input.accessReviewPrivilegedRolePermissionRows ?? []
+        };
+      }
+
+      if (
+        input.failAccessReviewInsert &&
+        text.includes("INSERT INTO enterprise_access_reviews")
+      ) {
+        throw new Error("simulated access review insert failure");
+      }
+
+      if (text.includes("INSERT INTO enterprise_access_reviews")) {
+        return {
+          rows: input.accessReviewInsertRows ??
+            [
+              {
+                active_sessions: values?.[10],
+                created_at: values?.[14],
+                deprovisioned_accounts: values?.[12],
+                external_key: values?.[3],
+                findings: values?.[13],
+                period_end: values?.[5],
+                period_start: values?.[4],
+                privileged_accounts: values?.[11],
+                reviewer_name: values?.[6],
+                reviewer_roles: values?.[7],
+                status: "open",
+                total_staff_accounts: values?.[8],
+                total_student_accounts: values?.[9]
+              }
+            ]
         };
       }
 
@@ -18014,6 +18133,280 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "user_roles_unavailable",
       requestId: "req_user_roles_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker access review creation disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/reviews", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_access_review_creation_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker access review creation bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/reviews", {
+        body: JSON.stringify({
+          periodEnd: "2026-04-01T00:00:00.000Z",
+          periodStart: "2026-06-01T00:00:00.000Z",
+          unsafe: "should_not_cross_boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      accessReviewCreationWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("creates Worker access reviews through Hyperdrive with sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const actorUuid = legacyIdToUuid("enterprise_user", "user_admin");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T18:40:00.000Z";
+    const fakeClient = fakePostgresClient({
+      accessReviewCountsRows: [accessReviewCountsRow()],
+      accessReviewExpiredInvitationRows: [
+        snapshotInvitationCoreRow({
+          expires_at: new Date("2026-05-01T09:00:00.000Z")
+        })
+      ],
+      accessReviewPrivilegedRolePermissionRows: [
+        accessReviewPrivilegedRolePermissionRow()
+      ],
+      accessReviewSessionRows: [
+        snapshotSessionRow(sessionProof, {
+          device_name: "Unknown Browser",
+          device_trust_attested_at: null,
+          device_trust_level: "untrusted",
+          tenant_external_key: "tenant_northview"
+        })
+      ],
+      accessReviewUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow({
+          roles: ["teacher", "reviewer"]
+        })
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_access_review_audit_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/reviews", {
+        body: JSON.stringify({
+          periodEnd: "2026-06-25T18:40:00.000Z",
+          periodStart: "2026-04-01T00:00:00.000Z"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-access-review",
+          "X-Digentra-Request-Id": "req_access_review_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      accessReviewCreationWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        review: Record<string, unknown> & {
+          findings: Record<string, unknown>[];
+        };
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const insertCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_access_reviews")
+    );
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(201);
+    expect(body.success).toBe(true);
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(body.result.review).toMatchObject({
+      activeSessions: 2,
+      createdAt: now,
+      deprovisionedAccounts: 1,
+      periodEnd: "2026-06-25T18:40:00.000Z",
+      periodStart: "2026-04-01T00:00:00.000Z",
+      privilegedAccounts: 2,
+      reviewerId: "user_admin",
+      reviewerName: "Northview Admin",
+      reviewerRoles: ["school_admin"],
+      status: "open",
+      tenantId: "tenant_northview",
+      totalStaffAccounts: 3,
+      totalStudentAccounts: 24
+    });
+    expect(body.result.review.id).toEqual(expect.stringMatching(/^access_review_[a-f0-9]{24}$/));
+    expect(body.result.review.findings.length).toBeGreaterThanOrEqual(4);
+    expect(body.result.review.findings.some((finding) =>
+      finding.issue === "Active session is on an untrusted device."
+    )).toBe(true);
+    expect(body.result.review.findings.some((finding) =>
+      finding.issue === "teacher role includes privileged enterprise permission(s)."
+    )).toBe(true);
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(calls[4]?.text).toContain("WITH privileged_roles AS");
+    expect(calls[4]?.values).toEqual([
+      expectedTenantUuid,
+      ["security.manage", "data.manage", "billing.manage", "implementation.manage", "reports.export"]
+    ]);
+    expect(calls[5]?.text).toContain("$2::text AS tenant_external_key");
+    expect(calls[6]?.text).toContain("users.user_type IN ('staff', 'student')");
+    expect(calls[7]?.text).toContain("invitations.expires_at <= $2::timestamptz");
+    expect(calls[8]?.text).toContain("records.payload->'permissions' ?| $2::text[]");
+    expect(insertCall?.values?.slice(1, 15)).toEqual([
+      expectedTenantUuid,
+      actorUuid,
+      body.result.review.id,
+      "2026-04-01T00:00:00.000Z",
+      "2026-06-25T18:40:00.000Z",
+      "Northview Admin",
+      ["school_admin"],
+      3,
+      24,
+      2,
+      2,
+      1,
+      body.result.review.findings,
+      now
+    ]);
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_access_review_created_[a-f0-9]{32}$/),
+      actorUuid,
+      "req_access_review_001",
+      "access.review.created",
+      "enterprise",
+      body.result.review.id,
+      null,
+      "unit-access-review",
+      {
+        activeSessions: 2,
+        criticalFindings: expect.any(Number),
+        findingCount: body.result.review.findings.length,
+        notificationId: null,
+        privilegedAccounts: 2
+      },
+      "previous_access_review_audit_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker access review creation when PostgreSQL insert fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      accessReviewCountsRows: [accessReviewCountsRow()],
+      accessReviewPrivilegedRolePermissionRows: [
+        accessReviewPrivilegedRolePermissionRow()
+      ],
+      accessReviewSessionRows: [],
+      accessReviewUserRows: [snapshotRootUserRow()],
+      failAccessReviewInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:45:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/reviews", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_access_review_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      accessReviewCreationWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "access_review_creation_unavailable",
+      requestId: "req_access_review_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
