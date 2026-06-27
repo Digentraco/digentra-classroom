@@ -75,6 +75,7 @@ const env = {
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL: "false",
   ENABLE_WORKER_USER_ROLES_WRITE_MODEL: "false",
+  ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL: "false",
   ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL: "false",
@@ -1699,6 +1700,18 @@ function tenantSecurityPolicyPreviewEnv(
   };
 }
 
+function tenantPlanPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function launchOperationsPolicyRequestBody(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
@@ -1722,6 +1735,20 @@ function tenantSecurityPolicyRequestBody(
     defaultTemplateVisibility: "school",
     legalHoldEnabled: false,
     requireApprovalBeforeSharing: true,
+    ...overrides
+  };
+}
+
+function tenantPlanRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    billingEmail: " Billing@Northview.edu ",
+    billingStatus: "active",
+    plan: "district",
+    renewalAt: "2027-06-25T00:00:00.000Z",
+    seatLimit: 60,
+    studentLimit: 1200,
     ...overrides
   };
 }
@@ -3656,6 +3683,7 @@ function fakePostgresClient(input: {
   failRolePermissionsOperationalUpdate?: boolean;
   failUserRolesDelete?: boolean;
   failUserRolesInsert?: boolean;
+  failTenantPlanUpdate?: boolean;
   failTenantSecurityPolicyUpdate?: boolean;
   failUserDeprovisionSessionRevoke?: boolean;
   failUserDeprovisionUpdate?: boolean;
@@ -3829,6 +3857,9 @@ function fakePostgresClient(input: {
   riskRegisterTenantProfileRows?: QueryResultRow[];
   rows?: QueryResultRow[];
   schoolBrandingUpdateRows?: QueryResultRow[];
+  tenantPlanRows?: QueryResultRow[];
+  tenantPlanUsageRows?: QueryResultRow[];
+  tenantPlanUpdateRows?: QueryResultRow[];
   tenantSecurityPolicyRows?: QueryResultRow[];
   tenantSecurityPolicyUpdateRows?: QueryResultRow[];
   sessionPolicyExceptionApprovalDuplicateRows?: QueryResultRow[];
@@ -4458,6 +4489,15 @@ function fakePostgresClient(input: {
         text.includes("securityPolicy")
       ) {
         throw new Error("simulated tenant security policy update failure");
+      }
+
+      if (
+        input.failTenantPlanUpdate &&
+        text.includes("UPDATE enterprise_tenants") &&
+        text.includes("billing_status = $3") &&
+        text.includes("seatLimit")
+      ) {
+        throw new Error("simulated tenant plan update failure");
       }
 
       if (
@@ -6779,6 +6819,68 @@ function fakePostgresClient(input: {
               settings: {
                 securityPolicy: values?.[1]
               }
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("SELECT id::text AS id, external_key, plan, billing_status, settings") &&
+        text.includes("FROM enterprise_tenants") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.tenantPlanRows ?? [
+            {
+              billing_status: "trialing",
+              external_key: "tenant_northview",
+              id: legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+              plan: "school",
+              settings: {
+                billingEmail: "billing@northview.edu",
+                renewalAt: "2026-06-25T00:00:00.000Z",
+                seatLimit: 25,
+                studentLimit: 500
+              },
+              updated_at: new Date("2026-06-25T09:00:00.000Z")
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("COUNT(DISTINCT lower(email::text))") &&
+        text.includes("FROM enterprise_users") &&
+        text.includes("students_used")
+      ) {
+        return {
+          rows: input.tenantPlanUsageRows ?? [
+            {
+              students_used: 420,
+              teacher_seats_used: 20
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_tenants") &&
+        text.includes("billing_status = $3") &&
+        text.includes("seatLimit")
+      ) {
+        return {
+          rows: input.tenantPlanUpdateRows ?? [
+            {
+              billing_status: values?.[2],
+              external_key: "tenant_northview",
+              plan: values?.[1],
+              settings: {
+                billingEmail: values?.[3],
+                renewalAt: values?.[6],
+                seatLimit: values?.[4],
+                studentLimit: values?.[5]
+              },
+              updated_at: new Date("2026-06-25T11:00:00.000Z")
             }
           ]
         };
@@ -9513,6 +9615,393 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "tenant_security_policy_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps tenant plan writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/billing/plan", {
+        body: JSON.stringify(tenantPlanRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_tenant_plan_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects tenant plan writes when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/billing/plan", {
+        body: JSON.stringify(tenantPlanRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantPlanPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires Hyperdrive before tenant plan writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/billing/plan", {
+        body: JSON.stringify(tenantPlanRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantPlanPreviewEnv({
+        HYPERDRIVE: undefined
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "hyperdrive_binding_required",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a tenant header before tenant plan writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/billing/plan", {
+        body: JSON.stringify(tenantPlanRequestBody()),
+        headers: {
+          "Content-Type": "application/json"
+        },
+        method: "PATCH"
+      }),
+      tenantPlanPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates tenant plan bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/billing/plan", {
+        body: JSON.stringify(
+          tenantPlanRequestBody({
+            billingEmail: "not an email",
+            renewalAt: "not a date",
+            seatLimit: 0,
+            unexpected: true
+          })
+        ),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantPlanPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires billing.manage before tenant plan writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/billing/plan", {
+        body: JSON.stringify(tenantPlanRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantPlanPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "billing.manage"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("UPDATE enterprise_tenants") &&
+          call.text.includes("billing_status = $3")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rejects tenant plan updates below live PostgreSQL usage", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      tenantPlanUsageRows: [
+        {
+          students_used: 420,
+          teacher_seats_used: 20
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/billing/plan", {
+        body: JSON.stringify(
+          tenantPlanRequestBody({
+            seatLimit: 19
+          })
+        ),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantPlanPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_plan_teacher_seat_limit_below_usage",
+      success: false
+    });
+    expect(response.status).toBe(409);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("COUNT(DISTINCT lower(email::text))") &&
+          call.values?.[0] === legacyIdToUuid("enterprise_tenant", "tenant_northview")
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("UPDATE enterprise_tenants") &&
+          call.text.includes("billing_status = $3")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("updates tenant plan settings with sealed audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      tenantPlanRows: [
+        {
+          billing_status: "trialing",
+          external_key: "tenant_northview",
+          id: legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+          plan: "school",
+          settings: {
+            billingEmail: "billing@northview.edu",
+            renewalAt: "2026-06-25T00:00:00.000Z",
+            seatLimit: 25,
+            studentLimit: 500
+          },
+          updated_at: new Date("2026-06-25T09:00:00.000Z")
+        }
+      ],
+      tenantPlanUsageRows: [
+        {
+          students_used: 420,
+          teacher_seats_used: 20
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/billing/plan", {
+        body: JSON.stringify(
+          tenantPlanRequestBody({
+            billingEmail: " Finance@Northview.edu ",
+            billingStatus: "active",
+            plan: "enterprise",
+            renewalAt: "2027-07-01T00:00:00.000Z",
+            seatLimit: 80,
+            studentLimit: 1500
+          })
+        ),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_tenant_plan_update",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantPlanPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: { tenantPlan: Record<string, unknown> };
+      success: boolean;
+    };
+    const tenantForUpdate = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("SELECT id::text AS id, external_key, plan, billing_status, settings") &&
+        call.text.includes("FOR UPDATE")
+    );
+    const usageQuery = fakeClient.calls.find((call) =>
+      call.text.includes("COUNT(DISTINCT lower(email::text))")
+    );
+    const settingsUpdate = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("UPDATE enterprise_tenants") &&
+        call.text.includes("billing_status = $3")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+    const expectedPlan = {
+      billingEmail: "finance@northview.edu",
+      billingStatus: "active",
+      plan: "enterprise",
+      renewalAt: "2027-07-01T00:00:00.000Z",
+      seatLimit: 80,
+      studentLimit: 1500,
+      updatedAt: "2026-06-25T11:00:00.000Z"
+    };
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        tenantPlan: expectedPlan
+      },
+      success: true
+    });
+    expect(tenantForUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      "tenant_northview"
+    ]);
+    expect(usageQuery?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview")
+    ]);
+    expect(settingsUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      "enterprise",
+      "active",
+      "finance@northview.edu",
+      80,
+      1500,
+      "2027-07-01T00:00:00.000Z",
+      "tenant_northview"
+    ]);
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]?.values?.[5]).toBe("billing.plan.updated");
+    expect(auditWrites[0]?.values?.[6]).toBe("billing");
+    expect(auditWrites[0]?.values?.[7]).toBe("tenant-plan");
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      billingEmail: "finance@northview.edu",
+      billingStatus: "active",
+      plan: "enterprise",
+      renewalAt: "2027-07-01T00:00:00.000Z",
+      seatLimit: 80,
+      studentLimit: 1500
+    });
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back tenant plan writes when tenant persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failTenantPlanUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/billing/plan", {
+        body: JSON.stringify(tenantPlanRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantPlanPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "tenant_plan_unavailable",
       success: false
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);

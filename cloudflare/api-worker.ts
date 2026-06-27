@@ -94,6 +94,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL?: string;
   ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL?: string;
+  ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL?: string;
   ENABLE_WORKER_USER_ROLES_WRITE_MODEL?: string;
   ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL?: string;
@@ -207,6 +208,7 @@ type ApiWorkerConfig = {
   renewalEvidenceReadModelEnabled: boolean;
   rolePermissionsWriteModelEnabled: boolean;
   securityPolicyWriteModelEnabled: boolean;
+  tenantPlanWriteModelEnabled: boolean;
   userRolesWriteModelEnabled: boolean;
   rosterImportIssueStatusWriteModelEnabled: boolean;
   adminNotificationStatusWriteModelEnabled: boolean;
@@ -2652,6 +2654,30 @@ type WorkerTenantSecurityPolicyInput = {
   requireApprovalBeforeSharing: boolean;
 };
 
+type WorkerTenantPlanUpdate = {
+  billingEmail?: string;
+  billingStatus: WorkerBillingStatus;
+  plan: WorkerTenantPlan;
+  renewalAt: string;
+  seatLimit: number;
+  studentLimit: number;
+  updatedAt?: string;
+};
+
+type WorkerTenantPlanUpdateInput = {
+  billingEmail?: string;
+  billingStatus: WorkerBillingStatus;
+  plan: WorkerTenantPlan;
+  renewalAt: string;
+  seatLimit: number;
+  studentLimit: number;
+};
+
+type WorkerTenantPlanUsage = {
+  studentsUsed: number;
+  teacherSeatsUsed: number;
+};
+
 type LaunchWorkOrderQueueSummary = {
   assignedToMe: number;
   averageHoursOpen: number;
@@ -4004,6 +4030,45 @@ WHERE id = $1
   AND external_key = $3
   AND deleted_at IS NULL
 RETURNING settings
+`;
+const tenantPlanForUpdateSql = `
+SELECT id::text AS id, external_key, plan, billing_status, settings, updated_at
+FROM enterprise_tenants
+WHERE id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+FOR UPDATE
+`;
+const tenantPlanUsageSql = `
+SELECT
+  COUNT(DISTINCT lower(email::text)) FILTER (
+    WHERE user_type = 'staff'
+      AND status IN ('active', 'invited')
+      AND email IS NOT NULL
+  )::int AS teacher_seats_used,
+  COUNT(*) FILTER (
+    WHERE user_type = 'student'
+      AND status = 'active'
+  )::int AS students_used
+FROM enterprise_users
+WHERE tenant_id = $1
+  AND deleted_at IS NULL
+`;
+const tenantPlanUpdateSql = `
+UPDATE enterprise_tenants
+SET plan = $2,
+  billing_status = $3,
+  settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object(
+    'billingEmail', $4::text,
+    'seatLimit', $5::int,
+    'studentLimit', $6::int,
+    'renewalAt', $7::text
+  ),
+  updated_at = now()
+WHERE id = $1
+  AND external_key = $8
+  AND deleted_at IS NULL
+RETURNING external_key, plan, billing_status, settings, updated_at
 `;
 const procurementTenantProfileSql = `
 SELECT external_key, name, settings
@@ -6687,6 +6752,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL,
       false
     ),
+    tenantPlanWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL,
+      false
+    ),
     userRolesWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_USER_ROLES_WRITE_MODEL,
       false
@@ -8438,6 +8507,130 @@ async function tenantSecurityPolicyInputFromRequest(
     legalHoldEnabled: parsed.legalHoldEnabled,
     ...(legalHoldReason ? { legalHoldReason } : {}),
     requireApprovalBeforeSharing: parsed.requireApprovalBeforeSharing
+  };
+}
+
+const tenantPlanBillingEmailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+function tenantPlanBillingEmail(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const email = value.trim().toLowerCase();
+
+  if (
+    email.length > 160 ||
+    !brandingTextPattern.test(email) ||
+    !tenantPlanBillingEmailPattern.test(email)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return email;
+}
+
+function tenantPlanRenewalAt(value: unknown): string {
+  if (typeof value !== "string" || !value.trim() || !value.includes("T")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return timestamp;
+}
+
+function tenantPlanLimit(value: unknown, max: number): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > max
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return value;
+}
+
+async function tenantPlanInputFromRequest(
+  request: Request
+): Promise<WorkerTenantPlanUpdateInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = [
+    "billingEmail",
+    "billingStatus",
+    "plan",
+    "renewalAt",
+    "seatLimit",
+    "studentLimit"
+  ];
+  const keys = Object.keys(parsed);
+
+  if (
+    !keys.includes("billingStatus") ||
+    !keys.includes("plan") ||
+    !keys.includes("renewalAt") ||
+    !keys.includes("seatLimit") ||
+    !keys.includes("studentLimit") ||
+    keys.some((key) => !allowedKeys.includes(key))
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !workerTenantPlans.has(parsed.plan as WorkerTenantPlan) ||
+    !workerBillingStatuses.has(parsed.billingStatus as WorkerBillingStatus)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const billingEmail = tenantPlanBillingEmail(parsed.billingEmail);
+
+  return {
+    ...(billingEmail ? { billingEmail } : {}),
+    billingStatus: parsed.billingStatus as WorkerBillingStatus,
+    plan: parsed.plan as WorkerTenantPlan,
+    renewalAt: tenantPlanRenewalAt(parsed.renewalAt),
+    seatLimit: tenantPlanLimit(parsed.seatLimit, 200000),
+    studentLimit: tenantPlanLimit(parsed.studentLimit, 5000000)
   };
 }
 
@@ -14737,6 +14930,108 @@ function tenantSecurityPolicyFromRow(row: QueryResultRow | undefined): TenantSec
         : defaultTenantSecurityPolicy.requireApprovalBeforeSharing,
     ...(updatedAt ? { updatedAt } : {})
   };
+}
+
+function tenantPlanRowEnum<T extends string>(
+  values: ReadonlySet<T>,
+  value: unknown,
+  context: string
+): T {
+  const text = nonEmptyString(value);
+
+  if (!text || !values.has(text as T)) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return text as T;
+}
+
+function tenantPlanSettingsInteger(
+  value: unknown,
+  max: number,
+  context: string
+): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > max
+  ) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return value;
+}
+
+function tenantPlanRowBillingEmail(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new Error("invalid_tenant_plan_billing_email");
+  }
+
+  const email = value.trim().toLowerCase();
+
+  if (
+    email.length > 160 ||
+    !brandingTextPattern.test(email) ||
+    !tenantPlanBillingEmailPattern.test(email)
+  ) {
+    throw new Error("invalid_tenant_plan_billing_email");
+  }
+
+  return email;
+}
+
+function tenantPlanFromRow(row: QueryResultRow | undefined): WorkerTenantPlanUpdate {
+  if (!row) {
+    throw new Error("invalid_tenant_plan_row");
+  }
+
+  const settings = isRecord(row.settings) ? row.settings : {};
+  const billingEmail = tenantPlanRowBillingEmail(settings.billingEmail);
+  const renewalAt = tenantPlanRenewalAt(settings.renewalAt);
+  const updatedAt = isoTimestamp(row.updated_at);
+
+  return {
+    ...(billingEmail ? { billingEmail } : {}),
+    billingStatus: tenantPlanRowEnum(
+      workerBillingStatuses,
+      row.billing_status,
+      "tenant_plan_billing_status"
+    ),
+    plan: tenantPlanRowEnum(workerTenantPlans, row.plan, "tenant_plan"),
+    renewalAt,
+    seatLimit: tenantPlanSettingsInteger(settings.seatLimit, 200000, "tenant_plan_seat_limit"),
+    studentLimit: tenantPlanSettingsInteger(
+      settings.studentLimit,
+      5000000,
+      "tenant_plan_student_limit"
+    ),
+    ...(updatedAt ? { updatedAt } : {})
+  };
+}
+
+function tenantPlanUsageFromRow(row: QueryResultRow | undefined): WorkerTenantPlanUsage {
+  return {
+    studentsUsed: usageCount(row, "students_used"),
+    teacherSeatsUsed: usageCount(row, "teacher_seats_used")
+  };
+}
+
+function assertTenantPlanCapacity(input: {
+  requestBody: WorkerTenantPlanUpdateInput;
+  usage: WorkerTenantPlanUsage;
+}): void {
+  if (input.requestBody.seatLimit < input.usage.teacherSeatsUsed) {
+    throw new WorkerAuthorizationError(409, "tenant_plan_teacher_seat_limit_below_usage");
+  }
+
+  if (input.requestBody.studentLimit < input.usage.studentsUsed) {
+    throw new WorkerAuthorizationError(409, "tenant_plan_student_limit_below_usage");
+  }
 }
 
 function launchWorkOrderFromRow(
@@ -30594,6 +30889,144 @@ function tenantSecurityPolicyUpdatedAuditMetadata(
   };
 }
 
+function tenantPlanUpdatedAuditMetadata(
+  plan: WorkerTenantPlanUpdate
+): Record<string, string | number | boolean | null> {
+  return {
+    billingEmail: plan.billingEmail ?? null,
+    billingStatus: plan.billingStatus,
+    plan: plan.plan,
+    renewalAt: plan.renewalAt,
+    seatLimit: plan.seatLimit,
+    studentLimit: plan.studentLimit
+  };
+}
+
+async function updateTenantPlanInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerTenantPlanUpdateInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerTenantPlanUpdate> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "billing.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantResult = await client.query(tenantPlanForUpdateSql, [
+      tenantUuid,
+      input.tenantExternalKey
+    ]);
+
+    if (tenantResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "tenant_plan_not_found");
+    }
+
+    const usageResult = await client.query(tenantPlanUsageSql, [tenantUuid]);
+    const usage = tenantPlanUsageFromRow(usageResult.rows[0]);
+
+    assertTenantPlanCapacity({
+      requestBody: input.requestBody,
+      usage
+    });
+
+    const updateResult = await client.query(tenantPlanUpdateSql, [
+      tenantUuid,
+      input.requestBody.plan,
+      input.requestBody.billingStatus,
+      input.requestBody.billingEmail ?? null,
+      input.requestBody.seatLimit,
+      input.requestBody.studentLimit,
+      input.requestBody.renewalAt,
+      input.tenantExternalKey
+    ]);
+
+    if (updateResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "tenant_plan_not_found");
+    }
+
+    const persistedPlan = tenantPlanFromRow(updateResult.rows[0]);
+
+    await appendWorkerAuditLogEntry({
+      action: "billing.plan.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: "tenant-plan",
+      entityType: "billing",
+      metadata: tenantPlanUpdatedAuditMetadata(persistedPlan),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return persistedPlan;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "tenant_plan_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "tenant_plan_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function updateTenantSecurityPolicyInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -40032,6 +40465,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "tenant_security_policy_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/billing/plan", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.tenantPlanWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_tenant_plan_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await tenantPlanInputFromRequest(c.req.raw);
+      const tenantPlan = await updateTenantPlanInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          tenantPlan
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "tenant_plan_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "tenant_plan_unavailable",
           requestId,
           success: false
         },

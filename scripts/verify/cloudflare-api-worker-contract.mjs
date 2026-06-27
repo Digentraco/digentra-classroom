@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 64,
-  movedRoutes: 77,
+  missingWriteRoutes: 63,
+  movedRoutes: 78,
   total: 141,
-  workerDeclarations: 81,
-  workerEffectiveRoutes: 84,
+  workerDeclarations: 82,
+  workerEffectiveRoutes: 85,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    PATCH: 12,
+    PATCH: 13,
     POST: 18,
     PUT: 2
   }
@@ -114,6 +114,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/roster/import-issues/:id",
   "PATCH /api/enterprise/admin-notifications/:id",
   "PATCH /api/enterprise/branding",
+  "PATCH /api/enterprise/billing/plan",
   "PATCH /api/enterprise/security-policy",
   "PATCH /api/enterprise/implementation-checklist/:id",
   "PATCH /api/enterprise/data-governance/subject-requests/:id",
@@ -154,7 +155,6 @@ const expectedWorkerOnlyRoutes = [
 ];
 
 const expectedWorkerMissingWriteRoutes = [
-  "PATCH /api/enterprise/billing/plan",
   "PATCH /api/enterprise/compliance/policies/:id",
   "PATCH /api/enterprise/customer-success/milestones/:id",
   "PATCH /api/enterprise/export-policy",
@@ -515,6 +515,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL",
     "ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL",
+    "ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL",
     "ENABLE_WORKER_USER_ROLES_WRITE_MODEL",
     "ENABLE_WORKER_SNAPSHOT_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
@@ -602,6 +603,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL !== "false"
@@ -705,6 +707,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL,
       securityPolicyWriteModelEnabled:
         productionVars.ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL,
+      tenantPlanWriteModelEnabled:
+        productionVars.ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL,
       snapshotReadModelEnabled: productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL,
       sessionTokenAudience: productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE,
       metricsTokenInPlainVars: productionVars.ENTERPRISE_METRICS_ACCESS_TOKEN !== undefined,
@@ -845,6 +849,16 @@ function checkApiWorkerSource(source) {
     "tenant.security.updated",
     "tenant_security_policy_unavailable",
     "security.manage",
+    "ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL",
+    "tenantPlanInputFromRequest",
+    "tenantPlanForUpdateSql",
+    "tenantPlanUsageSql",
+    "tenantPlanUpdateSql",
+    "updateTenantPlanInPostgres",
+    "worker_tenant_plan_write_model_route_disabled",
+    "billing.plan.updated",
+    "tenant_plan_unavailable",
+    "billing.manage",
     "/api/enterprise/sessions/:id/revoke",
     "/api/enterprise/sessions/:id/policy-exception-approvals",
     "/api/enterprise/session-policy-exceptions/:id/status",
@@ -1699,6 +1713,13 @@ function checkApiWorkerTests(source) {
     "requires security.manage before tenant security policy writes can persist",
     "updates tenant security policy settings with sealed audit evidence",
     "rolls back tenant security policy writes when tenant settings persistence fails",
+    "worker_tenant_plan_write_model_route_disabled",
+    "keeps tenant plan writes disabled by default",
+    "validates tenant plan bodies before opening PostgreSQL",
+    "requires billing.manage before tenant plan writes can persist",
+    "rejects tenant plan updates below live PostgreSQL usage",
+    "updates tenant plan settings with sealed audit evidence",
+    "rolls back tenant plan writes when tenant persistence fails",
     "worker_ai_operations_evidence_read_model_route_disabled",
     "worker_legal_privacy_read_model_route_disabled",
     "worker_lms_sync_queue_read_model_route_disabled",
