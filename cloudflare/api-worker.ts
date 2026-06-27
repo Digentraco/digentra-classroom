@@ -101,6 +101,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL?: string;
   ENABLE_WORKER_SSO_READINESS_READ_MODEL?: string;
+  ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL?: string;
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL?: string;
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL?: string;
@@ -209,6 +210,7 @@ type ApiWorkerConfig = {
   idpDirectoryReadinessReadModelEnabled: boolean;
   invitationRevokeWriteModelEnabled: boolean;
   ssoReadinessReadModelEnabled: boolean;
+  userDeprovisionWriteModelEnabled: boolean;
   studentAssignmentsReadModelEnabled: boolean;
   supportSlaReadModelEnabled: boolean;
   templateLineageReadModelEnabled: boolean;
@@ -1091,6 +1093,31 @@ type WorkerUserRoleAccount = {
   userUuid: string;
 };
 type WorkerUserRoleAccountResponse = Omit<WorkerUserRoleAccount, "userUuid">;
+type WorkerDeprovisionUserInput = {
+  reason: string;
+  userType: "teacher" | "student";
+};
+type WorkerDeprovisionTargetAccount = {
+  classroomId?: string;
+  createdAt: string;
+  email?: string;
+  id: string;
+  metadata: Record<string, unknown>;
+  name: string;
+  organizationUnitId?: string;
+  roles: EnterpriseRole[];
+  status: string;
+  tenantId: string;
+  userType: "staff" | "student" | "service";
+  userUuid: string;
+};
+type WorkerDeprovisionResult = {
+  affectedAssignmentIds: string[];
+  notificationId: string;
+  revokedSessionIds: string[];
+  userId: string;
+  userType: "teacher" | "student";
+};
 
 type WorkerCurriculumCoverageReport = {
   assessedStandards: number;
@@ -5018,6 +5045,106 @@ JOIN requested_roles
   ON requested_roles.role = inserted_roles.role
 ORDER BY requested_roles.ordinality
 `;
+const userDeprovisionTargetForUpdateSql = `
+SELECT users.id::text AS user_uuid,
+  users.external_key AS user_external_key,
+  users.email::text AS user_email,
+  users.name AS user_name,
+  users.status AS user_status,
+  users.user_type,
+  users.metadata,
+  users.created_at,
+  organizations.external_key AS organization_unit_external_key,
+  COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS roles
+FROM enterprise_users users
+LEFT JOIN enterprise_organization_units organizations
+  ON organizations.id = users.organization_unit_id
+  AND organizations.tenant_id = users.tenant_id
+  AND organizations.deleted_at IS NULL
+LEFT JOIN enterprise_user_roles roles
+  ON roles.user_id = users.id
+  AND roles.tenant_id = users.tenant_id
+WHERE users.tenant_id = $1
+  AND users.external_key = $2
+  AND users.deleted_at IS NULL
+GROUP BY users.id, organizations.id
+FOR UPDATE OF users
+`;
+const userDeprovisionTeacherAffectedAssignmentsSql = `
+SELECT assignments.external_key
+FROM enterprise_assignments assignments
+JOIN enterprise_classrooms classrooms
+  ON classrooms.tenant_id = assignments.tenant_id
+  AND classrooms.external_key = assignments.settings->>'classroomId'
+  AND classrooms.deleted_at IS NULL
+WHERE assignments.tenant_id = $1
+  AND classrooms.teacher_user_id = $2::uuid
+  AND assignments.deleted_at IS NULL
+  AND assignments.status <> 'closed'
+ORDER BY assignments.created_at DESC, assignments.external_key ASC
+`;
+const userDeprovisionStudentAffectedAssignmentsSql = `
+SELECT assignments.external_key
+FROM enterprise_assignments assignments
+WHERE assignments.tenant_id = $1
+  AND assignments.deleted_at IS NULL
+  AND assignments.settings->>'classroomId' = $2
+  AND COALESCE((assignments.settings->>'studentVisible')::boolean, false) = true
+  AND assignments.status <> 'closed'
+ORDER BY assignments.created_at DESC, assignments.external_key ASC
+`;
+const userDeprovisionActiveSessionsForUpdateSql = `
+SELECT sessions.external_key, $3::text AS tenant_external_key,
+  users.external_key AS user_external_key, users.name AS user_name,
+  users.email AS user_email, sessions.roles, sessions.device_name,
+  sessions.device_trust_level, sessions.device_trust_attested_at,
+  sessions.ip_address::text AS ip_address, sessions.status,
+  sessions.created_at, sessions.last_seen_at, sessions.expires_at,
+  sessions.revoked_at, sessions.metadata
+FROM enterprise_sessions sessions
+JOIN enterprise_users users
+  ON users.id = sessions.user_id
+  AND users.tenant_id = sessions.tenant_id
+  AND users.deleted_at IS NULL
+WHERE sessions.tenant_id = $1
+  AND sessions.user_id = $2::uuid
+  AND sessions.status = 'active'
+  AND sessions.revoked_at IS NULL
+FOR UPDATE OF sessions
+`;
+const userDeprovisionUpdateSql = `
+UPDATE enterprise_users
+SET status = 'deprovisioned',
+  deprovisioned_at = $3::timestamptz,
+  metadata = metadata || $4::jsonb,
+  updated_at = $3::timestamptz
+WHERE tenant_id = $1
+  AND external_key = $2
+  AND status <> 'deprovisioned'
+  AND deleted_at IS NULL
+RETURNING external_key, status, deprovisioned_at, metadata
+`;
+const userDeprovisionSessionsRevokeSql = `
+UPDATE enterprise_sessions sessions
+SET status = 'revoked',
+  revoked_at = $3::timestamptz,
+  metadata = sessions.metadata || $4::jsonb
+FROM enterprise_users users
+WHERE sessions.tenant_id = $1
+  AND sessions.external_key = ANY($2::text[])
+  AND sessions.status = 'active'
+  AND sessions.revoked_at IS NULL
+  AND users.id = sessions.user_id
+  AND users.tenant_id = sessions.tenant_id
+  AND users.deleted_at IS NULL
+RETURNING sessions.external_key, $5::text AS tenant_external_key,
+  users.external_key AS user_external_key, users.name AS user_name,
+  users.email AS user_email, sessions.roles, sessions.device_name,
+  sessions.device_trust_level, sessions.device_trust_attested_at,
+  sessions.ip_address::text AS ip_address, sessions.status,
+  sessions.created_at, sessions.last_seen_at, sessions.expires_at,
+  sessions.revoked_at, sessions.metadata
+`;
 const accessReviewCountsSql = `
 WITH privileged_roles AS (
   SELECT records.external_key AS role
@@ -6225,6 +6352,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     ssoReadinessReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_SSO_READINESS_READ_MODEL,
+      false
+    ),
+    userDeprovisionWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL,
       false
     ),
     studentAssignmentsReadModelEnabled: boolEnabled(
@@ -7579,6 +7710,58 @@ async function userRolesInputFromRequest(
 
   return {
     roles
+  };
+}
+
+async function userDeprovisionInputFromRequest(
+  request: Request
+): Promise<WorkerDeprovisionUserInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) => key !== "reason" && key !== "userType")
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const reason = nonEmptyString(parsed.reason);
+
+  if (!reason || reason.length < 3 || reason.length > 500) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (parsed.userType !== "teacher" && parsed.userType !== "student") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    reason,
+    userType: parsed.userType
   };
 }
 
@@ -18416,6 +18599,202 @@ function userRolesAuditMetadata(roles: EnterpriseRole[]): Record<string, string 
   };
 }
 
+function userDeprovisionError(
+  status: 400 | 401 | 403 | 404 | 409 | 503,
+  code: string
+): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(status, code);
+}
+
+function userDeprovisionTargetFromRow(input: {
+  row: QueryResultRow;
+  tenantExternalKey: string;
+}): WorkerDeprovisionTargetAccount {
+  const metadata = isRecord(input.row.metadata) ? input.row.metadata : {};
+  const email = nonEmptyString(input.row.user_email);
+  const organizationUnitId = nonEmptyString(input.row.organization_unit_external_key);
+  const classroomId = nonEmptyString(metadata.classroomId);
+  const createdAt = isoTimestamp(input.row.created_at);
+
+  assertNoOutboxSecretFields(
+    metadata,
+    () => userDeprovisionError(409, "user_metadata_invalid")
+  );
+
+  if (!createdAt) {
+    throw userDeprovisionError(409, "user_temporal_integrity_violation");
+  }
+
+  return {
+    ...(classroomId ? { classroomId } : {}),
+    createdAt,
+    ...(email ? { email } : {}),
+    id: userRoleAccountText(input.row.user_external_key, "user_deprovision_account_external_key"),
+    metadata,
+    name: userRoleAccountText(input.row.user_name, "user_deprovision_account_name"),
+    ...(organizationUnitId ? { organizationUnitId } : {}),
+    roles: enterpriseSessionRoles(input.row.roles),
+    status: userRoleAccountText(input.row.user_status, "user_deprovision_account_status"),
+    tenantId: input.tenantExternalKey,
+    userType: userRoleAccountType(input.row.user_type),
+    userUuid: userRoleAccountText(input.row.user_uuid, "user_deprovision_account_uuid")
+  };
+}
+
+function assertUserDeprovisionTargetAllowed(input: {
+  actor: WorkerSessionAuthority;
+  now: Date;
+  request: WorkerDeprovisionUserInput;
+  target: WorkerDeprovisionTargetAccount;
+}): void {
+  if (input.target.id === input.actor.userExternalKey) {
+    throw userDeprovisionError(409, "user_deprovision_self_blocked");
+  }
+
+  if (timestampMs(input.target.createdAt)! > input.now.getTime()) {
+    throw userDeprovisionError(409, "user_temporal_integrity_violation");
+  }
+
+  if (input.target.status === "deprovisioned") {
+    throw userDeprovisionError(409, "user_already_deprovisioned");
+  }
+
+  if (
+    (input.request.userType === "teacher" && input.target.userType !== "staff") ||
+    (input.request.userType === "student" && input.target.userType !== "student")
+  ) {
+    throw userDeprovisionError(404, "user_deprovision_target_not_found");
+  }
+
+  if (input.request.userType === "student" && !input.target.classroomId) {
+    throw userDeprovisionError(409, "student_classroom_authority_required");
+  }
+}
+
+function assignmentIdsFromRows(rows: QueryResultRow[]): string[] {
+  return rows.map((row) => {
+    const externalKey = nonEmptyString(row.external_key);
+
+    if (!externalKey) {
+      throw userDeprovisionError(409, "assignment_authority_invalid");
+    }
+
+    return externalKey;
+  });
+}
+
+async function deprovisionNotificationRecord(input: {
+  affectedAssignmentIds: string[];
+  authority: WorkerSessionAuthority;
+  now: Date;
+  revokedSessionIds: string[];
+  target: WorkerDeprovisionTargetAccount;
+  userType: "teacher" | "student";
+}): Promise<WorkerOperationalRecordWrite> {
+  const severity: WorkerAdminNotificationSeverity =
+    input.userType === "teacher" && input.affectedAssignmentIds.length ? "warning" : "info";
+  const title = input.userType === "teacher" ? "Teacher deprovisioned" : "Student deprovisioned";
+  const message = input.userType === "teacher"
+    ? `${input.target.name} was deprovisioned. ${input.revokedSessionIds.length} active session(s) were revoked; ${input.affectedAssignmentIds.length} open assignment(s) may need ownership review.`
+    : `${input.target.name} was deprovisioned. ${input.revokedSessionIds.length} active session(s) were revoked and student assignment access is now blocked.`;
+  const hash = await sha256Hex([
+    input.target.tenantId,
+    input.target.id,
+    input.userType,
+    input.now.toISOString()
+  ].join(":"));
+  const notification: WorkerAdminNotification = {
+    category: "security",
+    createdAt: input.now.toISOString(),
+    entityId: input.target.id,
+    entityType: input.userType,
+    id: `notification_deprovision_${hash.slice(0, 24)}`,
+    message,
+    severity,
+    status: "unread",
+    tenantId: input.target.tenantId,
+    title
+  };
+
+  return workerAdminNotificationRecordWrite({
+    notification,
+    occurredAt: input.now.toISOString()
+  });
+}
+
+function userDeprovisionMetadataPatch(input: {
+  authority: WorkerSessionAuthority;
+  reason: string;
+  userType: "teacher" | "student";
+}): Record<string, unknown> {
+  const patch: Record<string, unknown> = {
+    deprovisionedByName: input.authority.userName,
+    deprovisionReason: input.reason
+  };
+
+  if (input.userType === "student") {
+    patch.activeAssignments = 0;
+  }
+
+  assertNoOutboxSecretFields(
+    patch,
+    () => userDeprovisionError(409, "user_deprovision_metadata_invalid")
+  );
+
+  return patch;
+}
+
+function assertUserDeprovisionPersisted(input: {
+  metadataPatch: Record<string, unknown>;
+  nowIso: string;
+  row: QueryResultRow | undefined;
+  userId: string;
+}): void {
+  if (
+    !input.row ||
+    input.row.external_key !== input.userId ||
+    input.row.status !== "deprovisioned" ||
+    isoTimestamp(input.row.deprovisioned_at) !== input.nowIso ||
+    !isRecord(input.row.metadata)
+  ) {
+    throw userDeprovisionError(409, "user_deprovision_not_persisted");
+  }
+
+  for (const [key, value] of Object.entries(input.metadataPatch)) {
+    if (input.row.metadata[key] !== value) {
+      throw userDeprovisionError(409, "user_deprovision_not_persisted");
+    }
+  }
+}
+
+function deprovisionedAuditMetadata(input: {
+  affectedAssignmentIds: string[];
+  notificationId: string;
+  reason: string;
+  revokedSessionIds: string[];
+  target: WorkerDeprovisionTargetAccount;
+  userType: "teacher" | "student";
+}): Record<string, string | number | boolean | null> {
+  return {
+    affectedAssignmentCount: input.affectedAssignmentIds.length,
+    classroomId: input.userType === "student" ? input.target.classroomId ?? null : null,
+    notificationId: input.notificationId,
+    reason: input.reason,
+    revokedSessionCount: input.revokedSessionIds.length
+  };
+}
+
+function deprovisionedSessionAuditMetadata(input: {
+  session: EnterpriseSession;
+  userId: string;
+}): Record<string, string | number | boolean | null> {
+  return {
+    deviceName: input.session.deviceName,
+    source: "deprovisioning",
+    userId: input.userId
+  };
+}
+
 async function updateUserRolesInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -18563,6 +18942,234 @@ async function updateUserRolesInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "user_roles_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function deprovisionEnterpriseUserInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerDeprovisionUserInput;
+  requestId: string;
+  tenantExternalKey: string;
+  userId: string;
+}): Promise<WorkerDeprovisionResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const targetResult = await client.query(userDeprovisionTargetForUpdateSql, [
+      tenantUuid,
+      input.userId
+    ]);
+    const target = targetResult.rows[0]
+      ? userDeprovisionTargetFromRow({
+          row: targetResult.rows[0],
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+
+    if (!target) {
+      throw userDeprovisionError(404, "user_deprovision_target_not_found");
+    }
+
+    assertUserDeprovisionTargetAllowed({
+      actor: authority,
+      now: input.now,
+      request: input.requestBody,
+      target
+    });
+
+    const assignmentResult = await client.query(
+      input.requestBody.userType === "teacher"
+        ? userDeprovisionTeacherAffectedAssignmentsSql
+        : userDeprovisionStudentAffectedAssignmentsSql,
+      input.requestBody.userType === "teacher"
+        ? [tenantUuid, target.userUuid]
+        : [tenantUuid, target.classroomId ?? ""]
+    );
+    const affectedAssignmentIds = assignmentIdsFromRows(assignmentResult.rows);
+    const sessionResult = await client.query(userDeprovisionActiveSessionsForUpdateSql, [
+      tenantUuid,
+      target.userUuid,
+      input.tenantExternalKey
+    ]);
+    const activeSessions = sessionResult.rows.map((row) =>
+      enterpriseSessionFromRow(row as EnterpriseSessionRow, input.tenantExternalKey)
+    );
+    const revokedSessionIds = activeSessions.map((session) => session.id);
+    const nowIso = input.now.toISOString();
+    const metadataPatch = userDeprovisionMetadataPatch({
+      authority,
+      reason: input.requestBody.reason,
+      userType: input.requestBody.userType
+    });
+    const notification = await deprovisionNotificationRecord({
+      affectedAssignmentIds,
+      authority,
+      now: input.now,
+      revokedSessionIds,
+      target,
+      userType: input.requestBody.userType
+    });
+    const updateResult = await client.query(userDeprovisionUpdateSql, [
+      tenantUuid,
+      target.id,
+      nowIso,
+      metadataPatch
+    ]);
+
+    assertUserDeprovisionPersisted({
+      metadataPatch,
+      nowIso,
+      row: updateResult.rows[0],
+      userId: target.id
+    });
+
+    if (revokedSessionIds.length) {
+      const revokeMetadata = {
+        revokedByExternalKey: authority.userExternalKey,
+        revokedByName: authority.userName,
+        revokedVia: "user-deprovisioning"
+      };
+
+      assertNoOutboxSecretFields(
+        revokeMetadata,
+        () => userDeprovisionError(409, "session_revoke_metadata_invalid")
+      );
+
+      const revokeResult = await client.query(userDeprovisionSessionsRevokeSql, [
+        tenantUuid,
+        revokedSessionIds,
+        nowIso,
+        revokeMetadata,
+        input.tenantExternalKey
+      ]);
+      const persistedSessionIds = revokeResult.rows.map((row) =>
+        enterpriseSessionFromRow(row as EnterpriseSessionRow, input.tenantExternalKey).id
+      );
+
+      if (
+        persistedSessionIds.length !== revokedSessionIds.length ||
+        revokedSessionIds.some((sessionId) => !persistedSessionIds.includes(sessionId))
+      ) {
+        throw userDeprovisionError(409, "deprovision_sessions_not_revoked");
+      }
+    }
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: notification,
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: input.requestBody.userType === "teacher" ? "teacher.deprovisioned" : "student.deprovisioned",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: target.id,
+      entityType: input.requestBody.userType,
+      metadata: deprovisionedAuditMetadata({
+        affectedAssignmentIds,
+        notificationId: notification.externalKey,
+        reason: input.requestBody.reason,
+        revokedSessionIds,
+        target,
+        userType: input.requestBody.userType
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    for (const session of activeSessions) {
+      await appendWorkerAuditLogEntry({
+        action: "session.revoked",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: session.id,
+        entityType: "session",
+        metadata: deprovisionedSessionAuditMetadata({
+          session,
+          userId: target.id
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      affectedAssignmentIds,
+      notificationId: notification.externalKey,
+      revokedSessionIds,
+      userId: target.id,
+      userType: input.requestBody.userType
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "user_deprovision_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "user_deprovision_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -33480,6 +34087,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "user_roles_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/users/:userId/deprovision", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.userDeprovisionWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_user_deprovision_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const userId = workerPathParam(c.req.param("userId"));
+      const requestBody = await userDeprovisionInputFromRequest(c.req.raw);
+      const result = await deprovisionEnterpriseUserInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey,
+        userId
+      });
+
+      return c.json({
+        result,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "user_deprovision_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "user_deprovision_unavailable",
           requestId,
           success: false
         },

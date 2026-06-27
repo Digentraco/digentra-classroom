@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 72,
-  movedRoutes: 69,
+  missingWriteRoutes: 71,
+  movedRoutes: 70,
   total: 141,
-  workerDeclarations: 73,
-  workerEffectiveRoutes: 76,
+  workerDeclarations: 74,
+  workerEffectiveRoutes: 77,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 8,
-    POST: 14,
+    POST: 15,
     PUT: 2
   }
 };
@@ -119,6 +119,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/compliance/violations/:id/status",
   "POST /api/enterprise/access-control/reviews/:id/complete",
   "POST /api/enterprise/access-control/reviews",
+  "POST /api/enterprise/users/:userId/deprovision",
   "POST /api/enterprise/invitations/:id/revoke",
   "POST /api/enterprise/approvals",
   "POST /api/enterprise/approvals/:id/status",
@@ -214,7 +215,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/templates/:id/rollback",
   "POST /api/enterprise/templates/:id/use",
   "POST /api/enterprise/templates/:id/versions",
-  "POST /api/enterprise/users/:userId/deprovision",
   "POST /api/enterprise/workspace-mode",
   "POST /api/generate-resource",
   "PUT /api/enterprise/assignments/:id/rubric"
@@ -515,6 +515,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
     "ENABLE_WORKER_SSO_READINESS_READ_MODEL",
+    "ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
     "ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL",
@@ -595,6 +596,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SSO_READINESS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL !== "false"
@@ -693,6 +695,8 @@ function checkWranglerApiConfig(config) {
       idpDirectoryReadinessReadModelEnabled:
         productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL,
       ssoReadinessReadModelEnabled: productionVars.ENABLE_WORKER_SSO_READINESS_READ_MODEL,
+      userDeprovisionWriteModelEnabled:
+        productionVars.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL,
       studentAssignmentsReadModelEnabled:
         productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL,
       supportSlaReadModelEnabled: productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL,
@@ -929,6 +933,12 @@ function checkApiWorkerSource(source) {
     "worker_user_roles_write_model_route_disabled",
     "rbac.user_roles.updated",
     "user_roles_unavailable",
+    "ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL",
+    "userDeprovisionTargetForUpdateSql",
+    "userDeprovisionInputFromRequest",
+    "worker_user_deprovision_write_model_route_disabled",
+    "teacher.deprovisioned",
+    "user_deprovision_unavailable",
     "ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL",
     "accessReviewCountsSql",
     "accessReviewCreationInputFromRequest",
@@ -1839,6 +1849,13 @@ function checkApiWorkerTests(source) {
     "updates Worker role permissions through Hyperdrive with sealed audit",
     "rolls back Worker role permission updates when operational persistence fails",
     "simulated role permissions operational update failure",
+    "keeps Worker user deprovisioning disabled by default in production config",
+    "rejects invalid Worker user deprovision bodies before opening PostgreSQL",
+    "blocks Worker self deprovisioning inside the PostgreSQL transaction",
+    "deprovisions Worker teacher users through Hyperdrive with session revocation and sealed audit",
+    "rolls back Worker user deprovisioning when session revocation fails",
+    "userDeprovisionTargetRows",
+    "failUserDeprovisionSessionRevoke",
     "keeps Worker curriculum standard updates disabled by default in production config",
     "rejects invalid Worker curriculum standard bodies before opening PostgreSQL",
     "rejects invalid Worker curriculum standard path ids before opening PostgreSQL",

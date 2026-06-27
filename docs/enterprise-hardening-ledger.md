@@ -11049,3 +11049,36 @@ context compaction.
   416/416; `npm run verify:cloudflare-api-worker` passed 7/7;
   `npm run typecheck` passed; `npm run lint` passed; and scoped
   `git diff --check` passed.
+
+- 2026-06-27: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/users/:userId/deprovision`. The route is
+  production disabled by `ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL=false`
+  in Worker config and `wrangler.api.jsonc`, rejects unsafe tenant-data
+  Hyperdrive cache mode, missing Hyperdrive binding, missing tenant header,
+  invalid path ids, invalid/extra body fields, too-short or oversized
+  deprovision reasons, unsupported user types, self-deprovision attempts,
+  already-deprovisioned targets, teacher/student type mismatches,
+  student targets without classroom authority, future-created target rows,
+  malformed metadata, and secret-shaped metadata before PostgreSQL mutation.
+  The Worker transaction sets `app.tenant_id`, validates the presented
+  session token hash against PostgreSQL `enterprise_sessions` authority,
+  requires `security.manage`, locks the target `enterprise_users` row with
+  `FOR UPDATE OF users`, computes affected open assignment ids from
+  PostgreSQL authority, locks active target sessions with `FOR UPDATE OF
+  sessions`, writes the deprovisioned user state through
+  `UPDATE ... RETURNING`, verifies the returned user row, bulk-revokes active
+  sessions in the same transaction, writes a redaction-checked
+  `admin_notification` operational record, and appends sealed
+  `teacher.deprovisioned`/`student.deprovisioned` plus `session.revoked`
+  audit entries before commit. Session revoke failures and persistence
+  mismatches roll back without leaking the Hyperdrive connection string or
+  token material. The response is intentionally narrow
+  (`{ success, result: { userId, userType, affectedAssignmentIds,
+  revokedSessionIds, notificationId } }`) and does not return snapshot
+  fallback data. Route inventory after this slice: Express API 141 total
+  (`GET` 44, write 97); Worker/Hono declarations 74 total;
+  Express-equivalent routes moved 70 total (`GET` 44, write 26); Express
+  remaining 71 total (`GET` 0, write 71). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 421/421;
+  `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
+  passed; `npm run lint` passed; and scoped `git diff --check` passed.
