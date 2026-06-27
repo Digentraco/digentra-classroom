@@ -81,6 +81,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL?: string;
   ENABLE_WORKER_APPROVAL_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL?: string;
@@ -175,6 +176,7 @@ type ApiWorkerConfig = {
   riskRegisterReadModelEnabled: boolean;
   reviewTaskQueueReadModelEnabled: boolean;
   renewalEvidenceReadModelEnabled: boolean;
+  adminNotificationStatusWriteModelEnabled: boolean;
   approvalSubmissionWriteModelEnabled: boolean;
   approvalStatusWriteModelEnabled: boolean;
   requireHyperdrive: boolean;
@@ -2432,6 +2434,12 @@ type IdpDirectoryReadinessRow = OperationalRecordDigestRow & {
   updated_at: Date | string | null;
 };
 
+type AdminNotificationOperationalRow = OperationalRecordDigestRow & {
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
+
 type AnalyticsRow = OperationalRecordDigestRow & {
   record_type: string;
   updated_at: Date | string | null;
@@ -2657,6 +2665,41 @@ type WorkerApprovalPolicyDecision = {
   tenantId: string;
 };
 
+type WorkerAdminNotificationStatus = "unread" | "read" | "resolved";
+
+type WorkerAdminNotificationSeverity = "info" | "warning" | "critical";
+
+type WorkerAdminNotificationCategory =
+  | "roster_sync"
+  | "roster_import"
+  | "launch_readiness"
+  | "customer_success"
+  | "review_queue"
+  | "incident_response"
+  | "service_health"
+  | "security"
+  | "policy"
+  | "billing";
+
+type WorkerAdminNotification = {
+  category: WorkerAdminNotificationCategory;
+  createdAt: string;
+  entityId?: string;
+  entityType?: string;
+  id: string;
+  message: string;
+  readAt?: string;
+  resolvedAt?: string;
+  severity: WorkerAdminNotificationSeverity;
+  status: WorkerAdminNotificationStatus;
+  tenantId: string;
+  title: string;
+};
+
+type WorkerAdminNotificationStatusInput = {
+  status: Exclude<WorkerAdminNotificationStatus, "unread">;
+};
+
 type ApprovalStatusInput = {
   status: ApprovalStatus;
 };
@@ -2856,6 +2899,32 @@ const approvalStatuses = new Set<ApprovalStatus>([
   "approved",
   "changes_requested",
   "rejected"
+]);
+const adminNotificationStatuses = new Set<WorkerAdminNotificationStatus>([
+  "unread",
+  "read",
+  "resolved"
+]);
+const adminNotificationWritableStatuses = new Set<WorkerAdminNotificationStatusInput["status"]>([
+  "read",
+  "resolved"
+]);
+const adminNotificationSeverities = new Set<WorkerAdminNotificationSeverity>([
+  "info",
+  "warning",
+  "critical"
+]);
+const adminNotificationCategories = new Set<WorkerAdminNotificationCategory>([
+  "roster_sync",
+  "roster_import",
+  "launch_readiness",
+  "customer_success",
+  "review_queue",
+  "incident_response",
+  "service_health",
+  "security",
+  "policy",
+  "billing"
 ]);
 const sessionPolicyExceptionApprovalStatuses = new Set<SessionPolicyExceptionApprovalStatus>([
   "pending",
@@ -4802,6 +4871,16 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const adminNotificationForStatusForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'admin_notification'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE
+`;
 const approvalTemplateForUpdateSql = `
 SELECT templates.external_key, templates.name, templates.visibility, templates.lifecycle_status,
   templates.current_version, templates.template, templates.governance
@@ -5289,6 +5368,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     renewalEvidenceReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL,
+      false
+    ),
+    adminNotificationStatusWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL,
       false
     ),
     approvalSubmissionWriteModelEnabled: boolEnabled(
@@ -6170,6 +6253,54 @@ async function approvalStatusInputFromRequest(request: Request): Promise<Approva
 
   return {
     status: parsed.status as ApprovalStatus
+  };
+}
+
+async function adminNotificationStatusInputFromRequest(
+  request: Request
+): Promise<WorkerAdminNotificationStatusInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (keys.some((key) => key !== "status")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!adminNotificationWritableStatuses.has(parsed.status as WorkerAdminNotificationStatusInput["status"])) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    status: parsed.status as WorkerAdminNotificationStatusInput["status"]
   };
 }
 
@@ -8366,6 +8497,159 @@ async function syncWorkerTemplateApprovalStatus(input: {
   if (!updateResult.rows[0]) {
     throw approvalStatusError(404, "approval_template_not_found");
   }
+}
+
+function adminNotificationInvalidPayload(): Error {
+  return new Error("invalid_admin_notification_operational_payload");
+}
+
+function adminNotificationCategory(value: unknown): WorkerAdminNotificationCategory {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !adminNotificationCategories.has(candidate as WorkerAdminNotificationCategory)) {
+    throw adminNotificationInvalidPayload();
+  }
+
+  return candidate as WorkerAdminNotificationCategory;
+}
+
+function adminNotificationSeverity(value: unknown): WorkerAdminNotificationSeverity {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !adminNotificationSeverities.has(candidate as WorkerAdminNotificationSeverity)) {
+    throw adminNotificationInvalidPayload();
+  }
+
+  return candidate as WorkerAdminNotificationSeverity;
+}
+
+function adminNotificationStatus(
+  value: unknown,
+  fallback: unknown
+): WorkerAdminNotificationStatus {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  if (!candidate || !adminNotificationStatuses.has(candidate as WorkerAdminNotificationStatus)) {
+    throw adminNotificationInvalidPayload();
+  }
+
+  return candidate as WorkerAdminNotificationStatus;
+}
+
+function requiredAdminNotificationText(value: unknown): string {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || candidate.length > 1000) {
+    throw adminNotificationInvalidPayload();
+  }
+
+  return candidate;
+}
+
+function optionalAdminNotificationText(value: unknown): string | undefined {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate) {
+    return undefined;
+  }
+
+  if (candidate.length > 240) {
+    throw adminNotificationInvalidPayload();
+  }
+
+  return candidate;
+}
+
+function adminNotificationTimestamp(value: unknown, fallback?: unknown): string {
+  const timestamp = isoTimestamp(value) ?? isoTimestamp(fallback);
+
+  if (!timestamp) {
+    throw adminNotificationInvalidPayload();
+  }
+
+  return timestamp;
+}
+
+async function adminNotificationFromOperationalRow(input: {
+  row: AdminNotificationOperationalRow;
+  tenantExternalKey: string;
+}): Promise<WorkerAdminNotification> {
+  await assertOperationalRecordPayloadDigest(input.row);
+
+  if (input.row.record_type !== "admin_notification" || !isRecord(input.row.payload)) {
+    throw adminNotificationInvalidPayload();
+  }
+
+  const payload = input.row.payload;
+  const id = requiredAdminNotificationText(payload.id);
+  const tenantId = requiredAdminNotificationText(payload.tenantId);
+
+  if (id !== input.row.external_key || tenantId !== input.tenantExternalKey) {
+    throw adminNotificationInvalidPayload();
+  }
+
+  const notification: WorkerAdminNotification = {
+    category: adminNotificationCategory(payload.category),
+    createdAt: adminNotificationTimestamp(payload.createdAt, input.row.updated_at),
+    ...(optionalAdminNotificationText(payload.entityId)
+      ? { entityId: optionalAdminNotificationText(payload.entityId) }
+      : {}),
+    ...(optionalAdminNotificationText(payload.entityType)
+      ? { entityType: optionalAdminNotificationText(payload.entityType) }
+      : {}),
+    id,
+    message: requiredAdminNotificationText(payload.message),
+    ...(isoTimestamp(payload.readAt) ? { readAt: isoTimestamp(payload.readAt) } : {}),
+    ...(isoTimestamp(payload.resolvedAt) ? { resolvedAt: isoTimestamp(payload.resolvedAt) } : {}),
+    severity: adminNotificationSeverity(payload.severity),
+    status: adminNotificationStatus(payload.status, input.row.status),
+    tenantId,
+    title: requiredAdminNotificationText(payload.title ?? input.row.title)
+  };
+
+  return notification;
+}
+
+function applyWorkerAdminNotificationStatusUpdate(input: {
+  notification: WorkerAdminNotification;
+  now: string;
+  status: WorkerAdminNotificationStatusInput["status"];
+}): WorkerAdminNotification {
+  return {
+    ...input.notification,
+    ...(input.status === "read" ? { readAt: input.notification.readAt ?? input.now } : {}),
+    ...(input.status === "resolved" ? { resolvedAt: input.now } : {}),
+    status: input.status
+  };
+}
+
+function workerAdminNotificationRecordWrite(input: {
+  notification: WorkerAdminNotification;
+  occurredAt: string;
+}): WorkerOperationalRecordWrite {
+  return {
+    externalKey: input.notification.id,
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: { ...input.notification },
+    recordType: "admin_notification",
+    relatedEntityId: input.notification.entityId ?? null,
+    relatedEntityType: input.notification.entityType ?? null,
+    severity: input.notification.severity,
+    status: input.notification.status,
+    title: input.notification.title
+  };
+}
+
+function adminNotificationAuditMetadata(
+  notification: WorkerAdminNotification,
+  status: WorkerAdminNotificationStatusInput["status"]
+): Record<string, string | number | boolean | null> {
+  return {
+    category: notification.category,
+    severity: notification.severity,
+    status
+  };
 }
 
 async function assertWorkerAnyPermission(input: {
@@ -14149,6 +14433,128 @@ async function revokeEnterpriseSessionInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "session_revoke_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function updateAdminNotificationStatusInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  notificationId: string;
+  now: Date;
+  request: Request;
+  requestId: string;
+  status: WorkerAdminNotificationStatusInput["status"];
+  tenantExternalKey: string;
+}): Promise<WorkerAdminNotification> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "roster.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const notificationResult = await client.query(adminNotificationForStatusForUpdateSql, [
+      tenantUuid,
+      input.notificationId
+    ]);
+    const existingNotification = notificationResult.rows[0]
+      ? await adminNotificationFromOperationalRow({
+          row: notificationResult.rows[0] as AdminNotificationOperationalRow,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+
+    if (!existingNotification) {
+      throw new WorkerAuthorizationError(404, "admin_notification_not_found");
+    }
+
+    const occurredAt = input.now.toISOString();
+    const notification = applyWorkerAdminNotificationStatusUpdate({
+      notification: existingNotification,
+      now: occurredAt,
+      status: input.status
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerAdminNotificationRecordWrite({
+        notification,
+        occurredAt
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "admin.notification.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: notification.id,
+      entityType: "notification",
+      metadata: adminNotificationAuditMetadata(existingNotification, input.status),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return notification;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "admin_notification_status_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "admin_notification_status_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -28153,6 +28559,104 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "session_policy_exception_status_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/admin-notifications/:id", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.adminNotificationStatusWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_admin_notification_status_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const notificationId = workerPathParam(c.req.param("id"));
+      const requestBody = await adminNotificationStatusInputFromRequest(c.req.raw);
+      const notification = await updateAdminNotificationStatusInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        notificationId,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestId,
+        status: requestBody.status,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          notification
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "admin_notification_status_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "admin_notification_status_unavailable",
           requestId,
           success: false
         },

@@ -64,6 +64,7 @@ const env = {
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL: "false",
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL: "false",
+  ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL: "false",
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL: "false",
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_STATUS_WRITE_MODEL: "false",
@@ -1532,6 +1533,20 @@ function approvalStatusPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_APPROVAL_STATUS_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function adminNotificationStatusPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -3245,6 +3260,7 @@ function fakePostgresClient(input: {
   failAuditLogIntegritySelect?: boolean;
   failAccessibilitySelect?: boolean;
   failAnalyticsSelect?: boolean;
+  failAdminNotificationStatusOperationalUpdate?: boolean;
   failApprovalSubmissionAuditInsert?: boolean;
   failApprovalSubmissionOperationalInsert?: boolean;
   failApprovalSubmissionPolicyDecisionInsert?: boolean;
@@ -3337,6 +3353,7 @@ function fakePostgresClient(input: {
   failTemplateLineageAssignmentsSelect?: boolean;
   failTemplateLineageAuditSelect?: boolean;
   failTemplateLineageTemplateSelect?: boolean;
+  adminNotificationStatusRows?: QueryResultRow[];
   legalPrivacyRows?: QueryResultRow[];
   idpDirectoryReadinessRows?: QueryResultRow[];
   incidentRows?: QueryResultRow[];
@@ -3916,6 +3933,13 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_audit_log")
       ) {
         throw new Error("simulated approval submission audit insert failure");
+      }
+
+      if (
+        input.failAdminNotificationStatusOperationalUpdate &&
+        text.includes("INSERT INTO enterprise_operational_records")
+      ) {
+        throw new Error("simulated admin notification status operational update failure");
       }
 
       if (
@@ -4853,6 +4877,16 @@ function fakePostgresClient(input: {
           rows: input.sessionPolicyExceptionApprovalSessionRows ??
             input.sessionRevokeSelectRows ??
             []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'admin_notification'") &&
+        text.includes("records.external_key = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.adminNotificationStatusRows ?? []
         };
       }
 
@@ -16476,6 +16510,279 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "approval_submission_unavailable",
       requestId: "req_approval_submission_persist_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker admin notification status updates disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/admin-notifications/notification_security_001", {
+        body: JSON.stringify({
+          status: "read"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_admin_notification_status_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker admin notification status bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/admin-notifications/notification_security_001", {
+        body: JSON.stringify({
+          secret: "should_not_cross_boundary",
+          status: "resolved"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      adminNotificationStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker admin notification path ids before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/admin-notifications/bad,secret", {
+        body: JSON.stringify({
+          status: "read"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      adminNotificationStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_path_parameter",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("updates Worker admin notification statuses through Hyperdrive with sealed audit", async () => {
+    const notificationId = "notification_security_001";
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T16:00:00.000Z";
+    const fakeClient = fakePostgresClient({
+      adminNotificationStatusRows: [
+        snapshotAdminNotificationOperationalRow({
+          externalKey: notificationId,
+          payload: {
+            category: "security",
+            createdAt: "2026-06-25T10:00:00.000Z",
+            entityId: "session_security_target",
+            entityType: "session",
+            id: notificationId,
+            message: "A privileged session requires operator review.",
+            severity: "critical",
+            status: "unread",
+            tenantId: "tenant_northview",
+            title: "Privileged session review"
+          },
+          status: "unread"
+        })
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_admin_notification_audit_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/admin-notifications/${notificationId}`, {
+        body: JSON.stringify({
+          status: "read"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-admin-notification",
+          "X-Digentra-Request-Id": "req_admin_notification_status_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      adminNotificationStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        notification: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const notificationWrite = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "admin_notification"
+    );
+    const notificationPayload = notificationWrite?.values?.[15] as Record<string, unknown>;
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      result: {
+        notification: expect.objectContaining({
+          id: notificationId,
+          readAt: now,
+          status: "read",
+          tenantId: "tenant_northview"
+        })
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "roster.manage"
+    ]);
+    expect(calls[4]?.text).toContain("record_type = 'admin_notification'");
+    expect(calls[4]?.text).toContain("FOR UPDATE");
+    expect(calls[4]?.values).toEqual([expectedTenantUuid, notificationId]);
+    expect(notificationPayload).toMatchObject({
+      id: notificationId,
+      readAt: now,
+      status: "read",
+      tenantId: "tenant_northview"
+    });
+    expect(notificationWrite?.values?.[4]).toBe("read");
+    expect(notificationWrite?.values?.[14]).toBe(now);
+    expect(notificationWrite?.values?.[16]).toBe(operationalRecordPayloadDigest(notificationPayload));
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_admin_notification_updated_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_admin_notification_status_001",
+      "admin.notification.updated",
+      "notification",
+      notificationId,
+      null,
+      "unit-admin-notification",
+      {
+        category: "security",
+        severity: "critical",
+        status: "read"
+      },
+      "previous_admin_notification_audit_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker admin notification status updates when operational persistence fails", async () => {
+    const notificationId = "notification_security_001";
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      adminNotificationStatusRows: [
+        snapshotAdminNotificationOperationalRow({
+          externalKey: notificationId,
+          status: "unread"
+        })
+      ],
+      failAdminNotificationStatusOperationalUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T16:05:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/admin-notifications/${notificationId}`, {
+        body: JSON.stringify({
+          status: "resolved"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_admin_notification_status_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      adminNotificationStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "admin_notification_status_unavailable",
+      requestId: "req_admin_notification_status_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
