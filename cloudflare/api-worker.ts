@@ -68,6 +68,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL?: string;
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
+  ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL?: string;
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL?: string;
@@ -165,6 +166,7 @@ type ApiWorkerConfig = {
   aiProviderObservabilityReadModelEnabled: boolean;
   aiSafetyEvaluationsReadModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
+  dataSubjectRequestStatusWriteModelEnabled: boolean;
   generatedResourcesReadModelEnabled: boolean;
   incidentQueueReadModelEnabled: boolean;
   implementationChecklistWriteModelEnabled: boolean;
@@ -462,6 +464,7 @@ type WorkerPlanLimitMetric =
   | "organization_teacher_seats"
   | "organization_students";
 type WorkerPlanLimitEventStatus = "warning" | "blocked" | "resolved";
+type DataSubjectRequestType = "access" | "export" | "correction" | "deletion";
 type DataSubjectRequestStatus = "open" | "in_review" | "fulfilled" | "rejected";
 type PolicyAction =
   | "resource.generate"
@@ -2459,6 +2462,12 @@ type ImplementationChecklistOperationalRow = OperationalRecordDigestRow & {
   updated_at: Date | string | null;
 };
 
+type DataSubjectRequestOperationalRow = OperationalRecordDigestRow & {
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
+
 type AnalyticsRow = OperationalRecordDigestRow & {
   record_type: string;
   updated_at: Date | string | null;
@@ -2775,6 +2784,25 @@ type WorkerImplementationChecklistItem = {
 type WorkerImplementationChecklistStatusInput = {
   blockerNote?: string;
   status: WorkerImplementationStepStatus;
+};
+
+type WorkerDataSubjectRequest = {
+  createdAt: string;
+  id: string;
+  reason?: string;
+  requestType: DataSubjectRequestType;
+  requesterName: string;
+  resolvedAt?: string;
+  resolvedByName?: string;
+  status: DataSubjectRequestStatus;
+  studentId: string;
+  studentName: string;
+  tenantId: string;
+  updatedAt?: string;
+};
+
+type WorkerDataSubjectRequestStatusInput = {
+  status: DataSubjectRequestStatus;
 };
 
 type ApprovalStatusInput = {
@@ -3296,6 +3324,12 @@ const dataSubjectRequestStatuses = new Set<DataSubjectRequestStatus>([
   "in_review",
   "fulfilled",
   "rejected"
+]);
+const dataSubjectRequestTypes = new Set<DataSubjectRequestType>([
+  "access",
+  "export",
+  "correction",
+  "deletion"
 ]);
 const policyViolationStatuses = new Set<PolicyViolationStatus>([
   "open",
@@ -5013,6 +5047,16 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const dataSubjectRequestForStatusForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'data_subject_request'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE
+`;
 const approvalTemplateForUpdateSql = `
 SELECT templates.external_key, templates.name, templates.visibility, templates.lifecycle_status,
   templates.current_version, templates.template, templates.governance
@@ -5456,6 +5500,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       false
     ),
     continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
+    dataSubjectRequestStatusWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL,
+      false
+    ),
     generatedResourcesReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL,
       false
@@ -6567,6 +6615,54 @@ async function implementationChecklistStatusInputFromRequest(
       ? { blockerNote: blockerNote.trim() }
       : {}),
     status: parsed.status as WorkerImplementationStepStatus
+  };
+}
+
+async function dataSubjectRequestStatusInputFromRequest(
+  request: Request
+): Promise<WorkerDataSubjectRequestStatusInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (keys.some((key) => key !== "status")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!dataSubjectRequestStatuses.has(parsed.status as DataSubjectRequestStatus)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    status: parsed.status as DataSubjectRequestStatus
   };
 }
 
@@ -9291,6 +9387,190 @@ function implementationChecklistAuditMetadata(
     category: item.category,
     required: item.required,
     status: request.status
+  };
+}
+
+function dataSubjectRequestInvalidPayload(): Error {
+  return new Error("invalid_data_subject_request_operational_payload");
+}
+
+function isTerminalDataSubjectRequestStatus(status: DataSubjectRequestStatus): boolean {
+  return status === "fulfilled" || status === "rejected";
+}
+
+function dataSubjectRequestStatus(
+  value: unknown,
+  fallback: unknown
+): DataSubjectRequestStatus {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  if (!candidate || !dataSubjectRequestStatuses.has(candidate as DataSubjectRequestStatus)) {
+    throw dataSubjectRequestInvalidPayload();
+  }
+
+  return candidate as DataSubjectRequestStatus;
+}
+
+function dataSubjectRequestType(value: unknown): DataSubjectRequestType {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !dataSubjectRequestTypes.has(candidate as DataSubjectRequestType)) {
+    throw dataSubjectRequestInvalidPayload();
+  }
+
+  return candidate as DataSubjectRequestType;
+}
+
+function requiredDataSubjectRequestText(value: unknown, maxLength = 240): string {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || candidate.length > maxLength) {
+    throw dataSubjectRequestInvalidPayload();
+  }
+
+  return candidate;
+}
+
+function optionalDataSubjectRequestText(value: unknown, maxLength = 500): string | undefined {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate) {
+    return undefined;
+  }
+
+  if (candidate.length > maxLength) {
+    throw dataSubjectRequestInvalidPayload();
+  }
+
+  return candidate;
+}
+
+function requiredDataSubjectRequestTimestamp(value: unknown): string {
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw dataSubjectRequestInvalidPayload();
+  }
+
+  return timestamp;
+}
+
+function optionalDataSubjectRequestTimestamp(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw dataSubjectRequestInvalidPayload();
+  }
+
+  return timestamp;
+}
+
+async function dataSubjectRequestFromOperationalRow(input: {
+  row: DataSubjectRequestOperationalRow;
+  tenantExternalKey: string;
+}): Promise<WorkerDataSubjectRequest> {
+  await assertOperationalRecordPayloadDigest(input.row);
+
+  if (input.row.record_type !== "data_subject_request" || !isRecord(input.row.payload)) {
+    throw dataSubjectRequestInvalidPayload();
+  }
+
+  const payload = input.row.payload;
+  const id = requiredDataSubjectRequestText(payload.id);
+  const tenantId = requiredDataSubjectRequestText(payload.tenantId);
+  const status = dataSubjectRequestStatus(payload.status, input.row.status);
+  const rowStatus = nonEmptyString(input.row.status);
+  const createdAt = requiredDataSubjectRequestTimestamp(payload.createdAt ?? input.row.updated_at);
+  const updatedAt = optionalDataSubjectRequestTimestamp(payload.updatedAt) ??
+    optionalDataSubjectRequestTimestamp(input.row.updated_at);
+  const resolvedAt = optionalDataSubjectRequestTimestamp(payload.resolvedAt);
+  const createdAtMs = timestampMs(createdAt);
+  const updatedAtMs = updatedAt ? timestampMs(updatedAt) : undefined;
+  const resolvedAtMs = resolvedAt ? timestampMs(resolvedAt) : undefined;
+  const resolvedByName = optionalDataSubjectRequestText(payload.resolvedByName, 120);
+
+  if (
+    id !== input.row.external_key ||
+    tenantId !== input.tenantExternalKey ||
+    (rowStatus && rowStatus !== status) ||
+    createdAtMs === undefined ||
+    createdAtMs > Date.now() + 300_000 ||
+    (updatedAtMs !== undefined && updatedAtMs < createdAtMs) ||
+    (updatedAtMs !== undefined && updatedAtMs > Date.now() + 300_000) ||
+    (resolvedAtMs !== undefined && resolvedAtMs < createdAtMs) ||
+    (resolvedAtMs !== undefined && resolvedAtMs > Date.now() + 300_000) ||
+    (isTerminalDataSubjectRequestStatus(status) && (!resolvedAt || !resolvedByName))
+  ) {
+    throw dataSubjectRequestInvalidPayload();
+  }
+
+  return {
+    createdAt,
+    id,
+    ...(optionalDataSubjectRequestText(payload.reason)
+      ? { reason: optionalDataSubjectRequestText(payload.reason) }
+      : {}),
+    requestType: dataSubjectRequestType(payload.requestType),
+    requesterName: requiredDataSubjectRequestText(payload.requesterName, 120),
+    ...(resolvedAt ? { resolvedAt } : {}),
+    ...(resolvedByName ? { resolvedByName } : {}),
+    status,
+    studentId: requiredDataSubjectRequestText(payload.studentId),
+    studentName: requiredDataSubjectRequestText(payload.studentName, 160),
+    tenantId,
+    ...(updatedAt ? { updatedAt } : {})
+  };
+}
+
+function applyWorkerDataSubjectRequestStatusUpdate(input: {
+  actorName: string;
+  now: string;
+  request: WorkerDataSubjectRequest;
+  status: DataSubjectRequestStatus;
+}): WorkerDataSubjectRequest {
+  const terminalStatus = isTerminalDataSubjectRequestStatus(input.status);
+
+  return {
+    ...input.request,
+    ...(terminalStatus
+      ? {
+          resolvedAt: input.now,
+          resolvedByName: input.actorName
+        }
+      : {}),
+    status: input.status,
+    updatedAt: input.now
+  };
+}
+
+function workerDataSubjectRequestRecordWrite(input: {
+  occurredAt: string;
+  request: WorkerDataSubjectRequest;
+}): WorkerOperationalRecordWrite {
+  return {
+    externalKey: input.request.id,
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: { ...input.request },
+    recordType: "data_subject_request",
+    relatedEntityId: input.request.studentId,
+    relatedEntityType: "student",
+    status: input.request.status,
+    title: `Data request: ${input.request.requestType}`
+  };
+}
+
+function dataSubjectRequestAuditMetadata(input: {
+  now: string;
+  status: DataSubjectRequestStatus;
+}): Record<string, string | number | boolean | null> {
+  return {
+    resolvedAt: isTerminalDataSubjectRequestStatus(input.status) ? input.now : null,
+    status: input.status
   };
 }
 
@@ -15442,6 +15722,132 @@ async function updateImplementationChecklistItemInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "implementation_checklist_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function updateDataSubjectRequestStatusInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerDataSubjectRequestStatusInput;
+  requestId: string;
+  subjectRequestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerDataSubjectRequest> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "data.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const requestResult = await client.query(dataSubjectRequestForStatusForUpdateSql, [
+      tenantUuid,
+      input.subjectRequestId
+    ]);
+    const existingRequest = requestResult.rows[0]
+      ? await dataSubjectRequestFromOperationalRow({
+          row: requestResult.rows[0] as DataSubjectRequestOperationalRow,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+
+    if (!existingRequest) {
+      throw new WorkerAuthorizationError(404, "data_subject_request_not_found");
+    }
+
+    const occurredAt = input.now.toISOString();
+    const updatedRequest = applyWorkerDataSubjectRequestStatusUpdate({
+      actorName: authority.userName,
+      now: occurredAt,
+      request: existingRequest,
+      status: input.requestBody.status
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerDataSubjectRequestRecordWrite({
+        occurredAt,
+        request: updatedRequest
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "data.subject_request.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: updatedRequest.id,
+      entityType: "data_subject_request",
+      metadata: dataSubjectRequestAuditMetadata({
+        now: occurredAt,
+        status: input.requestBody.status
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return updatedRequest;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "data_subject_request_status_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "data_subject_request_status_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -29544,6 +29950,104 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "implementation_checklist_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/data-governance/subject-requests/:id", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.dataSubjectRequestStatusWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_data_subject_request_status_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const subjectRequestId = workerPathParam(c.req.param("id"));
+      const requestBody = await dataSubjectRequestStatusInputFromRequest(c.req.raw);
+      const subjectRequest = await updateDataSubjectRequestStatusInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        subjectRequestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          request: subjectRequest
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "data_subject_request_status_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "data_subject_request_status_unavailable",
           requestId,
           success: false
         },

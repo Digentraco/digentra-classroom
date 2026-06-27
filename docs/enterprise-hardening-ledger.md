@@ -10839,3 +10839,29 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 375/375; and
   `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
   passed; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-27: Extended the Cloudflare API Worker write strangler migration
+  with `PATCH /api/enterprise/data-governance/subject-requests/:id`. The
+  route is production disabled by
+  `ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL=false`, rejects unsafe
+  tenant-data Hyperdrive cache mode, missing Hyperdrive binding, missing tenant
+  header, invalid path ids, and invalid/extra body fields before PostgreSQL
+  mutation. The Worker transaction sets `app.tenant_id`, validates the
+  presented session token hash against PostgreSQL `enterprise_sessions`
+  authority, requires `data.manage`, locks the target `data_subject_request`
+  operational record with `FOR UPDATE`, verifies its
+  `canonical-json-sha256-v1` payload digest, requires payload id and tenant
+  authority to match the selected row, fails closed on malformed/future
+  lifecycle timestamps, enforces terminal status resolver evidence, writes the
+  updated digest-sealed operational record, and appends a sealed
+  `data.subject_request.updated` audit entry before commit. Operational
+  failures roll back without leaking the Hyperdrive connection string or token
+  material. The response is intentionally narrow
+  (`{ success, result: { request } }`) and does not return snapshot fallback
+  data. Route inventory after this slice: Express API 141 total (`GET` 44,
+  write 97); Worker/Hono declarations 66 total; Express-equivalent routes
+  moved 62 total (`GET` 44, write 18); Express remaining 79 total (`GET` 0,
+  write 79). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 380/380; and
+  `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
+  passed; `npm run lint` passed; and scoped `git diff --check` passed.
