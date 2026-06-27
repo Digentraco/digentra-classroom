@@ -74,6 +74,15 @@ in normal PostgreSQL first.
   db:verify:live` or `node scripts/dev/run-with-local-postgres-env.mjs -- node
   scripts/verify/enterprise-production-readiness.mjs --include-postgres
   --include-audit`.
+- For managed PostgreSQL environments such as the DigitalOcean production
+  candidate, use `npm run verify:enterprise-database-promotion-evidence:refresh`
+  instead of the localhost wrapper. That command reads `.env` only for the child
+  process, requires every database promotion URL/key/role variable, ignores
+  process-control keys from the file, refuses dirty worktrees unless
+  `--allow-dirty` is passed for diagnostics, and refreshes the live verifier,
+  production readiness report, completion report, encrypted backup, encrypted
+  restore drill, database operations archive, AI operations archive, and final
+  promotion evidence report as one ordered release packet.
 - CI bootstraps the local PostgreSQL service with
   `server/db/production-role-bootstrap.sql`, assigns dummy CI-only passwords to
   `digentra_app`, `digentra_migrator`, `digentra_backup`, and

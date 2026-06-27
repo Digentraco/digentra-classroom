@@ -858,6 +858,16 @@ Production deployments must satisfy `.env.production.example`:
   scripts/dev/run-with-local-postgres-env.mjs -- node
   scripts/verify/enterprise-production-readiness.mjs --include-postgres
   --include-audit`.
+- Remote managed-database verification must not use the localhost wrapper. Put
+  the managed database role URLs and backup/restore settings in the operator
+  `.env` or the CI secret manager, then run
+  `npm run verify:enterprise-database-promotion-evidence:refresh`. The refresh
+  runner loads `.env` explicitly for that child process, refuses placeholder
+  database promotion keys, ignores process-control keys such as `NODE_OPTIONS`
+  and `PATH` from the file, refuses dirty git worktrees by default, and executes
+  the live DB verifier, PostgreSQL production readiness, completion gate,
+  encrypted backup, encrypted restore drill, database operations archive,
+  AI operations archive, and final promotion evidence gate in order.
 - `npm run verify:enterprise-database-promotion-evidence` verifies the
   database promotion evidence packet before production approval. The packet must
   include the static database readiness report, completion report,
