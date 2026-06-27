@@ -80,6 +80,7 @@ const env = {
   ENABLE_WORKER_SNAPSHOT_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL: "false",
+  ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL: "false",
   ENABLE_WORKER_SSO_READINESS_READ_MODEL: "false",
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL: "false",
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL: "false",
@@ -1367,6 +1368,20 @@ function userRolesWritePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_USER_ROLES_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function invitationRevokeWritePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -3527,6 +3542,7 @@ function fakePostgresClient(input: {
   failSessionRevokeAuditInsert?: boolean;
   failSessionRevokeSelect?: boolean;
   failSessionRevokeUpdate?: boolean;
+  failInvitationRevoke?: boolean;
   failSsoReadinessAuditSignalsSelect?: boolean;
   failSsoReadinessClaimMappingsSelect?: boolean;
   failSsoReadinessStaffSessionsSelect?: boolean;
@@ -3553,6 +3569,8 @@ function fakePostgresClient(input: {
   userRoleAccountRows?: QueryResultRow[];
   userRoleRows?: QueryResultRow[];
   userRolesInsertRows?: QueryResultRow[];
+  invitationRevokeRows?: QueryResultRow[];
+  invitationRevokeUpdateRows?: QueryResultRow[];
   policyViolationStatusRows?: QueryResultRow[];
   implementationChecklistStatusRows?: QueryResultRow[];
   rosterImportIssueStatusRows?: QueryResultRow[];
@@ -4729,6 +4747,51 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.accessReviewUserRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_invitations invitations") &&
+        text.includes("FOR UPDATE OF invitations")
+      ) {
+        return {
+          rows: input.invitationRevokeRows ?? []
+        };
+      }
+
+      if (
+        input.failInvitationRevoke &&
+        text.includes("UPDATE enterprise_invitations")
+      ) {
+        throw new Error("simulated invitation revoke failure");
+      }
+
+      if (
+        text.includes("WITH updated AS") &&
+        text.includes("UPDATE enterprise_invitations")
+      ) {
+        const existing = input.invitationRevokeRows?.[0] ?? snapshotInvitationCoreRow();
+        const metadataPatch = values?.[3] && typeof values[3] === "object"
+          ? values[3] as Record<string, unknown>
+          : {};
+
+        return {
+          rows: input.invitationRevokeUpdateRows ??
+            [
+              {
+                ...existing,
+                accepted_at: null,
+                accepted_by_external_key: null,
+                metadata: {
+                  ...(typeof existing.metadata === "object" && existing.metadata !== null
+                    ? existing.metadata
+                    : {}),
+                  ...metadataPatch
+                },
+                revoked_at: values?.[2],
+                status: "revoked"
+              }
+            ]
         };
       }
 
@@ -18185,6 +18248,280 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "user_roles_unavailable",
       requestId: "req_user_roles_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker invitation revocation disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations/invitation_teacher_001/revoke", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_invitation_revoke_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker invitation revocation bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations/invitation_teacher_001/revoke", {
+        body: JSON.stringify({
+          reason: "should_not_cross_boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationRevokeWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("revokes Worker invitations through Hyperdrive with row lock and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const actorUuid = legacyIdToUuid("enterprise_user", "user_admin");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T19:40:00.000Z";
+    const fakeClient = fakePostgresClient({
+      invitationRevokeRows: [
+        snapshotInvitationCoreRow({
+          metadata: {
+            invitedByName: "Northview Admin"
+          }
+        })
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_invitation_revoke_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations/invitation_teacher_001/revoke", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-invitation-revoke",
+          "X-Digentra-Request-Id": "req_invitation_revoke_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationRevokeWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        invitation: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const selectCall = calls.find((call) =>
+      call.text.includes("FROM enterprise_invitations invitations") &&
+      call.text.includes("FOR UPDATE OF invitations")
+    );
+    const updateCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_invitations")
+    );
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      result: {
+        invitation: {
+          createdAt: "2026-06-20T09:00:00.000Z",
+          email: "new.teacher@northview.edu",
+          expiresAt: "2026-07-04T09:00:00.000Z",
+          id: "invitation_teacher_001",
+          invitedById: "user_admin",
+          invitedByName: "Northview Admin",
+          name: "New Teacher",
+          organizationUnitId: "org_school_northview_elementary",
+          revokedAt: now,
+          revokedByName: "Northview Admin",
+          roles: ["teacher"],
+          status: "revoked",
+          tenantId: "tenant_northview",
+          tokenPreview: "invite_...c7f2"
+        }
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(selectCall?.values).toEqual([expectedTenantUuid, "invitation_teacher_001"]);
+    expect(updateCall?.values?.slice(0, 4)).toEqual([
+      expectedTenantUuid,
+      "invitation_teacher_001",
+      now,
+      {
+        revokedByExternalKey: "user_admin",
+        revokedByName: "Northview Admin",
+        revokedVia: "cloudflare-worker"
+      }
+    ]);
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_invitation_revoked_[a-f0-9]{32}$/),
+      actorUuid,
+      "req_invitation_revoke_001",
+      "invitation.revoked",
+      "invitation",
+      "invitation_teacher_001",
+      null,
+      "unit-invitation-revoke",
+      {
+        email: "new.teacher@northview.edu",
+        previousStatus: "pending"
+      },
+      "previous_invitation_revoke_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("blocks Worker invitation revocation when the invitation is not pending", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      invitationRevokeRows: [
+        snapshotInvitationCoreRow({
+          accepted_at: new Date("2026-06-22T10:00:00.000Z"),
+          accepted_by_external_key: "teacher_new",
+          status: "accepted"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:45:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations/invitation_teacher_001/revoke", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationRevokeWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "invitation_not_revocable",
+      success: false
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("UPDATE enterprise_invitations"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker invitation revocation when PostgreSQL update fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failInvitationRevoke: true,
+      invitationRevokeRows: [snapshotInvitationCoreRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:50:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations/invitation_teacher_001/revoke", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_invitation_revoke_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationRevokeWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "invitation_revoke_unavailable",
+      requestId: "req_invitation_revoke_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");

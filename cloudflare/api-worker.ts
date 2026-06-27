@@ -99,6 +99,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_SNAPSHOT_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL?: string;
+  ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL?: string;
   ENABLE_WORKER_SSO_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL?: string;
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
@@ -206,6 +207,7 @@ type ApiWorkerConfig = {
   serviceHealthReadModelEnabled: boolean;
   sessionTokenAudience: string;
   idpDirectoryReadinessReadModelEnabled: boolean;
+  invitationRevokeWriteModelEnabled: boolean;
   ssoReadinessReadModelEnabled: boolean;
   studentAssignmentsReadModelEnabled: boolean;
   supportSlaReadModelEnabled: boolean;
@@ -416,6 +418,25 @@ type WorkerAccessReviewCounts = {
   privilegedAccounts: number;
   totalStaffAccounts: number;
   totalStudentAccounts: number;
+};
+type WorkerEnterpriseInvitationStatus = "pending" | "accepted" | "revoked" | "expired";
+type WorkerEnterpriseInvitation = {
+  acceptedAt?: string;
+  acceptedByUserId?: string;
+  createdAt: string;
+  email: string;
+  expiresAt: string;
+  id: string;
+  invitedById: string;
+  invitedByName: string;
+  name?: string;
+  organizationUnitId?: string;
+  revokedAt?: string;
+  revokedByName?: string;
+  roles: EnterpriseRole[];
+  status: WorkerEnterpriseInvitationStatus;
+  tenantId: string;
+  tokenPreview: string;
 };
 type AiSafetyEvaluationStatus = "cleared" | "needs_review" | "blocked";
 type AiSafetyRiskLevel = "low" | "medium" | "high";
@@ -3120,6 +3141,18 @@ const workerAccessReviewFindingUserTypes = new Set<AccessReviewFindingUserType>(
   "student",
   "teacher"
 ]);
+const workerEnterpriseInvitationStatuses = new Set<WorkerEnterpriseInvitationStatus>([
+  "accepted",
+  "expired",
+  "pending",
+  "revoked"
+]);
+const workerEnterpriseInvitationRoles = new Set<EnterpriseRole>([
+  "curriculum_lead",
+  "reviewer",
+  "school_admin",
+  "teacher"
+]);
 const tenantWideTemplateRoles = new Set<EnterpriseRole>([
   "owner",
   "school_admin",
@@ -5096,6 +5129,65 @@ WHERE invitations.tenant_id = $1
   AND invitations.expires_at <= $2::timestamptz
 ORDER BY invitations.expires_at ASC, invitations.external_key ASC
 `;
+const enterpriseInvitationAuthoritySelectColumns = `
+  invitations.external_key,
+  invitations.email::text AS email,
+  invitations.name,
+  invitations.roles,
+  invitations.status,
+  invitations.token_preview,
+  invitations.expires_at,
+  invitations.accepted_at,
+  invitations.revoked_at,
+  invitations.metadata,
+  invitations.created_at,
+  organization_units.external_key AS organization_unit_external_key,
+  invited_by.external_key AS invited_by_external_key,
+  COALESCE(invitations.metadata->>'invitedByName', invited_by.name) AS invited_by_name,
+  accepted_by.external_key AS accepted_by_external_key
+`;
+const enterpriseInvitationAuthorityJoins = `
+LEFT JOIN enterprise_organization_units organization_units
+  ON organization_units.id = invitations.organization_unit_id
+  AND organization_units.tenant_id = invitations.tenant_id
+  AND organization_units.deleted_at IS NULL
+LEFT JOIN enterprise_users invited_by
+  ON invited_by.id = invitations.invited_by_user_id
+  AND invited_by.tenant_id = invitations.tenant_id
+  AND invited_by.deleted_at IS NULL
+LEFT JOIN enterprise_users accepted_by
+  ON accepted_by.id = invitations.accepted_by_user_id
+  AND accepted_by.tenant_id = invitations.tenant_id
+  AND accepted_by.deleted_at IS NULL
+`;
+const enterpriseInvitationForRevokeForUpdateSql = `
+SELECT ${enterpriseInvitationAuthoritySelectColumns}
+FROM enterprise_invitations invitations
+${enterpriseInvitationAuthorityJoins}
+WHERE invitations.tenant_id = $1
+  AND invitations.external_key = $2
+  AND invitations.deleted_at IS NULL
+FOR UPDATE OF invitations
+`;
+const enterpriseInvitationRevokeSql = `
+WITH updated AS (
+  UPDATE enterprise_invitations
+  SET status = 'revoked',
+    accepted_by_user_id = NULL,
+    accepted_at = NULL,
+    revoked_at = $3::timestamptz,
+    metadata = metadata || $4::jsonb,
+    updated_at = $3::timestamptz
+  WHERE tenant_id = $1
+    AND external_key = $2
+    AND status = 'pending'
+    AND deleted_at IS NULL
+  RETURNING *
+)
+SELECT ${enterpriseInvitationAuthoritySelectColumns}
+FROM updated invitations
+${enterpriseInvitationAuthorityJoins}
+`;
 const accessReviewPrivilegedRolePermissionsSql = `
 SELECT records.external_key AS role,
   records.payload->'permissions' AS permissions
@@ -6125,6 +6217,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     sessionTokenAudience: sessionTokenAudienceFor(env, isProduction),
     idpDirectoryReadinessReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL,
+      false
+    ),
+    invitationRevokeWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL,
       false
     ),
     ssoReadinessReadModelEnabled: boolEnabled(
@@ -7635,6 +7731,38 @@ async function accessReviewCompletionInputFromRequest(
     completionNote,
     resolvedFindingIds
   };
+}
+
+async function emptyJsonObjectInputFromRequest(request: Request): Promise<void> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 1024) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 1024 || !rawBody.trim()) {
+    return;
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed) || Object.keys(parsed).length > 0) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
 }
 
 const workerPathParamPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
@@ -17552,6 +17680,360 @@ function assertAccessReviewCompletionPersisted(input: {
   }
 
   return input.review;
+}
+
+function invitationRowText(value: unknown, authorityName: string, maxLength = 320): string {
+  const text = nonEmptyString(value);
+
+  if (!text || text.length > maxLength) {
+    throw new WorkerAuthorizationError(409, `${authorityName}_invalid`);
+  }
+
+  return text;
+}
+
+function invitationRowOptionalText(
+  value: unknown,
+  authorityName: string,
+  maxLength = 320
+): string | undefined {
+  if (value === null || value === undefined) {
+    return undefined;
+  }
+
+  return invitationRowText(value, authorityName, maxLength);
+}
+
+function invitationRowIso(value: unknown, authorityName: string): string {
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw new WorkerAuthorizationError(409, `${authorityName}_invalid`);
+  }
+
+  return timestamp;
+}
+
+function invitationRowOptionalIso(value: unknown, authorityName: string): string | undefined {
+  if (value === null || value === undefined) {
+    return undefined;
+  }
+
+  return invitationRowIso(value, authorityName);
+}
+
+function invitationStatus(value: unknown): WorkerEnterpriseInvitationStatus {
+  const status = nonEmptyString(value);
+
+  if (!status || !workerEnterpriseInvitationStatuses.has(status as WorkerEnterpriseInvitationStatus)) {
+    throw new WorkerAuthorizationError(409, "invitation_status_invalid");
+  }
+
+  return status as WorkerEnterpriseInvitationStatus;
+}
+
+function invitationRoles(value: unknown): EnterpriseRole[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 4) {
+    throw new WorkerAuthorizationError(409, "invitation_roles_invalid");
+  }
+
+  const roles = value.map((role) => {
+    const candidate = nonEmptyString(role);
+
+    if (!candidate || !workerEnterpriseInvitationRoles.has(candidate as EnterpriseRole)) {
+      throw new WorkerAuthorizationError(409, "invitation_roles_invalid");
+    }
+
+    return candidate as EnterpriseRole;
+  });
+
+  return Array.from(new Set(roles));
+}
+
+function invitationMetadata(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new WorkerAuthorizationError(409, "invitation_metadata_invalid");
+  }
+
+  assertNoOutboxSecretFields(value, () => new WorkerAuthorizationError(409, "invitation_metadata_invalid"));
+
+  return value;
+}
+
+function assertInvitationLifecycleIntegrity(input: {
+  acceptedAt?: string;
+  acceptedByUserId?: string;
+  createdAt: string;
+  expiresAt: string;
+  revokedAt?: string;
+  status: WorkerEnterpriseInvitationStatus;
+}): void {
+  const createdAtMs = timestampMs(input.createdAt);
+  const expiresAtMs = timestampMs(input.expiresAt);
+  const acceptedAtMs = input.acceptedAt ? timestampMs(input.acceptedAt) : undefined;
+  const revokedAtMs = input.revokedAt ? timestampMs(input.revokedAt) : undefined;
+
+  if (
+    createdAtMs === undefined ||
+    expiresAtMs === undefined ||
+    expiresAtMs <= createdAtMs ||
+    (acceptedAtMs !== undefined && (acceptedAtMs < createdAtMs || acceptedAtMs > expiresAtMs)) ||
+    (revokedAtMs !== undefined && revokedAtMs < createdAtMs)
+  ) {
+    throw new WorkerAuthorizationError(409, "invitation_temporal_integrity_violation");
+  }
+
+  if (
+    (input.status === "accepted" &&
+      (!input.acceptedAt || !input.acceptedByUserId || input.revokedAt)) ||
+    (input.status === "revoked" &&
+      (input.acceptedAt || input.acceptedByUserId || !input.revokedAt)) ||
+    ((input.status === "pending" || input.status === "expired") &&
+      (input.acceptedAt || input.acceptedByUserId || input.revokedAt))
+  ) {
+    throw new WorkerAuthorizationError(409, "invitation_lifecycle_integrity_violation");
+  }
+}
+
+function workerEnterpriseInvitationFromRow(input: {
+  row: QueryResultRow;
+  tenantExternalKey: string;
+}): WorkerEnterpriseInvitation {
+  const metadata = invitationMetadata(input.row.metadata);
+  const status = invitationStatus(input.row.status);
+  const acceptedAt = invitationRowOptionalIso(input.row.accepted_at, "invitation_accepted_at");
+  const acceptedByUserId = invitationRowOptionalText(
+    input.row.accepted_by_external_key,
+    "invitation_accepted_by_user_id",
+    160
+  );
+  const revokedAt = invitationRowOptionalIso(input.row.revoked_at, "invitation_revoked_at");
+  const createdAt = invitationRowIso(input.row.created_at, "invitation_created_at");
+  const expiresAt = invitationRowIso(input.row.expires_at, "invitation_expires_at");
+  const revokedByName = invitationRowOptionalText(
+    metadata.revokedByName,
+    "invitation_revoked_by_name",
+    120
+  );
+  const invitation = {
+    ...(acceptedAt ? { acceptedAt } : {}),
+    ...(acceptedByUserId ? { acceptedByUserId } : {}),
+    createdAt,
+    email: invitationRowText(input.row.email, "invitation_email", 320),
+    expiresAt,
+    id: invitationRowText(input.row.external_key, "invitation_external_key", 160),
+    invitedById: invitationRowText(input.row.invited_by_external_key, "invitation_invited_by_id", 160),
+    invitedByName: invitationRowText(input.row.invited_by_name, "invitation_invited_by_name", 120),
+    ...(invitationRowOptionalText(input.row.name, "invitation_name", 120)
+      ? { name: invitationRowOptionalText(input.row.name, "invitation_name", 120) }
+      : {}),
+    ...(invitationRowOptionalText(
+      input.row.organization_unit_external_key,
+      "invitation_organization_unit_id",
+      160
+    )
+      ? {
+          organizationUnitId: invitationRowOptionalText(
+            input.row.organization_unit_external_key,
+            "invitation_organization_unit_id",
+            160
+          )
+        }
+      : {}),
+    ...(revokedAt ? { revokedAt } : {}),
+    ...(revokedByName ? { revokedByName } : {}),
+    roles: invitationRoles(input.row.roles),
+    status,
+    tenantId: input.tenantExternalKey,
+    tokenPreview: invitationRowText(input.row.token_preview, "invitation_token_preview", 160)
+  };
+
+  assertInvitationLifecycleIntegrity(invitation);
+
+  return invitation;
+}
+
+function assertInvitationRevocable(input: {
+  invitation: WorkerEnterpriseInvitation;
+  now: Date;
+}): void {
+  if (input.invitation.status !== "pending") {
+    throw new WorkerAuthorizationError(409, "invitation_not_revocable");
+  }
+
+  if (timestampMs(input.invitation.createdAt)! > input.now.getTime()) {
+    throw new WorkerAuthorizationError(409, "invitation_temporal_integrity_violation");
+  }
+}
+
+function assertInvitationRevokePersisted(input: {
+  invitation: WorkerEnterpriseInvitation | undefined;
+  invitationId: string;
+  revokedAt: string;
+  revokedByName: string;
+}): WorkerEnterpriseInvitation {
+  if (
+    !input.invitation ||
+    input.invitation.id !== input.invitationId ||
+    input.invitation.status !== "revoked" ||
+    input.invitation.revokedAt !== input.revokedAt ||
+    input.invitation.revokedByName !== input.revokedByName
+  ) {
+    throw new WorkerAuthorizationError(409, "invitation_revoke_not_persisted");
+  }
+
+  return input.invitation;
+}
+
+function invitationRevokedAuditMetadata(
+  invitation: WorkerEnterpriseInvitation
+): Record<string, string | number | boolean | null> {
+  return {
+    email: invitation.email,
+    previousStatus: invitation.status
+  };
+}
+
+async function revokeEnterpriseInvitationInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  invitationId: string;
+  now: Date;
+  request: Request;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerEnterpriseInvitation> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const existingResult = await client.query(enterpriseInvitationForRevokeForUpdateSql, [
+      tenantUuid,
+      input.invitationId
+    ]);
+    const existingInvitation = existingResult.rows[0]
+      ? workerEnterpriseInvitationFromRow({
+          row: existingResult.rows[0],
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+
+    if (!existingInvitation) {
+      throw new WorkerAuthorizationError(404, "invitation_not_found");
+    }
+
+    assertInvitationRevocable({
+      invitation: existingInvitation,
+      now: input.now
+    });
+
+    const revokedAt = input.now.toISOString();
+    const metadataPatch = {
+      revokedByExternalKey: authority.userExternalKey,
+      revokedByName: authority.userName,
+      revokedVia: "cloudflare-worker"
+    };
+
+    assertNoOutboxSecretFields(
+      metadataPatch,
+      () => new WorkerAuthorizationError(409, "invitation_metadata_invalid")
+    );
+
+    const updateResult = await client.query(enterpriseInvitationRevokeSql, [
+      tenantUuid,
+      input.invitationId,
+      revokedAt,
+      metadataPatch
+    ]);
+    const revokedInvitation = updateResult.rows[0]
+      ? workerEnterpriseInvitationFromRow({
+          row: updateResult.rows[0],
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+    const persistedInvitation = assertInvitationRevokePersisted({
+      invitation: revokedInvitation,
+      invitationId: input.invitationId,
+      revokedAt,
+      revokedByName: authority.userName
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "invitation.revoked",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: persistedInvitation.id,
+      entityType: "invitation",
+      metadata: invitationRevokedAuditMetadata(existingInvitation),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return persistedInvitation;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "invitation_revoke_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "invitation_revoke_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
 }
 
 async function createAccessReviewInPostgres(input: {
@@ -33195,6 +33677,105 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "access_review_completion_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/invitations/:id/revoke", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.invitationRevokeWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_invitation_revoke_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const invitationId = workerPathParam(c.req.param("id"));
+
+      await emptyJsonObjectInputFromRequest(c.req.raw);
+
+      const invitation = await revokeEnterpriseInvitationInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        invitationId,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          invitation
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "invitation_revoke_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "invitation_revoke_unavailable",
           requestId,
           success: false
         },

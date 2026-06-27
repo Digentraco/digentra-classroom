@@ -11021,3 +11021,31 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 411/411;
   `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
   passed; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-27: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/invitations/:id/revoke`. The route is production
+  disabled by `ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL=false` in Worker
+  config and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache
+  mode, missing Hyperdrive binding, missing tenant header, invalid path ids,
+  non-empty revoke bodies, invalid invitation rows, non-pending invitations,
+  future-created invitations, malformed roles/status/metadata, and lifecycle
+  timestamp violations before PostgreSQL mutation. The Worker transaction sets
+  `app.tenant_id`, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions` authority, requires `security.manage`,
+  locks the target `enterprise_invitations` row with `FOR UPDATE OF
+  invitations`, revalidates DB constraint-equivalent lifecycle invariants,
+  writes a redaction-checked revocation metadata patch through
+  `UPDATE ... RETURNING`, verifies the returned row matches the requested
+  invitation id, revoked timestamp, actor name, and revoked status, and
+  appends a sealed `invitation.revoked` audit entry before commit.
+  Non-pending invitations, update failures, and operational failures roll back
+  without leaking the Hyperdrive connection string or token material. The
+  response is intentionally narrow (`{ success, result: { invitation } }`) and
+  does not return snapshot fallback data. Route inventory after this slice:
+  Express API 141 total (`GET` 44, write 97); Worker/Hono declarations 73
+  total; Express-equivalent routes moved 69 total (`GET` 44, write 25);
+  Express remaining 72 total (`GET` 0, write 72). Verification before docs
+  logging: `npm run test:unit -- cloudflare/api-worker.test.ts` passed
+  416/416; `npm run verify:cloudflare-api-worker` passed 7/7;
+  `npm run typecheck` passed; `npm run lint` passed; and scoped
+  `git diff --check` passed.
