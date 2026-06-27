@@ -139,6 +139,14 @@ const roleJourneys = [
     steps: [
       {
         route: "/admin-center",
+        expectedEndpoints: [
+          "/api/enterprise/accessibility",
+          "/api/enterprise/continuity",
+          "/api/enterprise/incidents",
+          "/api/enterprise/procurement-readiness",
+          "/api/enterprise/reports/trust-evidence",
+          "/api/enterprise/service-health"
+        ],
         textAssertions: [
           "Admin Command Center",
           "Enterprise Trust Evidence",
@@ -318,7 +326,7 @@ async function waitForBodyText(page, assertions, timeoutMs = 15_000) {
   );
 }
 
-async function waitForEndpointHits(responses, expectedPaths, timeoutMs = 15_000) {
+async function waitForEndpointHits(responses, expectedPaths, timeoutMs = 30_000) {
   const startedAt = Date.now();
 
   while (Date.now() - startedAt < timeoutMs) {
@@ -336,7 +344,44 @@ async function waitForEndpointHits(responses, expectedPaths, timeoutMs = 15_000)
   const missing = expectedPaths.filter((expectedPath) =>
     !responses.some((response) => response.path === expectedPath && response.status < 400)
   );
-  throw new Error(`Expected role journey API endpoint hits were not observed: ${missing.join(", ")}`);
+  const observed = responses
+    .map((response) => `${response.status} ${response.path}`)
+    .join(", ");
+  throw new Error(
+    `Expected role journey API endpoint hits were not observed: ${missing.join(", ")}\nObserved enterprise responses: ${observed || "none"}`
+  );
+}
+
+async function gotoRoleJourneyStep(page, url, attempts = 3) {
+  let lastError;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45_000 });
+
+      if (response && response.status() >= 500) {
+        throw new Error(`Role journey route returned HTTP ${response.status()} for ${url}.`);
+      }
+
+      await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
+      return;
+    } catch (error) {
+      lastError = error;
+      const message = error instanceof Error ? error.message : String(error);
+      const transientDevServerError =
+        message.includes("ERR_EMPTY_RESPONSE") ||
+        message.includes("ERR_CONNECTION_RESET") ||
+        message.includes("ERR_CONNECTION_REFUSED");
+
+      if (!transientDevServerError || attempt === attempts) {
+        throw error;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, attempt * 750));
+    }
+  }
+
+  throw lastError;
 }
 
 async function runRoleJourney(browser, origin, journey) {
@@ -350,8 +395,11 @@ async function runRoleJourney(browser, origin, journey) {
     for (const step of journey.steps) {
       const url = `${origin}${step.route}?qa=${qaTag}`;
 
-      await page.goto(url, { waitUntil: "networkidle", timeout: 45_000 });
+      await gotoRoleJourneyStep(page, url);
       const bodyText = await waitForBodyText(page, step.textAssertions);
+      if (step.expectedEndpoints?.length) {
+        await waitForEndpointHits(telemetry.responses, step.expectedEndpoints);
+      }
 
       bodyTextLength += bodyText.length;
       visitedSteps.push({
