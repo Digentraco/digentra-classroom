@@ -32,6 +32,36 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the organization unit update write route into the
+  Cloudflare/Hono API Worker as IMPL-012 (`bec0842`). `PATCH
+  /api/enterprise/organization-units/:id` is now production-disabled by default
+  behind `ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL`, refuses enabled
+  tenant-data Hyperdrive cache, missing Hyperdrive bindings, missing tenant
+  headers, invalid path ids, invalid JSON/content types, unknown body fields,
+  body-supplied ids, unsupported organization unit type/status values, unsafe
+  parent/admin/grade-band/domain payloads, missing session authority, and
+  missing `workspace.manage` before durable mutation. The Worker transaction
+  sets tenant RLS context, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, locks the target
+  `enterprise_organization_units` row with `FOR UPDATE`, resolves explicit or
+  default parent authority without self-parenting, verifies active admin users,
+  counts live teacher/student usage including pending invitations before limit
+  downgrades, writes tenant-scoped organization unit fields/settings, and
+  appends sealed `organization_unit.updated` audit metadata before commit.
+  Permission failures, malformed bodies, parent/admin authority failures,
+  capacity downgrade attempts, missing units, and persistence failures roll back
+  without leaking the Hyperdrive connection string or token material. The
+  frontend organization-unit store now hydrates snapshot-less Worker mutation
+  results from the previous snapshot and remote update requests no longer send
+  route ids inside strict JSON bodies. Focused coverage now includes disabled,
+  cache, body, session, permission, live-usage, success, and rollback cases for
+  the route plus frontend hydration coverage; focused Vitest passed 529/529,
+  `npm run verify:cloudflare-api-worker` passed with 141
+  canonical routes, 83 moved routes, and 58 missing write routes,
+  `npm run typecheck -- --pretty false`, `npm run lint`, and `git diff --check`
+  passed. No Cloudflare deployment, production flag enablement, live Hyperdrive
+  probe, or external mutation was performed.
+
 - 2026-06-28: Migrated the enterprise incident update write route into the
   Cloudflare/Hono API Worker as IMPL-011 (`c22620b`). `PATCH
   /api/enterprise/incidents/:incidentId` is now production-disabled by default
