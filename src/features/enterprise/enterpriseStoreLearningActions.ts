@@ -20,6 +20,7 @@ import {
 } from "./enterpriseApi";
 import type { EnterpriseState } from "./enterpriseStore";
 import { hydrateEnterpriseAssignmentDeliveryMutationResult } from "./enterpriseAssignmentDeliveryMutationResult";
+import { hydrateEnterpriseAssignmentLmsSyncMutationResult } from "./enterpriseAssignmentLmsSyncMutationResult";
 import { hydrateEnterpriseAssignmentRubricMutationResult } from "./enterpriseAssignmentRubricMutationResult";
 import { hydrateEnterpriseCurriculumStandardMutationResult } from "./enterpriseCurriculumStandardMutationResult";
 import { errorMessage } from "./enterpriseStoreActionUtils";
@@ -162,12 +163,16 @@ export function createEnterpriseStoreLearningActions(
       set({ isSaving: true, error: undefined });
 
       try {
-        const snapshot = await syncEnterpriseAssignmentToLms(input);
+        const result = await syncEnterpriseAssignmentToLms(input);
+        const { snapshot } = "lmsSyncRun" in result
+          ? hydrateEnterpriseAssignmentLmsSyncMutationResult(previousSnapshot, result)
+          : { snapshot: result };
         set({
           snapshot,
           mode: snapshot.user.mode,
           isSaving: false
         });
+        await get().loadLmsSyncQueue();
         await get().loadAuditLog();
         await get().loadLaunchWorkOrderQueue();
         await get().loadRiskRegister();

@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 44,
-  movedRoutes: 97,
+  missingWriteRoutes: 43,
+  movedRoutes: 98,
   total: 141,
-  workerDeclarations: 101,
-  workerEffectiveRoutes: 104,
+  workerDeclarations: 102,
+  workerEffectiveRoutes: 105,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 29,
+    POST: 30,
     PUT: 3
   }
 };
@@ -157,6 +157,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/ai/outbox-events/dispatch",
   "POST /api/enterprise/ai/outbox-events/:id/retry",
   "POST /api/enterprise/assignments/:id/delivery",
+  "POST /api/enterprise/assignments/:id/lms-sync",
   "POST /api/enterprise/session-policy-exceptions/:id/status",
   "POST /api/enterprise/sessions/:id/policy-exception-approvals",
   "POST /api/enterprise/sessions/:id/revoke",
@@ -176,7 +177,6 @@ const expectedWorkerOnlyRoutes = [
 const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/adoption/readiness-hardening",
   "POST /api/enterprise/assignments",
-  "POST /api/enterprise/assignments/:id/lms-sync",
   "POST /api/enterprise/assignments/:id/submissions",
   "POST /api/enterprise/auth/accept-invitation",
   "POST /api/enterprise/auth/demo-session",
@@ -534,6 +534,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
     "ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL",
+    "ENABLE_WORKER_ASSIGNMENT_LMS_SYNC_WRITE_MODEL",
     "ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL",
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
     "ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL",
@@ -639,6 +640,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_ASSIGNMENT_LMS_SYNC_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL !== "false"
@@ -1358,6 +1360,14 @@ function checkApiWorkerSource(source) {
     "updateAssignmentDeliveryInPostgres",
     "permission: \"assignment.create\"",
     "assignment.delivery.updated",
+    "ENABLE_WORKER_ASSIGNMENT_LMS_SYNC_WRITE_MODEL",
+    "worker_assignment_lms_sync_write_model_route_disabled",
+    "assignmentLmsSyncAssignmentForUpdateSql",
+    "assignmentLmsSyncUpdateSql",
+    "syncAssignmentToLmsInPostgres",
+    "permission: \"assignment.lms_sync\"",
+    "assignment.lms_synced",
+    "lms_sync_run",
     "ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL",
     "worker_assignment_rubric_write_model_route_disabled",
     "assignmentRubricAssignmentForUpdateSql",

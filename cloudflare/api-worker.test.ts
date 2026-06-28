@@ -100,6 +100,7 @@ const env = {
   ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL: "false",
   ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL: "false",
+  ENABLE_WORKER_ASSIGNMENT_LMS_SYNC_WRITE_MODEL: "false",
   ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL: "false",
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL: "false",
   ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL: "false",
@@ -1361,6 +1362,18 @@ function assignmentDeliveryPreviewEnv(
   };
 }
 
+function assignmentLmsSyncPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_ASSIGNMENT_LMS_SYNC_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function templateUsePreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -2212,6 +2225,15 @@ function assignmentDeliveryRequestBody(
   return {
     action: "publish",
     note: " Ready for students ",
+    ...overrides
+  };
+}
+
+function assignmentLmsSyncRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    integrationId: "lms_canvas_northview",
     ...overrides
   };
 }
@@ -4691,6 +4713,9 @@ function fakePostgresClient(input: {
   failStudentAssignmentsStudentSelect?: boolean;
   failAssignmentDeliverySelect?: boolean;
   failAssignmentDeliveryUpdate?: boolean;
+  failAssignmentLmsSyncOperationalRecord?: boolean;
+  failAssignmentLmsSyncSelect?: boolean;
+  failAssignmentLmsSyncUpdate?: boolean;
   failAssignmentRubricSelect?: boolean;
   failAssignmentRubricUpdate?: boolean;
   failSupportSlaSelect?: boolean;
@@ -4848,6 +4873,11 @@ function fakePostgresClient(input: {
   assignmentDeliveryConnectedLmsIntegrationRows?: QueryResultRow[];
   assignmentDeliveryTenantPolicyRows?: QueryResultRow[];
   assignmentDeliveryUpdateRows?: QueryResultRow[];
+  assignmentLmsSyncAssignmentRows?: QueryResultRow[];
+  assignmentLmsSyncClassroomRows?: QueryResultRow[];
+  assignmentLmsSyncIntegrationRows?: QueryResultRow[];
+  assignmentLmsSyncTenantPolicyRows?: QueryResultRow[];
+  assignmentLmsSyncUpdateRows?: QueryResultRow[];
   assignmentRubricAssignmentRows?: QueryResultRow[];
   assignmentRubricCurriculumStandardRows?: QueryResultRow[];
   assignmentRubricUpdateRows?: QueryResultRow[];
@@ -7292,7 +7322,9 @@ function fakePostgresClient(input: {
         !text.includes("FOR UPDATE")
       ) {
         return {
-          rows: input.assignmentDeliveryTenantPolicyRows ?? input.launchOperationsPolicyRows ?? [
+          rows: input.assignmentLmsSyncTenantPolicyRows ??
+            input.assignmentDeliveryTenantPolicyRows ??
+            input.launchOperationsPolicyRows ?? [
             {
               settings: {
                 securityPolicy: {
@@ -7310,17 +7342,21 @@ function fakePostgresClient(input: {
         text.includes("FOR UPDATE OF classrooms")
       ) {
         return {
-          rows: input.assignmentDeliveryClassroomRows ?? input.templateAssignmentClassroomRows ?? []
+          rows:
+            input.assignmentLmsSyncClassroomRows ??
+            input.assignmentDeliveryClassroomRows ??
+            input.templateAssignmentClassroomRows ??
+            []
         };
       }
 
       if (
-        input.failAssignmentDeliverySelect &&
+        (input.failAssignmentDeliverySelect || input.failAssignmentLmsSyncSelect) &&
         text.includes("FROM enterprise_assignments assignments") &&
         text.includes("LEFT JOIN enterprise_resources resources") &&
         text.includes("FOR UPDATE OF assignments")
       ) {
-        throw new Error("simulated assignment delivery select failure");
+        throw new Error("simulated assignment select failure");
       }
 
       if (
@@ -7329,7 +7365,7 @@ function fakePostgresClient(input: {
         text.includes("FOR UPDATE OF assignments")
       ) {
         return {
-          rows: input.assignmentDeliveryAssignmentRows ?? []
+          rows: input.assignmentLmsSyncAssignmentRows ?? input.assignmentDeliveryAssignmentRows ?? []
         };
       }
 
@@ -7360,7 +7396,10 @@ function fakePostgresClient(input: {
         text.includes("external_key = $2")
       ) {
         return {
-          rows: input.templateAssignmentRequestedLmsIntegrationRows ?? []
+          rows:
+            input.assignmentLmsSyncIntegrationRows ??
+            input.templateAssignmentRequestedLmsIntegrationRows ??
+            []
         };
       }
 
@@ -7398,11 +7437,11 @@ function fakePostgresClient(input: {
       }
 
       if (
-        input.failAssignmentDeliveryUpdate &&
+        (input.failAssignmentDeliveryUpdate || input.failAssignmentLmsSyncUpdate) &&
         text.includes("UPDATE enterprise_assignments") &&
         text.includes("settings = $5::jsonb")
       ) {
-        throw new Error("simulated assignment delivery update failure");
+        throw new Error("simulated assignment update failure");
       }
 
       if (
@@ -7410,7 +7449,7 @@ function fakePostgresClient(input: {
         text.includes("settings = $5::jsonb")
       ) {
         return {
-          rows: input.assignmentDeliveryUpdateRows ?? [
+          rows: input.assignmentLmsSyncUpdateRows ?? input.assignmentDeliveryUpdateRows ?? [
             {
               delivery_status: values?.[3],
               external_key: values?.[1],
@@ -7643,6 +7682,13 @@ function fakePostgresClient(input: {
         return {
           rows: input.adminNotificationStatusRows ?? []
         };
+      }
+
+      if (
+        input.failAssignmentLmsSyncOperationalRecord &&
+        text.includes("INSERT INTO enterprise_operational_records")
+      ) {
+        throw new Error("simulated assignment lms sync operational record failure");
       }
 
       if (text.includes("INSERT INTO enterprise_operational_records")) {
@@ -40673,6 +40719,392 @@ describe("Cloudflare API Worker", () => {
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker assignment LMS sync writes disabled by default", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/lms-sync", {
+        body: JSON.stringify(assignmentLmsSyncRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_assignment_lms_sync_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker assignment LMS sync bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/lms-sync", {
+        body: JSON.stringify(assignmentLmsSyncRequestBody({
+          sessionToken: "dst1.secret"
+        })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentLmsSyncPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before Worker assignment LMS sync writes can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/lms-sync", {
+        body: JSON.stringify(assignmentLmsSyncRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentLmsSyncPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires assignment.lms_sync before Worker assignment LMS sync writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/lms-sync", {
+        body: JSON.stringify(assignmentLmsSyncRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentLmsSyncPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.values?.[2] === "assignment.lms_sync")).toBe(true);
+    expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("rejects Worker assignment LMS sync writes for teachers outside the assignment classroom", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "teacher_northview_001"
+    });
+    const fakeClient = fakePostgresClient({
+      assignmentLmsSyncAssignmentRows: [assignmentDeliveryAssignmentRow()],
+      assignmentLmsSyncClassroomRows: [
+        templateAssignmentClassroomRow({
+          teacher_external_key: "teacher_other_classroom"
+        })
+      ],
+      sessionRows: [
+        sessionAuthorityRow({
+          proof: sessionProof,
+          roles: ["teacher"]
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/lms-sync", {
+        body: JSON.stringify(assignmentLmsSyncRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentLmsSyncPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "teacher_assignment_scope_denied",
+      success: false
+    });
+    expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("rejects Worker assignment LMS sync writes when the integration is disconnected", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      assignmentLmsSyncAssignmentRows: [assignmentDeliveryAssignmentRow()],
+      assignmentLmsSyncClassroomRows: [templateAssignmentClassroomRow()],
+      assignmentLmsSyncIntegrationRows: [
+        templateAssignmentLmsIntegrationRow({
+          status: "disconnected"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/lms-sync", {
+        body: JSON.stringify(assignmentLmsSyncRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentLmsSyncPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "lms_integration_not_connected",
+      success: false
+    });
+    expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("syncs Worker assignment LMS state through Hyperdrive with queue record and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T22:00:00.000Z";
+    const fakeClient = fakePostgresClient({
+      assignmentLmsSyncAssignmentRows: [assignmentDeliveryAssignmentRow()],
+      assignmentLmsSyncClassroomRows: [templateAssignmentClassroomRow()],
+      assignmentLmsSyncIntegrationRows: [templateAssignmentLmsIntegrationRow()],
+      latestAuditHashRows: [{ hash: "previous_assignment_lms_sync_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/lms-sync", {
+        body: JSON.stringify(assignmentLmsSyncRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-assignment-lms-sync",
+          "X-Digentra-Request-Id": "req_assignment_lms_sync_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentLmsSyncPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        assignment: Record<string, unknown>;
+        lmsSyncRun: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const updateCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_assignments") &&
+      call.text.includes("settings = $5::jsonb")
+    );
+    const operationalCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditCall = calls.find((call) => call.text.includes("INSERT INTO enterprise_audit_log"));
+    const updatedSettings = updateCall?.values?.[4] as Record<string, unknown>;
+    const updatedLegacyAssignment = updatedSettings.legacyAssignment as Record<string, unknown>;
+    const lmsSettings = updatedSettings.lms as Record<string, unknown>;
+    const operationalPayload = operationalCall?.values?.[15] as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        assignment: {
+          deliveryStatus: "ready",
+          id: "assignment_eco_001",
+          lmsExternalUrl: "https://classroom.example.digentra.local/assignments/assignment_eco_001",
+          lmsIntegrationId: "lms_canvas_northview",
+          lmsName: "Canvas Northview",
+          lmsSyncStatus: "synced",
+          lmsSyncedAt: now,
+          status: "draft"
+        },
+        lmsSyncRun: {
+          assignmentId: "assignment_eco_001",
+          completedAt: now,
+          integrationId: "lms_canvas_northview",
+          status: "synced",
+          tenantId: "tenant_northview"
+        }
+      },
+      success: true
+    });
+    expect(body.result.lmsSyncRun.id).toMatch(/^lms_run_assignment_eco_001_1782424800000_[a-f0-9]{8}$/);
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "assignment.lms_sync"
+    ]);
+    expect(updateCall?.values?.slice(0, 4)).toEqual([
+      expectedTenantUuid,
+      "assignment_eco_001",
+      "draft",
+      "ready"
+    ]);
+    expect(lmsSettings).toMatchObject({
+      externalUrl: "https://classroom.example.digentra.local/assignments/assignment_eco_001",
+      integrationId: "lms_canvas_northview",
+      name: "Canvas Northview",
+      status: "synced",
+      syncedAt: now
+    });
+    expect(updatedSettings.deliveryReadiness).toMatchObject({
+      lmsReady: true,
+      status: "ready"
+    });
+    expect(updatedLegacyAssignment).toMatchObject({
+      lmsIntegrationId: "lms_canvas_northview",
+      lmsSyncStatus: "synced",
+      lmsSyncedAt: now
+    });
+    expect(operationalCall?.values?.[3]).toBe("lms_sync_run");
+    expect(operationalCall?.values?.[4]).toBe("synced");
+    expect(operationalCall?.values?.[8]).toBe("assignment");
+    expect(operationalCall?.values?.[9]).toBe("assignment_eco_001");
+    expect(operationalPayload).toMatchObject({
+      assignmentId: "assignment_eco_001",
+      integrationId: "lms_canvas_northview",
+      status: "synced"
+    });
+    expect(auditCall?.values?.[5]).toBe("assignment.lms_synced");
+    expect(auditCall?.values?.[10]).toMatchObject({
+      integrationId: "lms_canvas_northview",
+      integrationName: "Canvas Northview",
+      lmsExternalUrl: "https://classroom.example.digentra.local/assignments/assignment_eco_001"
+    });
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker assignment LMS sync writes when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      assignmentLmsSyncAssignmentRows: [assignmentDeliveryAssignmentRow()],
+      assignmentLmsSyncClassroomRows: [templateAssignmentClassroomRow()],
+      assignmentLmsSyncIntegrationRows: [templateAssignmentLmsIntegrationRow()],
+      failAssignmentLmsSyncOperationalRecord: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/lms-sync", {
+        body: JSON.stringify(assignmentLmsSyncRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentLmsSyncPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "assignment_lms_sync_unavailable",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_operational_records"))).toBe(true);
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();

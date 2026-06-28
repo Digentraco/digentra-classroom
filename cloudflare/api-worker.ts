@@ -114,6 +114,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL?: string;
   ENABLE_WORKER_APPROVAL_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL?: string;
+  ENABLE_WORKER_ASSIGNMENT_LMS_SYNC_WRITE_MODEL?: string;
   ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_STATUS_WRITE_MODEL?: string;
@@ -246,6 +247,7 @@ type ApiWorkerConfig = {
   approvalSubmissionWriteModelEnabled: boolean;
   approvalStatusWriteModelEnabled: boolean;
   assignmentDeliveryWriteModelEnabled: boolean;
+  assignmentLmsSyncWriteModelEnabled: boolean;
   assignmentRubricWriteModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
@@ -3476,6 +3478,15 @@ type WorkerAssignmentDeliveryResult = {
   deliveryStatus: AssignmentDeliveryStatus;
   studentVisible: boolean;
   warnings: string[];
+};
+
+type WorkerAssignmentLmsSyncInput = {
+  integrationId: string;
+};
+
+type WorkerAssignmentLmsSyncResult = {
+  assignment: WorkerStudentAssignment;
+  lmsSyncRun: LmsSyncRun;
 };
 
 type WorkerTemplateAssignmentClassroom = {
@@ -7399,6 +7410,8 @@ WHERE tenant_id = $1
   AND deleted_at IS NULL
 RETURNING external_key, status, delivery_status, settings
 `;
+const assignmentLmsSyncAssignmentForUpdateSql = assignmentDeliveryAssignmentForUpdateSql;
+const assignmentLmsSyncUpdateSql = assignmentDeliveryUpdateSql;
 const templateAssignmentRequestedLmsIntegrationSql = `
 SELECT integrations.id::text AS integration_uuid,
   integrations.external_key,
@@ -7426,6 +7439,7 @@ WHERE integrations.tenant_id = $1
 ORDER BY integrations.provider_key ASC, integrations.external_key ASC
 LIMIT 1
 `;
+const assignmentLmsSyncRequestedIntegrationSql = templateAssignmentRequestedLmsIntegrationSql;
 const templateAssignmentResourceInsertSql = `
 INSERT INTO enterprise_resources (
   id, tenant_id, external_key, created_by_user_id, template_id, title,
@@ -8013,6 +8027,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     assignmentDeliveryWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL,
+      false
+    ),
+    assignmentLmsSyncWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_ASSIGNMENT_LMS_SYNC_WRITE_MODEL,
       false
     ),
     assignmentRubricWriteModelEnabled: boolEnabled(
@@ -9901,6 +9919,13 @@ function assignmentDeliveryPayloadError(
   return new WorkerAuthorizationError(status, code);
 }
 
+function assignmentLmsSyncPayloadError(
+  status: 400 | 401 | 403 | 404 | 409 | 503,
+  code: string
+): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(status, code);
+}
+
 function optionalAssignmentDeliveryNote(value: unknown): string | undefined {
   if (value === undefined || value === null || value === "") {
     return undefined;
@@ -9923,19 +9948,19 @@ async function assignmentDeliveryInputFromRequest(
   const contentLength = request.headers.get("Content-Length");
 
   if (contentLength && Number(contentLength) > 4096) {
-    throw assignmentDeliveryPayloadError(400, "invalid_request_body");
+    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
   }
 
   const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
 
   if (contentType && !contentType.includes("application/json")) {
-    throw assignmentDeliveryPayloadError(400, "invalid_request_body");
+    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
   }
 
   const rawBody = await request.text();
 
   if (rawBody.length > 4096) {
-    throw assignmentDeliveryPayloadError(400, "invalid_request_body");
+    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
   }
 
   let parsed: unknown;
@@ -9966,6 +9991,50 @@ async function assignmentDeliveryInputFromRequest(
   return {
     action: parsed.action,
     ...(note ? { note } : {})
+  };
+}
+
+async function assignmentLmsSyncInputFromRequest(
+  request: Request
+): Promise<WorkerAssignmentLmsSyncInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw assignmentDeliveryPayloadError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw assignmentDeliveryPayloadError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw assignmentDeliveryPayloadError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed) || Object.keys(parsed).some((key) => key !== "integrationId")) {
+    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
+  }
+
+  const integrationId = nonEmptyString(parsed.integrationId);
+
+  if (!integrationId || !workerPathParamPattern.test(integrationId)) {
+    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
+  }
+
+  return {
+    integrationId
   };
 }
 
@@ -24796,6 +24865,338 @@ async function updateAssignmentDeliveryInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "assignment_delivery_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+function workerHasTenantWideAssignmentLmsSyncRole(authority: WorkerSessionAuthority): boolean {
+  return authority.roles.some((role) =>
+    role === "owner" ||
+    role === "school_admin" ||
+    role === "curriculum_lead"
+  );
+}
+
+function assertAssignmentLmsSyncActorScope(input: {
+  authority: WorkerSessionAuthority;
+  classroom: WorkerTemplateAssignmentClassroom;
+}): void {
+  if (workerHasTenantWideAssignmentLmsSyncRole(input.authority)) {
+    return;
+  }
+
+  if (input.classroom.teacherExternalKey !== input.authority.userExternalKey) {
+    throw assignmentLmsSyncPayloadError(403, "teacher_assignment_scope_denied");
+  }
+}
+
+function applyAssignmentLmsSync(input: {
+  assignment: WorkerStudentAssignment;
+  classroom: WorkerTemplateAssignmentClassroom;
+  externalUrl: string;
+  integration: WorkerLmsIntegration;
+  now: string;
+  securityPolicy: WorkerTemplateAssignmentSecurityPolicy;
+}): WorkerStudentAssignment {
+  const syncedAssignment = {
+    ...input.assignment,
+    lmsExternalUrl: input.externalUrl,
+    lmsIntegrationId: input.integration.id,
+    lmsName: input.integration.name,
+    lmsSyncStatus: "synced" as AssignmentLmsSyncStatus,
+    lmsSyncedAt: input.now
+  };
+  const readiness = assignmentDeliveryReadiness({
+    assignment: syncedAssignment,
+    classroom: input.classroom,
+    connectedLmsIntegration: input.integration,
+    securityPolicy: input.securityPolicy
+  });
+  const deliveryStatus =
+    syncedAssignment.deliveryStatus === "closed"
+      ? "closed"
+      : syncedAssignment.studentVisible
+        ? "delivered"
+        : readiness.status;
+
+  return {
+    ...syncedAssignment,
+    deliveryReadiness: readiness,
+    deliveryStatus
+  };
+}
+
+function assignmentLmsSyncSettings(input: {
+  assignment: WorkerStudentAssignment;
+  row: QueryResultRow;
+}): Record<string, unknown> {
+  const settings = assignmentRubricSettingsFromRow(input.row);
+  const legacyAssignment = isRecord(settings.legacyAssignment)
+    ? structuredClone(settings.legacyAssignment)
+    : {};
+  const lms = {
+    externalUrl: nonEmptyString(input.assignment.lmsExternalUrl) ?? null,
+    integrationId: nonEmptyString(input.assignment.lmsIntegrationId) ?? null,
+    name: nonEmptyString(input.assignment.lmsName) ?? null,
+    status: nonEmptyString(input.assignment.lmsSyncStatus) ?? "synced",
+    syncedAt: isoTimestamp(input.assignment.lmsSyncedAt) ?? null
+  };
+
+  return {
+    ...settings,
+    deliveryReadiness: input.assignment.deliveryReadiness,
+    legacyAssignment: {
+      ...legacyAssignment,
+      ...input.assignment
+    },
+    lms,
+    studentVisible: input.assignment.studentVisible
+  };
+}
+
+function createWorkerAssignmentLmsSyncRun(input: {
+  assignment: WorkerStudentAssignment;
+  authority: WorkerSessionAuthority;
+  classroom: WorkerTemplateAssignmentClassroom;
+  externalUrl: string;
+  integration: WorkerLmsIntegration;
+  now: string;
+  tenantExternalKey: string;
+}): LmsSyncRun {
+  return {
+    assignmentId: input.assignment.id,
+    assignmentTitle: input.assignment.title,
+    attempt: 1,
+    classroomId: input.assignment.classroomId,
+    classroomName: input.classroom.name,
+    completedAt: input.now,
+    externalUrl: input.externalUrl,
+    id: `lms_run_${input.assignment.id}_${Date.parse(input.now)}_${crypto.randomUUID().slice(0, 8)}`,
+    integrationId: input.integration.id,
+    integrationName: input.integration.name,
+    maxAttempts: 3,
+    queuedAt: input.now,
+    startedAt: input.now,
+    status: "synced",
+    tenantId: input.tenantExternalKey,
+    triggeredById: input.authority.userExternalKey,
+    triggeredByName: input.authority.userName
+  };
+}
+
+function assignmentLmsSyncedAuditMetadata(input: {
+  externalUrl: string;
+  integration: WorkerLmsIntegration;
+}): Record<string, string> {
+  return {
+    integrationId: input.integration.id,
+    integrationName: input.integration.name,
+    lmsExternalUrl: input.externalUrl
+  };
+}
+
+async function syncAssignmentToLmsInPostgres(input: {
+  assignmentId: string;
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAssignmentLmsSyncInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerAssignmentLmsSyncResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw assignmentLmsSyncPayloadError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "assignment.lms_sync",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const assignmentResult = await client.query(assignmentLmsSyncAssignmentForUpdateSql, [
+      tenantUuid,
+      input.assignmentId
+    ]);
+    const assignmentRow = assignmentResult.rows[0];
+
+    if (!assignmentRow) {
+      throw assignmentLmsSyncPayloadError(404, "assignment_not_found");
+    }
+
+    const assignment = assignmentDeliveryAssignmentFromRow({
+      row: assignmentRow,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const classroomResult = await client.query(templateAssignmentClassroomForUpdateSql, [
+      tenantUuid,
+      assignment.classroomId
+    ]);
+    const classroomRow = classroomResult.rows[0];
+
+    if (!classroomRow) {
+      throw assignmentLmsSyncPayloadError(404, "classroom_not_found");
+    }
+
+    const classroom = templateAssignmentClassroomFromRow(classroomRow);
+    assertAssignmentLmsSyncActorScope({
+      authority,
+      classroom
+    });
+
+    const requestedLmsResult = await client.query(assignmentLmsSyncRequestedIntegrationSql, [
+      tenantUuid,
+      input.requestBody.integrationId
+    ]);
+    const requestedLmsRow = requestedLmsResult.rows[0];
+
+    if (!requestedLmsRow) {
+      throw assignmentLmsSyncPayloadError(404, "lms_integration_not_found");
+    }
+
+    const integration = templateAssignmentLmsIntegrationFromRow(requestedLmsRow);
+
+    if (integration.status !== "connected") {
+      throw assignmentLmsSyncPayloadError(409, "lms_integration_not_connected");
+    }
+
+    const securityPolicyResult = await client.query(approvalSubmissionTenantPolicySql, [
+      tenantUuid
+    ]);
+    const securityPolicy = templateAssignmentSecurityPolicy(
+      securityPolicyResult.rows[0]?.settings
+    );
+    const nowIso = input.now.toISOString();
+    const externalUrl = templateAssignmentLmsExternalUrl(input.assignmentId, integration)
+      ?? `https://classroom.example.digentra.local/assignments/${input.assignmentId}`;
+    const updatedAssignment = applyAssignmentLmsSync({
+      assignment,
+      classroom,
+      externalUrl,
+      integration,
+      now: nowIso,
+      securityPolicy
+    });
+    const updateResult = await client.query(assignmentLmsSyncUpdateSql, [
+      tenantUuid,
+      input.assignmentId,
+      updatedAssignment.status,
+      updatedAssignment.deliveryStatus,
+      assignmentLmsSyncSettings({
+        assignment: updatedAssignment,
+        row: assignmentRow
+      }),
+      nowIso
+    ]);
+
+    if (!updateResult.rows[0]) {
+      throw new Error("assignment_lms_sync_update_failed");
+    }
+
+    const lmsSyncRun = createWorkerAssignmentLmsSyncRun({
+      assignment: updatedAssignment,
+      authority,
+      classroom,
+      externalUrl,
+      integration,
+      now: nowIso,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await upsertWorkerOperationalRecord({
+      client,
+      organizationUnitUuid: classroom.organizationUnitUuid ?? null,
+      record: {
+        completedAt: lmsSyncRun.completedAt ?? null,
+        dueAt: null,
+        externalKey: lmsSyncRun.id,
+        occurredAt: lmsSyncRun.completedAt ?? nowIso,
+        orderIndex: 0,
+        payload: { ...lmsSyncRun },
+        recordType: "lms_sync_run",
+        relatedEntityId: updatedAssignment.id,
+        relatedEntityType: "assignment",
+        severity: null,
+        startedAt: lmsSyncRun.startedAt ?? null,
+        status: lmsSyncRun.status,
+        title: `${updatedAssignment.title} LMS sync`
+      },
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "assignment.lms_synced",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.assignmentId,
+      entityType: "assignment",
+      metadata: assignmentLmsSyncedAuditMetadata({
+        externalUrl,
+        integration
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      assignment: updatedAssignment,
+      lmsSyncRun
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "assignment_lms_sync_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "assignment_lms_sync_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -49455,6 +49856,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "assignment_delivery_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/assignments/:id/lms-sync", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.assignmentLmsSyncWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_assignment_lms_sync_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const assignmentId = workerPathParam(c.req.param("id"));
+      const requestBody = await assignmentLmsSyncInputFromRequest(c.req.raw);
+      const result = await syncAssignmentToLmsInPostgres({
+        assignmentId,
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "assignment_lms_sync_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "assignment_lms_sync_unavailable",
           requestId,
           success: false
         },

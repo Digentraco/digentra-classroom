@@ -23,6 +23,9 @@ import {
 } from "./enterpriseApiLearning";
 import { updateEnterpriseImplementationChecklistItem } from "./enterpriseApiImplementation";
 import {
+  hydrateEnterpriseAssignmentLmsSyncMutationResult
+} from "./enterpriseAssignmentLmsSyncMutationResult";
+import {
   buildLocalEnterpriseProcurementReadinessPacket,
   buildLocalTrustEvidencePacket
 } from "./enterpriseApiEvidencePackets";
@@ -67,7 +70,16 @@ export async function hardenEnterpriseLmsReadiness(
         ]);
       },
       retryLmsSyncRun: retryEnterpriseLmsSyncRun,
-      syncAssignmentToLms: syncEnterpriseAssignmentToLms,
+      syncAssignmentToLms: async (request) => {
+        const result = await syncEnterpriseAssignmentToLms(request);
+
+        return "lmsSyncRun" in result
+          ? hydrateEnterpriseAssignmentLmsSyncMutationResult(
+              localEnterpriseState.snapshot,
+              result
+            ).snapshot
+          : result;
+      },
       updateImplementationChecklistItem: updateEnterpriseImplementationChecklistItem
     });
   }

@@ -32,6 +32,7 @@ import { runLocalStudentSubmissionReview } from "./enterpriseLocalSubmissionRevi
 import { runLocalTeacherSeatCreation } from "./enterpriseLocalTeacherSeatCreation";
 import type { EnterpriseClassroomMutationWireResult } from "./enterpriseClassroomMutationResult";
 import type { EnterpriseAssignmentDeliveryMutationWireResult } from "./enterpriseAssignmentDeliveryMutationResult";
+import type { EnterpriseAssignmentLmsSyncMutationWireResult } from "./enterpriseAssignmentLmsSyncMutationResult";
 import type { EnterpriseAssignmentRubricMutationWireResult } from "./enterpriseAssignmentRubricMutationResult";
 import type { EnterpriseCurriculumStandardMutationWireResult } from "./enterpriseCurriculumStandardMutationResult";
 import type { EnterpriseStudentMutationWireResult } from "./enterpriseStudentMutationResult";
@@ -121,7 +122,7 @@ export async function createEnterpriseAssignment(
 
 export async function syncEnterpriseAssignmentToLms(
   input: SyncAssignmentToLmsInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseAssignmentLmsSyncMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalAssignmentLmsSync({
       input,
@@ -143,7 +144,34 @@ export async function syncEnterpriseAssignmentToLms(
     }
   );
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await parseEnterpriseJsonPayload(response);
+
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      typeof payload.error === "string"
+        ? payload.error
+        : `Assignment LMS sync failed with status ${response.status}.`
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  const result = payload.result;
+
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("assignment" in result) ||
+    !("lmsSyncRun" in result)
+  ) {
+    throw new EnterpriseApiError(
+      `Assignment LMS sync failed with status ${response.status}.`
+    );
+  }
+
+  return result as EnterpriseAssignmentLmsSyncMutationWireResult;
 }
 
 export async function retryEnterpriseLmsSyncRun(
