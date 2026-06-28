@@ -130,6 +130,7 @@ The first database-backed Worker migration slices are
 `POST /api/enterprise/students`,
 `POST /api/enterprise/classrooms`, and
 `POST /api/enterprise/curriculum/standards`,
+`POST /api/enterprise/workspace-mode`,
 `POST /api/enterprise/assignments`,
 `PUT /api/enterprise/assignments/:id/rubric`, and
 `POST /api/enterprise/assignments/:id/delivery`, and
@@ -338,6 +339,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL=false`, and
 `ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL=false`, and
+`ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_ASSIGNMENT_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL=false`, and
 `ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL=false`, and
@@ -384,6 +386,23 @@ the digest-sealed `curriculum_standard` operational record, and appends sealed
 invalid JSON, unknown fields, missing session authority, unsafe tenant-data
 Hyperdrive caching, and persistence failures before durable success, and both
 return narrow snapshot-less DTOs for frontend/mobile hydration.
+
+The `POST /api/enterprise/workspace-mode` Worker write slice follows the same
+disabled-by-default production posture with
+`ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL=false`. When enabled for reviewed
+preview traffic, it rejects unsafe tenant-data Hyperdrive caching, missing
+tenant headers, invalid content types, invalid JSON, oversized or unknown body
+fields, unsupported workspace modes, missing session authority, and missing
+`workspace.manage` before durable success. The PostgreSQL transaction sets
+tenant RLS context, validates session-token authority against
+`enterprise_sessions`, locks the current user row with `FOR UPDATE`, updates only
+that user's `enterprise_users.metadata.mode` authority, and appends sealed
+`workspace.mode.updated` audit evidence before commit. The response is
+snapshot-less and narrow
+(`{ success, result: { mode, previousMode, tenantId, userId } }`), and clients
+hydrate it only through a fail-closed frontend/mobile validator that rejects
+malformed, cross-tenant, cross-user, unsupported, or stale-previous-mode results
+instead of trusting stale JSON fallback state.
 
 The `POST /api/enterprise/assignments` Worker write slice follows the same
 disabled-by-default production posture with

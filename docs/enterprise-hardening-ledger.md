@@ -12087,6 +12087,40 @@ context compaction.
   7/7; and `git diff --check` passed.
 
 - 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/workspace-mode` in commit `add51e7`. The route is
+  production disabled by `ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL=false` in
+  Worker config and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive
+  cache mode, missing Hyperdrive binding, missing tenant header, invalid content
+  types, invalid JSON, oversized bodies, invalid/extra body fields, unsupported
+  workspace modes, missing session authority, and missing `workspace.manage`
+  before durable success. The Worker transaction sets `app.tenant_id`, validates
+  the presented session token hash against PostgreSQL `enterprise_sessions`
+  authority, locks the current user row with `FOR UPDATE OF users`, updates only
+  that user's `enterprise_users.metadata.mode` authority with
+  `source=api-worker.workspace-mode`, and appends sealed
+  `workspace.mode.updated` audit evidence before commit. Permission, scope,
+  malformed persisted metadata, user lookup, user update, and audit failures roll
+  back without leaking the Hyperdrive connection string or token material. The
+  response is intentionally narrow
+  (`{ success, result: { mode, previousMode, tenantId, userId } }`) and does not
+  return snapshot fallback data. Frontend/mobile hydration now accepts this
+  snapshot-less Worker response only through a fail-closed workspace-mode wire
+  validator that rejects malformed, cross-tenant, cross-user, unsupported-mode,
+  or stale-previous-mode results, while full legacy snapshots remain
+  authoritative when returned. Route inventory after this slice: Express API 141
+  total (`GET` 44, write 97); Worker/Hono declarations 106 total;
+  Express-equivalent routes moved 102 total (`GET` 44, write 58); Express
+  remaining 39 total (`GET` 0, write 39). Verification before docs logging:
+  focused `npx vitest run cloudflare/api-worker.test.ts -t "workspace mode"`
+  passed 5/5 with 668 unrelated tests skipped; focused `npx vitest run
+  src/features/enterprise/enterpriseWorkspaceModeMutationResult.test.ts` passed
+  4/4; full `npx vitest run cloudflare/api-worker.test.ts` passed 673/673;
+  `npm run typecheck -- --pretty false` passed; `npm run lint` passed;
+  `npm audit --audit-level=moderate` reported 0 vulnerabilities;
+  `npm run verify:cloudflare-api-worker` passed 7/7; and `git diff --check`
+  passed.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
   with `POST /api/enterprise/assignments` in commit `b4010bb`. The route is
   production disabled by `ENABLE_WORKER_ASSIGNMENT_CREATE_WRITE_MODEL=false` in
   Worker config and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive
