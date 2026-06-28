@@ -32,6 +32,38 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the template version creation write route into the
+  Cloudflare/Hono API Worker as IMPL-016 (`b78b71f`). `POST
+  /api/enterprise/templates/:id/versions` is now production-disabled by default
+  behind `ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL`, refuses enabled
+  tenant-data Hyperdrive cache, missing Hyperdrive bindings, missing tenant
+  headers, malformed template ids, invalid JSON/content types, unknown body
+  fields, missing or unsafe `changeSummary`, unsafe title/governance
+  notes/tags, invalid review due dates, missing session authority, and missing
+  `template.publish` before durable mutation. The Worker transaction sets
+  tenant RLS context, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, locks the `enterprise_resource_templates`
+  row with `FOR UPDATE`, enforces template visibility from PostgreSQL session
+  authority, rejects archived templates, updates the template name/lifecycle/
+  version/template/governance PostgreSQL fields, writes digest-sealed
+  `approval_request`, `review_task`, and `admin_notification` operational
+  records, and appends sealed `review.task.created`, `approval.submitted`, and
+  `template.version.created` audit metadata before commit. The response is
+  intentionally narrow and snapshot-less (`{ success, result: { template,
+  approval, reviewTask, adminNotification, lineage } }`), strips internal
+  organization-unit parent ids, and avoids returning Hyperdrive connection
+  strings or token material. The frontend template API adapter now hydrates
+  snapshot-less Worker template version mutation results into templates,
+  approvals, review tasks, and admin notifications while rejecting malformed or
+  secret-bearing payloads. Focused Worker and frontend hydration coverage
+  passed 564/564, full `npm run test:unit` passed 384 files / 2951 tests,
+  `npm run verify:cloudflare-api-worker` passed with 141 canonical routes, 87
+  moved routes, and 54 missing write routes, and `npm run typecheck -- --pretty
+  false`, `npm run lint -- --max-warnings=0`, and `git diff --check` passed.
+  Latest `@cloudflare/workers-types@4.20260628.1` was fetched during review.
+  No Cloudflare deployment, production flag enablement, live Hyperdrive probe,
+  or external mutation was performed.
+
 - 2026-06-28: Migrated the template use write route into the Cloudflare/Hono API
   Worker as IMPL-015 (`644dd89`). `POST /api/enterprise/templates/:id/use` is
   now production-disabled by default behind `ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL`,
