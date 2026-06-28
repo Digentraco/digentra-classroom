@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the report export write route into the Cloudflare/Hono
+  API Worker in commit `ae0128b`. `POST /api/enterprise/reports/exports` is
+  production-disabled by
+  `ENABLE_WORKER_REPORT_EXPORT_CREATE_WRITE_MODEL=false`, refuses tenant-data
+  Hyperdrive cache, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, requires `reports.export`, validates bounded
+  report type/format/period bodies and secret-shaped field names before
+  PostgreSQL work, rejects one-sided, reversed, malformed, or future report
+  periods, computes usage/evidence metrics from live PostgreSQL read models,
+  writes the digest-sealed `report_export` operational record, and appends
+  sealed `report.export.completed` plus `report.export.requested` audit evidence
+  in the same transaction. Frontend/mobile mutation hydration now accepts the
+  narrow Worker result shape by refreshing the canonical PostgreSQL snapshot
+  read model instead of relying on JSON snapshot fallback. Verification:
+  `cloudflare/api-worker.test.ts` passed 721/721,
+  `npm run verify:cloudflare-api-worker -- --json` passed 7/7 with 141
+  canonical routes, 108 moved routes, 40 moved POST routes, and 33 missing write
+  routes, `npm run typecheck -- --pretty false` passed, `npm run lint` passed,
+  `npm audit --audit-level=moderate` reported 0 vulnerabilities,
+  `git diff --check` passed, and `npm run verify:enterprise-security-baseline`
+  passed.
+
 - 2026-06-28: Docs commit `ea3af42` records the `0d4f94f` data retention run
   Worker write-model migration across the Cloudflare production runbook,
   production readiness gap report, hardening ledger, and security baseline. The

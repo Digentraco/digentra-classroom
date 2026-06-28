@@ -139,6 +139,25 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `ae0128b` moved
+  `POST /api/enterprise/reports/exports` into the Cloudflare/Hono API Worker
+  PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_REPORT_EXPORT_CREATE_WRITE_MODEL=false` in production config,
+  refuses tenant-data Hyperdrive query caching, validates session authority
+  against PostgreSQL `enterprise_sessions`, requires `reports.export`, validates
+  bounded report type/format/period bodies plus secret-shaped fields before
+  PostgreSQL, rejects one-sided, reversed, malformed, or future report periods,
+  computes usage/evidence metrics from live PostgreSQL read models, writes the
+  digest-sealed `report_export` operational record, appends sealed
+  `report.export.completed` and `report.export.requested` audit evidence in the
+  same transaction, returns a narrow snapshot-less Worker mutation result, and
+  refreshes frontend/mobile state through the canonical PostgreSQL snapshot
+  read-model when the Worker result shape is used. The local contract now
+  reports 141 canonical routes, 108 moved routes, 40 moved POST routes, and 33
+  missing write routes. Remaining closure is unchanged: no production flag
+  enablement, external Worker deploy, live Hyperdrive probe, or protected live
+  edge/session authority evidence has been captured for this route yet.
+
 - 2026-06-28: Commit `0d4f94f` moved
   `POST /api/enterprise/data-governance/retention-runs` into the
   Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by

@@ -137,7 +137,8 @@ The first database-backed Worker migration slices are
 `PUT /api/enterprise/assignments/:id/rubric`, and
 `POST /api/enterprise/assignments/:id/delivery`, and
 `POST /api/enterprise/assignments/:id/lms-sync`, and
-`POST /api/enterprise/assignments/:id/submissions`.
+`POST /api/enterprise/assignments/:id/submissions`, and
+`POST /api/enterprise/reports/exports`.
 They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, open a per-request client, start a
 transaction, set PostgreSQL RLS context with
@@ -278,7 +279,15 @@ validate bounded export bodies before PostgreSQL, lock student or
 organization-unit scope references when provided, compute export record counts
 from live PostgreSQL tenant data, upsert the digest-sealed `data_export`
 operational record, and append sealed `data.export.completed` plus
-`data.export.requested` audit evidence inside one PostgreSQL transaction; data
+`data.export.requested` audit evidence inside one PostgreSQL transaction; report
+export creation writes require `reports.export`, validate bounded report
+type/format/period bodies plus secret-shaped fields before PostgreSQL, reject
+one-sided, reversed, malformed, or future report periods, compute usage/evidence
+record metrics from live PostgreSQL read models, upsert the digest-sealed
+`report_export` operational record, append sealed `report.export.completed` plus
+`report.export.requested` audit evidence in the same transaction, and keep the
+frontend/mobile mutation path compatible by refreshing the canonical
+PostgreSQL-backed snapshot after narrow Worker mutation results; data
 retention runs require `data.manage`, validate bounded retention mode bodies
 before PostgreSQL, lock tenant security policy settings with `FOR UPDATE`,
 compute cutoff summaries from live PostgreSQL tenant data, preserve
