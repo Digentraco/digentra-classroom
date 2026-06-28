@@ -1860,6 +1860,20 @@ function accessReviewCreationWritePreviewEnv(
   } as ApiWorkerBindings;
 }
 
+function accessReviewHardeningWritePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_ACCESS_REVIEW_HARDENING_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_ACCESS_REVIEW_HARDENING_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
 function dataSubjectRequestStatusPreviewEnv(
   overrides: Partial<ApiWorkerBindings> & {
     ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL?: string;
@@ -5704,6 +5718,7 @@ function fakePostgresClient(input: {
   const aiFalWebhookEventStatusRows = [...(input.aiFalWebhookEventStatusRows ?? [])];
   const aiFalWebhookMediaAssetRows = [...(input.aiFalWebhookMediaAssetRows ?? [])];
   const aiFalWebhookOutboxRows = [...(input.aiFalWebhookOutboxRows ?? [])];
+  let insertedAccessReviewRow: QueryResultRow | undefined;
   const query = vi.fn(
     async (text: string, values?: readonly unknown[]) => {
       calls.push({ text, values });
@@ -7968,7 +7983,7 @@ function fakePostgresClient(input: {
         text.includes("FOR UPDATE OF reviews")
       ) {
         return {
-          rows: input.accessReviewCompletionRows ?? []
+          rows: input.accessReviewCompletionRows ?? (insertedAccessReviewRow ? [insertedAccessReviewRow] : [])
         };
       }
 
@@ -7980,19 +7995,23 @@ function fakePostgresClient(input: {
       }
 
       if (text.includes("UPDATE enterprise_access_reviews")) {
-        const existing = input.accessReviewCompletionRows?.[0] ?? snapshotAccessReviewCoreRow();
+        const existing =
+          input.accessReviewCompletionRows?.[0] ??
+          insertedAccessReviewRow ??
+          snapshotAccessReviewCoreRow();
+        insertedAccessReviewRow = {
+          ...existing,
+          completed_at: values?.[5],
+          completion_note: values?.[4],
+          findings: values?.[2],
+          resolved_finding_count: values?.[3],
+          status: "completed"
+        };
 
         return {
           rows: input.accessReviewCompleteRows ??
             [
-              {
-                ...existing,
-                completed_at: values?.[5],
-                completion_note: values?.[4],
-                findings: values?.[2],
-                resolved_finding_count: values?.[3],
-                status: "completed"
-              }
+              insertedAccessReviewRow
             ]
         };
       }
@@ -8005,25 +8024,28 @@ function fakePostgresClient(input: {
       }
 
       if (text.includes("INSERT INTO enterprise_access_reviews")) {
+        insertedAccessReviewRow = input.accessReviewInsertRows?.[0] ?? {
+          active_sessions: values?.[10],
+          completed_at: null,
+          completion_note: null,
+          created_at: values?.[14],
+          deprovisioned_accounts: values?.[12],
+          external_key: values?.[3],
+          findings: values?.[13],
+          period_end: values?.[5],
+          period_start: values?.[4],
+          privileged_accounts: values?.[11],
+          resolved_finding_count: null,
+          reviewer_external_key: "user_admin",
+          reviewer_name: values?.[6],
+          reviewer_roles: values?.[7],
+          status: "open",
+          total_staff_accounts: values?.[8],
+          total_student_accounts: values?.[9]
+        };
+
         return {
-          rows: input.accessReviewInsertRows ??
-            [
-              {
-                active_sessions: values?.[10],
-                created_at: values?.[14],
-                deprovisioned_accounts: values?.[12],
-                external_key: values?.[3],
-                findings: values?.[13],
-                period_end: values?.[5],
-                period_start: values?.[4],
-                privileged_accounts: values?.[11],
-                reviewer_name: values?.[6],
-                reviewer_roles: values?.[7],
-                status: "open",
-                total_staff_accounts: values?.[8],
-                total_student_accounts: values?.[9]
-              }
-            ]
+          rows: [insertedAccessReviewRow]
         };
       }
 
@@ -33893,6 +33915,326 @@ describe("Cloudflare API Worker", () => {
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker access review hardening disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/access-review-hardening", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_access_review_hardening_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker access review hardening bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/access-review-hardening", {
+        body: JSON.stringify({
+          completionNote: "ok",
+          periodEnd: "2026-04-01T00:00:00.000Z",
+          periodStart: "2026-06-01T00:00:00.000Z",
+          webhookSecret: "raw-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      accessReviewHardeningWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("hardens Worker access review readiness with create and complete in one PostgreSQL transaction", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const actorUuid = legacyIdToUuid("enterprise_user", "user_admin");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T19:30:00.000Z";
+    const writerClient = fakePostgresClient({
+      accessReviewCountsRows: [accessReviewCountsRow()],
+      accessReviewExpiredInvitationRows: [],
+      accessReviewPrivilegedRolePermissionRows: [
+        accessReviewPrivilegedRolePermissionRow()
+      ],
+      accessReviewSessionRows: [],
+      accessReviewUserRows: [
+        snapshotRootUserRow(),
+        snapshotTeacherUserRow({
+          roles: ["teacher", "reviewer"]
+        })
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_access_review_hardening_hash"
+        }
+      ],
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              autoReviewEnabled: true,
+              dueSoonHours: 24,
+              escalateOverdueHours: 24,
+              notifyOnDueSoon: true,
+              notifyOnOverdue: true
+            }
+          }
+        }
+      ],
+      launchWorkOrderOrganizationUnitRows: [],
+      launchWorkOrderRows: [],
+      procurementIdentityCountRows: [
+        {
+          active_sessions: 0,
+          active_students: 24,
+          active_teachers: 3,
+          completed_access_reviews: 1,
+          deprovisioned_teachers: 1,
+          revoked_sessions: 0
+        }
+      ],
+      procurementOperationalRows: [],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const snapshotClient = fakePostgresClient(
+      snapshotResponseRows(sessionProof, {
+        snapshotAccessReviewRows: [
+          snapshotAccessReviewCoreRow({
+            completed_at: new Date(now),
+            completion_note: "Complete access review evidence for renewal.",
+            resolved_finding_count: 1,
+            status: "completed"
+          })
+        ]
+      })
+    );
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/access-review-hardening", {
+        body: JSON.stringify({
+          completionNote: "Complete access review evidence for renewal.",
+          periodEnd: "2026-06-25T19:30:00.000Z",
+          periodStart: "2026-04-01T00:00:00.000Z"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-access-review-hardening",
+          "X-Digentra-Request-Id": "req_access_review_hardening_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      accessReviewHardeningWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      completedReview: boolean;
+      createdReview: boolean;
+      procurementReadiness: Record<string, unknown>;
+      review: {
+        completedAt: string;
+        completionNote: string;
+        findings: { id: string; severity: string; status: string }[];
+        id: string;
+        resolvedFindingCount: number;
+        status: string;
+      };
+      snapshot: {
+        tenant: { id: string };
+      };
+      success: boolean;
+      trustEvidence: Record<string, unknown>;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const insertCall = writerCalls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_access_reviews")
+    );
+    const updateCall = writerCalls.find((call) =>
+      call.text.includes("UPDATE enterprise_access_reviews")
+    );
+    const auditWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.createdReview).toBe(true);
+    expect(body.completedReview).toBe(true);
+    expect(body.review.status).toBe("completed");
+    expect(body.review.completedAt).toBe(now);
+    expect(body.review.completionNote).toBe("Complete access review evidence for renewal.");
+    expect(body.review.resolvedFindingCount).toBe(body.review.findings.length);
+    expect(body.review.findings.every((finding) => finding.status === "resolved")).toBe(true);
+    expect(body.procurementReadiness).toMatchObject({
+      tenantId: "tenant_northview"
+    });
+    expect(body.trustEvidence).toMatchObject({
+      tenantId: "tenant_northview"
+    });
+    expect(body.snapshot).toMatchObject({
+      tenant: {
+        id: "tenant_northview"
+      }
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      1,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      2,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(writerCalls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerCalls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(writerCalls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(writerCalls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(writerCalls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(writerCalls[4]?.text).toContain("reviews.status IN ('completed', 'open')");
+    expect(insertCall?.values?.slice(1, 15)).toEqual([
+      expectedTenantUuid,
+      actorUuid,
+      body.review.id,
+      "2026-04-01T00:00:00.000Z",
+      "2026-06-25T19:30:00.000Z",
+      "Northview Admin",
+      ["school_admin"],
+      3,
+      24,
+      2,
+      2,
+      1,
+      expect.any(Array),
+      now
+    ]);
+    expect(updateCall?.values?.slice(0, 6)).toEqual([
+      expectedTenantUuid,
+      body.review.id,
+      body.review.findings,
+      body.review.findings.length,
+      "Complete access review evidence for renewal.",
+      now
+    ]);
+    expect(auditWrites.map((call) => call.values?.[5])).toEqual([
+      "access.review.created",
+      "access.review.completed"
+    ]);
+    expect(writerSql.filter((statement) => statement === "BEGIN")).toHaveLength(1);
+    expect(writerSql.filter((statement) => statement === "COMMIT")).toHaveLength(1);
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(writerSql.some((statement) =>
+      statement.includes("record_type = ANY($2::text[])")
+    )).toBe(true);
+    expect(snapshotClient.calls.some((call) =>
+      call.text.includes("SELECT id::text AS id, external_key, name, status, plan")
+    )).toBe(true);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker access review hardening when evidence packet read fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      accessReviewCompletionRows: [
+        snapshotAccessReviewCoreRow({
+          findings: [
+            {
+              id: "finding_role_warning",
+              issue: "Reviewer role requires confirmation.",
+              recommendedAction: "Confirm reviewer access with the tenant owner.",
+              severity: "warning",
+              status: "open",
+              userType: "role"
+            }
+          ]
+        })
+      ],
+      failProcurementOperationalSelect: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T19:35:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/access-review-hardening", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_access_review_hardening_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      accessReviewHardeningWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "access_review_hardening_unavailable",
+      requestId: "req_access_review_hardening_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

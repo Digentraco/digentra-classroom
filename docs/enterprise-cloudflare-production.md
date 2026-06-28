@@ -806,3 +806,26 @@ the single writer transaction on audit, persistence, malformed-row, or evidence
 read failure. The response preserves the existing snapshot result contract after
 commit. The current local contract reports 20 remaining write routes after this
 migration.
+
+## Access Review Readiness Hardening Worker Write Model
+
+`POST /api/enterprise/security/access-review-hardening` is implemented in the
+API Worker behind
+`ENABLE_WORKER_ACCESS_REVIEW_HARDENING_WRITE_MODEL=false`. Keep the flag
+disabled in production until protected deployment evidence, live Hyperdrive
+evidence, and live edge/session authority evidence are captured for the API
+Worker target.
+
+The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data
+Hyperdrive query caching, validates PostgreSQL session authority, requires
+`security.manage`, validates bounded access-review period and completion-note
+input before PostgreSQL, locks the completed/open access-review candidate with
+`FOR UPDATE`, idempotently returns completed reviews, or creates and completes
+the access review in one writer transaction. It writes
+`enterprise_access_reviews`, appends sealed `access.review.created` and
+`access.review.completed` audit evidence, builds procurement/trust evidence
+from PostgreSQL before commit, and rolls back the single writer transaction on
+audit, persistence, malformed-row, or evidence-read failure. The response
+preserves the existing top-level snapshot/review hardening contract after
+commit. The current local contract reports 19 remaining write routes after this
+migration.

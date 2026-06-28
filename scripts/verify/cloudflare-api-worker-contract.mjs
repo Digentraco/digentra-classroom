@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 20,
-  movedRoutes: 121,
+  missingWriteRoutes: 19,
+  movedRoutes: 122,
   total: 141,
-  workerDeclarations: 125,
-  workerEffectiveRoutes: 128,
+  workerDeclarations: 126,
+  workerEffectiveRoutes: 129,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 53,
+    POST: 54,
     PUT: 3
   }
 };
@@ -180,6 +180,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/sessions/:id/policy-exception-approvals",
   "POST /api/enterprise/sessions/:id/revoke",
   "POST /api/enterprise/risk-register/remediation-plan",
+  "POST /api/enterprise/security/access-review-hardening",
   "POST /api/enterprise/security/policy-readiness-hardening",
   "POST /api/enterprise/security/sso-hardening",
   "POST /api/enterprise/security/sso-claim-mappings",
@@ -208,7 +209,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/roster/imports",
   "POST /api/enterprise/roster/sync-jobs",
   "POST /api/enterprise/roster/sync-jobs/:id/run",
-  "POST /api/enterprise/security/access-review-hardening",
   "POST /api/enterprise/security/ai-safety-hardening",
   "POST /api/enterprise/security/data-governance-hardening",
   "POST /api/enterprise/security/idp-directory-hardening",

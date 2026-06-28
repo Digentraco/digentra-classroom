@@ -12831,3 +12831,35 @@ context compaction.
   `missingWrites: 20`; `npm run typecheck` passed; `npm run lint` passed with
   no warnings; `npm audit --audit-level=moderate` reported 0 vulnerabilities;
   and `git diff --check` passed.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/security/access-review-hardening`. The route is
+  production disabled by
+  `ENABLE_WORKER_ACCESS_REVIEW_HARDENING_WRITE_MODEL=false` in Worker config,
+  rejects unsafe tenant-data Hyperdrive cache mode, missing Hyperdrive binding,
+  missing tenant header, invalid content types, invalid JSON, oversized bodies,
+  unexpected fields, invalid access-review periods, and invalid completion
+  notes before opening PostgreSQL. The Worker write path sets `app.tenant_id`,
+  validates the presented session token hash against PostgreSQL
+  `enterprise_sessions` authority, requires `security.manage`, locks the
+  completed/open access-review candidate with `FOR UPDATE`, idempotently returns
+  completed access reviews, or creates and completes the access review in one
+  writer transaction when no completed review exists. The write path persists
+  `enterprise_access_reviews`, appends sealed `access.review.created` and
+  `access.review.completed` audit evidence, builds procurement/trust evidence
+  from PostgreSQL before the single writer `COMMIT`, and rolls back on
+  persistence, audit, malformed-row, or evidence-read failure without leaking
+  Hyperdrive connection strings or session material. The success response
+  preserves the existing frontend/mobile top-level `{ snapshot, review,
+  createdReview, completedReview, procurementReadiness, trustEvidence }`
+  contract while writes remain PostgreSQL-authoritative. Route inventory after
+  this slice: Express API 141 total (`GET` 44, write 97); Worker/Hono
+  declarations 126 total; Worker effective routes 129 total; Express-equivalent
+  routes moved 122 total (`GET` 44, write 78); Express remaining 19 write
+  routes. Verification before docs logging: focused `npx vitest run
+  cloudflare/api-worker.test.ts -t "access review"` passed 13/13 with 769
+  unrelated tests skipped; full `npx vitest run cloudflare/api-worker.test.ts`
+  passed 782/782; `npm run verify:cloudflare-api-worker -- --json` passed 7/7
+  and reported `missingWrites: 19`; `npm run typecheck` passed; `npm run lint`
+  passed with no warnings; `npm audit --audit-level=moderate` reported 0
+  vulnerabilities; and `git diff --check` passed.

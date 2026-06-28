@@ -44,6 +44,7 @@ type ApiWorkerBindings = {
   DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA?: string;
   ENABLE_WORKER_AUDIT_LOG_READ_MODEL?: string;
   ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL?: string;
+  ENABLE_WORKER_ACCESS_REVIEW_HARDENING_WRITE_MODEL?: string;
   ENABLE_WORKER_ACCESS_REVIEW_COMPLETION_WRITE_MODEL?: string;
   ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL?: string;
   ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL?: string;
@@ -198,6 +199,7 @@ type ApiWorkerConfig = {
   releaseChannel: string;
   auditLogReadModelEnabled: boolean;
   auditLogIntegrityReadModelEnabled: boolean;
+  accessReviewHardeningWriteModelEnabled: boolean;
   accessReviewCompletionWriteModelEnabled: boolean;
   accessReviewCreationWriteModelEnabled: boolean;
   demoSessionWriteModelEnabled: boolean;
@@ -518,6 +520,9 @@ type WorkerAccessReviewCompletionInput = {
 type WorkerAccessReviewCreationInput = {
   periodEnd?: string;
   periodStart?: string;
+};
+type WorkerAccessReviewHardeningInput = WorkerAccessReviewCreationInput & {
+  completionNote?: string;
 };
 type WorkerAccessReviewCounts = {
   activeSessions: number;
@@ -7252,6 +7257,40 @@ RETURNING external_key,
   completed_at,
   created_at
 `;
+const accessReviewReadinessCandidateForUpdateSql = `
+SELECT reviews.external_key,
+  reviews.status,
+  reviews.period_start,
+  reviews.period_end,
+  reviewers.external_key AS reviewer_external_key,
+  reviews.reviewer_name,
+  reviews.reviewer_roles,
+  reviews.total_staff_accounts,
+  reviews.total_student_accounts,
+  reviews.active_sessions,
+  reviews.privileged_accounts,
+  reviews.deprovisioned_accounts,
+  reviews.findings,
+  reviews.resolved_finding_count,
+  reviews.completion_note,
+  reviews.completed_at,
+  reviews.created_at
+FROM enterprise_access_reviews reviews
+LEFT JOIN enterprise_users reviewers
+  ON reviewers.id = reviews.reviewer_user_id
+  AND reviewers.tenant_id = reviews.tenant_id
+  AND reviewers.deleted_at IS NULL
+WHERE reviews.tenant_id = $1
+  AND reviews.status IN ('completed', 'open')
+  AND reviews.deleted_at IS NULL
+ORDER BY
+  CASE WHEN reviews.status = 'completed' THEN 0 ELSE 1 END ASC,
+  reviews.updated_at DESC,
+  reviews.created_at DESC,
+  reviews.external_key ASC
+LIMIT 1
+FOR UPDATE OF reviews
+`;
 const studentAssignmentsStudentReadModelSql = `
 SELECT students.external_key AS student_external_key,
   students.name AS student_name,
@@ -8749,6 +8788,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     auditLogIntegrityReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL,
+      false
+    ),
+    accessReviewHardeningWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_ACCESS_REVIEW_HARDENING_WRITE_MODEL,
       false
     ),
     accessReviewCompletionWriteModelEnabled: boolEnabled(
@@ -15293,6 +15336,13 @@ async function accessReviewCompletionInputFromRequest(
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
 
+  if (
+    parsed.completionNote !== undefined &&
+    typeof parsed.completionNote !== "string"
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
   const completionNote = nonEmptyString(parsed.completionNote);
 
   if (!completionNote || completionNote.length < 3 || completionNote.length > 800) {
@@ -15320,6 +15370,72 @@ async function accessReviewCompletionInputFromRequest(
   return {
     completionNote,
     resolvedFindingIds
+  };
+}
+
+async function accessReviewHardeningInputFromRequest(
+  request: Request
+): Promise<WorkerAccessReviewHardeningInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) =>
+      key !== "completionNote" && key !== "periodEnd" && key !== "periodStart"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const periodStart = accessReviewIsoInput(parsed.periodStart);
+  const periodEnd = accessReviewIsoInput(parsed.periodEnd);
+
+  if (
+    periodStart &&
+    periodEnd &&
+    new Date(periodStart).getTime() > new Date(periodEnd).getTime()
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const completionNote = nonEmptyString(parsed.completionNote);
+
+  if (
+    parsed.completionNote !== undefined &&
+    completionNote &&
+    (completionNote.length < 3 || completionNote.length > 800)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    ...(completionNote ? { completionNote } : {}),
+    ...(periodEnd ? { periodEnd } : {}),
+    ...(periodStart ? { periodStart } : {})
   };
 }
 
@@ -34502,6 +34618,183 @@ function assertWorkerInvitationPersisted(input: {
   return input.invitation;
 }
 
+async function createAccessReviewInTransaction(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAccessReviewCreationInput;
+  requestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<WorkerAccessReview> {
+  const nowIso = input.now.toISOString();
+  const periodEnd = input.requestBody.periodEnd ?? nowIso;
+  const periodStart = input.requestBody.periodStart ??
+    new Date(input.now.getTime() - 90 * 24 * 60 * 60 * 1000).toISOString();
+
+  if (new Date(periodStart).getTime() > new Date(periodEnd).getTime()) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const countsResult = await input.client.query(accessReviewCountsSql, [
+    input.tenantUuid,
+    workerPrivilegedReviewPermissions
+  ]);
+  const sessionResult = await input.client.query(accessReviewSessionsSql, [
+    input.tenantUuid,
+    input.tenantExternalKey
+  ]);
+  const userResult = await input.client.query(accessReviewUsersSql, [input.tenantUuid]);
+  const invitationResult = await input.client.query(accessReviewExpiredInvitationsSql, [
+    input.tenantUuid,
+    nowIso
+  ]);
+  const rolePermissionResult = await input.client.query(accessReviewPrivilegedRolePermissionsSql, [
+    input.tenantUuid,
+    workerPrivilegedReviewPermissions
+  ]);
+  const sessions = sessionResult.rows.map((row) =>
+    enterpriseSessionFromRow(row as EnterpriseSessionRow, input.tenantExternalKey)
+  );
+  const review = await buildWorkerAccessReview({
+    authority: input.authority,
+    counts: accessReviewCountsFromRow(countsResult.rows[0]),
+    expiredInvitationRows: invitationResult.rows,
+    now: input.now,
+    periodEnd,
+    periodStart,
+    privilegedRolePermissionRows: rolePermissionResult.rows,
+    sessions,
+    tenantExternalKey: input.tenantExternalKey,
+    userRows: userResult.rows
+  });
+  const insertResult = await input.client.query(accessReviewInsertSql, [
+    await workerLegacyIdToUuid("enterprise_access_review", review.id),
+    input.tenantUuid,
+    input.authority.userUuid,
+    review.id,
+    review.periodStart,
+    review.periodEnd,
+    review.reviewerName,
+    review.reviewerRoles,
+    review.totalStaffAccounts,
+    review.totalStudentAccounts,
+    review.activeSessions,
+    review.privilegedAccounts,
+    review.deprovisionedAccounts,
+    review.findings,
+    review.createdAt
+  ]);
+
+  assertAccessReviewPersisted({
+    review,
+    row: insertResult.rows[0]
+  });
+  await appendWorkerAuditLogEntry({
+    action: "access.review.created",
+    authority: input.authority,
+    client: input.client,
+    createdAt: input.now,
+    entityId: review.id,
+    entityType: "enterprise",
+    metadata: accessReviewCreatedAuditMetadata(review),
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+
+  return review;
+}
+
+async function completeAccessReviewInTransaction(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAccessReviewCompletionInput;
+  requestId: string;
+  reviewId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<WorkerAccessReview> {
+  const existingResult = await input.client.query(accessReviewForCompletionForUpdateSql, [
+    input.tenantUuid,
+    input.reviewId
+  ]);
+  const existingReview = existingResult.rows[0]
+    ? workerAccessReviewFromRow({
+        row: existingResult.rows[0],
+        tenantExternalKey: input.tenantExternalKey
+      })
+    : undefined;
+
+  if (!existingReview) {
+    throw new WorkerAuthorizationError(404, "access_review_not_found");
+  }
+
+  const nextFindings = accessReviewFindingsWithResolvedIds({
+    resolvedFindingIds: new Set(input.requestBody.resolvedFindingIds ?? []),
+    review: existingReview
+  });
+
+  assertWorkerAccessReviewCompletionAllowed({
+    completionNote: input.requestBody.completionNote,
+    nextFindings,
+    now: input.now,
+    review: existingReview
+  });
+
+  const completedAt = input.now.toISOString();
+  const resolvedFindingCount = nextFindings.filter((finding) =>
+    finding.status === "resolved"
+  ).length;
+  const updateResult = await input.client.query(accessReviewCompleteSql, [
+    input.tenantUuid,
+    input.reviewId,
+    nextFindings,
+    resolvedFindingCount,
+    input.requestBody.completionNote,
+    completedAt
+  ]);
+  const completedReview = updateResult.rows[0]
+    ? workerAccessReviewFromRow({
+        row: {
+          ...updateResult.rows[0],
+          reviewer_external_key: existingReview.reviewerId
+        },
+        tenantExternalKey: input.tenantExternalKey
+      })
+    : undefined;
+  const persistedReview = assertAccessReviewCompletionPersisted({
+    completedAt,
+    completionNote: input.requestBody.completionNote,
+    resolvedFindingCount,
+    review: completedReview,
+    reviewId: input.reviewId
+  });
+
+  await appendWorkerAuditLogEntry({
+    action: "access.review.completed",
+    authority: input.authority,
+    client: input.client,
+    createdAt: input.now,
+    entityId: persistedReview.id,
+    entityType: "enterprise",
+    metadata: accessReviewCompletedAuditMetadata({
+      completionNote: input.requestBody.completionNote,
+      nextFindings
+    }),
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+
+  return persistedReview;
+}
+
 async function createEnterpriseInvitationInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -35497,78 +35790,12 @@ async function createAccessReviewInPostgres(input: {
       tenantUuid
     });
 
-    const nowIso = input.now.toISOString();
-    const periodEnd = input.requestBody.periodEnd ?? nowIso;
-    const periodStart = input.requestBody.periodStart ??
-      new Date(input.now.getTime() - 90 * 24 * 60 * 60 * 1000).toISOString();
-
-    if (new Date(periodStart).getTime() > new Date(periodEnd).getTime()) {
-      throw new WorkerAuthorizationError(400, "invalid_request_body");
-    }
-
-    const countsResult = await client.query(accessReviewCountsSql, [
-      tenantUuid,
-      workerPrivilegedReviewPermissions
-    ]);
-    const sessionResult = await client.query(accessReviewSessionsSql, [
-      tenantUuid,
-      input.tenantExternalKey
-    ]);
-    const userResult = await client.query(accessReviewUsersSql, [tenantUuid]);
-    const invitationResult = await client.query(accessReviewExpiredInvitationsSql, [
-      tenantUuid,
-      nowIso
-    ]);
-    const rolePermissionResult = await client.query(accessReviewPrivilegedRolePermissionsSql, [
-      tenantUuid,
-      workerPrivilegedReviewPermissions
-    ]);
-    const sessions = sessionResult.rows.map((row) =>
-      enterpriseSessionFromRow(row as EnterpriseSessionRow, input.tenantExternalKey)
-    );
-    const review = await buildWorkerAccessReview({
-      authority,
-      counts: accessReviewCountsFromRow(countsResult.rows[0]),
-      expiredInvitationRows: invitationResult.rows,
-      now: input.now,
-      periodEnd,
-      periodStart,
-      privilegedRolePermissionRows: rolePermissionResult.rows,
-      sessions,
-      tenantExternalKey: input.tenantExternalKey,
-      userRows: userResult.rows
-    });
-    const insertResult = await client.query(accessReviewInsertSql, [
-      await workerLegacyIdToUuid("enterprise_access_review", review.id),
-      tenantUuid,
-      authority.userUuid,
-      review.id,
-      review.periodStart,
-      review.periodEnd,
-      review.reviewerName,
-      review.reviewerRoles,
-      review.totalStaffAccounts,
-      review.totalStudentAccounts,
-      review.activeSessions,
-      review.privilegedAccounts,
-      review.deprovisionedAccounts,
-      review.findings,
-      review.createdAt
-    ]);
-
-    assertAccessReviewPersisted({
-      review,
-      row: insertResult.rows[0]
-    });
-    await appendWorkerAuditLogEntry({
-      action: "access.review.created",
+    const review = await createAccessReviewInTransaction({
       authority,
       client,
-      createdAt: input.now,
-      entityId: review.id,
-      entityType: "enterprise",
-      metadata: accessReviewCreatedAuditMetadata(review),
+      now: input.now,
       request: input.request,
+      requestBody: input.requestBody,
       requestId: input.requestId,
       tenantExternalKey: input.tenantExternalKey,
       tenantUuid
@@ -35652,75 +35879,14 @@ async function completeAccessReviewInPostgres(input: {
       tenantUuid
     });
 
-    const existingResult = await client.query(accessReviewForCompletionForUpdateSql, [
-      tenantUuid,
-      input.reviewId
-    ]);
-    const existingReview = existingResult.rows[0]
-      ? workerAccessReviewFromRow({
-          row: existingResult.rows[0],
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-
-    if (!existingReview) {
-      throw new WorkerAuthorizationError(404, "access_review_not_found");
-    }
-
-    const nextFindings = accessReviewFindingsWithResolvedIds({
-      resolvedFindingIds: new Set(input.requestBody.resolvedFindingIds ?? []),
-      review: existingReview
-    });
-
-    assertWorkerAccessReviewCompletionAllowed({
-      completionNote: input.requestBody.completionNote,
-      nextFindings,
-      now: input.now,
-      review: existingReview
-    });
-
-    const completedAt = input.now.toISOString();
-    const resolvedFindingCount = nextFindings.filter((finding) =>
-      finding.status === "resolved"
-    ).length;
-    const updateResult = await client.query(accessReviewCompleteSql, [
-      tenantUuid,
-      input.reviewId,
-      nextFindings,
-      resolvedFindingCount,
-      input.requestBody.completionNote,
-      completedAt
-    ]);
-    const completedReview = updateResult.rows[0]
-      ? workerAccessReviewFromRow({
-          row: {
-            ...updateResult.rows[0],
-            reviewer_external_key: existingReview.reviewerId
-          },
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-    const persistedReview = assertAccessReviewCompletionPersisted({
-      completedAt,
-      completionNote: input.requestBody.completionNote,
-      resolvedFindingCount,
-      review: completedReview,
-      reviewId: input.reviewId
-    });
-
-    await appendWorkerAuditLogEntry({
-      action: "access.review.completed",
+    const persistedReview = await completeAccessReviewInTransaction({
       authority,
       client,
-      createdAt: input.now,
-      entityId: persistedReview.id,
-      entityType: "enterprise",
-      metadata: accessReviewCompletedAuditMetadata({
-        completionNote: input.requestBody.completionNote,
-        nextFindings
-      }),
+      now: input.now,
       request: input.request,
+      requestBody: input.requestBody,
       requestId: input.requestId,
+      reviewId: input.reviewId,
       tenantExternalKey: input.tenantExternalKey,
       tenantUuid
     });
@@ -35748,6 +35914,163 @@ async function completeAccessReviewInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "access_review_completion_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+function defaultWorkerAccessReviewReadinessCompletionNote(
+  authority: WorkerSessionAuthority
+): string {
+  return `Renewal access review completed by ${authority.userName}; privileged access, sessions, and open findings were reviewed for procurement evidence.`;
+}
+
+function accessReviewReadinessCompletionInput(input: {
+  authority: WorkerSessionAuthority;
+  requestBody: WorkerAccessReviewHardeningInput;
+  review: WorkerAccessReview;
+}): WorkerAccessReviewCompletionInput {
+  return {
+    completionNote:
+      input.requestBody.completionNote?.trim() ||
+      defaultWorkerAccessReviewReadinessCompletionNote(input.authority),
+    resolvedFindingIds: input.review.findings.map((finding) => finding.id)
+  };
+}
+
+async function hardenAccessReviewReadinessInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAccessReviewHardeningInput;
+  requestId: string;
+  tenantExternalKey: string;
+}) {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const candidateResult = await client.query(accessReviewReadinessCandidateForUpdateSql, [
+      tenantUuid
+    ]);
+    const candidateReview = candidateResult.rows[0]
+      ? workerAccessReviewFromRow({
+          row: candidateResult.rows[0],
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+    let review = candidateReview;
+    let createdReview = false;
+    let completedReview = false;
+
+    if (!review) {
+      review = await createAccessReviewInTransaction({
+        authority,
+        client,
+        now: input.now,
+        request: input.request,
+        requestBody: {
+          ...(input.requestBody.periodEnd ? { periodEnd: input.requestBody.periodEnd } : {}),
+          ...(input.requestBody.periodStart ? { periodStart: input.requestBody.periodStart } : {})
+        },
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      createdReview = true;
+    }
+
+    if (review.status === "open") {
+      review = await completeAccessReviewInTransaction({
+        authority,
+        client,
+        now: input.now,
+        request: input.request,
+        requestBody: accessReviewReadinessCompletionInput({
+          authority,
+          requestBody: input.requestBody,
+          review
+        }),
+        requestId: input.requestId,
+        reviewId: review.id,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      completedReview = true;
+    }
+
+    const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+      authority,
+      client,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      ...evidencePackets,
+      completedReview,
+      createdReview,
+      review
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "access_review_hardening_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "access_review_hardening_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -60364,6 +60687,108 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "access_review_completion_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/security/access-review-hardening", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.accessReviewHardeningWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_access_review_hardening_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await accessReviewHardeningInputFromRequest(c.req.raw);
+      const result = await hardenAccessReviewReadinessInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        ...result,
+        snapshot,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "access_review_hardening_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "access_review_hardening_unavailable",
           requestId,
           success: false
         },
