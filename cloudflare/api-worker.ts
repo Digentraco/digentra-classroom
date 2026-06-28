@@ -91,6 +91,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL?: string;
   ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL?: string;
+  ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL?: string;
@@ -240,6 +241,7 @@ type ApiWorkerConfig = {
   implementationChecklistWriteModelEnabled: boolean;
   implementationReadinessReadModelEnabled: boolean;
   districtLaunchConsoleReadModelEnabled: boolean;
+  districtLaunchUnitActionWriteModelEnabled: boolean;
   launchEvidenceReadModelEnabled: boolean;
   launchOperationsPolicyWriteModelEnabled: boolean;
   launchWorkOrderSlaMonitorWriteModelEnabled: boolean;
@@ -2169,6 +2171,16 @@ type WorkerLaunchEvidencePacket = {
 };
 
 type WorkerDistrictLaunchUnitStatus = "implementation" | "active" | "paused" | "archived";
+type WorkerDistrictLaunchUnitAction =
+  | "activate_unit"
+  | "pause_unit"
+  | "create_capacity_plan"
+  | "open_review_triage";
+type WorkerDistrictLaunchUnitActionInput = {
+  action: WorkerDistrictLaunchUnitAction;
+  note?: string;
+  organizationUnitId: string;
+};
 type WorkerDistrictLaunchUnit = {
   id: string;
   name: string;
@@ -4271,6 +4283,12 @@ const launchWorkOrderSlaEventTypes = new Set<LaunchWorkOrderSlaEventType>([
   "breach_escalated",
   "due_date_changed"
 ]);
+const districtLaunchUnitActions = new Set<WorkerDistrictLaunchUnitAction>([
+  "activate_unit",
+  "pause_unit",
+  "create_capacity_plan",
+  "open_review_triage"
+]);
 const customerSuccessMilestoneStatuses = new Set<WorkerCustomerSuccessMilestoneStatus>([
   "not_started",
   "in_progress",
@@ -5044,6 +5062,15 @@ RETURNING
   settings,
   created_at,
   updated_at
+`;
+const districtLaunchUnitStatusUpdateSql = `
+UPDATE enterprise_organization_units
+SET status = $3,
+  updated_at = $4::timestamptz
+WHERE tenant_id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+RETURNING external_key, status, updated_at
 `;
 const organizationUnitDuplicateExternalKeySql = `
 SELECT external_key
@@ -8854,6 +8881,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL,
       false
     ),
+    districtLaunchUnitActionWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL,
+      false
+    ),
     launchEvidenceReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL,
       false
@@ -11942,6 +11973,70 @@ async function policyViolationWorkOrdersInputFromRequest(
   return {
     ...(note ? { note } : {}),
     ...(violationIds?.length ? { violationIds } : {})
+  };
+}
+
+async function districtLaunchUnitActionInputFromRequest(
+  request: Request
+): Promise<WorkerDistrictLaunchUnitActionInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    !Object.prototype.hasOwnProperty.call(parsed, "organizationUnitId") ||
+    !Object.prototype.hasOwnProperty.call(parsed, "action") ||
+    Object.keys(parsed).some(
+      (key) => key !== "organizationUnitId" && key !== "action" && key !== "note"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const organizationUnitId = typeof parsed.organizationUnitId === "string"
+    ? parsed.organizationUnitId.trim()
+    : "";
+
+  if (!organizationUnitId || !workerPathParamPattern.test(organizationUnitId)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    typeof parsed.action !== "string" ||
+    !districtLaunchUnitActions.has(parsed.action as WorkerDistrictLaunchUnitAction)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const note = launchWorkOrderUpdateSafeText(parsed.note, 500);
+
+  return {
+    action: parsed.action as WorkerDistrictLaunchUnitAction,
+    ...(note ? { note } : {}),
+    organizationUnitId
   };
 }
 
@@ -36350,6 +36445,184 @@ function policyViolationWorkOrderCreatedAuditMetadata(
   };
 }
 
+function districtLaunchUnitActionNextStatus(
+  action: WorkerDistrictLaunchUnitAction
+): WorkerDistrictLaunchUnitStatus | undefined {
+  if (action === "activate_unit") {
+    return "active";
+  }
+
+  if (action === "pause_unit") {
+    return "paused";
+  }
+
+  return undefined;
+}
+
+function workerDistrictLaunchUnitActionDueAt(input: {
+  action: WorkerDistrictLaunchUnitAction;
+  now: string;
+  nowMs: number;
+}): string {
+  if (input.action === "open_review_triage") {
+    return new Date(input.nowMs + 24 * 60 * 60 * 1000).toISOString();
+  }
+
+  if (input.action === "create_capacity_plan") {
+    return new Date(input.nowMs + 48 * 60 * 60 * 1000).toISOString();
+  }
+
+  return input.now;
+}
+
+function workerDistrictLaunchUnitActionNotification(input: {
+  now: string;
+  nowMs: number;
+  requestBody: WorkerDistrictLaunchUnitActionInput;
+  tenantExternalKey: string;
+  unit: WorkerOrganizationUnit;
+}): WorkerAdminNotification | undefined {
+  if (input.requestBody.action === "create_capacity_plan") {
+    return {
+      category: "billing",
+      createdAt: input.now,
+      entityId: input.unit.id,
+      entityType: "organization_unit",
+      id: `notification_capacity_${input.nowMs}_${crypto.randomUUID().slice(0, 8)}`,
+      message:
+        input.requestBody.note?.trim() ||
+        `${input.unit.name} needs a launch capacity plan before district rollout can proceed.`,
+      severity: "warning",
+      status: "unread",
+      tenantId: input.tenantExternalKey,
+      title: `Capacity plan needed for ${input.unit.name}`
+    };
+  }
+
+  if (input.requestBody.action === "open_review_triage") {
+    return {
+      category: "review_queue",
+      createdAt: input.now,
+      entityId: input.unit.id,
+      entityType: "organization_unit",
+      id: `notification_review_triage_${input.nowMs}_${crypto.randomUUID().slice(0, 8)}`,
+      message:
+        input.requestBody.note?.trim() ||
+        `Curriculum review SLA and AI safety items need triage for ${input.unit.name}.`,
+      severity: "warning",
+      status: "unread",
+      tenantId: input.tenantExternalKey,
+      title: `Review triage opened for ${input.unit.name}`
+    };
+  }
+
+  return undefined;
+}
+
+function buildWorkerDistrictLaunchUnitActionWorkOrder(input: {
+  authority: WorkerSessionAuthority;
+  notification?: WorkerAdminNotification;
+  now: string;
+  nowMs: number;
+  requestBody: WorkerDistrictLaunchUnitActionInput;
+  tenantExternalKey: string;
+  unit: WorkerOrganizationUnit;
+}): LaunchWorkOrder {
+  const base = {
+    createdAt: input.now,
+    dueAt: workerDistrictLaunchUnitActionDueAt({
+      action: input.requestBody.action,
+      now: input.now,
+      nowMs: input.nowMs
+    }),
+    id: `launch_work_order_${input.requestBody.action}_${input.nowMs}_${crypto.randomUUID().slice(0, 8)}`,
+    organizationUnitId: input.unit.id,
+    organizationUnitName: input.unit.name,
+    ownerName: input.authority.userName,
+    ownerUserId: input.authority.userExternalKey,
+    sourceAction: input.requestBody.action,
+    sourceNotificationId: input.notification?.id,
+    tenantId: input.tenantExternalKey,
+    updatedAt: input.now
+  };
+
+  if (input.requestBody.action === "open_review_triage") {
+    return {
+      ...base,
+      category: "review_triage",
+      description:
+        input.requestBody.note?.trim() ||
+        `Resolve curriculum review SLA and AI safety items blocking launch for ${input.unit.name}.`,
+      priority: "urgent",
+      status: "open",
+      title: `Triage launch reviews for ${input.unit.name}`
+    };
+  }
+
+  if (input.requestBody.action === "create_capacity_plan") {
+    return {
+      ...base,
+      category: "capacity_plan",
+      description:
+        input.requestBody.note?.trim() ||
+        `Confirm seats, roster coverage, classrooms, and launch owner capacity for ${input.unit.name}.`,
+      priority: "high",
+      status: "open",
+      title: `Create rollout capacity plan for ${input.unit.name}`
+    };
+  }
+
+  return {
+    ...base,
+    category: "unit_activation",
+    completedAt: input.now,
+    description:
+      input.requestBody.note?.trim() ||
+      (input.requestBody.action === "activate_unit"
+        ? `${input.unit.name} was activated from the district launch console.`
+        : `${input.unit.name} was paused from the district launch console.`),
+    priority: input.requestBody.action === "activate_unit" ? "high" : "normal",
+    status: "completed",
+    title:
+      input.requestBody.action === "activate_unit"
+        ? `Activate ${input.unit.name} for rollout`
+        : `Pause ${input.unit.name} rollout`
+  };
+}
+
+function districtLaunchUnitActionAuditMetadata(input: {
+  nextStatus?: WorkerDistrictLaunchUnitStatus;
+  notification?: WorkerAdminNotification;
+  previousStatus: OrganizationUnitStatus;
+  requestBody: WorkerDistrictLaunchUnitActionInput;
+  unit: WorkerOrganizationUnit;
+  workOrder: LaunchWorkOrder;
+}): Record<string, string | number | boolean | null> {
+  return {
+    action: input.requestBody.action,
+    nextStatus: input.nextStatus ?? input.previousStatus,
+    note: input.requestBody.note?.trim() || null,
+    notificationId: input.notification?.id ?? null,
+    organizationUnitName: input.unit.name,
+    previousStatus: input.previousStatus,
+    workOrderId: input.workOrder.id
+  };
+}
+
+function districtLaunchWorkOrderCreatedAuditMetadata(input: {
+  requestBody: WorkerDistrictLaunchUnitActionInput;
+  unit: WorkerOrganizationUnit;
+  workOrder: LaunchWorkOrder;
+}): Record<string, string | number | boolean | null> {
+  return {
+    action: input.requestBody.action,
+    category: input.workOrder.category,
+    organizationUnitId: input.unit.id,
+    priority: input.workOrder.priority,
+    status: input.workOrder.status
+  };
+}
+
 function customerSuccessMilestoneRecordWrite(input: {
   externalKey: string;
   occurredAt: string;
@@ -37316,6 +37589,213 @@ async function createPolicyViolationWorkOrdersInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "policy_violation_work_order_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function applyDistrictLaunchUnitActionInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerDistrictLaunchUnitActionInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  workOrder: LaunchWorkOrder;
+}> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const unitResult = await client.query(organizationUnitForUpdateSql, [
+      tenantUuid,
+      input.requestBody.organizationUnitId
+    ]);
+    const unitRow = unitResult.rows[0];
+
+    if (!unitRow) {
+      throw new WorkerAuthorizationError(404, "organization_unit_not_found");
+    }
+
+    const unit = workerOrganizationUnitFromRow(unitRow);
+
+    if (unit.status === "archived") {
+      throw new WorkerAuthorizationError(409, "organization_unit_archived");
+    }
+
+    const organizationUnitResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
+      tenantUuid
+    ]);
+    const organizationUnits = organizationUnitResult.rows.map(workerOrganizationUnitFromRow);
+    const visibleScopeIds = launchWorkOrderScopeIdsForAuthority(organizationUnits, authority);
+
+    if (visibleScopeIds && !visibleScopeIds.has(unit.id)) {
+      throw new WorkerAuthorizationError(403, "district_launch_unit_scope_denied");
+    }
+
+    const nowIso = input.now.toISOString();
+    const nowMs = timestampMs(nowIso) ?? input.now.getTime();
+    const nextStatus = districtLaunchUnitActionNextStatus(input.requestBody.action);
+    const notification = workerDistrictLaunchUnitActionNotification({
+      now: nowIso,
+      nowMs,
+      requestBody: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey,
+      unit
+    });
+    const workOrder = buildWorkerDistrictLaunchUnitActionWorkOrder({
+      authority,
+      ...(notification ? { notification } : {}),
+      now: nowIso,
+      nowMs,
+      requestBody: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey,
+      unit
+    });
+
+    if (nextStatus) {
+      const statusUpdateResult = await client.query(districtLaunchUnitStatusUpdateSql, [
+        tenantUuid,
+        unit.id,
+        nextStatus,
+        nowIso
+      ]);
+      const updatedStatus = nonEmptyString(statusUpdateResult.rows[0]?.status);
+
+      if (updatedStatus !== nextStatus) {
+        throw new Error("invalid_district_launch_unit_status_update");
+      }
+    }
+
+    const organizationUnitUuid = await resolveLaunchWorkOrderOrganizationUnitUuid({
+      client,
+      existingOrganizationUnitUuid: nonEmptyString(unitRow.organization_unit_uuid),
+      organizationUnitId: unit.id,
+      tenantUuid
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      organizationUnitUuid,
+      record: workerLaunchWorkOrderRecordWrite({
+        occurredAt: nowIso,
+        workOrder
+      }),
+      tenantUuid
+    });
+
+    if (notification) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerAdminNotificationRecordWrite({
+          notification,
+          occurredAt: nowIso
+        }),
+        tenantUuid
+      });
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "district_launch.unit_action",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: unit.id,
+      entityType: "organization_unit",
+      metadata: districtLaunchUnitActionAuditMetadata({
+        ...(nextStatus ? { nextStatus } : {}),
+        ...(notification ? { notification } : {}),
+        previousStatus: unit.status,
+        requestBody: input.requestBody,
+        unit,
+        workOrder
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "launch.work_order.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: workOrder.id,
+      entityType: "launch_work_order",
+      metadata: districtLaunchWorkOrderCreatedAuditMetadata({
+        requestBody: input.requestBody,
+        unit,
+        workOrder
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      workOrder
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "district_launch_unit_action_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "district_launch_unit_action_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -54417,6 +54897,119 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "district_launch_console_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/district-launch-console/actions", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.districtLaunchUnitActionWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_district_launch_unit_action_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await districtLaunchUnitActionInputFromRequest(c.req.raw);
+      const result = await applyDistrictLaunchUnitActionInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+      const districtConsole = await readDistrictLaunchConsoleFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        generatedAt: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          console: districtConsole,
+          snapshot,
+          workOrder: result.workOrder
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "district_launch_unit_action_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "district_launch_unit_action_unavailable",
           requestId,
           success: false
         },

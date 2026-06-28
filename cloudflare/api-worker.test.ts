@@ -80,6 +80,7 @@ const env = {
   ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL: "false",
   ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL: "false",
+  ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL: "false",
   ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_POLICY_VIOLATION_WORK_ORDER_WRITE_MODEL: "false",
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL: "false",
@@ -1960,6 +1961,20 @@ function districtLaunchConsolePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function districtLaunchUnitActionPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL: "true",
+    ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL: "true",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
     ...overrides
   };
 }
@@ -5218,6 +5233,7 @@ function fakePostgresClient(input: {
   failStudentCreateInsert?: boolean;
   failTeacherSeatCreateInsert?: boolean;
   failPolicyViolationWorkOrderOperationalInsert?: boolean;
+  failDistrictLaunchUnitActionOperationalInsert?: boolean;
   failPolicyViolationStatusOperationalUpdate?: boolean;
   failImplementationChecklistOperationalUpdate?: boolean;
   failRosterImportIssueStatusOperationalUpdate?: boolean;
@@ -5415,6 +5431,7 @@ function fakePostgresClient(input: {
   incidentRows?: QueryResultRow[];
   implementationReadinessRows?: QueryResultRow[];
   districtLaunchClassroomRows?: QueryResultRow[];
+  districtLaunchUnitActionStatusUpdateRows?: QueryResultRow[];
   districtLaunchOrganizationUnitRows?: QueryResultRow[];
   launchEvidenceOperationalRows?: QueryResultRow[];
   launchEvidenceTenantProfileRows?: QueryResultRow[];
@@ -6325,6 +6342,14 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failDistrictLaunchUnitActionOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "launch_work_order"
+      ) {
+        throw new Error("simulated district launch unit action operational insert failure");
+      }
+
+      if (
         input.failImplementationChecklistOperationalUpdate &&
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
@@ -7111,6 +7136,22 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.organizationUnitUpdateRows ?? [organizationUnitUpdateRow()]
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_organization_units") &&
+        text.includes("SET status = $3") &&
+        text.includes("RETURNING external_key, status, updated_at")
+      ) {
+        return {
+          rows: input.districtLaunchUnitActionStatusUpdateRows ?? [
+            {
+              external_key: values?.[1],
+              status: values?.[2],
+              updated_at: values?.[3]
+            }
+          ]
         };
       }
 
@@ -41660,6 +41701,370 @@ describe("Cloudflare API Worker", () => {
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker district launch unit actions disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/district-launch-console/actions", {
+        body: JSON.stringify({
+          action: "pause_unit",
+          organizationUnitId: "org_school_northview_elementary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_district_launch_unit_action_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker district launch unit action bodies before PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/district-launch-console/actions", {
+        body: JSON.stringify({
+          action: "activate_unit",
+          organizationUnitId: "org_school_northview_elementary",
+          webhookSecret: "raw-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      districtLaunchUnitActionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("applies Worker district launch unit actions through Hyperdrive with sealed audit, snapshot, and console response", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const expectedOrganizationUnitUuid = legacyIdToUuid(
+      "enterprise_organization_unit",
+      "org_school_northview_elementary"
+    );
+    const sessionProof = createWorkerSessionProof();
+    const now = new Date("2026-06-25T13:10:00.000Z");
+    const readinessPayload = {
+      blockers: 0,
+      checks: [
+        {
+          blocking: true,
+          category: "tenant_setup",
+          evidence: "All required steps complete",
+          id: "required_checklist",
+          message: "Required implementation steps are complete.",
+          status: "passed",
+          title: "Required rollout checklist"
+        }
+      ],
+      completedRequiredSteps: 8,
+      generatedAt: "2026-06-25T12:00:00.000Z",
+      ready: true,
+      requiredSteps: 8,
+      warnings: 0
+    };
+    const writerClient = fakePostgresClient({
+      districtLaunchOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        },
+        {
+          external_key: "org_school_northview_elementary",
+          name: "Northview Elementary",
+          parent_external_key: "org_district_northview",
+          status: "implementation",
+          type: "school"
+        }
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_district_launch_unit_action_hash"
+        }
+      ],
+      organizationUnitForUpdateRows: [
+        organizationUnitUpdateRow({
+          external_key: "org_school_northview_elementary",
+          name: "Northview Elementary",
+          organization_unit_uuid: expectedOrganizationUnitUuid,
+          parent_external_key: "org_district_northview",
+          status: "implementation",
+          type: "school"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const snapshotClient = fakePostgresClient(snapshotResponseRows(sessionProof));
+    const consoleClient = fakePostgresClient({
+      districtLaunchOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          settings: {
+            studentLimit: 1000,
+            teacherSeatLimit: 80
+          },
+          status: "active",
+          type: "district"
+        },
+        {
+          external_key: "org_school_northview_elementary",
+          name: "Northview Elementary",
+          parent_external_key: "org_district_northview",
+          settings: {
+            studentLimit: 500,
+            teacherSeatLimit: 40
+          },
+          status: "paused",
+          type: "school"
+        }
+      ],
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              provider: "google",
+              status: "connected"
+            }
+          },
+          status: "active"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })],
+      usageReportPlanUsageRows: [
+        sealedUsageOperationalRow({
+          externalKey: "plan_usage_snapshot",
+          payload: {
+            activeTeacherSeats: 2,
+            billingStatus: "active",
+            invitedTeacherSeats: 0,
+            organizationUsage: [
+              {
+                organizationUnitId: "org_school_northview_elementary",
+                organizationUnitName: "Northview Elementary",
+                studentLimit: 500,
+                studentsUsed: 120,
+                teacherSeatLimit: 40,
+                teacherSeatsUsed: 8
+              }
+            ],
+            plan: "district",
+            studentLimit: 1000,
+            studentsUsed: 120,
+            teacherSeatLimit: 80,
+            teacherSeatsUsed: 8,
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-25T12:00:00.000Z"
+          },
+          recordType: "plan_usage_snapshot",
+          title: "Plan usage"
+        })
+      ]
+    });
+    const createPostgresClient = vi
+      .fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client)
+      .mockReturnValueOnce(consoleClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => now
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/district-launch-console/actions", {
+        body: JSON.stringify({
+          action: "pause_unit",
+          note: "Pause until readiness evidence clears.",
+          organizationUnitId: "org_school_northview_elementary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_district_launch_action",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      districtLaunchUnitActionPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        console: { tenantId: string };
+        snapshot: { tenant: { id: string } };
+        workOrder: {
+          organizationUnitId: string;
+          sourceAction: string;
+          status: string;
+        };
+      };
+      success: boolean;
+    };
+    const writerSql = writerClient.calls.map((call) => call.text);
+    const operationalWrites = writerClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditActions = writerClient.calls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
+      .map((call) => call.values?.[5]);
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      result: {
+        console: expect.objectContaining({
+          tenantId: "tenant_northview"
+        }),
+        snapshot: expect.objectContaining({
+          tenant: expect.objectContaining({
+            id: "tenant_northview"
+          })
+        }),
+        workOrder: expect.objectContaining({
+          organizationUnitId: "org_school_northview_elementary",
+          sourceAction: "pause_unit",
+          status: "completed"
+        })
+      },
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledTimes(3);
+    expect(writerClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(writerClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(writerClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["owner"],
+      "implementation.manage"
+    ]);
+    expect(writerSql.some((sql) => sql.includes("FOR UPDATE OF unit"))).toBe(true);
+    expect(writerSql.some((sql) => sql.includes("SET status = $3"))).toBe(true);
+    expect(operationalWrites).toHaveLength(1);
+    expect(operationalWrites[0]?.values?.[3]).toBe("launch_work_order");
+    expect(operationalWrites[0]?.values?.[7]).toBe(expectedOrganizationUnitUuid);
+    expect(auditActions).toEqual([
+      "district_launch.unit_action",
+      "launch.work_order.created"
+    ]);
+    expect(writerSql).toContain("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(snapshotClient.calls.map((call) => call.text)).toContain("COMMIT");
+    expect(consoleClient.calls.map((call) => call.text)).toContain("COMMIT");
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+    expect(consoleClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker district launch unit actions when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const writerClient = fakePostgresClient({
+      districtLaunchOrganizationUnitRows: [
+        {
+          external_key: "org_school_northview_elementary",
+          name: "Northview Elementary",
+          parent_external_key: "org_district_northview",
+          status: "implementation",
+          type: "school"
+        }
+      ],
+      failDistrictLaunchUnitActionOperationalInsert: true,
+      organizationUnitForUpdateRows: [
+        organizationUnitUpdateRow({
+          external_key: "org_school_northview_elementary",
+          name: "Northview Elementary",
+          status: "implementation"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => writerClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T13:20:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/district-launch-console/actions", {
+        body: JSON.stringify({
+          action: "activate_unit",
+          organizationUnitId: "org_school_northview_elementary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      districtLaunchUnitActionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = writerClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "district_launch_unit_action_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(writerClient.end).toHaveBeenCalledOnce();
   });
 
   it("keeps Worker district launch console production-disabled until cutover", async () => {
