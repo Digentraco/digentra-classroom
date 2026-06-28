@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the data subject request creation write route into the
+  Cloudflare/Hono API Worker in commit `5f2cfd6`. `POST
+  /api/enterprise/data-governance/subject-requests` is production-disabled by
+  `ENABLE_WORKER_DATA_SUBJECT_REQUEST_CREATE_WRITE_MODEL=false`, refuses
+  tenant-data Hyperdrive cache, validates the presented session token hash
+  against PostgreSQL `enterprise_sessions`, requires `data.manage`, validates
+  bounded JSON bodies and secret-shaped field names before PostgreSQL work,
+  locks the target student user row with `FOR UPDATE`, requires active student
+  authority plus persisted student-role authority, writes the digest-sealed
+  `data_subject_request` operational record, and appends sealed
+  `data.subject_request.created` audit evidence in the same transaction.
+  Frontend/mobile data subject request create and update now accept
+  snapshot-less Worker mutation results through a fail-closed hydration guard
+  that rejects malformed, cross-tenant, temporal, unsupported-field, or
+  secret-bearing request payloads while keeping full snapshots authoritative.
+  Verification: focused data-subject-request coverage passed 20/20, full
+  `cloudflare/api-worker.test.ts` plus hydration coverage passed 703/703,
+  `npm run verify:cloudflare-api-worker` passed 7/7 with 141 canonical routes,
+  105 moved routes, 36 missing write routes, 109 Worker declarations, and 112
+  effective Worker routes, `npm run typecheck -- --pretty false` passed,
+  `npm run lint` passed, `npm audit --audit-level=moderate` reported 0
+  vulnerabilities, and `git diff --check` passed. No Cloudflare deployment,
+  production flag enablement, live Hyperdrive probe, or external mutation was
+  performed.
+
 - 2026-06-28: Docs commit `c0af4cf` records the `e7a4c79`
   LMS sync retry Worker write-model migration across the Cloudflare production
   runbook, production readiness gap report, hardening ledger, and security

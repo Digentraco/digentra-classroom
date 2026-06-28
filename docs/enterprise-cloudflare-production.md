@@ -128,8 +128,9 @@ The first database-backed Worker migration slices are
 `GET /api/enterprise/legal-privacy`, and
 `GET /api/enterprise/procurement-readiness`, plus
 `POST /api/enterprise/students`,
-`POST /api/enterprise/classrooms`, and
+`POST /api/enterprise/classrooms`,
 `POST /api/enterprise/curriculum/standards`,
+`POST /api/enterprise/data-governance/subject-requests`,
 `POST /api/enterprise/workspace-mode`,
 `POST /api/enterprise/incidents`,
 `POST /api/enterprise/assignments`,
@@ -272,7 +273,12 @@ digest-verify the existing `lms_sync_run` operational record, reject
 already-synced or retry-exhausted runs, update assignment LMS metadata plus
 delivery readiness, upsert the retried `lms_sync_run`, and append sealed
 `assignment.lms_sync.retry` plus `assignment.lms_synced` audit evidence inside
-one PostgreSQL transaction; assignment submission writes require
+one PostgreSQL transaction; data subject request creation writes require
+`data.manage`, validate bounded privacy-request bodies before PostgreSQL, lock
+the active student user row, require persisted student-role authority, upsert
+the digest-sealed `data_subject_request` operational record, and append sealed
+`data.subject_request.created` audit evidence inside one PostgreSQL
+transaction; assignment submission writes require
 `student.access`, lock the assignment and student rows, enforce student
 self-access or tenant/classroom scope, insert the matching
 `assignment.submit` policy decision, upsert `enterprise_student_submissions`,

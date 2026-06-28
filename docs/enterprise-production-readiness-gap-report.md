@@ -139,6 +139,23 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `5f2cfd6` moved
+  `POST /api/enterprise/data-governance/subject-requests` into the
+  Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_DATA_SUBJECT_REQUEST_CREATE_WRITE_MODEL=false` in production
+  config, refuses tenant-data Hyperdrive query caching, validates session
+  authority against PostgreSQL `enterprise_sessions`, requires `data.manage`,
+  validates bounded subject-request bodies before PostgreSQL, locks the target
+  student user row with `FOR UPDATE`, requires active student authority and a
+  persisted student role, writes the digest-sealed `data_subject_request`
+  operational record, appends sealed `data.subject_request.created` audit
+  evidence in the same transaction, and returns the narrow snapshot-less data
+  subject request mutation result for frontend/mobile hydration. The local
+  contract now reports 141 canonical routes, 105 moved routes, and 36 missing
+  write routes. Remaining closure is unchanged: no production flag enablement,
+  external Worker deploy, live Hyperdrive probe, or protected live
+  edge/session authority evidence has been captured for this route yet.
+
 - 2026-06-28: Commit `e7a4c79` moved
   `POST /api/enterprise/lms-sync-runs/:id/retry` into the Cloudflare/Hono API
   Worker PostgreSQL write path. The route is protected by
