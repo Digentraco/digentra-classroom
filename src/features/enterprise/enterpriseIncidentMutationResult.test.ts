@@ -120,4 +120,72 @@ describe("hydrate enterprise incident mutation result", () => {
     );
     expect(hydrated.queue.resolved).toBe(1);
   });
+
+  it("rejects malformed or cross-tenant snapshot-less Worker incident results", () => {
+    const previousSnapshot = cloneSnapshot();
+    const incident = {
+      category: "availability" as const,
+      createdAt: "2026-06-20T10:00:00.000Z",
+      description: "Launch operations incident.",
+      dueAt: "2026-06-21T10:00:00.000Z",
+      id: "incident_cross_tenant",
+      impact: "Launch operations queue is delayed.",
+      ownerRole: "school_admin" as const,
+      runbookSteps: [],
+      severity: "sev2" as const,
+      status: "open" as const,
+      tenantId: "tenant_other",
+      timeline: [],
+      title: "Launch operation delay",
+      updatedAt: "2026-06-20T10:00:00.000Z"
+    };
+
+    expect(() =>
+      hydrateEnterpriseIncidentMutationResult(previousSnapshot, {
+        incident,
+        queue: {
+          active: 1,
+          breached: 0,
+          dueSoon: 0,
+          generatedAt: "2026-06-20T12:00:00.000Z",
+          incidents: [incident],
+          mitigating: 0,
+          open: 1,
+          postmortemRequired: 0,
+          resolved: 0,
+          sev1: 0,
+          sev2: 1,
+          tenantId: previousSnapshot.tenant.id,
+          total: 1,
+          triaging: 0
+        }
+      })
+    ).toThrow("Enterprise incident mutation result is malformed.");
+
+    expect(() =>
+      hydrateEnterpriseIncidentMutationResult(previousSnapshot, {
+        incident: {
+          ...incident,
+          status: "unsupported" as never,
+          tenantId: previousSnapshot.tenant.id
+        },
+        queue: {
+          active: 1,
+          breached: 0,
+          dueSoon: 0,
+          generatedAt: "2026-06-20T12:00:00.000Z",
+          incidents: [],
+          mitigating: 0,
+          open: 1,
+          postmortemRequired: 0,
+          resolved: 0,
+          sev1: 0,
+          sev2: 1,
+          tenantId: previousSnapshot.tenant.id,
+          total: 1,
+          triaging: 0
+        }
+      })
+    ).toThrow("Enterprise incident mutation result is malformed.");
+  });
 });

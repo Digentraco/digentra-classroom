@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 39,
-  movedRoutes: 102,
+  missingWriteRoutes: 38,
+  movedRoutes: 103,
   total: 141,
-  workerDeclarations: 106,
-  workerEffectiveRoutes: 109,
+  workerDeclarations: 107,
+  workerEffectiveRoutes: 110,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 34,
+    POST: 35,
     PUT: 3
   }
 };
@@ -140,6 +140,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/templates/:id/rollback",
   "POST /api/enterprise/templates/:id/versions",
   "POST /api/enterprise/workspace-mode",
+  "POST /api/enterprise/incidents",
   "POST /api/enterprise/launch-work-orders/sla-monitor",
   "POST /api/enterprise/launch-work-orders/sla-review",
   "POST /api/enterprise/access-control/reviews/:id/complete",
@@ -195,7 +196,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/implementation/launch-approval/work-orders",
   "POST /api/enterprise/implementation/launch-readiness-hardening",
   "POST /api/enterprise/implementation/sign-off",
-  "POST /api/enterprise/incidents",
   "POST /api/enterprise/lms-sync-runs/:id/retry",
   "POST /api/enterprise/lms/readiness-hardening",
   "POST /api/enterprise/renewal/readiness-hardening",
@@ -500,6 +500,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_CONTINUITY_READ_MODEL",
     "ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL",
     "ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL",
+    "ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL",
     "ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL",
     "ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL",
@@ -611,6 +612,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL !== "false"
@@ -728,6 +730,8 @@ function checkWranglerApiConfig(config) {
       continuityReadModelEnabled: productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL,
       generatedResourcesReadModelEnabled:
         productionVars.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL,
+      incidentCreateWriteModelEnabled:
+        productionVars.ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL,
       incidentQueueReadModelEnabled: productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL,
       incidentUpdateWriteModelEnabled:
         productionVars.ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL,
@@ -1305,6 +1309,12 @@ function checkApiWorkerSource(source) {
     "worker_ai_provider_observability_read_model_route_disabled",
     "worker_ai_safety_evaluations_read_model_route_disabled",
     "worker_continuity_read_model_route_disabled",
+    "ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL",
+    "worker_incident_create_write_model_route_disabled",
+    "enterpriseIncidentCreateInputFromRequest",
+    "createEnterpriseIncidentInPostgres",
+    "incident.work_order.created",
+    "incident.created",
     "worker_incident_queue_read_model_route_disabled",
     "ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL",
     "worker_incident_update_write_model_route_disabled",

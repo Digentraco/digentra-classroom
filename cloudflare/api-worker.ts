@@ -80,6 +80,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL?: string;
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL?: string;
+  ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL?: string;
   ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL?: string;
@@ -217,6 +218,7 @@ type ApiWorkerConfig = {
   curriculumStandardWriteModelEnabled: boolean;
   dataSubjectRequestStatusWriteModelEnabled: boolean;
   generatedResourcesReadModelEnabled: boolean;
+  incidentCreateWriteModelEnabled: boolean;
   incidentQueueReadModelEnabled: boolean;
   incidentUpdateWriteModelEnabled: boolean;
   implementationChecklistWriteModelEnabled: boolean;
@@ -2726,6 +2728,20 @@ type WorkerEnterpriseIncidentUpdateInput = {
   runbookStepStatus?: EnterpriseIncidentRunbookStepStatus;
   severity?: EnterpriseIncidentSeverity;
   status?: EnterpriseIncidentStatus;
+};
+
+type WorkerEnterpriseIncidentCreateInput = {
+  category: EnterpriseIncidentCategory;
+  createWorkOrder?: boolean;
+  description: string;
+  impact?: string;
+  note?: string;
+  ownerRole?: EnterpriseRole;
+  ownerUserId?: string;
+  severity: EnterpriseIncidentSeverity;
+  sourceEntityId?: string;
+  sourceEntityType?: string;
+  title: string;
 };
 
 type WorkerEnterpriseIncidentTargetOwner = {
@@ -8198,6 +8214,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL,
       false
     ),
+    incidentCreateWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL,
+      false
+    ),
     incidentQueueReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL,
       false
@@ -11013,6 +11033,123 @@ async function enterpriseIncidentUpdateInputFromRequest(input: {
       : {}),
     ...(parsed.severity ? { severity: parsed.severity as EnterpriseIncidentSeverity } : {}),
     ...(parsed.status ? { status: parsed.status as EnterpriseIncidentStatus } : {})
+  };
+}
+
+async function enterpriseIncidentCreateInputFromRequest(
+  request: Request
+): Promise<WorkerEnterpriseIncidentCreateInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  assertNoOutboxSecretFields(parsed, () =>
+    new WorkerAuthorizationError(400, "invalid_request_body")
+  );
+
+  const keys = Object.keys(parsed);
+
+  if (
+    keys.some((key) =>
+      key !== "title" &&
+      key !== "description" &&
+      key !== "category" &&
+      key !== "severity" &&
+      key !== "impact" &&
+      key !== "ownerRole" &&
+      key !== "ownerUserId" &&
+      key !== "sourceEntityType" &&
+      key !== "sourceEntityId" &&
+      key !== "createWorkOrder" &&
+      key !== "note"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const title = incidentUpdateSafeText(parsed.title, 160);
+  const description = incidentUpdateSafeText(parsed.description, 1200);
+
+  if (!title || title.length < 3 || !description || description.length < 8) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!enterpriseIncidentCategories.has(parsed.category as EnterpriseIncidentCategory)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!enterpriseIncidentSeverities.has(parsed.severity as EnterpriseIncidentSeverity)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    parsed.ownerRole !== undefined &&
+    !enterpriseRoles.has(parsed.ownerRole as EnterpriseRole)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const ownerUserId = incidentUpdateSafeText(parsed.ownerUserId, 120);
+
+  if (
+    parsed.ownerUserId !== undefined &&
+    (!ownerUserId || !workerPathParamPattern.test(ownerUserId))
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    parsed.createWorkOrder !== undefined &&
+    typeof parsed.createWorkOrder !== "boolean"
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const impact = incidentUpdateSafeText(parsed.impact, 800);
+  const sourceEntityType = incidentUpdateSafeText(parsed.sourceEntityType, 120);
+  const sourceEntityId = incidentUpdateSafeText(parsed.sourceEntityId, 160);
+  const note = incidentUpdateSafeText(parsed.note, 500);
+
+  return {
+    category: parsed.category as EnterpriseIncidentCategory,
+    ...(parsed.createWorkOrder !== undefined
+      ? { createWorkOrder: parsed.createWorkOrder }
+      : {}),
+    description,
+    ...(impact ? { impact } : {}),
+    ...(note ? { note } : {}),
+    ...(parsed.ownerRole ? { ownerRole: parsed.ownerRole as EnterpriseRole } : {}),
+    ...(ownerUserId ? { ownerUserId } : {}),
+    severity: parsed.severity as EnterpriseIncidentSeverity,
+    ...(sourceEntityId ? { sourceEntityId } : {}),
+    ...(sourceEntityType ? { sourceEntityType } : {}),
+    title
   };
 }
 
@@ -22217,6 +22354,229 @@ function enterpriseIncidentDueAt(createdAt: string, severity: EnterpriseIncident
     .toISOString();
 }
 
+function workerIncidentOwnerRole(category: EnterpriseIncidentCategory): EnterpriseRole {
+  return category === "ai_safety" || category === "content_delivery"
+    ? "curriculum_lead"
+    : "school_admin";
+}
+
+function workerIncidentNotificationSeverity(
+  severity: EnterpriseIncidentSeverity
+): WorkerAdminNotificationSeverity {
+  return severity === "sev1" || severity === "sev2" ? "critical" : "warning";
+}
+
+function workerIncidentPriority(severity: EnterpriseIncidentSeverity): LaunchWorkOrderPriority {
+  return severity === "sev1" ? "urgent" : severity === "sev2" ? "high" : "normal";
+}
+
+function workerIncidentStepDueAt(input: {
+  createdAt: string;
+  hours: number;
+}): string {
+  const createdTime = Date.parse(input.createdAt);
+  const baseTime = Number.isFinite(createdTime) ? createdTime : Date.now();
+
+  return new Date(baseTime + input.hours * 60 * 60 * 1000).toISOString();
+}
+
+function buildWorkerIncidentRunbookSteps(input: {
+  createdAt: string;
+  ownerRole: EnterpriseRole;
+  severity: EnterpriseIncidentSeverity;
+}): EnterpriseIncidentRunbookStep[] {
+  const acknowledgementHours =
+    input.severity === "sev1" ? 0.5 : input.severity === "sev2" ? 2 : 8;
+  const containmentHours =
+    input.severity === "sev1" ? 2 : input.severity === "sev2" ? 8 : 24;
+  const idSuffix = `${Date.parse(input.createdAt) || Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
+
+  return [
+    {
+      dueAt: workerIncidentStepDueAt({
+        createdAt: input.createdAt,
+        hours: acknowledgementHours
+      }),
+      id: `incident_step_ack_${idSuffix}`,
+      ownerRole: input.ownerRole,
+      status: "pending",
+      title: "Acknowledge and assign accountable owner"
+    },
+    {
+      dueAt: workerIncidentStepDueAt({
+        createdAt: input.createdAt,
+        hours: containmentHours
+      }),
+      id: `incident_step_contain_${idSuffix}`,
+      ownerRole: input.ownerRole,
+      status: "pending",
+      title: "Contain impact and document affected users"
+    },
+    {
+      dueAt: workerIncidentStepDueAt({
+        createdAt: input.createdAt,
+        hours: Math.max(containmentHours, 12)
+      }),
+      id: `incident_step_notify_${idSuffix}`,
+      ownerRole: "school_admin",
+      status: "pending",
+      title: "Notify internal stakeholders and customer owner"
+    },
+    {
+      dueAt: enterpriseIncidentDueAt(input.createdAt, input.severity),
+      id: `incident_step_remediate_${idSuffix}`,
+      ownerRole: input.ownerRole,
+      status: "pending",
+      title: "Remediate root cause and link evidence"
+    },
+    {
+      dueAt: workerIncidentStepDueAt({
+        createdAt: input.createdAt,
+        hours: enterpriseIncidentResolutionHours(input.severity) + 48
+      }),
+      id: `incident_step_postmortem_${idSuffix}`,
+      ownerRole: "school_admin",
+      status: "pending",
+      title: "Complete postmortem and prevention actions"
+    }
+  ];
+}
+
+function workerIncidentWorkOrderOrganizationUnit(
+  organizationUnits: WorkerOrganizationUnit[]
+): WorkerOrganizationUnit {
+  const activeUnits = organizationUnits.filter((unit) => unit.status !== "archived");
+  const unit =
+    activeUnits.find((candidate) => candidate.type === "district") ??
+    activeUnits[0];
+
+  if (!unit) {
+    throw new WorkerAuthorizationError(409, "incident_work_order_organization_unit_required");
+  }
+
+  return unit;
+}
+
+function workerIncidentNotification(input: {
+  incidentId: string;
+  now: string;
+  requestBody: WorkerEnterpriseIncidentCreateInput;
+  tenantExternalKey: string;
+}): WorkerAdminNotification {
+  const notificationId =
+    `notification_incident_${Date.parse(input.now) || Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
+
+  return {
+    category: "incident_response",
+    createdAt: input.now,
+    entityId: input.incidentId,
+    entityType: "enterprise_incident",
+    id: notificationId,
+    message: input.requestBody.note?.trim() || input.requestBody.description,
+    severity: workerIncidentNotificationSeverity(input.requestBody.severity),
+    status: "unread",
+    tenantId: input.tenantExternalKey,
+    title: `${input.requestBody.severity.toUpperCase()} incident: ${input.requestBody.title}`
+  };
+}
+
+function workerIncidentWorkOrder(input: {
+  incident: EnterpriseIncident;
+  now: string;
+  organizationUnit: WorkerOrganizationUnit;
+  tenantExternalKey: string;
+}): LaunchWorkOrder {
+  return {
+    assignmentHistory: [],
+    category: "incident_response",
+    createdAt: input.now,
+    description: `${input.incident.description} Impact: ${input.incident.impact}`,
+    dueAt: input.incident.dueAt,
+    escalationHistory: [],
+    escalationLevel: 0,
+    id: `launch_work_order_incident_${Date.parse(input.now) || Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
+    organizationUnitId: input.organizationUnit.id,
+    organizationUnitName: input.organizationUnit.name,
+    ownerName: input.incident.ownerName,
+    ownerUserId: input.incident.ownerUserId,
+    priority: workerIncidentPriority(input.incident.severity),
+    slaEvents: [],
+    slaStatus: "on_track",
+    sourceNotificationId: input.incident.notificationId,
+    status: "open",
+    tenantId: input.tenantExternalKey,
+    title: `Incident response: ${input.incident.title}`,
+    updatedAt: input.now
+  };
+}
+
+function buildWorkerIncidentCreateArtifacts(input: {
+  authority: WorkerSessionAuthority;
+  now: Date;
+  requestBody: WorkerEnterpriseIncidentCreateInput;
+  targetOwner?: WorkerEnterpriseIncidentTargetOwner;
+  tenantExternalKey: string;
+}): {
+  incident: EnterpriseIncident;
+  notification: WorkerAdminNotification;
+} {
+  const nowIso = input.now.toISOString();
+  const incidentId =
+    `incident_${Date.parse(nowIso) || Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
+  const ownerRole = input.requestBody.ownerRole ??
+    workerIncidentOwnerRole(input.requestBody.category);
+  const notification = workerIncidentNotification({
+    incidentId,
+    now: nowIso,
+    requestBody: input.requestBody,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const incident: EnterpriseIncident = {
+    category: input.requestBody.category,
+    createdAt: nowIso,
+    description: input.requestBody.description,
+    dueAt: enterpriseIncidentDueAt(nowIso, input.requestBody.severity),
+    id: incidentId,
+    impact: input.requestBody.impact ?? "Impact assessment pending.",
+    notificationId: notification.id,
+    ownerName: input.targetOwner?.name,
+    ownerRole,
+    ownerUserId: input.targetOwner?.id,
+    runbookSteps: buildWorkerIncidentRunbookSteps({
+      createdAt: nowIso,
+      ownerRole,
+      severity: input.requestBody.severity
+    }),
+    severity: input.requestBody.severity,
+    sourceEntityId: input.requestBody.sourceEntityId,
+    sourceEntityType: input.requestBody.sourceEntityType,
+    status: "open",
+    tenantId: input.tenantExternalKey,
+    timeline: [
+      {
+        actorId: input.authority.userExternalKey,
+        actorName: input.authority.userName,
+        createdAt: nowIso,
+        id: `incident_timeline_${Date.parse(nowIso) || Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
+        message:
+          input.requestBody.note?.trim() ||
+          "Incident opened from enterprise command center.",
+        type: "created"
+      }
+    ],
+    title: input.requestBody.title,
+    updatedAt: nowIso
+  };
+
+  return {
+    incident: {
+      ...incident,
+      slaStatus: enterpriseIncidentSlaStatus(incident)
+    },
+    notification
+  };
+}
+
 function workerEnterpriseIncidentRecordWrite(input: {
   incident: EnterpriseIncident;
   occurredAt: string;
@@ -22374,6 +22734,29 @@ function incidentRunbookUpdatedAuditMetadata(
     evidenceAttached: Boolean(requestBody.evidence?.trim()),
     runbookStepId: requestBody.runbookStepId ?? null,
     runbookStepStatus: requestBody.runbookStepStatus ?? null
+  };
+}
+
+function incidentWorkOrderCreatedAuditMetadata(
+  incident: EnterpriseIncident
+): Record<string, null | string> {
+  return {
+    category: incident.category,
+    incidentId: incident.id,
+    severity: incident.severity
+  };
+}
+
+function incidentCreatedAuditMetadata(input: {
+  incident: EnterpriseIncident;
+  workOrder?: LaunchWorkOrder;
+}): Record<string, null | string> {
+  return {
+    category: input.incident.category,
+    notificationId: input.incident.notificationId ?? null,
+    severity: input.incident.severity,
+    status: input.incident.status,
+    workOrderId: input.workOrder?.id ?? null
   };
 }
 
@@ -43977,6 +44360,204 @@ async function readEnterpriseIncidentQueueFromPostgres(input: {
   }
 }
 
+async function createEnterpriseIncidentInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerEnterpriseIncidentCreateInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  incident: EnterpriseIncident;
+  queue: EnterpriseIncidentQueueSummary;
+  workOrder?: LaunchWorkOrder;
+}> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const targetOwner = await resolveWorkerEnterpriseIncidentTargetOwner({
+      authority,
+      client,
+      requestBody: {
+        ...(input.requestBody.ownerUserId
+          ? { ownerUserId: input.requestBody.ownerUserId }
+          : {})
+      },
+      tenantUuid
+    });
+    const artifacts = buildWorkerIncidentCreateArtifacts({
+      authority,
+      now: input.now,
+      requestBody: input.requestBody,
+      targetOwner,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const nowIso = input.now.toISOString();
+    let incident = artifacts.incident;
+    let workOrder: LaunchWorkOrder | undefined;
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerAdminNotificationRecordWrite({
+        notification: artifacts.notification,
+        occurredAt: nowIso
+      }),
+      tenantUuid
+    });
+
+    if (input.requestBody.createWorkOrder !== false) {
+      const organizationUnitResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
+        tenantUuid
+      ]);
+      const organizationUnit = workerIncidentWorkOrderOrganizationUnit(
+        organizationUnitResult.rows.map(workerOrganizationUnitFromRow)
+      );
+      workOrder = workerIncidentWorkOrder({
+        incident,
+        now: nowIso,
+        organizationUnit,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      incident = {
+        ...incident,
+        workOrderId: workOrder.id
+      };
+      const organizationUnitUuid = await resolveLaunchWorkOrderOrganizationUnitUuid({
+        client,
+        organizationUnitId: organizationUnit.id,
+        tenantUuid
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        organizationUnitUuid,
+        record: workerLaunchWorkOrderRecordWrite({
+          occurredAt: nowIso,
+          workOrder
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "incident.work_order.created",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: workOrder.id,
+        entityType: "launch_work_order",
+        metadata: incidentWorkOrderCreatedAuditMetadata(incident),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerEnterpriseIncidentRecordWrite({
+        incident,
+        occurredAt: nowIso
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "incident.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: incident.id,
+      entityType: "enterprise_incident",
+      metadata: incidentCreatedAuditMetadata({ incident, workOrder }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    const queueResult = await client.query(incidentQueueReadModelSql, [tenantUuid]);
+    const queueIncidents = queueResult.rows
+      .map((row) =>
+        enterpriseIncidentFromRow(
+          enterpriseIncidentRowFromQueryRow(row),
+          input.tenantExternalKey
+        )
+      )
+      .filter((item) => item.id !== incident.id);
+    const queue = buildEnterpriseIncidentQueueSummary(
+      [incident, ...queueIncidents],
+      input.tenantExternalKey
+    );
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      incident,
+      queue,
+      ...(workOrder ? { workOrder } : {})
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "incident_create_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "incident_create_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function updateEnterpriseIncidentInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -55550,6 +56131,103 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "incident_queue_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/incidents", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.incidentCreateWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_incident_create_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await enterpriseIncidentCreateInputFromRequest(c.req.raw);
+      const result = await createEnterpriseIncidentInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result,
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "incident_create_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "incident_create_unavailable",
           requestId,
           success: false
         },
