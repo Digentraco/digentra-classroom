@@ -12124,6 +12124,16 @@ context compaction.
   `npm run verify:cloudflare-api-worker` passed 7/7; and `git diff --check`
   passed.
 
+- 2026-06-28: Docs commit `8054aa2` records the `b4010bb` direct assignment
+  creation Worker write-model migration across the Cloudflare production
+  runbook, production readiness gap report, hardening ledger, and security
+  baseline. The ledger now preserves the route, production-disabled feature flag,
+  PostgreSQL/RLS/session-authority behavior, `assignment.create` permission
+  boundary, classroom locking and teacher scope guards, optional approval
+  evidence verification, generated-resource upsert, assignment insert,
+  snapshot-less frontend/mobile hydration, verification evidence, route-count
+  delta, and remaining live-edge evidence boundary after context compaction.
+
 - 2026-06-28: Docs commit `fe5968b` records the `919dbd5` assignment
   submission review Worker write-model migration across the Cloudflare
   production runbook, production readiness gap report, hardening ledger, and
