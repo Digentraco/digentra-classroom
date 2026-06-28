@@ -32,6 +32,35 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the template governance update write route into the
+  Cloudflare/Hono API Worker as IMPL-014 (`959106e`). `PATCH
+  /api/enterprise/templates/:id/governance` is now production-disabled by
+  default behind `ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL`, refuses
+  enabled tenant-data Hyperdrive cache, missing Hyperdrive bindings, missing
+  tenant headers, malformed template ids, invalid JSON/content types, unknown
+  body fields, unsafe governance notes/tags/organization-unit ids, unsupported
+  governance/lifecycle/visibility values, empty change requests, missing
+  session authority, and missing `template.publish` before durable mutation.
+  The Worker transaction sets tenant RLS context, validates the presented
+  session token hash against PostgreSQL `enterprise_sessions`, locks the
+  `enterprise_resource_templates` row with `FOR UPDATE`, resolves explicit or
+  default organization-unit scope from PostgreSQL, blocks district-wide
+  promotion by non tenant-wide actors, writes allow-listed template/governance
+  JSONB and lifecycle fields, strips internal organization-unit parent ids from
+  storage/response payloads, and appends sealed `template.governance.updated`
+  audit metadata before commit. The frontend template governance API adapter now
+  hydrates snapshot-less Worker mutation results from the previous snapshot and
+  rejects malformed or secret-bearing template result payloads. Focused Worker
+  and frontend hydration coverage passed 546/546, full `npm run test:unit`
+  passed 384 files / 2933 tests, `npm run verify:cloudflare-api-worker` passed
+  with 141 canonical routes, 85 moved routes, and 56 missing write routes, and
+  `npm run typecheck -- --pretty false`, `npm run lint -- --max-warnings=0`,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check`
+  passed. Latest `@cloudflare/workers-types@4.20260628.1` still exposes
+  `Hyperdrive.connectionString`. No Cloudflare deployment, production flag
+  enablement, live Hyperdrive probe, or external mutation was performed.
+
 - 2026-06-28: Migrated the SSO configuration update write route into the
   Cloudflare/Hono API Worker as IMPL-013 (`1bb12c2`). `PATCH
   /api/enterprise/sso` is now production-disabled by default behind
