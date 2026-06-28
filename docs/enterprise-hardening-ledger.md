@@ -32,6 +32,17 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Docs commit `496da7d` records the `790dae1` tenant health review
+  Worker write-model migration across the Cloudflare production runbook,
+  production readiness gap report, hardening ledger, and security baseline. The
+  ledger now preserves the route, production-disabled feature flag,
+  PostgreSQL/RLS/session-authority behavior, `implementation.manage`
+  permission boundary, empty-body validation, digest-verified singleton
+  `tenant_health` operational-record locking, malformed payload refusal,
+  notification evidence, sealed audit evidence, frontend/mobile snapshot
+  refresh hydration, verification evidence, route-count delta, and remaining
+  live-edge evidence boundary after context compaction.
+
 - 2026-06-28: Migrated the tenant health review write route into the
   Cloudflare/Hono API Worker in commit `790dae1`. `POST
   /api/enterprise/customer-success/health-review` is production-disabled by
