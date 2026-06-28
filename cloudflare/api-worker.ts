@@ -124,6 +124,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL?: string;
+  ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL?: string;
   ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_USAGE_REPORT_READ_MODEL?: string;
   ENTERPRISE_METRICS_ACCESS_TOKEN?: string;
@@ -248,6 +249,7 @@ type ApiWorkerConfig = {
   supportSlaReadModelEnabled: boolean;
   templateGovernanceWriteModelEnabled: boolean;
   templateLineageReadModelEnabled: boolean;
+  templateUseWriteModelEnabled: boolean;
   tenantDataHyperdriveCacheDisabled: boolean;
   trustEvidenceReadModelEnabled: boolean;
   usageReportReadModelEnabled: boolean;
@@ -348,6 +350,7 @@ type SessionPolicyExceptionRiskLevel = "medium" | "high" | "critical";
 type TemplateVisibility = "private" | "school" | "district";
 type TemplateLifecycleStatus = "published" | "needs_review" | "archived";
 type TemplateGovernanceStatus = "school_safe" | "needs_review" | "blocked";
+type TemplateUseContext = "preview" | "resource_creation" | "assignment" | "export";
 type AssignmentStatus = "draft" | "assigned" | "in_progress" | "submitted" | "reviewed" | "closed";
 type AssignmentDeliveryStatus = "not_ready" | "ready" | "delivered" | "closed" | "blocked";
 type AssignmentLmsSyncStatus = "not_synced" | "synced" | "failed";
@@ -3320,6 +3323,10 @@ type WorkerTemplateGovernanceInput = {
   visibility?: TemplateVisibility;
 };
 
+type WorkerTemplateUseInput = {
+  useContext: TemplateUseContext;
+};
+
 type ApprovalStatusInput = {
   status: ApprovalStatus;
 };
@@ -3548,6 +3555,12 @@ const templateGovernanceStatuses = new Set<TemplateGovernanceStatus>([
   "school_safe",
   "needs_review",
   "blocked"
+]);
+const templateUseContexts = new Set<TemplateUseContext>([
+  "preview",
+  "resource_creation",
+  "assignment",
+  "export"
 ]);
 const assignmentStatuses = new Set<AssignmentStatus>([
   "draft",
@@ -6753,6 +6766,15 @@ WHERE templates.tenant_id = $1
   AND templates.deleted_at IS NULL
 RETURNING templates.external_key
 `;
+const templateUseTemplateUpdateSql = `
+UPDATE enterprise_resource_templates templates
+SET template = $3::jsonb,
+  updated_at = $4::timestamptz
+WHERE templates.tenant_id = $1
+  AND templates.external_key = $2
+  AND templates.deleted_at IS NULL
+RETURNING templates.external_key
+`;
 const templateLineageTemplateReadModelSql = `
 SELECT templates.id::text, templates.external_key,
   owners.external_key AS owner_external_key,
@@ -7297,6 +7319,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     templateLineageReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL,
+      false
+    ),
+    templateUseWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL,
       false
     ),
     tenantDataHyperdriveCacheDisabled: boolEnabled(
@@ -8518,6 +8544,54 @@ async function templateGovernanceInputFromRequest(
   }
 
   return input;
+}
+
+async function templateUseInputFromRequest(request: Request): Promise<WorkerTemplateUseInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 1024) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 1024) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (keys.some((key) => key !== "useContext")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const useContext = parsed.useContext ?? "preview";
+
+  if (!templateUseContexts.has(useContext as TemplateUseContext)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    useContext: useContext as TemplateUseContext
+  };
 }
 
 async function policyViolationStatusInputFromRequest(
@@ -13040,6 +13114,147 @@ async function updateTemplateGovernanceInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "template_governance_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function recordTemplateUseInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerTemplateUseInput;
+  requestId: string;
+  templateId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerTemplateLibraryItem> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "resource.generate",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const templateResult = await client.query(templateGovernanceTemplateForUpdateSql, [
+      tenantUuid,
+      input.templateId
+    ]);
+    const templateRow = templateResult.rows[0];
+
+    if (!templateRow) {
+      throw new WorkerAuthorizationError(404, "template_not_found");
+    }
+
+    const currentTemplate = templateLineageTemplateFromRow(
+      templateRow,
+      input.tenantExternalKey
+    );
+
+    assertTemplateUsableByAuthority({
+      authority,
+      template: currentTemplate
+    });
+
+    const nowIso = input.now.toISOString();
+    const storedTemplate = templateUseStoredTemplate({
+      authority,
+      currentTemplate,
+      now: nowIso
+    });
+    const updateResult = await client.query(templateUseTemplateUpdateSql, [
+      tenantUuid,
+      input.templateId,
+      storedTemplate,
+      nowIso
+    ]);
+
+    if (!updateResult.rows[0]) {
+      throw new WorkerAuthorizationError(404, "template_not_found");
+    }
+
+    const updatedTemplate = templateLineageTemplateFromRow(
+      {
+        ...templateRow,
+        template: storedTemplate,
+        updated_at: nowIso
+      },
+      input.tenantExternalKey
+    );
+
+    await appendWorkerAuditLogEntry({
+      action: "template.used",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: updatedTemplate.id,
+      entityType: "template",
+      metadata: templateUseAuditMetadata({
+        requestBody: input.requestBody,
+        template: updatedTemplate
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return updatedTemplate;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "template_use_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "template_use_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -20638,6 +20853,59 @@ function templateGovernanceAuditMetadata(input: {
     organizationUnitId: input.organizationUnitId ?? null,
     updatedAt: input.now,
     version: input.template.version,
+    visibility: input.template.visibility
+  };
+}
+
+function templateUsePayloadError(
+  status: 400 | 401 | 403 | 404 | 409 | 503,
+  code: string
+): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(status, code);
+}
+
+function assertTemplateUsableByAuthority(input: {
+  authority: WorkerSessionAuthority;
+  template: WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+}): void {
+  if (!workerTemplateVisibleToAuthority(input)) {
+    throw templateUsePayloadError(403, "template_not_visible");
+  }
+
+  if (
+    input.template.lifecycleStatus === "archived" ||
+    input.template.governanceStatus === "blocked"
+  ) {
+    throw templateUsePayloadError(409, "template_unavailable");
+  }
+}
+
+function templateUseStoredTemplate(input: {
+  authority: WorkerSessionAuthority;
+  currentTemplate: WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+  now: string;
+}): Record<string, unknown> {
+  const {
+    organizationUnitParentId: _organizationUnitParentId,
+    ...currentTemplate
+  } = input.currentTemplate;
+
+  return {
+    ...currentTemplate,
+    lastUsedAt: input.now,
+    lastUsedByName: input.authority.userName,
+    updatedAt: input.now,
+    usageCount: currentTemplate.usageCount + 1
+  };
+}
+
+function templateUseAuditMetadata(input: {
+  requestBody: WorkerTemplateUseInput;
+  template: WorkerTemplateLibraryItem;
+}): Record<string, string | null> {
+  return {
+    organizationUnitId: input.template.organizationUnitId ?? null,
+    useContext: input.requestBody.useContext,
     visibility: input.template.visibility
   };
 }
@@ -39996,6 +40264,108 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "generated_resources_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/templates/:id/use", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.templateUseWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_template_use_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const templateId = workerPathParam(c.req.param("id"));
+      const requestBody = await templateUseInputFromRequest(c.req.raw);
+      const template = await recordTemplateUseInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        templateId,
+        tenantExternalKey
+      });
+      const {
+        organizationUnitParentId: _organizationUnitParentId,
+        ...publicTemplate
+      } = template as WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+
+      return c.json({
+        result: {
+          template: publicTemplate
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "template_use_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "template_use_unavailable",
           requestId,
           success: false
         },

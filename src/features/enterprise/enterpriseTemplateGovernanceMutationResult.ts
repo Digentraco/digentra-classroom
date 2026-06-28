@@ -8,6 +8,9 @@ export type EnterpriseTemplateGovernanceMutationWireResult = {
   template?: TemplateLibraryItem;
 };
 
+export type EnterpriseTemplateMutationWireResult =
+  EnterpriseTemplateGovernanceMutationWireResult;
+
 const templateGovernanceAllowedKeys = new Set([
   "approved",
   "approvedVersion",
@@ -100,9 +103,9 @@ function isTemplateLibraryItem(value: unknown): value is TemplateLibraryItem {
   );
 }
 
-export function hydrateEnterpriseTemplateGovernanceMutationResult(
+export function hydrateEnterpriseTemplateMutationResult(
   previousSnapshot: EnterpriseSnapshot,
-  result: EnterpriseTemplateGovernanceMutationWireResult
+  result: EnterpriseTemplateMutationWireResult
 ): EnterpriseSnapshot {
   if (isEnterpriseSnapshot(result.snapshot)) {
     return result.snapshot;
@@ -119,3 +122,6 @@ export function hydrateEnterpriseTemplateGovernanceMutationResult(
     )
   };
 }
+
+export const hydrateEnterpriseTemplateGovernanceMutationResult =
+  hydrateEnterpriseTemplateMutationResult;

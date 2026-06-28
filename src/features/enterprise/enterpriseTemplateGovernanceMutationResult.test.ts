@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "./mockEnterpriseData";
-import { hydrateEnterpriseTemplateGovernanceMutationResult } from "./enterpriseTemplateGovernanceMutationResult";
+import {
+  hydrateEnterpriseTemplateGovernanceMutationResult,
+  hydrateEnterpriseTemplateMutationResult
+} from "./enterpriseTemplateGovernanceMutationResult";
 import type { EnterpriseSnapshot } from "./types";
 
 function cloneSnapshot(): EnterpriseSnapshot {
@@ -39,6 +42,26 @@ describe("hydrate enterprise template governance mutation result", () => {
     };
 
     const hydrated = hydrateEnterpriseTemplateGovernanceMutationResult(previousSnapshot, {
+      template
+    });
+
+    expect(hydrated.templates.find((candidate) => candidate.id === template.id)).toEqual(template);
+    expect(hydrated.templates.length).toBe(previousSnapshot.templates.length);
+    expect(hydrated.tenant).toBe(previousSnapshot.tenant);
+    expect(hydrated.user).toBe(previousSnapshot.user);
+  });
+
+  it("hydrates snapshot-less Worker template use mutation results", () => {
+    const previousSnapshot = cloneSnapshot();
+    const existingTemplate = previousSnapshot.templates[0];
+    const template = {
+      ...existingTemplate,
+      lastUsedAt: "2026-06-28T04:00:00.000Z",
+      lastUsedByName: "Northview Teacher",
+      usageCount: existingTemplate.usageCount + 1
+    };
+
+    const hydrated = hydrateEnterpriseTemplateMutationResult(previousSnapshot, {
       template
     });
 
