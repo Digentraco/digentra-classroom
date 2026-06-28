@@ -78,6 +78,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL?: string;
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL?: string;
+  ENABLE_WORKER_DATA_EXPORT_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL?: string;
@@ -218,6 +219,7 @@ type ApiWorkerConfig = {
   continuityReadModelEnabled: boolean;
   customerSuccessMilestoneWriteModelEnabled: boolean;
   curriculumStandardWriteModelEnabled: boolean;
+  dataExportCreateWriteModelEnabled: boolean;
   dataSubjectRequestCreateWriteModelEnabled: boolean;
   dataSubjectRequestStatusWriteModelEnabled: boolean;
   generatedResourcesReadModelEnabled: boolean;
@@ -788,6 +790,9 @@ type WorkerPlanLimitMetric =
 type WorkerPlanLimitEventStatus = "warning" | "blocked" | "resolved";
 type DataSubjectRequestType = "access" | "export" | "correction" | "deletion";
 type DataSubjectRequestStatus = "open" | "in_review" | "fulfilled" | "rejected";
+type DataExportScope = "tenant" | "resources" | "students" | "audit";
+type DataExportFormat = "json" | "csv";
+type DataExportStatus = "queued" | "completed" | "failed";
 type PolicyAction =
   | "resource.generate"
   | "resource.share"
@@ -3495,6 +3500,29 @@ type WorkerDataSubjectRequestStatusInput = {
   status: DataSubjectRequestStatus;
 };
 
+type WorkerDataExportCreateInput = {
+  format: DataExportFormat;
+  organizationUnitId?: string;
+  scope: DataExportScope;
+  studentId?: string;
+};
+
+type WorkerDataExport = {
+  completedAt: string;
+  createdAt: string;
+  downloadUrl: string;
+  format: DataExportFormat;
+  id: string;
+  organizationUnitId?: string;
+  recordCount: number;
+  requestedById: string;
+  requestedByName: string;
+  scope: DataExportScope;
+  status: DataExportStatus;
+  studentId?: string;
+  tenantId: string;
+};
+
 type WorkerTemplateGovernanceInput = {
   governanceNote?: string;
   governanceStatus?: TemplateGovernanceStatus;
@@ -4309,6 +4337,13 @@ const dataSubjectRequestTypes = new Set<DataSubjectRequestType>([
   "correction",
   "deletion"
 ]);
+const dataExportScopes = new Set<DataExportScope>([
+  "tenant",
+  "resources",
+  "students",
+  "audit"
+]);
+const dataExportFormats = new Set<DataExportFormat>(["json", "csv"]);
 const policyViolationStatuses = new Set<PolicyViolationStatus>([
   "open",
   "acknowledged",
@@ -7190,6 +7225,120 @@ WHERE users.tenant_id = $1
 LIMIT 1
 FOR UPDATE OF users
 `;
+const dataExportStudentForScopeSql = `
+/* data_export_student_for_scope */
+SELECT users.external_key AS student_external_key
+FROM enterprise_users users
+WHERE users.tenant_id = $1
+  AND users.external_key = $2
+  AND users.user_type = 'student'
+  AND users.deleted_at IS NULL
+LIMIT 1
+FOR UPDATE OF users
+`;
+const dataExportOrganizationUnitForScopeSql = `
+/* data_export_organization_unit_for_scope */
+SELECT organization_units.external_key AS organization_unit_external_key
+FROM enterprise_organization_units organization_units
+WHERE organization_units.tenant_id = $1
+  AND organization_units.external_key = $2
+  AND organization_units.deleted_at IS NULL
+LIMIT 1
+FOR UPDATE OF organization_units
+`;
+const dataExportStudentsRecordCountSql = `
+/* data_export_students_record_count */
+SELECT COUNT(*)::int AS record_count
+FROM enterprise_users users
+LEFT JOIN enterprise_organization_units organization_units
+  ON organization_units.id = users.organization_unit_id
+  AND organization_units.tenant_id = users.tenant_id
+  AND organization_units.deleted_at IS NULL
+WHERE users.tenant_id = $1
+  AND users.user_type = 'student'
+  AND users.deleted_at IS NULL
+  AND ($2::text IS NULL OR users.external_key = $2)
+  AND ($3::text IS NULL OR organization_units.external_key = $3)
+`;
+const dataExportResourcesRecordCountSql = `
+/* data_export_resources_record_count */
+SELECT (
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_assignments assignments
+    WHERE assignments.tenant_id = $1
+      AND assignments.resource_id IS NOT NULL
+      AND assignments.deleted_at IS NULL
+  ) +
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_resource_templates templates
+    WHERE templates.tenant_id = $1
+      AND templates.deleted_at IS NULL
+  )
+)::int AS record_count
+`;
+const dataExportAuditRecordCountSql = `
+/* data_export_audit_record_count */
+SELECT (
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_policy_decisions decisions
+    WHERE decisions.tenant_id = $1
+  ) +
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_operational_records records
+    WHERE records.tenant_id = $1
+      AND records.record_type = 'policy_violation'
+      AND records.deleted_at IS NULL
+  )
+)::int AS record_count
+`;
+const dataExportTenantRecordCountSql = `
+/* data_export_tenant_record_count */
+SELECT (
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_users users
+    WHERE users.tenant_id = $1
+      AND users.user_type = 'staff'
+      AND users.deleted_at IS NULL
+  ) +
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_users users
+    WHERE users.tenant_id = $1
+      AND users.user_type = 'student'
+      AND users.deleted_at IS NULL
+  ) +
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_classrooms classrooms
+    WHERE classrooms.tenant_id = $1
+      AND classrooms.deleted_at IS NULL
+  ) +
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_assignments assignments
+    WHERE assignments.tenant_id = $1
+      AND assignments.deleted_at IS NULL
+  ) +
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_operational_records records
+    WHERE records.tenant_id = $1
+      AND records.record_type = 'approval_request'
+      AND records.deleted_at IS NULL
+  ) +
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_resource_templates templates
+    WHERE templates.tenant_id = $1
+      AND templates.deleted_at IS NULL
+  )
+)::int AS record_count
+`;
 const curriculumStandardForUpdateSql = `
 SELECT records.external_key, records.record_type, records.status, records.title,
   records.payload, records.payload_sha256, records.payload_integrity_version,
@@ -8265,6 +8414,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     curriculumStandardWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL,
+      false
+    ),
+    dataExportCreateWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_DATA_EXPORT_CREATE_WRITE_MODEL,
       false
     ),
     dataSubjectRequestCreateWriteModelEnabled: boolEnabled(
@@ -9608,6 +9761,86 @@ async function dataSubjectRequestCreateInputFromRequest(
     requestType: parsed.requestType as DataSubjectRequestType,
     requesterName: dataSubjectRequestCreateInputText(parsed.requesterName, 120),
     studentId: workerStudentIdentifier(parsed.studentId)
+  };
+}
+
+async function dataExportCreateInputFromRequest(
+  request: Request
+): Promise<WorkerDataExportCreateInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) =>
+      key !== "format" &&
+      key !== "organizationUnitId" &&
+      key !== "scope" &&
+      key !== "studentId"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  assertNoOutboxSecretFields(
+    parsed,
+    () => new WorkerAuthorizationError(400, "invalid_request_body")
+  );
+
+  if (!dataExportScopes.has(parsed.scope as DataExportScope)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!dataExportFormats.has(parsed.format as DataExportFormat)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const studentId = parsed.studentId === undefined || parsed.studentId === null || parsed.studentId === ""
+    ? undefined
+    : workerStudentIdentifier(parsed.studentId);
+  const organizationUnitId =
+    parsed.organizationUnitId === undefined ||
+    parsed.organizationUnitId === null ||
+    parsed.organizationUnitId === ""
+      ? undefined
+      : workerStudentIdentifier(parsed.organizationUnitId);
+
+  if ((studentId || organizationUnitId) && parsed.scope !== "students") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (studentId && organizationUnitId) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    format: parsed.format as DataExportFormat,
+    ...(organizationUnitId ? { organizationUnitId } : {}),
+    scope: parsed.scope as DataExportScope,
+    ...(studentId ? { studentId } : {})
   };
 }
 
@@ -18054,6 +18287,159 @@ function implementationChecklistAuditMetadata(
     category: item.category,
     required: item.required,
     status: request.status
+  };
+}
+
+function generatedWorkerDataExportExternalKey(): string {
+  return `export_${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`;
+}
+
+function workerDataExportRecordCount(value: unknown): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.max(0, Math.trunc(value));
+  }
+
+  if (typeof value === "string" && /^[0-9]+$/.test(value)) {
+    return Math.max(0, Number.parseInt(value, 10));
+  }
+
+  throw new WorkerAuthorizationError(503, "data_export_record_count_unavailable");
+}
+
+async function assertWorkerDataExportScopeReferences(input: {
+  client: PostgresClientLike;
+  requestBody: WorkerDataExportCreateInput;
+  tenantUuid: string;
+}): Promise<void> {
+  if (input.requestBody.studentId) {
+    const result = await input.client.query(dataExportStudentForScopeSql, [
+      input.tenantUuid,
+      input.requestBody.studentId
+    ]);
+
+    if (!result.rows[0]) {
+      throw new WorkerAuthorizationError(404, "data_export_student_not_found");
+    }
+  }
+
+  if (input.requestBody.organizationUnitId) {
+    const result = await input.client.query(dataExportOrganizationUnitForScopeSql, [
+      input.tenantUuid,
+      input.requestBody.organizationUnitId
+    ]);
+
+    if (!result.rows[0]) {
+      throw new WorkerAuthorizationError(404, "data_export_organization_unit_not_found");
+    }
+  }
+}
+
+async function readWorkerDataExportRecordCount(input: {
+  client: PostgresClientLike;
+  requestBody: WorkerDataExportCreateInput;
+  tenantUuid: string;
+}): Promise<number> {
+  if (input.requestBody.scope === "students") {
+    const result = await input.client.query(dataExportStudentsRecordCountSql, [
+      input.tenantUuid,
+      input.requestBody.studentId ?? null,
+      input.requestBody.organizationUnitId ?? null
+    ]);
+
+    return workerDataExportRecordCount(result.rows[0]?.record_count);
+  }
+
+  if (input.requestBody.scope === "resources") {
+    const result = await input.client.query(dataExportResourcesRecordCountSql, [
+      input.tenantUuid
+    ]);
+
+    return workerDataExportRecordCount(result.rows[0]?.record_count);
+  }
+
+  if (input.requestBody.scope === "audit") {
+    const result = await input.client.query(dataExportAuditRecordCountSql, [
+      input.tenantUuid
+    ]);
+
+    return workerDataExportRecordCount(result.rows[0]?.record_count);
+  }
+
+  const result = await input.client.query(dataExportTenantRecordCountSql, [
+    input.tenantUuid
+  ]);
+
+  return workerDataExportRecordCount(result.rows[0]?.record_count);
+}
+
+function buildWorkerDataExport(input: {
+  authority: WorkerSessionAuthority;
+  id: string;
+  now: string;
+  recordCount: number;
+  requestBody: WorkerDataExportCreateInput;
+  tenantExternalKey: string;
+}): WorkerDataExport {
+  return {
+    completedAt: input.now,
+    createdAt: input.now,
+    downloadUrl: `digentra://exports/${input.tenantExternalKey}/${input.id}.${input.requestBody.format}`,
+    format: input.requestBody.format,
+    id: input.id,
+    ...(input.requestBody.organizationUnitId
+      ? { organizationUnitId: input.requestBody.organizationUnitId }
+      : {}),
+    recordCount: input.recordCount,
+    requestedById: input.authority.userExternalKey,
+    requestedByName: input.authority.userName,
+    scope: input.requestBody.scope,
+    status: "completed",
+    ...(input.requestBody.studentId ? { studentId: input.requestBody.studentId } : {}),
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function workerDataExportRecordWrite(input: {
+  dataExport: WorkerDataExport;
+  occurredAt: string;
+}): WorkerOperationalRecordWrite {
+  return {
+    completedAt: input.dataExport.completedAt,
+    externalKey: input.dataExport.id,
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: { ...input.dataExport },
+    recordType: "data_export",
+    relatedEntityId:
+      input.dataExport.studentId ?? input.dataExport.organizationUnitId ?? input.dataExport.scope,
+    relatedEntityType: input.dataExport.studentId
+      ? "student"
+      : input.dataExport.organizationUnitId
+        ? "organization_unit"
+        : "data_export_scope",
+    status: input.dataExport.status,
+    title: `Data export: ${input.dataExport.scope}`
+  };
+}
+
+function dataExportCompletedAuditMetadata(
+  dataExport: WorkerDataExport
+): Record<string, string | number | boolean | null> {
+  return {
+    format: dataExport.format,
+    recordCount: dataExport.recordCount,
+    scope: dataExport.scope
+  };
+}
+
+function dataExportRequestedAuditMetadata(
+  dataExport: WorkerDataExport
+): Record<string, string | number | boolean | null> {
+  return {
+    format: dataExport.format,
+    organizationUnitId: dataExport.organizationUnitId ?? null,
+    scope: dataExport.scope,
+    studentId: dataExport.studentId ?? null
   };
 }
 
@@ -29906,6 +30292,138 @@ async function updateImplementationChecklistItemInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "implementation_checklist_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function createDataExportInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerDataExportCreateInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerDataExport> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "data.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+    await assertWorkerDataExportScopeReferences({
+      client,
+      requestBody: input.requestBody,
+      tenantUuid
+    });
+
+    const recordCount = await readWorkerDataExportRecordCount({
+      client,
+      requestBody: input.requestBody,
+      tenantUuid
+    });
+    const occurredAt = input.now.toISOString();
+    const dataExport = buildWorkerDataExport({
+      authority,
+      id: generatedWorkerDataExportExternalKey(),
+      now: occurredAt,
+      recordCount,
+      requestBody: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerDataExportRecordWrite({
+        dataExport,
+        occurredAt
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "data.export.completed",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: dataExport.id,
+      entityType: "data_export",
+      metadata: dataExportCompletedAuditMetadata(dataExport),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "data.export.requested",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: dataExport.id,
+      entityType: "data_export",
+      metadata: dataExportRequestedAuditMetadata(dataExport),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return dataExport;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "data_export_create_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "data_export_create_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -51971,6 +52489,105 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "implementation_checklist_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/data-governance/exports", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.dataExportCreateWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_data_export_create_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await dataExportCreateInputFromRequest(c.req.raw);
+      const dataExport = await createDataExportInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result: {
+            export: dataExport
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "data_export_create_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "data_export_create_unavailable",
           requestId,
           success: false
         },
