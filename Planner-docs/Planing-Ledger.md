@@ -35,7 +35,7 @@ This ledger records CodexQB planning and future implementation continuity for Di
 | Planner-docs/Faz-1-Plans/Faz1.2-continuity-ledger-goal-queue.md | draft | ready | PLAN-002 | none | Step 2 generated from user goal chaining request | none | none | Execute or audit in Step 3 | none | 2026-06-28 |
 | Planner-docs/Faz-2-Plans/Faz2.1-worker-route-matrix.md | draft | ready | PLAN-002 | none | Worker contract and API contract evidence | none | none | Execute or audit in Step 3 | none | 2026-06-28 |
 | Planner-docs/Faz-2-Plans/Faz2.2-first-write-slice-selection.md | draft | ready | PLAN-002 | none | Worker missing-write route list | none | none | Execute or audit in Step 3 | none | 2026-06-28 |
-| Planner-docs/Faz-2-Plans/Faz2.3-worker-slice-execution-contract.md | draft | verified | PLAN-002 | IMPL-001, IMPL-002, IMPL-003, IMPL-004 | Worker migration invariants and route tests | `PATCH /api/enterprise/launch-work-orders/:id`, `POST /api/enterprise/launch-work-orders/sla-review`, `POST /api/enterprise/launch-work-orders/sla-monitor`, and `PATCH /api/enterprise/launch-operations-policy` Worker write routes added and verified | none | Continue next READY write-route slice or re-audit if plan changes | none | 2026-06-28 |
+| Planner-docs/Faz-2-Plans/Faz2.3-worker-slice-execution-contract.md | draft | verified | PLAN-002 | IMPL-001, IMPL-002, IMPL-003, IMPL-004, IMPL-005 | Worker migration invariants and route tests | `PATCH /api/enterprise/launch-work-orders/:id`, `POST /api/enterprise/launch-work-orders/sla-review`, `POST /api/enterprise/launch-work-orders/sla-monitor`, `PATCH /api/enterprise/launch-operations-policy`, and `POST /api/enterprise/students` Worker write routes added and verified | none | Continue next READY write-route slice or re-audit if plan changes | none | 2026-06-28 |
 
 ## 5. Planning Evidence
 
@@ -80,6 +80,15 @@ This ledger records CodexQB planning and future implementation continuity for Di
 - `git diff --check` passed after IMPL-004 on 2026-06-28 local time.
 - `npm run test` passed with 380/380 files and 2838/2838 tests after IMPL-004 on 2026-06-28 local time.
 - `npm audit` found 0 vulnerabilities after IMPL-004 on 2026-06-28 local time.
+- `npm run test:unit -- cloudflare/api-worker.test.ts src/features/enterprise/enterpriseStudentMutationResult.test.ts src/features/enterprise/enterpriseLocalStudentCreation.test.ts` passed with 3/3 files and 614/614 tests after IMPL-005 on 2026-06-28 local time.
+- `npm run verify:cloudflare-api-worker` passed with 141 canonical routes, 93 moved routes, and 48 missing write routes after IMPL-005 on 2026-06-28 local time.
+- `npm run typecheck` passed after IMPL-005 on 2026-06-28 local time.
+- `npm run lint -- --max-warnings=0` passed after IMPL-005 on 2026-06-28 local time.
+- `npm run verify:enterprise-security-baseline` passed after IMPL-005 on 2026-06-28 local time.
+- `npm run verify:enterprise-continuity-ledger` passed before docs logging after IMPL-005 on 2026-06-28 local time.
+- `git diff --check` passed after IMPL-005 on 2026-06-28 local time.
+- `npm run test` passed with 387/387 files and 3017/3017 tests after IMPL-005 on 2026-06-28 local time.
+- `npm audit` found 0 vulnerabilities after IMPL-005 on 2026-06-28 local time.
 
 ## 6. Implementation Evidence
 
@@ -95,6 +104,9 @@ candidate group: `POST /api/enterprise/launch-work-orders/sla-monitor`.
 IMPL-004 implemented the next launch operations settings route from the Phase 2
 READY queue: `PATCH /api/enterprise/launch-operations-policy`.
 
+IMPL-005 implemented the roster student account creation route:
+`POST /api/enterprise/students`.
+
 ## 7. Implementation Runs
 
 | Run ID | Date | Scope | Files | Verification | Status |
@@ -103,10 +115,11 @@ READY queue: `PATCH /api/enterprise/launch-operations-policy`.
 | IMPL-002 | 2026-06-28 | Phase 2 Worker route migration: launch work-order SLA review write slice | `cloudflare/api-worker.ts`, `cloudflare/api-worker.test.ts`, `scripts/verify/cloudflare-api-worker-contract.mjs`, `wrangler.api.jsonc`, `docs/enterprise-hardening-ledger.md`, `docs/enterprise-security-baseline.md`, `Planner-docs/Planing-Ledger.md` | `npm run test:unit -- cloudflare/api-worker.test.ts`; `npm run verify:cloudflare-api-worker`; `npm run typecheck`; `npm run verify:enterprise-security-baseline`; `npm run verify:enterprise-continuity-ledger`; `npm run lint`; `git diff --check`; `npm run test`; `npm audit` | verified |
 | IMPL-003 | 2026-06-28 | Phase 2 Worker route migration: launch SLA monitor write slice | `cloudflare/api-worker.ts`, `cloudflare/api-worker.test.ts`, `scripts/verify/cloudflare-api-worker-contract.mjs`, `wrangler.api.jsonc`, `docs/enterprise-hardening-ledger.md`, `docs/enterprise-security-baseline.md`, `Planner-docs/Planing-Ledger.md` | `npm run test:unit -- cloudflare/api-worker.test.ts`; `npm run verify:cloudflare-api-worker`; `npm run typecheck`; `npm run verify:enterprise-security-baseline`; `npm run verify:enterprise-continuity-ledger`; `npm run lint`; `git diff --check`; `npm run test`; `npm audit` | verified |
 | IMPL-004 | 2026-06-28 | Phase 2 Worker route migration: launch operations policy write slice | `cloudflare/api-worker.ts`, `cloudflare/api-worker.test.ts`, `scripts/verify/cloudflare-api-worker-contract.mjs`, `wrangler.api.jsonc`, `docs/enterprise-hardening-ledger.md`, `docs/enterprise-security-baseline.md`, `Planner-docs/Planing-Ledger.md` | `npm run test:unit -- cloudflare/api-worker.test.ts`; `npm run verify:cloudflare-api-worker`; `npm run typecheck`; `npm run verify:enterprise-security-baseline`; `npm run verify:enterprise-continuity-ledger`; `npm run lint`; `git diff --check`; `npm run test`; `npm audit` | verified |
+| IMPL-005 | 2026-06-28 | Phase 2 Worker route migration: student account creation write slice | `cloudflare/api-worker.ts`, `cloudflare/api-worker.test.ts`, `scripts/verify/cloudflare-api-worker-contract.mjs`, `src/features/enterprise/enterpriseApiLearning.ts`, `src/features/enterprise/enterpriseStoreTenantActions.ts`, `src/features/enterprise/enterpriseStudentMutationResult.ts`, `wrangler.api.jsonc`, `wrangler.jsonc`, `docs/enterprise-cloudflare-production.md`, `docs/enterprise-production-readiness-gap-report.md`, `docs/enterprise-hardening-ledger.md`, `docs/enterprise-security-baseline.md`, `Planner-docs/Planing-Ledger.md` | `npm run test:unit -- cloudflare/api-worker.test.ts src/features/enterprise/enterpriseStudentMutationResult.test.ts src/features/enterprise/enterpriseLocalStudentCreation.test.ts`; `npm run verify:cloudflare-api-worker`; `npm run typecheck`; `npm run lint -- --max-warnings=0`; `npm run verify:enterprise-security-baseline`; `npm run verify:enterprise-continuity-ledger`; `git diff --check`; `npm run test`; `npm run audit` | verified |
 
 ## 8. Current State Snapshot
 
-Current planning state: Step 2 Wave 1 focuses on planning continuity and Cloudflare/Hono Worker route migration. The current verified migration state has 141 canonical routes, 75 moved routes, and 66 missing write routes. The launch work-order lifecycle candidate group and launch operations policy settings write route are now migrated locally; the main next implementation candidate should come from the remaining READY write-route queue, not a live external deployment.
+Current planning state: Step 2 Wave 1 focuses on planning continuity and Cloudflare/Hono Worker route migration. The current verified migration state has 141 canonical routes, 93 moved routes, and 48 missing write routes. The student creation write route is now migrated locally with snapshot-less frontend/mobile hydration; the main next implementation candidate should come from the remaining READY write-route queue, not a live external deployment.
 
 ## 9. Replanning Inputs
 

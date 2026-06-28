@@ -139,6 +139,21 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `43182b7` moved `POST /api/enterprise/students` into the
+  Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL=false` in production config, refuses
+  tenant-data Hyperdrive query caching, validates session authority against
+  PostgreSQL `enterprise_sessions`, requires `roster.manage`, locks classroom
+  authority, rejects classroom/organization-unit mismatches, verifies live
+  plan-usage student capacity, writes `enterprise_users`,
+  `enterprise_user_roles`, classroom student count, and sealed
+  `student.created` audit evidence in one transaction, and returns a narrow
+  snapshot-less student response for frontend/mobile hydration. The local
+  contract now reports 141 canonical routes, 93 moved routes, and 48 missing
+  write routes. Remaining closure is unchanged: no production flag enablement,
+  external Worker deploy, live Hyperdrive probe, or protected live edge/session
+  authority evidence has been captured for this route yet.
+
 - 2026-06-26: Commit `2272eee` added the production-disabled Queue producer
   handoff for `POST /api/enterprise/ai/outbox-events/claim`. When
   `ENABLE_WORKER_AI_OUTBOX_CLAIM_QUEUE_ENQUEUE=true`, the route requires

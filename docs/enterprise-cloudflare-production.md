@@ -126,7 +126,8 @@ The first database-backed Worker migration slices are
 `GET /api/enterprise/continuity`,
 `GET /api/enterprise/support-sla`, `GET /api/enterprise/accessibility`, and
 `GET /api/enterprise/legal-privacy`, and
-`GET /api/enterprise/procurement-readiness`.
+`GET /api/enterprise/procurement-readiness`, plus
+`POST /api/enterprise/students`.
 They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, open a per-request client, start a
 transaction, set PostgreSQL RLS context with
@@ -329,6 +330,19 @@ read-model data. Routes with narrower duties can require a route-specific
 permission, such as `assignment.lms_sync`, `approval.review`, or
 `implementation.manage`, or `security.manage`, after the same
 session-authority check.
+
+The `POST /api/enterprise/students` Worker write slice remains production
+disabled with `ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL=false` until protected
+edge/session-authority evidence is captured. When enabled for reviewed preview
+traffic, it rejects tenant-data Hyperdrive caching, invalid JSON, unknown body
+fields, missing session authority, missing `roster.manage`, missing/archived
+classrooms, classroom/organization-unit mismatches, and tenant or organization
+student-capacity exhaustion before durable success. The PostgreSQL transaction
+sets tenant RLS context, locks the classroom, verifies plan usage and active
+assignment authority, inserts the student row and `student` role, increments
+the classroom counter, and appends sealed `student.created` audit evidence
+before commit. The response is snapshot-less and narrow, so clients hydrate the
+returned student locally without falling back to stale JSON state.
 
 Local `wrangler dev` must not load the Node/Express `.env` file into the Worker.
 Use `npm run dev:cloudflare-api`, which launches Wrangler with a sanitized child

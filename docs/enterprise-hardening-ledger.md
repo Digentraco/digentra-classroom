@@ -32,6 +32,42 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the student creation write route into the
+  Cloudflare/Hono API Worker as IMPL-021 (`43182b7`). `POST
+  /api/enterprise/students` is now production-disabled by default behind
+  `ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL`, refuses enabled tenant-data
+  Hyperdrive cache, missing Hyperdrive bindings, missing tenant headers, invalid
+  JSON/content types, unknown body fields, unsafe student names, grade levels,
+  classroom ids, and organization-unit ids before PostgreSQL work. The Worker
+  transaction sets tenant RLS context, validates the presented session token
+  hash against PostgreSQL `enterprise_sessions`, checks `roster.manage` from
+  PostgreSQL role-permission authority, locks the classroom row with
+  `FOR UPDATE`, rejects archived or missing classrooms, binds the student
+  organization unit to the locked classroom to prevent same-tenant cross-school
+  assignment, verifies digest-sealed plan-usage student capacity, counts active
+  classroom assignments from PostgreSQL authority, inserts the student into
+  `enterprise_users`, inserts the normalized `student` role into
+  `enterprise_user_roles`, updates `enterprise_classrooms.student_count`, and
+  appends sealed `student.created` audit metadata before commit. Permission
+  failures, missing classrooms, organization mismatches, capacity exhaustion,
+  persistence mismatches, malformed rows, and insert failures roll back without
+  leaking the Hyperdrive connection string or token material. The response is
+  narrow and snapshot-less (`{ success, result: { student } }`); frontend/mobile
+  hydration now accepts that Worker response by prepending or replacing the
+  student and incrementing the affected classroom count while keeping full
+  snapshot responses authoritative. The local fallback now preserves
+  `organizationUnitId` in the student and audit metadata. Focused Worker plus
+  frontend/local coverage passed 614/614, `npm run
+  verify:cloudflare-api-worker` passed 7/7 with 141 canonical routes, 93 moved
+  routes, 48 missing write routes, 97 Worker declarations, and 100 effective
+  Worker routes, `npm run typecheck` passed, `npm run lint --
+  --max-warnings=0` passed, `npm run verify:enterprise-security-baseline`
+  passed, `npm run verify:enterprise-continuity-ledger` passed, full `npm run
+  test` passed 387/387 files and 3017/3017 tests, `npm run audit` found 0
+  vulnerabilities, and `git diff --check` passed. No Cloudflare deployment,
+  production flag enablement, live Hyperdrive probe, or external mutation was
+  performed.
+
 - 2026-06-28: Migrated the teacher-seat creation write route into the
   Cloudflare/Hono API Worker as IMPL-020 (`38d936a`). `POST
   /api/enterprise/teacher-seats` is now production-disabled by default behind
