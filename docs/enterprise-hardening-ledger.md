@@ -32,6 +32,18 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Docs commit `b33c752` records the `dbe1aaf` risk remediation
+  plan Worker write-model migration across the Cloudflare production runbook,
+  production readiness gap report, hardening ledger, and security baseline. The
+  ledger now preserves the route, production-disabled feature flag,
+  PostgreSQL/RLS/session-authority behavior, `implementation.manage`
+  permission boundary, bounded body validation, tenant-profile and active
+  notification locking, digest-verified PostgreSQL read authority,
+  deterministic notification ids, admin notification persistence, sealed audit
+  evidence, frontend/mobile snapshot refresh hydration, verification evidence,
+  route-count delta, and remaining live-edge evidence boundary after context
+  compaction.
+
 - 2026-06-28: Migrated the risk remediation plan write route into the
   Cloudflare/Hono API Worker in commit `dbe1aaf`. `POST
   /api/enterprise/risk-register/remediation-plan` is production-disabled by
