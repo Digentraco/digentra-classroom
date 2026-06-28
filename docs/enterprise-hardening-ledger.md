@@ -32,6 +32,35 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the curriculum standard creation write route into the
+  Cloudflare/Hono API Worker as IMPL-023 (`eaf164b`). `POST
+  /api/enterprise/curriculum/standards` now shares the production-disabled
+  `ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL` gate with the existing update
+  route, refuses enabled tenant-data Hyperdrive cache, missing Hyperdrive
+  bindings, missing tenant headers, invalid JSON/content types, unknown body
+  fields, unsafe standard codes, unsupported subjects, oversized grade bands,
+  strands, and descriptions before PostgreSQL work. The Worker transaction sets
+  tenant RLS context, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, checks `curriculum.manage` from PostgreSQL
+  role-permission authority, generates a non-sequential `std_<sha256>` external
+  id from tenant, code, request id, and timestamp material, locks duplicate code
+  candidates with `FOR UPDATE`, rejects duplicate normalized codes, writes the
+  digest-sealed `curriculum_standard` operational record, and appends sealed
+  `curriculum.standard.created` audit metadata before commit. Duplicate code
+  conflicts and operational-record failures roll back without leaking the
+  Hyperdrive connection string or token material. The response is narrow and
+  snapshot-less (`{ success, result: { standard } }`); frontend/mobile
+  hydration now accepts snapshot-less curriculum standard create/update
+  responses by prepending or replacing the standard while keeping full snapshot
+  responses authoritative. Focused Worker plus frontend/local coverage passed
+  636/636, `npm run verify:cloudflare-api-worker` passed 7/7 with 141 canonical
+  routes, 95 moved routes, 46 missing write routes, 99 Worker declarations, and
+  102 effective Worker routes, `npm run typecheck` passed, `npm run lint --
+  --max-warnings=0` passed, full `npm run test` passed 389/389 files and
+  3037/3037 tests, and `git diff --check` passed. No Cloudflare deployment,
+  production flag enablement, live Hyperdrive probe, or external mutation was
+  performed.
+
 - 2026-06-28: Migrated the classroom creation write route into the
   Cloudflare/Hono API Worker as IMPL-022 (`3e655f0`). `POST
   /api/enterprise/classrooms` is now production-disabled by default behind

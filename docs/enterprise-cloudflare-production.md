@@ -127,7 +127,9 @@ The first database-backed Worker migration slices are
 `GET /api/enterprise/support-sla`, `GET /api/enterprise/accessibility`, and
 `GET /api/enterprise/legal-privacy`, and
 `GET /api/enterprise/procurement-readiness`, plus
-`POST /api/enterprise/students`.
+`POST /api/enterprise/students`,
+`POST /api/enterprise/classrooms`, and
+`POST /api/enterprise/curriculum/standards`.
 They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, open a per-request client, start a
 transaction, set PostgreSQL RLS context with
@@ -315,6 +317,9 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL=false`, and
+`ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL=false`, and
+`ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL=false`, and
+`ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false` are default production contracts.
 When a flag is enabled for local/staging parity or a reviewed
 production promotion, the route requires a bounded `X-Digentra-Tenant-Id` plus
@@ -343,6 +348,20 @@ assignment authority, inserts the student row and `student` role, increments
 the classroom counter, and appends sealed `student.created` audit evidence
 before commit. The response is snapshot-less and narrow, so clients hydrate the
 returned student locally without falling back to stale JSON state.
+
+The `POST /api/enterprise/classrooms` and
+`POST /api/enterprise/curriculum/standards` Worker write slices follow the same
+disabled-by-default production posture. Classroom creation requires
+`roster.manage`, locks the teacher staff row, resolves organization-unit
+authority, inserts the tenant-scoped `enterprise_classrooms` row, verifies the
+persisted row, and appends sealed `classroom.created` audit evidence before
+commit. Curriculum standard creation requires `curriculum.manage`, generates a
+non-sequential standard id, locks duplicate normalized-code candidates, writes
+the digest-sealed `curriculum_standard` operational record, and appends sealed
+`curriculum.standard.created` audit evidence before commit. Both routes reject
+invalid JSON, unknown fields, missing session authority, unsafe tenant-data
+Hyperdrive caching, and persistence failures before durable success, and both
+return narrow snapshot-less DTOs for frontend/mobile hydration.
 
 Local `wrangler dev` must not load the Node/Express `.env` file into the Worker.
 Use `npm run dev:cloudflare-api`, which launches Wrangler with a sanitized child

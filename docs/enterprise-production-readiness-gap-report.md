@@ -139,6 +139,33 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `eaf164b` moved
+  `POST /api/enterprise/curriculum/standards` into the Cloudflare/Hono API
+  Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL=false` in production config,
+  refuses tenant-data Hyperdrive query caching, validates session authority
+  against PostgreSQL `enterprise_sessions`, requires `curriculum.manage`, locks
+  duplicate normalized-code candidates, writes the digest-sealed
+  `curriculum_standard` operational record, appends sealed
+  `curriculum.standard.created` audit evidence, and returns a narrow
+  snapshot-less standard response for frontend/mobile hydration. The local
+  contract now reports 141 canonical routes, 95 moved routes, and 46 missing
+  write routes. Remaining closure is unchanged: no production flag enablement,
+  external Worker deploy, live Hyperdrive probe, or protected live edge/session
+  authority evidence has been captured for this route yet.
+
+- 2026-06-28: Commit `3e655f0` moved `POST /api/enterprise/classrooms` into the
+  Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL=false` in production config,
+  refuses tenant-data Hyperdrive query caching, validates session authority
+  against PostgreSQL `enterprise_sessions`, requires `roster.manage`, locks
+  teacher staff authority, resolves organization-unit authority, writes
+  `enterprise_classrooms`, appends sealed `classroom.created` audit evidence,
+  and returns a narrow snapshot-less classroom response for frontend/mobile
+  hydration. Remaining closure is unchanged: no production flag enablement,
+  external Worker deploy, live Hyperdrive probe, or protected live edge/session
+  authority evidence has been captured for this route yet.
+
 - 2026-06-28: Commit `43182b7` moved `POST /api/enterprise/students` into the
   Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by
   `ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL=false` in production config, refuses
