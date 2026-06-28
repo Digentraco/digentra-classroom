@@ -1086,3 +1086,20 @@ gate before implementation proceeds.
   Remaining work is collecting real signed artifact manifests from the final
   protected API, web, Cloudflare Worker, mobile, and database migration
   deployment targets once those targets are fixed.
+
+## 2026-06-28 SSO Claim Mapping Worker Security Update
+
+Commit `8220ecc` moves SSO claim mapping upserts to the Cloudflare API Worker
+PostgreSQL write path behind a production-disabled feature flag. The route now
+fails closed before PostgreSQL on malformed JSON, unexpected fields, duplicate
+roles, owner role assignment, unsafe student role assignment, invalid domains,
+and malformed ids; then requires a valid PostgreSQL-backed session token and
+`security.manage` before any durable write.
+
+The write path locks tenant-scoped mapping records and the selected
+organization unit, persists only the validated mapping payload through the
+digest-sealed operational-record path, appends sealed audit evidence, and rolls
+back on audit or persistence failure. This reduces the remaining Worker write
+surface to 28 routes while preserving the requirement for protected live
+Cloudflare, Hyperdrive, and session-authority evidence before production
+enablement.

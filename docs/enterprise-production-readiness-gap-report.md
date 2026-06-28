@@ -537,3 +537,21 @@ Before this report, the worktree already contained uncommitted ledger/security
 baseline documentation updates from the previous hardening commit. Those edits
 are retained and should be committed together with this report so the durable
 project state stays aligned with the implementation plan.
+
+## 2026-06-28 Cloudflare Worker SSO Claim Mapping Slice
+
+Commit `8220ecc` moved `POST /api/enterprise/security/sso-claim-mappings` into
+the Cloudflare/Hono API Worker PostgreSQL write path. The route remains
+production disabled until live cutover evidence exists, is guarded by
+`ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL=false`, refuses tenant-data
+Hyperdrive caching, validates session authority against PostgreSQL
+`enterprise_sessions`, requires `security.manage`, locks existing claim mapping
+records plus the selected organization unit, writes the digest-sealed
+`sso_claim_mapping` operational record, appends sealed
+`sso.claim_mapping.upserted` audit evidence, and returns a narrow snapshot-less
+mapping response for frontend/mobile hydration.
+
+Local evidence now reports 141 canonical routes, 113 moved routes, and 28
+remaining write routes. Remaining closure is unchanged: no production flag
+enablement, external Worker deploy, live Hyperdrive probe, or protected live
+edge/session authority evidence has been captured for this route yet.

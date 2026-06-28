@@ -654,3 +654,18 @@ The live edge manifest must prove:
 - a protected reviewer and change ticket approved the live-edge observation
 
 Live evidence keeps the rule that raw response bodies or full headers are never written. Store only explicit safe header assertions, SHA-256 digests, Worker ids, reviewer metadata, and source report paths under `work/`.
+
+## SSO Claim Mapping Worker Write Model
+
+As of commit `8220ecc`, `POST /api/enterprise/security/sso-claim-mappings` is
+implemented in the API Worker behind
+`ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL=false`. Keep the flag disabled in
+production until protected deployment evidence, live Hyperdrive evidence, and
+live edge/session authority evidence are captured for the API Worker target.
+
+The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data Hyperdrive
+query caching, validates PostgreSQL session authority, requires
+`security.manage`, writes the `sso_claim_mapping` operational record with
+`payload_sha256`, and appends sealed `sso.claim_mapping.upserted` audit evidence
+inside one transaction. The current local contract reports 28 remaining write
+routes after this migration.

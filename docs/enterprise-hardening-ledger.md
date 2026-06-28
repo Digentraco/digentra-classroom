@@ -12549,3 +12549,36 @@ context compaction.
   rubric validation, assignment summary update, snapshot-less frontend/mobile
   hydration, verification evidence, route-count delta, and remaining live-edge
   evidence boundary after context compaction.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/security/sso-claim-mappings` in commit `8220ecc`.
+  The route is production disabled by
+  `ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL=false` in Worker config and
+  `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache mode,
+  missing Hyperdrive binding, missing tenant header, invalid content types,
+  invalid JSON, oversized bodies, unexpected fields, duplicate roles, owner
+  role assignment, student assignment without `allowStudentAccess`, malformed
+  domain/claim/organization-unit ids, and raw token-shaped fields before
+  opening PostgreSQL. The Worker transaction sets `app.tenant_id`, validates the
+  presented session token hash against PostgreSQL `enterprise_sessions`
+  authority, requires `security.manage`, digest-verifies and locks existing
+  `sso_claim_mapping` operational records, locks the selected organization unit
+  with `FOR UPDATE OF unit`, writes the mapping through the canonical
+  `payload_sha256` operational-record upsert path, and appends sealed
+  `sso.claim_mapping.upserted` audit evidence before commit. Audit or
+  operational persistence failure rolls back without leaking Hyperdrive
+  connection strings or session material. Frontend/mobile SSO claim mapping
+  hydration now accepts snapshot-less Worker `{ result: { mapping } }` responses
+  only through a fail-closed mapping validator while full legacy snapshots remain
+  authoritative. Route inventory after this slice: Express API 141 total (`GET`
+  44, write 97); Worker/Hono declarations 117 total; Worker effective routes
+  120 total; Express-equivalent routes moved 113 total (`GET` 44, write 69);
+  Express remaining 28 write routes. Verification before docs logging: focused
+  `npm run test:unit -- cloudflare/api-worker.test.ts -t "SSO claim mapping"`
+  passed 5/5 with 740 unrelated tests skipped; focused `npm run test:unit --
+  src/features/enterprise/enterpriseSsoMutationResult.test.ts` passed 6/6;
+  `npm run verify:cloudflare-api-worker -- --json` passed 7/7 and reported
+  `missingWrites: 28`; full `npm run test:unit -- cloudflare/api-worker.test.ts`
+  passed 745/745; `npm run typecheck -- --pretty false` passed; `npm run lint`
+  passed; `npm audit --audit-level=moderate` reported 0 vulnerabilities; and
+  `git diff --check` passed.
