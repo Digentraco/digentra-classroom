@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 63,
-  movedRoutes: 78,
+  missingWriteRoutes: 62,
+  movedRoutes: 79,
   total: 141,
-  workerDeclarations: 82,
-  workerEffectiveRoutes: 85,
+  workerDeclarations: 83,
+  workerEffectiveRoutes: 86,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    PATCH: 13,
+    PATCH: 14,
     POST: 18,
     PUT: 2
   }
@@ -115,6 +115,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/admin-notifications/:id",
   "PATCH /api/enterprise/branding",
   "PATCH /api/enterprise/billing/plan",
+  "PATCH /api/enterprise/compliance/policies/:id",
   "PATCH /api/enterprise/security-policy",
   "PATCH /api/enterprise/implementation-checklist/:id",
   "PATCH /api/enterprise/data-governance/subject-requests/:id",
@@ -155,7 +156,6 @@ const expectedWorkerOnlyRoutes = [
 ];
 
 const expectedWorkerMissingWriteRoutes = [
-  "PATCH /api/enterprise/compliance/policies/:id",
   "PATCH /api/enterprise/customer-success/milestones/:id",
   "PATCH /api/enterprise/export-policy",
   "PATCH /api/enterprise/incidents/:incidentId",
@@ -476,6 +476,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_ACCESSIBILITY_READ_MODEL",
     "ENABLE_WORKER_ANALYTICS_READ_MODEL",
     "ENABLE_WORKER_BRANDING_WRITE_MODEL",
+    "ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL",
     "ENABLE_WORKER_AI_BUDGET_READ_MODEL",
     "ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL",
     "ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL",
@@ -565,6 +566,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_BRANDING_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL !== "false"
@@ -638,6 +640,8 @@ function checkWranglerApiConfig(config) {
       accessibilityReadModelEnabled: productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL,
       analyticsReadModelEnabled: productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL,
       brandingWriteModelEnabled: productionVars.ENABLE_WORKER_BRANDING_WRITE_MODEL,
+      compliancePolicyWriteModelEnabled:
+        productionVars.ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL,
       aiBudgetReadModelEnabled: productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL,
       aiEvaluationRegressionsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL,
@@ -859,6 +863,14 @@ function checkApiWorkerSource(source) {
     "billing.plan.updated",
     "tenant_plan_unavailable",
     "billing.manage",
+    "ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL",
+    "compliancePolicyRuleInputFromRequest",
+    "compliancePolicyRuleForUpdateSql",
+    "compliancePolicyOrganizationUnitCountSql",
+    "updateCompliancePolicyRuleInPostgres",
+    "worker_compliance_policy_write_model_route_disabled",
+    "policy.rule.updated",
+    "compliance_policy_unavailable",
     "/api/enterprise/sessions/:id/revoke",
     "/api/enterprise/sessions/:id/policy-exception-approvals",
     "/api/enterprise/session-policy-exceptions/:id/status",
@@ -1720,6 +1732,13 @@ function checkApiWorkerTests(source) {
     "rejects tenant plan updates below live PostgreSQL usage",
     "updates tenant plan settings with sealed audit evidence",
     "rolls back tenant plan writes when tenant persistence fails",
+    "worker_compliance_policy_write_model_route_disabled",
+    "keeps compliance policy writes disabled by default",
+    "validates compliance policy bodies before opening PostgreSQL",
+    "requires security.manage before compliance policy writes can persist",
+    "rejects compliance policy updates for unknown organization units",
+    "updates compliance policy rules with sealed audit evidence",
+    "rolls back compliance policy writes when persistence fails",
     "worker_ai_operations_evidence_read_model_route_disabled",
     "worker_legal_privacy_read_model_route_disabled",
     "worker_lms_sync_queue_read_model_route_disabled",

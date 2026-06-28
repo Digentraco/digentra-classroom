@@ -20,6 +20,10 @@ import {
   readEnterpriseSnapshotCoreAuthorityFromPostgres
 } from "./api-worker/snapshotReadModel";
 import { buildEnterpriseSessionRiskAssessment } from "../src/features/enterprise/enterpriseSessionSecurityPolicy";
+import {
+  applyCompliancePolicyRuleLifecycleUpdate,
+  findCompliancePolicyRollbackVersion
+} from "../src/features/enterprise/enterpriseCompliancePolicyLifecycle";
 
 type HyperdriveBinding = {
   connectionString: string;
@@ -44,6 +48,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
   ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_BRANDING_WRITE_MODEL?: string;
+  ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL?: string;
   ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL?: string;
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL?: string;
@@ -184,6 +189,7 @@ type ApiWorkerConfig = {
   aiProviderCredentialsWriteModelEnabled: boolean;
   aiProviderObservabilityReadModelEnabled: boolean;
   aiSafetyEvaluationsReadModelEnabled: boolean;
+  compliancePolicyWriteModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
   curriculumStandardWriteModelEnabled: boolean;
   dataSubjectRequestStatusWriteModelEnabled: boolean;
@@ -619,8 +625,10 @@ type PolicyAction =
   | "template.publish"
   | "student.access"
   | "source.import";
+type PolicyRuleStatus = "enabled" | "disabled";
 type PolicyViolationStatus = "open" | "acknowledged" | "resolved";
 type PolicySeverity = "info" | "warning" | "critical";
+type PolicyRuleApprovalStatus = "draft" | "pending_approval" | "approved" | "rejected";
 type ReportExportStatus = "queued" | "completed" | "failed";
 type RetentionRunStatus = "scheduled" | "running" | "completed" | "failed";
 
@@ -1661,6 +1669,54 @@ type WorkerPolicyViolation = {
 type WorkerPolicyViolationStatusInput = {
   resolutionNote?: string;
   status: Exclude<PolicyViolationStatus, "open">;
+};
+
+type WorkerCompliancePolicyRuleVersion = {
+  approvedAt?: string;
+  approvedByName?: string;
+  approvalStatus: PolicyRuleApprovalStatus;
+  changeSummary?: string;
+  createdAt: string;
+  effect: PolicyRuleEffect;
+  effectiveAt?: string;
+  organizationUnitIds?: string[];
+  severity: PolicySeverity;
+  status: PolicyRuleStatus;
+  version: number;
+};
+
+type WorkerCompliancePolicyRule = {
+  action: PolicyAction;
+  approvedAt?: string;
+  approvedByName?: string;
+  approvalStatus?: PolicyRuleApprovalStatus;
+  changeSummary?: string;
+  description: string;
+  effect: PolicyRuleEffect;
+  effectiveAt?: string;
+  id: string;
+  name: string;
+  organizationUnitIds?: string[];
+  previousVersion?: number;
+  rollbackVersion?: number;
+  severity: PolicySeverity;
+  status: PolicyRuleStatus;
+  tenantId?: string;
+  updatedAt?: string;
+  version?: number;
+  versionHistory?: WorkerCompliancePolicyRuleVersion[];
+};
+
+type WorkerCompliancePolicyRuleInput = {
+  approvalStatus?: PolicyRuleApprovalStatus;
+  changeSummary?: string;
+  effect: PolicyRuleEffect;
+  effectiveAt?: string;
+  id: string;
+  organizationUnitIds?: string[];
+  rollbackVersion?: number;
+  severity: PolicySeverity;
+  status: PolicyRuleStatus;
 };
 
 type WorkerPolicyRemediationEvidenceItem = {
@@ -3749,7 +3805,15 @@ const policyViolationStatuses = new Set<PolicyViolationStatus>([
   "acknowledged",
   "resolved"
 ]);
+const policyRuleStatuses = new Set<PolicyRuleStatus>(["enabled", "disabled"]);
+const policyRuleEffects = new Set<PolicyRuleEffect>(["allow", "require_approval", "block"]);
 const policySeverities = new Set<PolicySeverity>(["info", "warning", "critical"]);
+const policyRuleApprovalStatuses = new Set<PolicyRuleApprovalStatus>([
+  "draft",
+  "pending_approval",
+  "approved",
+  "rejected"
+]);
 const reportExportStatuses = new Set<ReportExportStatus>(["queued", "completed", "failed"]);
 const retentionRunStatuses = new Set<RetentionRunStatus>([
   "scheduled",
@@ -6214,6 +6278,24 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const compliancePolicyRuleForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.severity, records.payload, records.payload_sha256,
+  records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'compliance_policy'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE
+`;
+const compliancePolicyOrganizationUnitCountSql = `
+SELECT COUNT(*)::int AS matching_count
+FROM enterprise_organization_units
+WHERE tenant_id = $1
+  AND external_key = ANY($2::text[])
+  AND deleted_at IS NULL
+`;
 const approvalTemplateForUpdateSql = `
 SELECT templates.external_key, templates.name, templates.visibility, templates.lifecycle_status,
   templates.current_version, templates.template, templates.governance
@@ -6663,6 +6745,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     aiSafetyEvaluationsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL,
+      false
+    ),
+    compliancePolicyWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL,
       false
     ),
     continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
@@ -8631,6 +8717,187 @@ async function tenantPlanInputFromRequest(
     renewalAt: tenantPlanRenewalAt(parsed.renewalAt),
     seatLimit: tenantPlanLimit(parsed.seatLimit, 200000),
     studentLimit: tenantPlanLimit(parsed.studentLimit, 5000000)
+  };
+}
+
+const workerCompliancePolicyIdPattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/;
+
+function validatedCompliancePolicyRuleId(value: string | undefined): string | undefined {
+  const id = value?.trim();
+
+  return id && workerCompliancePolicyIdPattern.test(id) ? id : undefined;
+}
+
+function compliancePolicyString(
+  value: unknown,
+  maxLength: number
+): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const text = value.trim();
+
+  if (text.length > maxLength || !brandingTextPattern.test(text)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return text || undefined;
+}
+
+function compliancePolicyEffectiveAt(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (typeof value !== "string" || !value.includes("T")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return timestamp;
+}
+
+function compliancePolicyOrganizationUnitIds(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (!Array.isArray(value) || value.length > 100) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const ids = Array.from(
+    new Set(
+      value.map((item) => {
+        if (typeof item !== "string") {
+          throw new WorkerAuthorizationError(400, "invalid_request_body");
+        }
+
+        const id = item.trim();
+
+        if (
+          !id ||
+          id.length > 120 ||
+          !workerCompliancePolicyIdPattern.test(id)
+        ) {
+          throw new WorkerAuthorizationError(400, "invalid_request_body");
+        }
+
+        return id;
+      })
+    )
+  );
+
+  return ids.length ? ids : undefined;
+}
+
+function compliancePolicyRollbackVersion(value: unknown): number | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return value;
+}
+
+async function compliancePolicyRuleInputFromRequest(input: {
+  policyId: string;
+  request: Request;
+}): Promise<WorkerCompliancePolicyRuleInput> {
+  const contentLength = input.request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = input.request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await input.request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = [
+    "approvalStatus",
+    "changeSummary",
+    "effect",
+    "effectiveAt",
+    "organizationUnitIds",
+    "rollbackVersion",
+    "severity",
+    "status"
+  ];
+  const keys = Object.keys(parsed);
+
+  if (
+    !keys.includes("effect") ||
+    !keys.includes("severity") ||
+    !keys.includes("status") ||
+    keys.some((key) => !allowedKeys.includes(key))
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !policyRuleStatuses.has(parsed.status as PolicyRuleStatus) ||
+    !policyRuleEffects.has(parsed.effect as PolicyRuleEffect) ||
+    !policySeverities.has(parsed.severity as PolicySeverity) ||
+    (
+      parsed.approvalStatus !== undefined &&
+      !policyRuleApprovalStatuses.has(parsed.approvalStatus as PolicyRuleApprovalStatus)
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const approvalStatus = parsed.approvalStatus as PolicyRuleApprovalStatus | undefined;
+  const changeSummary = compliancePolicyString(parsed.changeSummary, 500);
+  const effectiveAt = compliancePolicyEffectiveAt(parsed.effectiveAt);
+  const organizationUnitIds = compliancePolicyOrganizationUnitIds(
+    parsed.organizationUnitIds
+  );
+  const rollbackVersion = compliancePolicyRollbackVersion(parsed.rollbackVersion);
+
+  return {
+    ...(approvalStatus ? { approvalStatus } : {}),
+    ...(changeSummary ? { changeSummary } : {}),
+    effect: parsed.effect as PolicyRuleEffect,
+    ...(effectiveAt ? { effectiveAt } : {}),
+    id: input.policyId,
+    ...(organizationUnitIds ? { organizationUnitIds } : {}),
+    ...(rollbackVersion ? { rollbackVersion } : {}),
+    severity: parsed.severity as PolicySeverity,
+    status: parsed.status as PolicyRuleStatus
   };
 }
 
@@ -22057,6 +22324,215 @@ function policyViolationStatusAuditMetadata(input: {
   };
 }
 
+function compliancePolicyRuleRecordWrite(input: {
+  occurredAt: string;
+  rule: WorkerCompliancePolicyRule;
+}): WorkerOperationalRecordWrite {
+  return {
+    externalKey: input.rule.id,
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: { ...input.rule },
+    recordType: "compliance_policy",
+    relatedEntityId: input.rule.id,
+    relatedEntityType: "policy",
+    severity: input.rule.severity,
+    status: input.rule.status,
+    title: input.rule.name
+  };
+}
+
+function compliancePolicyRuleUpdatedAuditMetadata(input: {
+  organizationUnitIds?: string[];
+  request: WorkerCompliancePolicyRuleInput;
+  rollbackTarget?: WorkerCompliancePolicyRuleVersion;
+  updatedRule: WorkerCompliancePolicyRule;
+}): Record<string, string | number | boolean | null> {
+  return {
+    approvalStatus: input.updatedRule.approvalStatus ?? null,
+    approvedByName: input.updatedRule.approvedByName ?? null,
+    changeSummary: input.updatedRule.changeSummary ?? null,
+    effect: input.updatedRule.effect,
+    effectiveAt: input.updatedRule.effectiveAt ?? null,
+    organizationUnitIds: input.updatedRule.organizationUnitIds?.join(",") || null,
+    previousVersion: input.updatedRule.previousVersion ?? null,
+    requestedOrganizationUnitIds: input.organizationUnitIds?.join(",") || null,
+    rollbackTargetStatus: input.rollbackTarget?.status ?? null,
+    rollbackVersion: input.request.rollbackVersion ?? null,
+    severity: input.updatedRule.severity,
+    status: input.updatedRule.status,
+    version: input.updatedRule.version ?? null
+  };
+}
+
+async function assertCompliancePolicyOrganizationUnitScope(input: {
+  client: PostgresClientLike;
+  organizationUnitIds?: string[];
+  tenantUuid: string;
+}): Promise<void> {
+  if (!input.organizationUnitIds?.length) {
+    return;
+  }
+
+  const result = await input.client.query(compliancePolicyOrganizationUnitCountSql, [
+    input.tenantUuid,
+    input.organizationUnitIds
+  ]);
+  const matchingCount = usageCount(result.rows[0], "matching_count");
+
+  if (matchingCount !== input.organizationUnitIds.length) {
+    throw new WorkerAuthorizationError(404, "organization_unit_not_found");
+  }
+}
+
+async function updateCompliancePolicyRuleInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  policyRuleId: string;
+  request: Request;
+  requestBody: WorkerCompliancePolicyRuleInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerCompliancePolicyRule> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const ruleResult = await client.query(compliancePolicyRuleForUpdateSql, [
+      tenantUuid,
+      input.policyRuleId
+    ]);
+    const existingRow = ruleResult.rows[0] as UsageOperationalRecordRow | undefined;
+
+    if (!existingRow) {
+      throw new WorkerAuthorizationError(404, "compliance_policy_rule_not_found");
+    }
+
+    const existingRule = await compliancePolicyRuleFromRow({
+      row: existingRow,
+      ruleId: input.policyRuleId,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const rollbackTarget = findCompliancePolicyRollbackVersion({
+      rule: existingRule,
+      rollbackVersion: input.requestBody.rollbackVersion,
+      updatedAt: input.now.toISOString()
+    }) as WorkerCompliancePolicyRuleVersion | undefined;
+
+    if (input.requestBody.rollbackVersion && !rollbackTarget) {
+      throw new WorkerAuthorizationError(409, "compliance_policy_rollback_version_not_found");
+    }
+
+    const scopedOrganizationUnitIds =
+      rollbackTarget?.organizationUnitIds ?? input.requestBody.organizationUnitIds;
+
+    await assertCompliancePolicyOrganizationUnitScope({
+      client,
+      organizationUnitIds: scopedOrganizationUnitIds,
+      tenantUuid
+    });
+
+    const updatedRule = applyCompliancePolicyRuleLifecycleUpdate({
+      actorName: authority.userName,
+      existingRule,
+      organizationUnitIds: input.requestBody.organizationUnitIds,
+      request: input.requestBody,
+      rollbackTarget,
+      updatedAt: input.now.toISOString()
+    }) as WorkerCompliancePolicyRule;
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: compliancePolicyRuleRecordWrite({
+        occurredAt: updatedRule.updatedAt ?? input.now.toISOString(),
+        rule: updatedRule
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "policy.rule.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: updatedRule.id,
+      entityType: "policy",
+      metadata: compliancePolicyRuleUpdatedAuditMetadata({
+        organizationUnitIds: input.requestBody.organizationUnitIds,
+        request: input.requestBody,
+        rollbackTarget,
+        updatedRule
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return updatedRule;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "compliance_policy_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "compliance_policy_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function updatePolicyViolationStatusInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -24939,6 +25415,118 @@ async function policyViolationFromRow(
     severity: enumValue(policySeverities, payload.severity ?? row.severity, "policy_severity"),
     status: enumValue(policyViolationStatuses, payload.status ?? row.status, "policy_status"),
     tenantId: tenantExternalKey
+  };
+}
+
+function compliancePolicyPositiveVersion(value: unknown, context: string): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value <= 0) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return value;
+}
+
+function compliancePolicyVersionFromPayload(value: unknown): WorkerCompliancePolicyRuleVersion {
+  if (!isRecord(value)) {
+    throw new Error("invalid_compliance_policy_version");
+  }
+
+  const organizationUnitIds = compliancePolicyOrganizationUnitIds(value.organizationUnitIds);
+  const effectiveAt = isoTimestamp(value.effectiveAt);
+  const approvedAt = isoTimestamp(value.approvedAt);
+  const createdAt = isoTimestamp(value.createdAt);
+  const changeSummary = nonEmptyString(value.changeSummary);
+  const approvedByName = nonEmptyString(value.approvedByName);
+
+  if (!createdAt) {
+    throw new Error("invalid_compliance_policy_version_created_at");
+  }
+
+  return {
+    ...(approvedAt ? { approvedAt } : {}),
+    ...(approvedByName ? { approvedByName } : {}),
+    approvalStatus: enumValue(
+      policyRuleApprovalStatuses,
+      value.approvalStatus ?? "approved",
+      "compliance_policy_approval_status"
+    ),
+    ...(changeSummary ? { changeSummary } : {}),
+    createdAt,
+    effect: enumValue(policyRuleEffects, value.effect, "compliance_policy_effect"),
+    ...(effectiveAt ? { effectiveAt } : {}),
+    ...(organizationUnitIds ? { organizationUnitIds } : {}),
+    severity: enumValue(policySeverities, value.severity, "compliance_policy_severity"),
+    status: enumValue(policyRuleStatuses, value.status, "compliance_policy_status"),
+    version: compliancePolicyPositiveVersion(value.version, "compliance_policy_version")
+  };
+}
+
+async function compliancePolicyRuleFromRow(input: {
+  row: UsageOperationalRecordRow;
+  ruleId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerCompliancePolicyRule> {
+  const payload = await verifiedOperationalPayload(input.row, {
+    recordType: "compliance_policy",
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const id = nonEmptyString(payload.id) ?? input.row.external_key;
+  const tenantId = nonEmptyString(payload.tenantId) ?? input.tenantExternalKey;
+  const name = nonEmptyString(payload.name);
+  const description = nonEmptyString(payload.description);
+  const organizationUnitIds = compliancePolicyOrganizationUnitIds(
+    payload.organizationUnitIds
+  );
+  const versionHistory = Array.isArray(payload.versionHistory)
+    ? payload.versionHistory.map(compliancePolicyVersionFromPayload)
+    : undefined;
+  const effectiveAt = isoTimestamp(payload.effectiveAt);
+  const approvedAt = isoTimestamp(payload.approvedAt);
+  const updatedAt = isoTimestamp(payload.updatedAt ?? input.row.updated_at);
+  const approvedByName = nonEmptyString(payload.approvedByName);
+  const changeSummary = nonEmptyString(payload.changeSummary);
+  const rollbackVersion = compliancePolicyRollbackVersion(payload.rollbackVersion);
+  const previousVersion = payload.previousVersion === undefined
+    ? undefined
+    : compliancePolicyPositiveVersion(payload.previousVersion, "compliance_policy_previous_version");
+  const version = payload.version === undefined
+    ? undefined
+    : compliancePolicyPositiveVersion(payload.version, "compliance_policy_live_version");
+
+  if (
+    id !== input.ruleId ||
+    id !== input.row.external_key ||
+    tenantId !== input.tenantExternalKey ||
+    !name ||
+    !description
+  ) {
+    throw new Error("invalid_compliance_policy_payload");
+  }
+
+  return {
+    action: enumValue(policyActions, payload.action, "compliance_policy_action"),
+    ...(approvedAt ? { approvedAt } : {}),
+    ...(approvedByName ? { approvedByName } : {}),
+    approvalStatus: enumValue(
+      policyRuleApprovalStatuses,
+      payload.approvalStatus ?? "approved",
+      "compliance_policy_approval_status"
+    ),
+    ...(changeSummary ? { changeSummary } : {}),
+    description,
+    effect: enumValue(policyRuleEffects, payload.effect, "compliance_policy_effect"),
+    ...(effectiveAt ? { effectiveAt } : {}),
+    id,
+    name,
+    ...(organizationUnitIds ? { organizationUnitIds } : {}),
+    ...(previousVersion ? { previousVersion } : {}),
+    ...(rollbackVersion ? { rollbackVersion } : {}),
+    severity: enumValue(policySeverities, payload.severity ?? input.row.severity, "compliance_policy_severity"),
+    status: enumValue(policyRuleStatuses, payload.status ?? input.row.status, "compliance_policy_status"),
+    tenantId,
+    ...(updatedAt ? { updatedAt } : {}),
+    ...(version ? { version } : {}),
+    ...(versionHistory?.length ? { versionHistory } : {})
   };
 }
 
@@ -40561,6 +41149,118 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "tenant_plan_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/compliance/policies/:id", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.compliancePolicyWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_compliance_policy_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    const policyRuleId = validatedCompliancePolicyRuleId(c.req.param("id"));
+
+    if (!policyRuleId) {
+      return c.json(
+        {
+          error: "invalid_policy_rule_id",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await compliancePolicyRuleInputFromRequest({
+        policyId: policyRuleId,
+        request: c.req.raw
+      });
+      const policyRule = await updateCompliancePolicyRuleInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        policyRuleId,
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          policyRule
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "compliance_policy_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "compliance_policy_unavailable",
           requestId,
           success: false
         },

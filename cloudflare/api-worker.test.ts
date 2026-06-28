@@ -26,6 +26,7 @@ const env = {
   ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL: "false",
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL: "false",
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
+  ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL: "false",
   ENABLE_WORKER_AI_BUDGET_READ_MODEL: "false",
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL: "false",
   ENABLE_WORKER_AI_FAL_WEBHOOK_WRITE_MODEL: "false",
@@ -1712,6 +1713,18 @@ function tenantPlanPreviewEnv(
   };
 }
 
+function compliancePolicyPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function launchOperationsPolicyRequestBody(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
@@ -1749,6 +1762,21 @@ function tenantPlanRequestBody(
     renewalAt: "2027-06-25T00:00:00.000Z",
     seatLimit: 60,
     studentLimit: 1200,
+    ...overrides
+  };
+}
+
+function compliancePolicyRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    approvalStatus: "approved",
+    changeSummary: "Require curriculum approval for generated resources.",
+    effect: "require_approval",
+    effectiveAt: "2026-06-25T11:00:00.000Z",
+    organizationUnitIds: ["org_school_northview_elementary"],
+    severity: "warning",
+    status: "enabled",
     ...overrides
   };
 }
@@ -3683,6 +3711,7 @@ function fakePostgresClient(input: {
   failRolePermissionsOperationalUpdate?: boolean;
   failUserRolesDelete?: boolean;
   failUserRolesInsert?: boolean;
+  failCompliancePolicyOperationalUpdate?: boolean;
   failTenantPlanUpdate?: boolean;
   failTenantSecurityPolicyUpdate?: boolean;
   failUserDeprovisionSessionRevoke?: boolean;
@@ -3857,6 +3886,8 @@ function fakePostgresClient(input: {
   riskRegisterTenantProfileRows?: QueryResultRow[];
   rows?: QueryResultRow[];
   schoolBrandingUpdateRows?: QueryResultRow[];
+  compliancePolicyRows?: QueryResultRow[];
+  compliancePolicyOrganizationUnitCountRows?: QueryResultRow[];
   tenantPlanRows?: QueryResultRow[];
   tenantPlanUsageRows?: QueryResultRow[];
   tenantPlanUpdateRows?: QueryResultRow[];
@@ -4422,6 +4453,14 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
         throw new Error("simulated role permissions operational update failure");
+      }
+
+      if (
+        input.failCompliancePolicyOperationalUpdate &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        text.includes("payload_sha256")
+      ) {
+        throw new Error("simulated compliance policy operational update failure");
       }
 
       if (
@@ -5911,6 +5950,32 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.policyViolationStatusRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'compliance_policy'") &&
+        text.includes("records.external_key = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.compliancePolicyRows ?? [snapshotCompliancePolicyOperationalRow()]
+        };
+      }
+
+      if (
+        text.includes("COUNT(*)::int AS matching_count") &&
+        text.includes("FROM enterprise_organization_units") &&
+        text.includes("external_key = ANY($2::text[])")
+      ) {
+        const requestedIds = Array.isArray(values?.[1]) ? values[1] as unknown[] : [];
+
+        return {
+          rows: input.compliancePolicyOrganizationUnitCountRows ?? [
+            {
+              matching_count: requestedIds.length
+            }
+          ]
         };
       }
 
@@ -10002,6 +10067,400 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "tenant_plan_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps compliance policy writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/compliance/policies/policy_resource_generation_review",
+        {
+          body: JSON.stringify(compliancePolicyRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_compliance_policy_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects compliance policy writes when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/compliance/policies/policy_resource_generation_review",
+        {
+          body: JSON.stringify(compliancePolicyRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      compliancePolicyPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires Hyperdrive before compliance policy writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/compliance/policies/policy_resource_generation_review",
+        {
+          body: JSON.stringify(compliancePolicyRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      compliancePolicyPreviewEnv({
+        HYPERDRIVE: undefined
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "hyperdrive_binding_required",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires tenant header and valid policy id before compliance policy writes", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const missingTenant = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/compliance/policies/policy_resource_generation_review",
+        {
+          body: JSON.stringify(compliancePolicyRequestBody()),
+          headers: {
+            "Content-Type": "application/json"
+          },
+          method: "PATCH"
+        }
+      ),
+      compliancePolicyPreviewEnv(),
+      context()
+    );
+    const invalidId = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/compliance/policies/..%2Fbad", {
+        body: JSON.stringify(compliancePolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      compliancePolicyPreviewEnv(),
+      context()
+    );
+
+    await expect(missingTenant.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    await expect(invalidId.json()).resolves.toEqual({
+      error: "invalid_policy_rule_id",
+      success: false
+    });
+    expect(missingTenant.status).toBe(400);
+    expect(invalidId.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates compliance policy bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/compliance/policies/policy_resource_generation_review",
+        {
+          body: JSON.stringify(
+            compliancePolicyRequestBody({
+              effect: "execute",
+              organizationUnitIds: ["../org"],
+              rollbackVersion: 0,
+              unexpected: true
+            })
+          ),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      compliancePolicyPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires security.manage before compliance policy writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/compliance/policies/policy_resource_generation_review",
+        {
+          body: JSON.stringify(compliancePolicyRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      compliancePolicyPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "security.manage"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("INSERT INTO enterprise_operational_records") &&
+          call.text.includes("payload_sha256")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rejects compliance policy updates for unknown organization units", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      compliancePolicyOrganizationUnitCountRows: [{ matching_count: 0 }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/compliance/policies/policy_resource_generation_review",
+        {
+          body: JSON.stringify(compliancePolicyRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      compliancePolicyPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "organization_unit_not_found",
+      success: false
+    });
+    expect(response.status).toBe(404);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("updates compliance policy rules with sealed audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/compliance/policies/policy_resource_generation_review",
+        {
+          body: JSON.stringify(
+            compliancePolicyRequestBody({
+              changeSummary: "  Escalate generated resources during pilot. ",
+              effect: "block",
+              organizationUnitIds: [
+                "org_school_northview_elementary",
+                "org_school_northview_elementary"
+              ],
+              severity: "critical",
+              status: "enabled"
+            })
+          ),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Request-Id": "req_compliance_policy_update",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      compliancePolicyPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: { policyRule: Record<string, unknown> };
+      success: boolean;
+    };
+    const ruleForUpdate = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("record_type = 'compliance_policy'") &&
+        call.text.includes("FOR UPDATE")
+    );
+    const orgCount = fakeClient.calls.find((call) =>
+      call.text.includes("COUNT(*)::int AS matching_count")
+    );
+    const operationalWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        policyRule: {
+          approvedAt: "2026-06-25T11:00:00.000Z",
+          approvedByName: "Northview Admin",
+          changeSummary: "Escalate generated resources during pilot.",
+          effect: "block",
+          id: "policy_resource_generation_review",
+          organizationUnitIds: ["org_school_northview_elementary"],
+          previousVersion: 2,
+          severity: "critical",
+          status: "enabled",
+          updatedAt: "2026-06-25T11:00:00.000Z",
+          version: 3
+        }
+      },
+      success: true
+    });
+    expect(ruleForUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      "policy_resource_generation_review"
+    ]);
+    expect(orgCount?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      ["org_school_northview_elementary"]
+    ]);
+    expect(operationalWrites).toHaveLength(1);
+    expect(operationalWrites[0]?.values?.[2]).toBe("policy_resource_generation_review");
+    expect(operationalWrites[0]?.values?.[3]).toBe("compliance_policy");
+    expect(operationalWrites[0]?.values?.[4]).toBe("enabled");
+    expect(operationalWrites[0]?.values?.[6]).toBe("critical");
+    expect(operationalWrites[0]?.values?.[15]).toMatchObject({
+      effect: "block",
+      previousVersion: 2,
+      severity: "critical",
+      version: 3
+    });
+    expect(operationalWrites[0]?.values?.[17]).toBe("canonical-json-sha256-v1");
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]?.values?.[5]).toBe("policy.rule.updated");
+    expect(auditWrites[0]?.values?.[6]).toBe("policy");
+    expect(auditWrites[0]?.values?.[7]).toBe("policy_resource_generation_review");
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      approvalStatus: "approved",
+      effect: "block",
+      organizationUnitIds: "org_school_northview_elementary",
+      previousVersion: 2,
+      severity: "critical",
+      status: "enabled",
+      version: 3
+    });
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back compliance policy writes when persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failCompliancePolicyOperationalUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/compliance/policies/policy_resource_generation_review",
+        {
+          body: JSON.stringify(compliancePolicyRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      compliancePolicyPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "compliance_policy_unavailable",
       success: false
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
