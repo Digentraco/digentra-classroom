@@ -32,6 +32,26 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the tenant export policy write route into the
+  Cloudflare/Hono API Worker as IMPL-010 (`d1ca380`). `PATCH
+  /api/enterprise/export-policy` is now production-disabled by default behind
+  `ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL`, refuses enabled tenant-data
+  Hyperdrive cache, missing Hyperdrive bindings, missing tenant headers,
+  invalid JSON/content types, unknown fields, invalid paper size/theme values,
+  non-boolean policy switches, unsafe watermark text, and malformed persisted
+  readback before PostgreSQL mutation can be claimed successful. The route uses
+  tenant-scoped session-token hash authority, `branding.manage`, RLS context,
+  tenant-scoped `enterprise_tenants.settings.exportPolicy` JSONB persistence,
+  fail-closed persisted-row parsing, narrow response output, sealed
+  `export.policy.updated` audit metadata, and rollback-on-failure behavior.
+  Focused Worker coverage now includes disabled/cache/Hyperdrive/tenant/body/
+  permission/success/rollback cases for the route; `npm run test:unit --
+  cloudflare/api-worker.test.ts` passed 510/510, `npm run
+  verify:cloudflare-api-worker` passed with 141 canonical routes, 81 moved
+  routes, and 60 missing write routes, and `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed. No Cloudflare deployment, production flag
+  enablement, live Hyperdrive probe, or external mutation was performed.
+
 - 2026-06-28: Migrated the customer success milestone write route into the
   Cloudflare/Hono API Worker as IMPL-009 (`c749edb`). `PATCH
   /api/enterprise/customer-success/milestones/:id` is now production-disabled
@@ -11369,3 +11389,28 @@ context compaction.
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 502/502;
   `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
   passed; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `PATCH /api/enterprise/export-policy`. The route is production disabled
+  by `ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL=false` in Worker config and
+  `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache mode,
+  missing Hyperdrive binding, missing tenant header, invalid/extra body fields,
+  invalid paper size/theme values, non-boolean policy switches, unsafe
+  watermark labels, missing session authority, missing `branding.manage`, and
+  malformed persisted `settings.exportPolicy` readback before durable success.
+  The Worker transaction sets `app.tenant_id`, validates the presented session
+  token hash against PostgreSQL `enterprise_sessions` authority, requires
+  `branding.manage`, writes tenant-scoped `enterprise_tenants.settings.exportPolicy`
+  with an update timestamp, parses the returned row fail-closed instead of
+  falling back to JSON defaults, and appends a sealed `export.policy.updated`
+  audit entry before commit. Permission failures, malformed bodies, malformed
+  persisted readback, and persistence failures roll back without leaking the
+  Hyperdrive connection string or token material. The response is intentionally
+  narrow (`{ success, result: { exportPolicy } }`) and does not return snapshot
+  fallback data. Route inventory after this slice: Express API 141 total
+  (`GET` 44, write 97); Worker/Hono declarations 85 total; Express-equivalent
+  routes moved 81 total (`GET` 44, write 37); Express remaining 60 total
+  (`GET` 0, write 60). Verification before docs logging: `npm run test:unit --
+  cloudflare/api-worker.test.ts` passed 510/510; `npm run
+  verify:cloudflare-api-worker` passed 7/7; `npm run typecheck` passed; `npm run
+  lint` passed; and scoped `git diff --check` passed.
