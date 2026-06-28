@@ -47,4 +47,24 @@ describe("hydrate enterprise organization unit mutation result", () => {
     ).toEqual(organizationUnit);
     expect(hydrated.organizationUnit).toEqual(organizationUnit);
   });
+
+  it("prepends newly created snapshot-less Worker organization units", () => {
+    const previousSnapshot = cloneSnapshot();
+    const organizationUnit = {
+      ...previousSnapshot.organizationUnits[0],
+      id: "org_created_worker",
+      name: "Worker Created School",
+      parentId: previousSnapshot.organizationUnits[0]?.id,
+      updatedAt: "2026-06-28T08:30:00.000Z"
+    };
+
+    const hydrated = hydrateEnterpriseOrganizationUnitMutationResult(previousSnapshot, {
+      organizationUnit
+    });
+
+    expect(hydrated.snapshot.organizationUnits[0]).toEqual(organizationUnit);
+    expect(hydrated.snapshot.organizationUnits).toHaveLength(
+      previousSnapshot.organizationUnits.length + 1
+    );
+  });
 });

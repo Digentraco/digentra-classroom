@@ -93,6 +93,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
+  ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL?: string;
   ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_POLICY_VIOLATION_STATUS_WRITE_MODEL?: string;
@@ -219,6 +220,7 @@ type ApiWorkerConfig = {
   launchWorkOrderQueueReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
   lmsSyncQueueReadModelEnabled: boolean;
+  organizationUnitCreateWriteModelEnabled: boolean;
   organizationUnitUpdateWriteModelEnabled: boolean;
   progressAnalyticsReadModelEnabled: boolean;
   policyViolationStatusWriteModelEnabled: boolean;
@@ -4521,6 +4523,58 @@ RETURNING
   created_at,
   updated_at
 `;
+const organizationUnitDuplicateExternalKeySql = `
+SELECT external_key
+FROM enterprise_organization_units
+WHERE tenant_id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+FOR UPDATE
+`;
+const organizationUnitInsertSql = `
+INSERT INTO enterprise_organization_units (
+  id,
+  tenant_id,
+  parent_id,
+  external_key,
+  name,
+  type,
+  status,
+  domain,
+  grade_bands,
+  settings,
+  created_at,
+  updated_at
+) VALUES (
+  $2::uuid,
+  $1,
+  $3::uuid,
+  $4,
+  $5,
+  $6,
+  $7,
+  $8::citext,
+  $9::jsonb,
+  jsonb_build_object(
+    'adminUserIds', $10::jsonb,
+    'teacherSeatLimit', $11::int,
+    'studentLimit', $12::int
+  ),
+  $13::timestamptz,
+  $13::timestamptz
+)
+RETURNING
+  id::text AS organization_unit_uuid,
+  external_key,
+  name,
+  type,
+  status,
+  domain::text AS domain,
+  grade_bands,
+  settings,
+  created_at,
+  updated_at
+`;
 const procurementTenantProfileSql = `
 SELECT external_key, name, settings
 FROM enterprise_tenants
@@ -7537,6 +7591,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     legalPrivacyReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL, false),
     lmsSyncQueueReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL, false),
+    organizationUnitCreateWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL,
+      false
+    ),
     organizationUnitUpdateWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL,
       false
@@ -37331,6 +37389,157 @@ function organizationUnitUpdatedAuditMetadata(
   };
 }
 
+function organizationUnitCreatedAuditMetadata(
+  organizationUnit: WorkerOrganizationUnitMutationResult
+): Record<string, number | string | null> {
+  return {
+    parentId: organizationUnit.parentId ?? null,
+    studentLimit: organizationUnit.studentLimit,
+    teacherSeatLimit: organizationUnit.teacherSeatLimit,
+    type: organizationUnit.type
+  };
+}
+
+function workerOrganizationUnitExternalKey(now: Date): string {
+  return `org_${now.getTime()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+}
+
+async function createOrganizationUnitInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerOrganizationUnitUpdateInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerOrganizationUnitMutationResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const unitExternalKey = workerOrganizationUnitExternalKey(input.now);
+  const unitUuid = await workerLegacyIdToUuid("enterprise_organization_unit", unitExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "workspace.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const duplicateResult = await client.query(organizationUnitDuplicateExternalKeySql, [
+      tenantUuid,
+      unitExternalKey
+    ]);
+
+    if (duplicateResult.rows.length > 0) {
+      throw new WorkerAuthorizationError(409, "organization_unit_external_key_conflict");
+    }
+
+    const parent = await resolveOrganizationUnitParent({
+      client,
+      requestBody: input.requestBody,
+      tenantUuid,
+      unitExternalKey
+    });
+
+    await assertOrganizationUnitAdminUsers({
+      adminUserIds: input.requestBody.adminUserIds,
+      client,
+      tenantUuid
+    });
+
+    const insertResult = await client.query(organizationUnitInsertSql, [
+      tenantUuid,
+      unitUuid,
+      parent?.uuid ?? null,
+      unitExternalKey,
+      input.requestBody.name,
+      input.requestBody.type,
+      input.requestBody.status,
+      input.requestBody.domain ?? null,
+      JSON.stringify(input.requestBody.gradeBands),
+      JSON.stringify(input.requestBody.adminUserIds),
+      input.requestBody.teacherSeatLimit,
+      input.requestBody.studentLimit,
+      input.now.toISOString()
+    ]);
+    const organizationUnit = organizationUnitMutationFromRow({
+      parentExternalKey: parent?.externalKey,
+      row: insertResult.rows[0],
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "organization_unit.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: organizationUnit.id,
+      entityType: "organization_unit",
+      metadata: organizationUnitCreatedAuditMetadata(organizationUnit),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return organizationUnit;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "organization_unit_create_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "organization_unit_create_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function updateOrganizationUnitInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -48265,6 +48474,105 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "tenant_plan_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/organization-units", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.organizationUnitCreateWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_organization_unit_create_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await organizationUnitUpdateInputFromRequest(c.req.raw);
+      const organizationUnit = await createOrganizationUnitInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result: {
+            organizationUnit
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "organization_unit_create_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "organization_unit_create_unavailable",
           requestId,
           success: false
         },

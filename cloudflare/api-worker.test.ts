@@ -70,6 +70,7 @@ const env = {
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL: "false",
+  ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL: "false",
   ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL: "false",
   ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL: "false",
@@ -1863,6 +1864,18 @@ function tenantPlanPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
+function organizationUnitCreatePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -4297,6 +4310,7 @@ function fakePostgresClient(input: {
   failCompliancePolicyOperationalUpdate?: boolean;
   failCustomerSuccessMilestoneOperationalUpdate?: boolean;
   failTenantPlanUpdate?: boolean;
+  failOrganizationUnitInsert?: boolean;
   failOrganizationUnitUpdate?: boolean;
   failSsoConfigurationUpdate?: boolean;
   failTenantSecurityPolicyUpdate?: boolean;
@@ -4493,7 +4507,9 @@ function fakePostgresClient(input: {
   tenantExportPolicyUpdateRows?: QueryResultRow[];
   organizationUnitAdminUserCountRows?: QueryResultRow[];
   organizationUnitDefaultParentRows?: QueryResultRow[];
+  organizationUnitDuplicateRows?: QueryResultRow[];
   organizationUnitForUpdateRows?: QueryResultRow[];
+  organizationUnitInsertRows?: QueryResultRow[];
   organizationUnitParentRows?: QueryResultRow[];
   organizationUnitUpdateRows?: QueryResultRow[];
   organizationUnitUsageRows?: QueryResultRow[];
@@ -5226,6 +5242,13 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failOrganizationUnitInsert &&
+        text.includes("INSERT INTO enterprise_organization_units")
+      ) {
+        throw new Error("simulated organization unit insert failure");
+      }
+
+      if (
         input.failOrganizationUnitUpdate &&
         text.includes("UPDATE enterprise_organization_units") &&
         text.includes("'adminUserIds'")
@@ -5790,6 +5813,17 @@ function fakePostgresClient(input: {
       }
 
       if (
+        text.includes("FROM enterprise_organization_units") &&
+        text.includes("external_key = $2") &&
+        text.includes("FOR UPDATE") &&
+        !text.includes("SELECT id::text AS organization_unit_uuid")
+      ) {
+        return {
+          rows: input.organizationUnitDuplicateRows ?? []
+        };
+      }
+
+      if (
         text.includes("SELECT id::text AS organization_unit_uuid, external_key, type, status") &&
         text.includes("FROM enterprise_organization_units") &&
         text.includes("external_key = $2") &&
@@ -5837,6 +5871,39 @@ function fakePostgresClient(input: {
               students_used: 420,
               teacher_seats_used: 18
             }
+          ]
+        };
+      }
+
+      if (
+        text.includes("INSERT INTO enterprise_organization_units") &&
+        text.includes("jsonb_build_object")
+      ) {
+        const gradeBands = typeof values?.[8] === "string"
+          ? JSON.parse(values[8] as string)
+          : [];
+        const adminUserIds = typeof values?.[9] === "string"
+          ? JSON.parse(values[9] as string)
+          : [];
+
+        return {
+          rows: input.organizationUnitInsertRows ?? [
+            organizationUnitUpdateRow({
+              created_at: new Date(String(values?.[12])),
+              domain: values?.[7],
+              external_key: values?.[3],
+              grade_bands: gradeBands,
+              name: values?.[4],
+              organization_unit_uuid: values?.[1],
+              settings: {
+                adminUserIds,
+                teacherSeatLimit: values?.[10],
+                studentLimit: values?.[11]
+              },
+              status: values?.[6],
+              type: values?.[5],
+              updated_at: new Date(String(values?.[12]))
+            })
           ]
         };
       }
@@ -12065,6 +12132,376 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "tenant_plan_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps organization unit create writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/organization-units", {
+        body: JSON.stringify(organizationUnitUpdateRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_organization_unit_create_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects organization unit create writes when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/organization-units", {
+        body: JSON.stringify(organizationUnitUpdateRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      organizationUnitCreatePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates organization unit create bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/organization-units", {
+        body: JSON.stringify(
+          organizationUnitUpdateRequestBody({
+            id: "org_injected",
+            status: "pending",
+            teacherSeatLimit: 0
+          })
+        ),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      organizationUnitCreatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before organization unit creates can persist", async () => {
+    const fakeClient = fakePostgresClient();
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/organization-units", {
+        body: JSON.stringify(organizationUnitUpdateRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      organizationUnitCreatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(fakeClient.calls).toHaveLength(0);
+  });
+
+  it("requires workspace.manage before organization unit create writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/organization-units", {
+        body: JSON.stringify(organizationUnitUpdateRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      organizationUnitCreatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "workspace.manage"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some((call) =>
+        call.text.includes("INSERT INTO enterprise_organization_units")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rejects organization unit creates when the generated external key already exists", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      organizationUnitDuplicateRows: [{ external_key: "org_duplicate" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/organization-units", {
+        body: JSON.stringify(organizationUnitUpdateRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      organizationUnitCreatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "organization_unit_external_key_conflict",
+      success: false
+    });
+    expect(response.status).toBe(409);
+    expect(
+      fakeClient.calls.some((call) =>
+        call.text.includes("INSERT INTO enterprise_organization_units")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rejects organization unit creates when the requested parent does not exist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      organizationUnitParentRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/organization-units", {
+        body: JSON.stringify(organizationUnitUpdateRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      organizationUnitCreatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "organization_unit_parent_not_found",
+      success: false
+    });
+    expect(response.status).toBe(404);
+    expect(
+      fakeClient.calls.some((call) =>
+        call.text.includes("INSERT INTO enterprise_organization_units")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("creates organization units with sealed audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/organization-units", {
+        body: JSON.stringify(organizationUnitUpdateRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_organization_unit_create",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      organizationUnitCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: { organizationUnit: Record<string, unknown> };
+      success: boolean;
+    };
+    const duplicateSelect = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("FROM enterprise_organization_units") &&
+        call.text.includes("external_key = $2") &&
+        call.text.includes("FOR UPDATE") &&
+        !call.text.includes("SELECT id::text AS organization_unit_uuid")
+    );
+    const parentSelect = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("SELECT id::text AS organization_unit_uuid, external_key, type, status") &&
+        call.values?.[1] === "org_district_northview"
+    );
+    const adminUserCount = fakeClient.calls.find((call) =>
+      call.text.includes("COUNT(*)::int AS matching_admin_users")
+    );
+    const organizationUnitInsert = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_organization_units")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+    const createdId = body.result.organizationUnit.id as string;
+
+    expect(response.status).toBe(201);
+    expect(createdId).toMatch(
+      new RegExp(`^org_${Date.parse("2026-06-25T11:00:00.000Z")}_[a-f0-9]{8}$`)
+    );
+    expect(body).toMatchObject({
+      result: {
+        organizationUnit: {
+          adminUserIds: ["user_admin", "user_ops"],
+          domain: "elementary.northview.edu",
+          gradeBands: ["Grade 3", "Grade 4", "Grade 5"],
+          name: "Northview Elementary School",
+          parentId: "org_district_northview",
+          status: "active",
+          studentLimit: 900,
+          teacherSeatLimit: 40,
+          tenantId: "tenant_northview",
+          type: "school",
+          updatedAt: "2026-06-25T11:00:00.000Z"
+        }
+      },
+      success: true
+    });
+    expect(duplicateSelect?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      createdId
+    ]);
+    expect(parentSelect?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      "org_district_northview"
+    ]);
+    expect(adminUserCount?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      ["user_admin", "user_ops"]
+    ]);
+    expect(organizationUnitInsert?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      legacyIdToUuid("enterprise_organization_unit", createdId),
+      legacyIdToUuid("enterprise_organization_unit", "org_district_northview"),
+      createdId,
+      "Northview Elementary School",
+      "school",
+      "active",
+      "elementary.northview.edu",
+      JSON.stringify(["Grade 3", "Grade 4", "Grade 5"]),
+      JSON.stringify(["user_admin", "user_ops"]),
+      40,
+      900,
+      "2026-06-25T11:00:00.000Z"
+    ]);
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]?.values?.[5]).toBe("organization_unit.created");
+    expect(auditWrites[0]?.values?.[6]).toBe("organization_unit");
+    expect(auditWrites[0]?.values?.[7]).toBe(createdId);
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      parentId: "org_district_northview",
+      studentLimit: 900,
+      teacherSeatLimit: 40,
+      type: "school"
+    });
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back organization unit create writes when organization unit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failOrganizationUnitInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/organization-units", {
+        body: JSON.stringify(organizationUnitUpdateRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      organizationUnitCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "organization_unit_create_unavailable",
       success: false
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);

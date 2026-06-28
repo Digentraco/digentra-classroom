@@ -524,7 +524,10 @@ export function createEnterpriseStoreOperationsActions(
       set({ isSaving: true, error: undefined });
 
       try {
-        const snapshot = await createEnterpriseOrganizationUnit(input);
+        const result = await createEnterpriseOrganizationUnit(input);
+        const { snapshot } = "organizationUnit" in result
+          ? hydrateEnterpriseOrganizationUnitMutationResult(previousSnapshot, result)
+          : { snapshot: result };
         set({
           snapshot,
           mode: snapshot.user.mode,

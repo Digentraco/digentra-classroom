@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 51,
-  movedRoutes: 90,
+  missingWriteRoutes: 50,
+  movedRoutes: 91,
   total: 141,
-  workerDeclarations: 94,
-  workerEffectiveRoutes: 97,
+  workerDeclarations: 95,
+  workerEffectiveRoutes: 98,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 23,
+    POST: 24,
     PUT: 2
   }
 };
@@ -129,6 +129,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/compliance/violations/:id/status",
   "PATCH /api/enterprise/launch-operations-policy",
   "PATCH /api/enterprise/launch-work-orders/:id",
+  "POST /api/enterprise/organization-units",
   "POST /api/enterprise/templates",
   "POST /api/enterprise/templates/:id/assign",
   "POST /api/enterprise/templates/:id/use",
@@ -192,7 +193,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/incidents",
   "POST /api/enterprise/lms-sync-runs/:id/retry",
   "POST /api/enterprise/lms/readiness-hardening",
-  "POST /api/enterprise/organization-units",
   "POST /api/enterprise/renewal/readiness-hardening",
   "POST /api/enterprise/reports/exports",
   "POST /api/enterprise/risk-register/remediation-plan",
@@ -510,6 +510,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL",
     "ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL",
     "ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL",
+    "ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL",
     "ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL",
     "ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL",
@@ -610,6 +611,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL !== "false"
@@ -741,6 +743,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL,
       tenantPlanWriteModelEnabled:
         productionVars.ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL,
+      organizationUnitCreateWriteModelEnabled:
+        productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL,
       organizationUnitUpdateWriteModelEnabled:
         productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL,
       snapshotReadModelEnabled: productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL,
@@ -914,6 +918,13 @@ function checkApiWorkerSource(source) {
     "billing.plan.updated",
     "tenant_plan_unavailable",
     "billing.manage",
+    "ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL",
+    "organizationUnitDuplicateExternalKeySql",
+    "organizationUnitInsertSql",
+    "createOrganizationUnitInPostgres",
+    "worker_organization_unit_create_write_model_route_disabled",
+    "organization_unit.created",
+    "organization_unit_create_unavailable",
     "ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL",
     "organizationUnitUpdateInputFromRequest",
     "organizationUnitForUpdateSql",

@@ -117,7 +117,7 @@ export async function updateEnterpriseTenantPlan(
 
 export async function createEnterpriseOrganizationUnit(
   input: CreateOrganizationUnitInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseOrganizationUnitMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalOrganizationUnitCreation({
       input,
@@ -135,8 +135,35 @@ export async function createEnterpriseOrganizationUnit(
     headers: enterpriseHeaders(true),
     body: JSON.stringify(input)
   });
+  const payload = await parseEnterpriseJsonPayload(response);
 
-  return parseEnterpriseSnapshotResponse(response);
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      typeof payload.error === "string"
+        ? payload.error
+        : `Organization unit creation failed with status ${response.status}.`
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  const result = payload.result;
+
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("organizationUnit" in result)
+  ) {
+    throw new EnterpriseApiError(
+      `Organization unit creation failed with status ${response.status}.`
+    );
+  }
+
+  return {
+    organizationUnit: (result as { organizationUnit: OrganizationUnit }).organizationUnit
+  };
 }
 
 export async function updateEnterpriseOrganizationUnit(
