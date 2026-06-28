@@ -33,8 +33,8 @@ context compaction.
 ## Latest Material Update
 
 - 2026-06-28: Migrated the teacher-seat creation write route into the
-  Cloudflare/Hono API Worker as IMPL-020. `POST /api/enterprise/teacher-seats`
-  is now production-disabled by default behind
+  Cloudflare/Hono API Worker as IMPL-020 (`38d936a`). `POST
+  /api/enterprise/teacher-seats` is now production-disabled by default behind
   `ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL`, refuses enabled tenant-data
   Hyperdrive cache, missing Hyperdrive bindings, missing tenant headers, invalid
   JSON/content types, unknown body fields, unsafe names/emails/organization-unit
