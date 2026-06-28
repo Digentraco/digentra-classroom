@@ -17,6 +17,7 @@
     "EDGE_HSTS_MAX_AGE": "63072000",
 	    "EDGE_RELEASE_CHANNEL": "staging",
 	    "EDGE_SECURITY_POLICY_ID": "digentra-cloudflare-enterprise-security-2026-06-19",
+	    "ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL": "false",
 	    "ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL": "false",
 	    "REQUIRE_TENANT_HEADER": "true",
     "WEB_ORIGIN": "https://staging-web.digentra.example"
@@ -34,6 +35,7 @@
         "EDGE_HSTS_MAX_AGE": "63072000",
 	        "EDGE_RELEASE_CHANNEL": "staging",
 	        "EDGE_SECURITY_POLICY_ID": "digentra-cloudflare-enterprise-security-2026-06-19",
+	        "ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL": "false",
 	        "ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL": "false",
 	        "REQUIRE_TENANT_HEADER": "true",
         "WEB_ORIGIN": "https://staging-web.digentra.example"
@@ -51,6 +53,7 @@
         "EDGE_HSTS_MAX_AGE": "63072000",
 	        "EDGE_RELEASE_CHANNEL": "production",
 	        "EDGE_SECURITY_POLICY_ID": "digentra-cloudflare-enterprise-security-2026-06-19",
+	        "ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL": "false",
 	        "ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL": "false",
 	        "REQUIRE_TENANT_HEADER": "true",
         "WEB_ORIGIN": "https://app-origin.digentra.example"

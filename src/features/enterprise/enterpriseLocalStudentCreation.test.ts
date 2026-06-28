@@ -44,7 +44,8 @@ describe("enterprise local student creation", () => {
       input: {
         name: "  Ada Lovelace  ",
         gradeLevel: "Grade 4",
-        classroomId: "class_004"
+        classroomId: "class_004",
+        organizationUnitId: "org_school_northview_elementary"
       },
       snapshot: baseSnapshot,
       auditLog: [],
@@ -59,6 +60,7 @@ describe("enterprise local student creation", () => {
       name: "Ada Lovelace",
       gradeLevel: "Grade 4",
       classroomId: "class_004",
+      organizationUnitId: "org_school_northview_elementary",
       status: "active",
       activeAssignments: assignmentCount
     });
@@ -72,7 +74,8 @@ describe("enterprise local student creation", () => {
       entityId: "student_created_test",
       metadata: {
         classroomId: "class_004",
-        gradeLevel: "Grade 4"
+        gradeLevel: "Grade 4",
+        organizationUnitId: "org_school_northview_elementary"
       }
     });
   });

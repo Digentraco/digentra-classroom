@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 49,
-  movedRoutes: 92,
+  missingWriteRoutes: 48,
+  movedRoutes: 93,
   total: 141,
-  workerDeclarations: 96,
-  workerEffectiveRoutes: 99,
+  workerDeclarations: 97,
+  workerEffectiveRoutes: 100,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 25,
+    POST: 26,
     PUT: 2
   }
 };
@@ -130,6 +130,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/launch-operations-policy",
   "PATCH /api/enterprise/launch-work-orders/:id",
   "POST /api/enterprise/organization-units",
+  "POST /api/enterprise/students",
   "POST /api/enterprise/teacher-seats",
   "POST /api/enterprise/templates",
   "POST /api/enterprise/templates/:id/assign",
@@ -213,7 +214,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/security/sso-claim-mappings",
   "POST /api/enterprise/security/sso-claims/evaluate",
   "POST /api/enterprise/security/sso-hardening",
-  "POST /api/enterprise/students",
   "POST /api/enterprise/submissions/:id/review",
   "POST /api/enterprise/workspace-mode",
   "POST /api/generate-resource",
@@ -512,6 +512,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL",
     "ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL",
+    "ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL",
     "ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL",
@@ -614,6 +615,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL !== "false"
@@ -749,6 +751,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL,
       organizationUnitUpdateWriteModelEnabled:
         productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL,
+      studentCreateWriteModelEnabled:
+        productionVars.ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL,
       teacherSeatCreateWriteModelEnabled:
         productionVars.ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL,
       snapshotReadModelEnabled: productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL,
@@ -940,6 +944,17 @@ function checkApiWorkerSource(source) {
     "organization_unit.updated",
     "organization_unit_update_unavailable",
     "workspace.manage",
+    "ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL",
+    "studentCreateClassroomForUpdateSql",
+    "studentCreateActiveAssignmentsSql",
+    "studentUserInsertSql",
+    "studentClassroomCountUpdateSql",
+    "createStudentInputFromRequest",
+    "createStudentInPostgres",
+    "student_classroom_organization_mismatch",
+    "worker_student_create_write_model_route_disabled",
+    "student.created",
+    "student_create_unavailable",
     "ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL",
     "teacherSeatExistingUserForUpdateSql",
     "teacherSeatUserInsertSql",
@@ -1339,6 +1354,7 @@ function checkApiWorkerSource(source) {
     "worker_database_readiness_unavailable",
     "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
     "ENABLE_WORKER_SSO_READINESS_READ_MODEL",
+    "ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
     "ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL",
@@ -1926,6 +1942,19 @@ function checkApiWorkerTests(source) {
     "worker_review_task_queue_read_model_route_disabled",
     "worker_sso_readiness_read_model_route_disabled",
     "worker_student_assignments_read_model_route_disabled",
+    "worker_student_create_write_model_route_disabled",
+    "keeps Worker student creation disabled by default in production config",
+    "rejects Worker student creation when tenant Hyperdrive query cache is not disabled",
+    "rejects invalid Worker student creation bodies before opening PostgreSQL",
+    "requires a runtime session before Worker student creation opens a transaction",
+    "rejects Worker student creation without roster.manage permission",
+    "rejects Worker student creation when the classroom is missing",
+    "rejects Worker student creation when the requested organization unit does not match the classroom",
+    "rejects Worker student creation when live plan usage capacity is exhausted",
+    "creates Worker students through Hyperdrive with role insert, classroom count, and sealed audit",
+    "rolls back Worker student creation when account persistence fails",
+    "failStudentCreateInsert",
+    "studentClassroomRows",
     "keeps Worker invitation creation disabled by default in production config",
     "rejects invalid Worker invitation creation bodies before opening PostgreSQL",
     "rejects Worker invitation creation for disallowed email domains inside the PostgreSQL transaction",

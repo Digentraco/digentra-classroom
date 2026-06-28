@@ -39,6 +39,7 @@ export function runLocalStudentCreation({
     name: input.name.trim(),
     gradeLevel: input.gradeLevel,
     classroomId: input.classroomId,
+    organizationUnitId: input.organizationUnitId,
     status: "active",
     activeAssignments: snapshot.assignments.filter(
       (assignment) => assignment.classroomId === input.classroomId
@@ -58,7 +59,8 @@ export function runLocalStudentCreation({
     auditLog: [
       createAuditLogEntry("student.created", "student", student.id, {
         classroomId: input.classroomId,
-        gradeLevel: input.gradeLevel
+        gradeLevel: input.gradeLevel,
+        organizationUnitId: input.organizationUnitId ?? null
       }),
       ...auditLog
     ],

@@ -30,6 +30,7 @@ import { runLocalStudentCreation } from "./enterpriseLocalStudentCreation";
 import { runLocalStudentSubmissionCreation } from "./enterpriseLocalStudentSubmissionCreation";
 import { runLocalStudentSubmissionReview } from "./enterpriseLocalSubmissionReview";
 import { runLocalTeacherSeatCreation } from "./enterpriseLocalTeacherSeatCreation";
+import type { EnterpriseStudentMutationWireResult } from "./enterpriseStudentMutationResult";
 import type { EnterpriseTeacherSeatMutationWireResult } from "./enterpriseTeacherSeatMutationResult";
 import {
   buildCreateStudentSubmissionRequestBody,
@@ -53,6 +54,7 @@ import type {
   EnterpriseSnapshot,
   RetryLmsSyncRunInput,
   ReviewStudentSubmissionInput,
+  StudentAccount,
   SyncAssignmentToLmsInput,
   UpdateAssignmentDeliveryInput,
   UpdateCurriculumStandardInput,
@@ -405,7 +407,7 @@ export async function createEnterpriseClassroom(
 
 export async function createEnterpriseStudent(
   input: CreateStudentInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseStudentMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalStudentCreation({
       input,
@@ -425,5 +427,33 @@ export async function createEnterpriseStudent(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await parseEnterpriseJsonPayload(response);
+
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      typeof payload.error === "string"
+        ? payload.error
+        : `Student account creation failed with status ${response.status}.`
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  const result = payload.result;
+
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("student" in result)
+  ) {
+    throw new EnterpriseApiError(
+      `Student account creation failed with status ${response.status}.`
+    );
+  }
+
+  return {
+    student: (result as { student: StudentAccount }).student
+  };
 }
