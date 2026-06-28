@@ -147,6 +147,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL?: string;
+  ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL?: string;
@@ -170,6 +171,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_USAGE_REPORT_READ_MODEL?: string;
   ENTERPRISE_METRICS_ACCESS_TOKEN?: string;
+  ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
   ENTERPRISE_MEDIA_LOCAL_BASE_URL?: string;
   ENTERPRISE_MEDIA_STORAGE_ACCESS_KEY_ID?: string;
@@ -312,6 +314,7 @@ type ApiWorkerConfig = {
   serviceHealthReadModelEnabled: boolean;
   idpDirectoryHardeningWriteModelEnabled: boolean;
   idpDirectoryEventRetryWriteModelEnabled: boolean;
+  idpDirectoryWebhookWriteModelEnabled: boolean;
   idpDirectorySyncJobRunWriteModelEnabled: boolean;
   idpDirectorySyncJobWriteModelEnabled: boolean;
   idpDirectorySyncWriteModelEnabled: boolean;
@@ -903,6 +906,13 @@ type WorkerUpsertIdpDirectorySyncJobInput = {
 type WorkerRunIdpDirectorySyncJobInput = {
   jobId: string;
   trigger?: "manual" | "scheduled";
+};
+type WorkerRunIdpDirectoryWebhookInput = {
+  deprovisionMissingUsers?: boolean;
+  jobId: string;
+  signature: string;
+  timestamp: string;
+  users: WorkerIdpDirectoryUserRow[];
 };
 type WorkerRetryIdpDirectoryEventInput = {
   eventId: string;
@@ -3534,6 +3544,14 @@ type WorkerSessionAuthority = {
   userName: string;
   userUuid: string;
 };
+type WorkerAuditAuthority = Pick<
+  WorkerSessionAuthority,
+  "organizationUnitId" | "organizationUnitName" | "roles" | "userExternalKey" | "userName"
+> & {
+  externalKey?: string;
+  expiresAt?: string;
+  userUuid?: string;
+};
 
 type EnterpriseSession = {
   createdAt: string;
@@ -5431,6 +5449,74 @@ WHERE records.tenant_id = $1
   AND records.external_key = $2
   AND records.deleted_at IS NULL
 FOR UPDATE OF records
+`;
+const idpDirectorySyncRunForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'idp_directory_sync_run'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE OF records
+`;
+const idpDirectoryWebhookEventByReplayKeyForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'idp_directory_event'
+  AND records.payload->>'jobId' = $2
+  AND records.payload->>'trigger' = 'webhook'
+  AND records.payload->>'webhookReplayKey' = $3
+  AND records.deleted_at IS NULL
+ORDER BY records.updated_at DESC, records.external_key ASC
+LIMIT 1
+FOR UPDATE OF records
+`;
+const idpDirectoryWebhookSecretForUpdateSql = `
+SELECT encrypted_secret, secret_sha256, encryption_version
+FROM enterprise_idp_directory_webhook_secrets
+WHERE tenant_id = $1
+  AND job_external_key = $2
+  AND status = 'active'
+  AND revoked_at IS NULL
+FOR UPDATE
+`;
+const idpDirectoryWebhookSecretUpsertSql = `
+INSERT INTO enterprise_idp_directory_webhook_secrets (
+  id,
+  tenant_id,
+  job_external_key,
+  status,
+  encrypted_secret,
+  secret_sha256,
+  encryption_version,
+  rotated_at,
+  created_at,
+  updated_at
+) VALUES (
+  $1::uuid,
+  $2::uuid,
+  $3,
+  'active',
+  $4,
+  $5,
+  1,
+  $6::timestamptz,
+  $6::timestamptz,
+  $6::timestamptz
+)
+ON CONFLICT (tenant_id, job_external_key)
+DO UPDATE SET
+  status = 'active',
+  encrypted_secret = EXCLUDED.encrypted_secret,
+  secret_sha256 = EXCLUDED.secret_sha256,
+  encryption_version = 1,
+  rotated_at = EXCLUDED.rotated_at,
+  revoked_at = NULL,
+  updated_at = EXCLUDED.updated_at
+RETURNING id::text AS id
 `;
 const idpDirectoryHardeningStaffForUpdateSql = `
 SELECT users.id::text AS user_uuid,
@@ -9517,6 +9603,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     idpDirectoryEventRetryWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL,
+      false
+    ),
+    idpDirectoryWebhookWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL,
       false
     ),
     idpDirectorySyncJobRunWriteModelEnabled: boolEnabled(
@@ -14789,6 +14879,87 @@ async function runIdpDirectorySyncJobInputFromRequest(
   };
 }
 
+async function runIdpDirectoryWebhookInputFromRequest(
+  request: Request,
+  jobIdParam: string
+): Promise<WorkerRunIdpDirectoryWebhookInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 131_072) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const timestamp = requiredWorkerSignedWebhookHeader(
+    request,
+    "x-digentra-idp-timestamp",
+    workerSignedWebhookTimestampPattern,
+    "idp_directory_webhook_timestamp_header_required",
+    "idp_directory_webhook_timestamp_invalid"
+  );
+  const signature = requiredWorkerSignedWebhookHeader(
+    request,
+    "x-digentra-idp-signature",
+    workerSignedWebhookSignaturePattern,
+    "idp_directory_webhook_signature_header_required",
+    "idp_directory_webhook_signature_invalid"
+  );
+  const rawBody = await request.text();
+
+  if (rawBody.length > 131_072) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+  const allowedKeys = new Set(["deprovisionMissingUsers", "users"]);
+
+  if (
+    !keys.includes("users") ||
+    keys.some((key) => !allowedKeys.has(key)) ||
+    (parsed.deprovisionMissingUsers !== undefined &&
+      typeof parsed.deprovisionMissingUsers !== "boolean")
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!Array.isArray(parsed.users) || parsed.users.length < 1 || parsed.users.length > 500) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const jobId = workerIdpDirectorySyncJobId(jobIdParam);
+
+  if (!jobId) {
+    throw new WorkerAuthorizationError(400, "invalid_path_parameter");
+  }
+
+  return {
+    ...(parsed.deprovisionMissingUsers !== undefined
+      ? { deprovisionMissingUsers: parsed.deprovisionMissingUsers }
+      : {}),
+    jobId,
+    signature,
+    timestamp,
+    users: parsed.users.map(workerIdpDirectoryUserRow)
+  };
+}
+
 function retryIdpDirectoryEventInputFromRequest(
   eventIdParam: string
 ): WorkerRetryIdpDirectoryEventInput {
@@ -15042,6 +15213,221 @@ async function workerIdpDirectoryEventFromOperationalRow(input: {
   };
 }
 
+function workerIdpDirectorySyncRunPayloadError(): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(409, "idp_directory_sync_run_authority_invalid");
+}
+
+function workerIdpDirectorySyncRunStatus(value: unknown): IdpDirectorySyncRunStatus {
+  const candidate = nonEmptyString(value);
+
+  if (candidate && idpDirectorySyncRunStatuses.has(candidate as IdpDirectorySyncRunStatus)) {
+    return candidate as IdpDirectorySyncRunStatus;
+  }
+
+  throw workerIdpDirectorySyncRunPayloadError();
+}
+
+function workerIdpDirectorySyncRunSummary(value: unknown): WorkerIdentityProviderDirectorySyncRun["summary"] {
+  if (!isRecord(value)) {
+    throw workerIdpDirectorySyncRunPayloadError();
+  }
+
+  const bounded = (key: string): number => {
+    const candidate = value[key];
+
+    if (
+      typeof candidate !== "number" ||
+      !Number.isSafeInteger(candidate) ||
+      candidate < 0 ||
+      candidate > 1_000_000
+    ) {
+      throw workerIdpDirectorySyncRunPayloadError();
+    }
+
+    return candidate;
+  };
+
+  return {
+    errors: bounded("errors"),
+    sessionsToRevoke: bounded("sessionsToRevoke"),
+    skipped: bounded("skipped"),
+    staffToCreate: bounded("staffToCreate"),
+    staffToDeprovision: bounded("staffToDeprovision"),
+    staffToUpdate: bounded("staffToUpdate"),
+    usersSeen: bounded("usersSeen"),
+    warnings: bounded("warnings")
+  };
+}
+
+async function workerIdpDirectorySyncRunFromOperationalRow(input: {
+  row: QueryResultRow;
+  tenantExternalKey: string;
+}): Promise<WorkerIdentityProviderDirectorySyncRun> {
+  const readinessRow = idpDirectoryReadinessRowFromQueryRow(input.row);
+  const payload = await idpDirectoryPayloadFromRow(readinessRow);
+  const id = nonEmptyString(payload.id);
+  const tenantId = nonEmptyString(payload.tenantId);
+  const rowStatus = nonEmptyString(readinessRow.status);
+  const status = workerIdpDirectorySyncRunStatus(payload.status);
+  const createdAt = requiredIsoTimestamp(payload.createdAt, "idp_directory_sync_run_created_at");
+  const appliedAt = isoTimestamp(payload.appliedAt);
+  const createdAtMs = timestampMs(createdAt);
+  const appliedAtMs = timestampMs(appliedAt);
+  const jobId = nonEmptyString(payload.jobId);
+  const requestedById = nonEmptyString(payload.requestedById);
+  const requestedByName = nonEmptyString(payload.requestedByName);
+  const trigger = workerIdpDirectoryEventTrigger(payload.trigger ?? "manual");
+
+  if (
+    readinessRow.record_type !== "idp_directory_sync_run" ||
+    !id ||
+    id !== readinessRow.external_key ||
+    (tenantId && tenantId !== input.tenantExternalKey) ||
+    (rowStatus && rowStatus !== status) ||
+    !createdAt ||
+    createdAtMs === undefined ||
+    createdAtMs > Date.now() + 300_000 ||
+    (appliedAtMs !== undefined && appliedAtMs < createdAtMs) ||
+    (status === "completed" && workerIdpDirectorySyncMode(payload.mode) === "apply" && !appliedAt) ||
+    !requestedById ||
+    !requestedByName
+  ) {
+    throw workerIdpDirectorySyncRunPayloadError();
+  }
+
+  return {
+    ...(appliedAt ? { appliedAt } : {}),
+    createdAt,
+    id,
+    issues: Array.isArray(payload.issues) ? payload.issues.filter(isRecord) : [],
+    ...(jobId ? { jobId } : {}),
+    mode: workerIdpDirectorySyncMode(payload.mode),
+    providerName: workerIdpDirectoryRequiredProviderName(payload.providerName),
+    requestedById,
+    requestedByName,
+    status,
+    summary: workerIdpDirectorySyncRunSummary(payload.summary),
+    tenantId: input.tenantExternalKey,
+    trigger
+  };
+}
+
+function workerIdpDirectoryWebhookPayload(input: {
+  deprovisionMissingUsers: boolean;
+  users: WorkerIdpDirectoryUserRow[];
+}): string {
+  return canonicalWorkerJson({
+    deprovisionMissingUsers: input.deprovisionMissingUsers,
+    users: input.users
+  });
+}
+
+function normalizedWorkerWebhookSignature(signature: string): string {
+  return signature.trim().replace(/^sha256=/i, "").toLowerCase();
+}
+
+async function workerIdpDirectoryWebhookReplayKey(input: {
+  jobId: string;
+  payload: string;
+  signature: string;
+  timestamp: string;
+}): Promise<string> {
+  return sha256Hex(
+    canonicalWorkerJson({
+      jobId: input.jobId,
+      payload: input.payload,
+      signature: normalizedWorkerWebhookSignature(input.signature),
+      timestamp: input.timestamp
+    })
+  );
+}
+
+async function verifyWorkerIdpDirectoryWebhookSignature(input: {
+  payload: string;
+  secret: string;
+  signature: string;
+  timestamp: string;
+}): Promise<void> {
+  const timestamp = Date.parse(input.timestamp);
+
+  if (!Number.isFinite(timestamp)) {
+    throw new WorkerAuthorizationError(400, "idp_directory_webhook_timestamp_invalid");
+  }
+
+  if (Math.abs(Date.now() - timestamp) > 10 * 60 * 1000) {
+    throw new WorkerAuthorizationError(401, "idp_directory_webhook_timestamp_outside_replay_window");
+  }
+
+  const expectedSignature = hexBytes(
+    await hmacSha256(input.secret, `${input.timestamp}.${input.payload}`)
+  );
+
+  if (!(await timingSafeTokenMatch(normalizedWorkerWebhookSignature(input.signature), expectedSignature))) {
+    throw new WorkerAuthorizationError(401, "idp_directory_webhook_signature_invalid");
+  }
+}
+
+async function upsertWorkerIdpDirectoryWebhookSecret(input: {
+  client: PostgresClientLike;
+  encryptionKey: string;
+  jobId: string;
+  nowIso: string;
+  secret: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<void> {
+  const secretId = await workerLegacyIdToUuid(
+    "enterprise_idp_directory_webhook_secret",
+    `${input.tenantExternalKey}:${input.jobId}`
+  );
+  const result = await input.client.query(idpDirectoryWebhookSecretUpsertSql, [
+    secretId,
+    input.tenantUuid,
+    input.jobId,
+    await encryptWorkerSecret({
+      encryptionKey: input.encryptionKey,
+      secret: input.secret
+    }),
+    `sha256:${await sha256Hex(input.secret)}`,
+    input.nowIso
+  ]);
+
+  if (!result.rows[0]) {
+    throw new WorkerAuthorizationError(409, "idp_directory_webhook_secret_not_persisted");
+  }
+}
+
+async function readWorkerIdpDirectoryWebhookSecret(input: {
+  client: PostgresClientLike;
+  encryptionKey: string;
+  jobId: string;
+  tenantUuid: string;
+}): Promise<string> {
+  const result = await input.client.query(idpDirectoryWebhookSecretForUpdateSql, [
+    input.tenantUuid,
+    input.jobId
+  ]);
+  const row = result.rows[0];
+  const encryptedSecret = nonEmptyString(row?.encrypted_secret);
+  const secretSha256 = nonEmptyString(row?.secret_sha256);
+
+  if (!row || !encryptedSecret || Number(row.encryption_version) !== 1 || !secretSha256) {
+    throw new WorkerAuthorizationError(409, "idp_directory_webhook_secret_not_configured");
+  }
+
+  const secret = await decryptWorkerSecret({
+    encryptedSecret,
+    encryptionKey: input.encryptionKey
+  });
+  const expectedHash = `sha256:${await sha256Hex(secret)}`;
+
+  if (!(await timingSafeTokenMatch(secretSha256, expectedHash))) {
+    throw new WorkerAuthorizationError(409, "idp_directory_webhook_secret_invalid");
+  }
+
+  return secret;
+}
+
 function snapshotLikeIdpDirectoryUsers(value: unknown): WorkerIdpDirectoryUserRow[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > 500) {
     throw new WorkerAuthorizationError(409, "idp_directory_sync_job_users_invalid");
@@ -15244,29 +15630,34 @@ function normalizeWorkerIdpDirectoryEventUsers(input: {
 }
 
 async function buildWorkerIdpDirectoryEvent(input: {
+  deprovisionMissingUsers?: boolean;
   job: WorkerIdentityProviderDirectorySyncJob;
   now: Date;
   tenantExternalKey: string;
   trigger: "manual" | "scheduled" | "webhook";
   users: WorkerIdpDirectoryUserRow[];
+  webhookReplayKey?: string;
+  webhookTimestamp?: string;
 }): Promise<WorkerIdentityProviderDirectoryEvent> {
   const nowIso = input.now.toISOString();
   const users = normalizeWorkerIdpDirectoryEventUsers({
     adapter: input.job.adapter,
     users: input.users
   });
+  const deprovisionMissingUsers =
+    input.deprovisionMissingUsers ?? input.job.deprovisionMissingUsers;
 
   return {
     adapter: input.job.adapter,
     attempts: 0,
     createdAt: nowIso,
-    deprovisionMissingUsers: input.job.deprovisionMissingUsers,
+    deprovisionMissingUsers,
     id: workerIdpDirectoryEventId(input.now),
     jobId: input.job.id,
     maxAttempts: 3,
     mode: input.job.mode,
     payloadHash: await workerIdpDirectoryEventPayloadHash({
-      deprovisionMissingUsers: input.job.deprovisionMissingUsers,
+      deprovisionMissingUsers,
       users
     }),
     providerName: input.job.providerName,
@@ -15275,7 +15666,9 @@ async function buildWorkerIdpDirectoryEvent(input: {
     trigger: input.trigger,
     updatedAt: nowIso,
     userCount: users.length,
-    users
+    users,
+    ...(input.webhookReplayKey ? { webhookReplayKey: input.webhookReplayKey } : {}),
+    ...(input.webhookTimestamp ? { webhookTimestamp: input.webhookTimestamp } : {})
   };
 }
 
@@ -15712,7 +16105,7 @@ async function resolveWorkerIdpDirectoryOrganizationUnit(input: {
 }
 
 async function prepareWorkerIdpDirectorySync(input: {
-  authority: WorkerSessionAuthority;
+  authority: WorkerAuditAuthority;
   client: PostgresClientLike;
   mappings: WorkerSsoClaimMapping[];
   requestBody: WorkerRunIdpDirectorySyncInput;
@@ -15883,7 +16276,7 @@ async function prepareWorkerIdpDirectorySync(input: {
 }
 
 function buildWorkerPreparedIdpDirectorySyncRun(input: {
-  authority: WorkerSessionAuthority;
+  authority: WorkerAuditAuthority;
   nowIso: string;
   prepared: WorkerPreparedIdpDirectorySync;
   requestBody: WorkerRunIdpDirectorySyncInput;
@@ -15959,7 +16352,7 @@ function idpDirectorySyncRunAuditMetadata(
 }
 
 async function applyWorkerPreparedIdpDirectorySync(input: {
-  authority: WorkerSessionAuthority;
+  authority: WorkerAuditAuthority;
   client: PostgresClientLike;
   nowIso: string;
   prepared: WorkerPreparedIdpDirectorySync;
@@ -16012,7 +16405,9 @@ async function applyWorkerPreparedIdpDirectorySync(input: {
     const insertedRolesResult = await input.client.query(userRolesInsertSql, [
       input.tenantUuid,
       userUuid,
-      input.authority.userUuid === userUuid ? null : input.authority.userUuid,
+      input.authority.userUuid && input.authority.userUuid !== userUuid
+        ? input.authority.userUuid
+        : null,
       input.nowIso,
       upsert.roles
     ]);
@@ -16086,7 +16481,7 @@ async function applyWorkerPreparedIdpDirectorySync(input: {
 }
 
 async function runWorkerIdpDirectorySyncInTransaction(input: {
-  authority: WorkerSessionAuthority;
+  authority: WorkerAuditAuthority;
   client: PostgresClientLike;
   now: Date;
   request: Request;
@@ -16367,6 +16762,7 @@ async function upsertIdpDirectorySyncJobInPostgres(input: {
   requestBody: WorkerUpsertIdpDirectorySyncJobInput;
   requestId: string;
   tenantExternalKey: string;
+  webhookSecretEncryptionKey?: string;
 }): Promise<WorkerIdentityProviderDirectorySyncJob> {
   const sessionProof = requestSessionProof(input.request);
 
@@ -16377,6 +16773,12 @@ async function upsertIdpDirectorySyncJobInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   const sessionTokenHash = await workerSessionTokenHash(sessionProof);
   const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const webhookSecretEncryptionKey = input.requestBody.webhookSecret
+    ? requiredWorkerSecretEnv(
+        input.webhookSecretEncryptionKey,
+        "ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY"
+      )
+    : undefined;
   const client = input.createPostgresClient(input.connectionString);
   let inTransaction = false;
 
@@ -16442,6 +16844,19 @@ async function upsertIdpDirectorySyncJobInPostgres(input: {
       }),
       tenantUuid
     });
+
+    if (input.requestBody.webhookSecret && webhookSecretEncryptionKey) {
+      await upsertWorkerIdpDirectoryWebhookSecret({
+        client,
+        encryptionKey: webhookSecretEncryptionKey,
+        jobId: job.id,
+        nowIso: input.now.toISOString(),
+        secret: input.requestBody.webhookSecret,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
     await appendWorkerAuditLogEntry({
       action: "idp.directory_sync.scheduled",
       authority,
@@ -16676,6 +17091,304 @@ async function runIdpDirectorySyncJobInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "idp_directory_sync_job_run_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+function workerIdpDirectoryWebhookAuthority(
+  job: WorkerIdentityProviderDirectorySyncJob
+): WorkerAuditAuthority {
+  return {
+    roles: ["school_admin"],
+    userExternalKey: `idp_webhook_${job.id}`,
+    userName: `${job.providerName} webhook`
+  };
+}
+
+async function runIdpDirectoryWebhookInPostgres(input: {
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerRunIdpDirectoryWebhookInput;
+  requestId: string;
+  tenantExternalKey: string;
+  webhookSecretEncryptionKey?: string;
+}): Promise<{
+  event: WorkerIdentityProviderDirectoryEvent;
+  job: WorkerIdentityProviderDirectorySyncJob;
+  replayed: boolean;
+  syncRun: WorkerIdentityProviderDirectorySyncRun;
+}> {
+  const encryptionKey = requiredWorkerSecretEnv(
+    input.webhookSecretEncryptionKey,
+    "ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY"
+  );
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+
+    const jobResult = await client.query(idpDirectorySyncJobForUpdateSql, [
+      tenantUuid,
+      input.requestBody.jobId
+    ]);
+
+    if (!jobResult.rows[0]) {
+      throw new WorkerAuthorizationError(404, "idp_directory_sync_job_not_found");
+    }
+
+    const job = await workerIdpDirectorySyncJobFromOperationalRow({
+      row: jobResult.rows[0],
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    if (!job.enabled) {
+      throw new WorkerAuthorizationError(409, "idp_directory_sync_job_paused");
+    }
+
+    if (!job.webhookEnabled || !job.webhookSecretConfigured) {
+      throw new WorkerAuthorizationError(409, "idp_directory_webhook_not_configured");
+    }
+
+    const deprovisionMissingUsers =
+      input.requestBody.deprovisionMissingUsers ?? job.deprovisionMissingUsers;
+    const payload = workerIdpDirectoryWebhookPayload({
+      deprovisionMissingUsers,
+      users: input.requestBody.users
+    });
+    const secret = await readWorkerIdpDirectoryWebhookSecret({
+      client,
+      encryptionKey,
+      jobId: job.id,
+      tenantUuid
+    });
+
+    await verifyWorkerIdpDirectoryWebhookSignature({
+      payload,
+      secret,
+      signature: input.requestBody.signature,
+      timestamp: input.requestBody.timestamp
+    });
+
+    const authority = workerIdpDirectoryWebhookAuthority(job);
+    const replayKey = await workerIdpDirectoryWebhookReplayKey({
+      jobId: job.id,
+      payload,
+      signature: input.requestBody.signature,
+      timestamp: input.requestBody.timestamp
+    });
+    const replayResult = await client.query(idpDirectoryWebhookEventByReplayKeyForUpdateSql, [
+      tenantUuid,
+      job.id,
+      replayKey
+    ]);
+
+    if (replayResult.rows[0]) {
+      const replayEvent = await workerIdpDirectoryEventFromOperationalRow({
+        row: replayResult.rows[0],
+        tenantExternalKey: input.tenantExternalKey
+      });
+
+      if (!replayEvent.syncRunId) {
+        throw new WorkerAuthorizationError(
+          409,
+          "idp_directory_webhook_replay_already_processing"
+        );
+      }
+
+      const runResult = await client.query(idpDirectorySyncRunForUpdateSql, [
+        tenantUuid,
+        replayEvent.syncRunId
+      ]);
+
+      if (!runResult.rows[0]) {
+        throw new WorkerAuthorizationError(409, "idp_directory_webhook_replay_run_missing");
+      }
+
+      const syncRun = await workerIdpDirectorySyncRunFromOperationalRow({
+        row: runResult.rows[0],
+        tenantExternalKey: input.tenantExternalKey
+      });
+
+      await appendWorkerAuditLogEntry({
+        action: "idp.directory_event.replay_ignored",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: replayEvent.id,
+        entityType: "idp_directory_event",
+        metadata: {
+          jobId: replayEvent.jobId,
+          replayKey: replayEvent.webhookReplayKey ?? null,
+          status: replayEvent.status,
+          syncRunId: replayEvent.syncRunId ?? null
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      await client.query("COMMIT");
+      inTransaction = false;
+
+      return {
+        event: replayEvent,
+        job,
+        replayed: true,
+        syncRun
+      };
+    }
+
+    const queuedEvent = await buildWorkerIdpDirectoryEvent({
+      deprovisionMissingUsers,
+      job,
+      now: input.now,
+      tenantExternalKey: input.tenantExternalKey,
+      trigger: "webhook",
+      users: input.requestBody.users,
+      webhookReplayKey: replayKey,
+      webhookTimestamp: input.requestBody.timestamp
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerIdpDirectoryEventRecordWrite({
+        event: queuedEvent,
+        occurredAt: queuedEvent.createdAt
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "idp.directory_event.queued",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: queuedEvent.id,
+      entityType: "idp_directory_event",
+      metadata: workerIdpDirectoryEventQueuedAuditMetadata(queuedEvent),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    const processingEvent = markWorkerIdpDirectoryEventProcessing(queuedEvent, input.now);
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerIdpDirectoryEventRecordWrite({
+        event: processingEvent,
+        occurredAt: processingEvent.updatedAt
+      }),
+      tenantUuid
+    });
+
+    const syncRun = await runWorkerIdpDirectorySyncInTransaction({
+      authority,
+      client,
+      now: input.now,
+      request: input.request,
+      requestBody: {
+        adapter: job.adapter,
+        deprovisionMissingUsers: processingEvent.deprovisionMissingUsers,
+        jobId: job.id,
+        mode: job.mode,
+        providerName: job.providerName,
+        trigger: "webhook",
+        users: processingEvent.users
+      },
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const updatedJob = workerIdpDirectorySyncJobAfterRun({
+      job,
+      now: input.now,
+      run: syncRun
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerIdpDirectorySyncJobRecordWrite({
+        job: updatedJob,
+        occurredAt: updatedJob.updatedAt
+      }),
+      tenantUuid
+    });
+
+    const finalizedEvent = finalizeWorkerIdpDirectoryEvent({
+      event: processingEvent,
+      now: input.now,
+      run: syncRun
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerIdpDirectoryEventRecordWrite({
+        event: finalizedEvent,
+        occurredAt: finalizedEvent.updatedAt
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "idp.directory_sync.webhook_received",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: job.id,
+      entityType: "idp_directory_sync_job",
+      metadata: {
+        errors: syncRun.summary.errors,
+        providerName: syncRun.providerName,
+        status: syncRun.status,
+        syncRunId: syncRun.id,
+        usersSeen: syncRun.summary.usersSeen
+      },
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      event: finalizedEvent,
+      job: updatedJob,
+      replayed: false,
+      syncRun
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "idp_directory_webhook_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "idp_directory_webhook_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -19327,6 +20040,96 @@ async function timingSafeTokenMatch(
   }
 
   return diff === 0;
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+
+  return btoa(binary)
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+function base64UrlToBytes(value: string): Uint8Array {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const padded = normalized.padEnd(Math.ceil(normalized.length / 4) * 4, "=");
+  const binary = atob(padded);
+  const bytes = new Uint8Array(binary.length);
+
+  for (let index = 0; index < binary.length; index += 1) {
+    bytes[index] = binary.charCodeAt(index);
+  }
+
+  return bytes;
+}
+
+function requiredWorkerSecretEnv(value: string | undefined, name: string): string {
+  const secret = value?.trim();
+
+  if (!secret || secret.length < 32) {
+    throw new WorkerAuthorizationError(503, `${name.toLowerCase()}_required`);
+  }
+
+  return secret;
+}
+
+async function workerAesGcmKey(secret: string): Promise<CryptoKey> {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
+
+  return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["decrypt", "encrypt"]);
+}
+
+async function encryptWorkerSecret(input: {
+  encryptionKey: string;
+  secret: string;
+}): Promise<string> {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await workerAesGcmKey(input.encryptionKey);
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt(
+      {
+        iv,
+        name: "AES-GCM"
+      },
+      key,
+      new TextEncoder().encode(input.secret)
+    )
+  );
+
+  return `v1:${bytesToBase64Url(iv)}:${bytesToBase64Url(ciphertext)}`;
+}
+
+async function decryptWorkerSecret(input: {
+  encryptedSecret: string;
+  encryptionKey: string;
+}): Promise<string> {
+  const [version, iv, ciphertext] = input.encryptedSecret.split(":");
+
+  if (version !== "v1" || !iv || !ciphertext) {
+    throw new WorkerAuthorizationError(409, "idp_directory_webhook_secret_invalid");
+  }
+
+  try {
+    const ivBytes = base64UrlToBytes(iv) as Uint8Array<ArrayBuffer>;
+    const ciphertextBytes = base64UrlToBytes(ciphertext) as Uint8Array<ArrayBuffer>;
+    const plaintext = await crypto.subtle.decrypt(
+      {
+        iv: ivBytes,
+        name: "AES-GCM"
+      },
+      await workerAesGcmKey(input.encryptionKey),
+      ciphertextBytes
+    );
+
+    return new TextDecoder().decode(plaintext);
+  } catch {
+    throw new WorkerAuthorizationError(409, "idp_directory_webhook_secret_invalid");
+  }
 }
 
 async function unauthorizedMetricsResponse(
@@ -34983,7 +35786,7 @@ function requestUserAgentForAudit(request: Request): string | null {
 
 async function appendWorkerAuditLogEntry(input: {
   action: string;
-  authority: WorkerSessionAuthority;
+  authority: WorkerAuditAuthority;
   client: PostgresClientLike;
   createdAt: Date;
   entityId: string;
@@ -35031,7 +35834,7 @@ async function appendWorkerAuditLogEntry(input: {
     await workerLegacyIdToUuid("enterprise_audit_log", externalKey),
     input.tenantUuid,
     externalKey,
-    input.authority.userUuid,
+    input.authority.userUuid ?? null,
     requestId,
     input.action,
     input.entityType,
@@ -62828,7 +63631,8 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
         request: c.req.raw,
         requestBody,
         requestId,
-        tenantExternalKey
+        tenantExternalKey,
+        webhookSecretEncryptionKey: c.env.ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY
       });
 
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
@@ -62979,6 +63783,113 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "idp_directory_sync_job_run_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/security/idp-directory-sync/webhook/:jobId", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.idpDirectoryWebhookWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_idp_directory_webhook_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await runIdpDirectoryWebhookInputFromRequest(
+        c.req.raw,
+        c.req.param("jobId")
+      );
+      const result = await runIdpDirectoryWebhookInPostgres({
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey,
+        webhookSecretEncryptionKey: c.env.ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY
+      });
+
+      return c.json(
+        {
+          event: result.event,
+          job: result.job,
+          replayed: result.replayed,
+          success: true,
+          syncRun: result.syncRun
+        },
+        result.replayed
+          ? 200
+          : result.syncRun.status === "completed"
+            ? 202
+            : 200
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "idp_directory_webhook_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "idp_directory_webhook_unavailable",
           requestId,
           success: false
         },

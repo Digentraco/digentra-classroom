@@ -876,3 +876,36 @@ or malformed authority failure. Exhausted blocked retries are committed business
 results: the event moves to `dead_letter` and the job moves to
 `needs_attention` without falling back to JSON state. The current local
 contract reports 12 remaining write routes after this migration.
+
+## IdP Directory Webhook Worker Write Model
+
+`POST /api/enterprise/security/idp-directory-sync/webhook/:jobId` is
+implemented in the API Worker behind
+`ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL=false`. Keep the flag disabled
+in production until protected deployment evidence, live Hyperdrive evidence,
+live edge/session authority evidence, and provider webhook cutover evidence are
+captured for the API Worker target.
+
+The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data Hyperdrive
+query caching, requires an explicit tenant header to select the RLS partition,
+requires signed IdP webhook timestamp/signature headers before opening
+PostgreSQL, and requires `ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY` as a
+Cloudflare secret before creating a PostgreSQL client. Raw webhook secrets are
+not persisted in `enterprise_operational_records`; they are stored in the
+tenant-scoped `enterprise_idp_directory_webhook_secrets` authority table as
+AES-GCM ciphertext with a SHA-256 integrity hash and forced RLS.
+
+Inside one serializable transaction, the Worker sets `app.tenant_id`, locks the
+`idp_directory_sync_job` operational record, decrypts and verifies the active
+webhook secret, validates the HMAC over the canonical webhook payload, checks
+`webhookReplayKey` idempotency, writes queued/processing/finalized
+`idp_directory_event` records for new events, runs the shared IdP directory
+sync core, updates the job run metadata, appends sealed
+`idp.directory_event.queued`, `idp.directory_sync.run`, and
+`idp.directory_sync.webhook_received` audit evidence, and returns a narrow
+snapshot-less event/job/run response. Completed replay events return the
+previous event/run and append `idp.directory_event.replay_ignored` without
+mutating operational rows. Signature failures, persistence failures, malformed
+authority rows, and rollback failures do not leak Hyperdrive connection strings
+or raw webhook secrets. The current local contract reports 11 remaining write
+routes after this migration.

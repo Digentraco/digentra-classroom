@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 12,
-  movedRoutes: 129,
+  missingWriteRoutes: 11,
+  movedRoutes: 130,
   total: 141,
-  workerDeclarations: 133,
-  workerEffectiveRoutes: 136,
+  workerDeclarations: 134,
+  workerEffectiveRoutes: 137,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 61,
+    POST: 62,
     PUT: 3
   }
 };
@@ -185,6 +185,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/security/data-governance-hardening",
   "POST /api/enterprise/security/idp-directory-hardening",
   "POST /api/enterprise/security/idp-directory-sync/events/:eventId/retry",
+  "POST /api/enterprise/security/idp-directory-sync/webhook/:jobId",
   "POST /api/enterprise/security/idp-directory-sync",
   "POST /api/enterprise/security/idp-directory-sync/jobs",
   "POST /api/enterprise/security/idp-directory-sync/jobs/:jobId/run",
@@ -216,7 +217,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/roster/imports",
   "POST /api/enterprise/roster/sync-jobs",
   "POST /api/enterprise/roster/sync-jobs/:id/run",
-  "POST /api/enterprise/security/idp-directory-sync/webhook/:jobId",
   "POST /api/generate-resource"
 ];
 
@@ -542,6 +542,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL",
+    "ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL",
@@ -672,6 +673,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL !== "false"
@@ -841,6 +843,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL,
       idpDirectoryEventRetryWriteModelEnabled:
         productionVars.ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL,
+      idpDirectoryWebhookWriteModelEnabled:
+        productionVars.ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL,
       idpDirectorySyncJobRunWriteModelEnabled:
         productionVars.ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL,
       idpDirectorySyncJobWriteModelEnabled:
@@ -1286,6 +1290,18 @@ function checkApiWorkerSource(source) {
     "idp_directory_sync_job_run_write_model_rollback_failed",
     "idp_directory_sync_job_run_unavailable",
     "idp.directory_event.queued",
+    "/api/enterprise/security/idp-directory-sync/webhook/:jobId",
+    "ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL",
+    "ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY",
+    "enterprise_idp_directory_webhook_secrets",
+    "runIdpDirectoryWebhookInputFromRequest",
+    "runIdpDirectoryWebhookInPostgres",
+    "worker_idp_directory_webhook_write_model_route_disabled",
+    "idp_directory_webhook_write_model_rollback_failed",
+    "idp_directory_webhook_unavailable",
+    "idp.directory_event.replay_ignored",
+    "idp.directory_sync.webhook_received",
+    "payload->>'webhookReplayKey' = $3",
     "ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL",
     "retryIdpDirectoryEventInputFromRequest",
     "runIdpDirectoryEventRetryInPostgres",
@@ -2612,6 +2628,18 @@ function checkApiWorkerTests(source) {
     "returns retrying Worker IdP directory sync job events for blocked runs without rollback",
     "rolls back Worker IdP directory sync job runs when event persistence fails",
     "simulated IdP directory sync job run event operational insert failure",
+    "ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL",
+    "worker_idp_directory_webhook_write_model_route_disabled",
+    "idp_directory_webhook_unavailable",
+    "keeps Worker IdP directory webhooks disabled by default in production config",
+    "requires an explicit tenant header before Worker IdP directory webhooks open PostgreSQL",
+    "rejects missing Worker IdP directory webhook signed headers before opening PostgreSQL",
+    "requires the Worker IdP directory webhook encryption key before opening PostgreSQL",
+    "rejects invalid Worker IdP directory webhook signatures without mutating rows",
+    "processes signed Worker IdP directory webhooks through PostgreSQL without snapshots",
+    "replays completed Worker IdP directory webhook events idempotently",
+    "rolls back Worker IdP directory webhooks when event persistence fails",
+    "simulated IdP directory webhook event operational insert failure",
     "ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL",
     "worker_idp_directory_event_retry_write_model_route_disabled",
     "idp_directory_event_retry_unavailable",

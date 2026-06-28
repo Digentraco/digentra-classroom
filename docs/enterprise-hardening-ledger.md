@@ -12884,3 +12884,44 @@ context compaction.
   and reported `missingWrites: 19`; `npm run typecheck` passed; `npm run lint`
   passed with no warnings; `npm audit --audit-level=moderate` reported 0
   vulnerabilities; and `git diff --check` passed.
+
+- 2026-06-29: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/security/idp-directory-sync/webhook/:jobId`. The
+  route is production disabled by
+  `ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL=false` in Worker config and
+  `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache mode,
+  missing Hyperdrive binding, missing tenant header, missing/malformed signed
+  IdP webhook timestamp/signature headers, invalid content types, invalid JSON,
+  oversized bodies, unexpected fields, malformed `jobId`, malformed IdP users,
+  and missing `ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY` before the write
+  path can proceed. Raw webhook secrets now live outside
+  `enterprise_operational_records` in the tenant-scoped
+  `enterprise_idp_directory_webhook_secrets` authority table as AES-GCM
+  ciphertext plus SHA-256 hash evidence with forced RLS; the job upsert route
+  writes that secret authority only when a new raw webhook secret is supplied,
+  while keeping operational payloads secret-free.
+
+  The Worker webhook transaction sets `app.tenant_id`, locks the
+  `idp_directory_sync_job` operational record with `FOR UPDATE`, decrypts and
+  verifies the active webhook secret, validates the HMAC over the canonical
+  webhook payload, computes and checks a tenant/job/payload/signature
+  `webhookReplayKey`, writes queued/processing/completed
+  `idp_directory_event` operational records, runs the shared IdP directory sync
+  core under a service-principal audit authority, updates the job
+  `lastRunAt`, `lastRunStatus`, `nextRunAt`, and status from the same
+  transaction, appends sealed `idp.directory_event.queued`,
+  `idp.directory_sync.run`, and `idp.directory_sync.webhook_received` audit
+  evidence, and returns a narrow snapshot-less event/job/run response. Completed
+  webhook replays return the existing event and sync run, append
+  `idp.directory_event.replay_ignored`, and do not mutate operational rows.
+  Signature, persistence, audit, malformed authority, or rollback failure
+  rolls back without leaking raw webhook secrets, Hyperdrive connection strings,
+  or session material. Route inventory after this slice: Express API 141 total
+  (`GET` 44, write 97); Worker/Hono declarations 134 total; Worker effective
+  routes 137 total; Express-equivalent routes moved 130 total (`GET` 44, write
+  86); Express remaining 11 write routes. Verification before docs logging:
+  full `npx vitest run cloudflare/api-worker.test.ts` passed 836/836;
+  `npm run verify:cloudflare-api-worker -- --json` passed 7/7 and reported
+  `missingWrites: 11`; `npm run typecheck` passed; `npm run lint --
+  --max-warnings=0` passed; `npm audit --audit-level=moderate` reported 0
+  vulnerabilities; and `git diff --check` passed.

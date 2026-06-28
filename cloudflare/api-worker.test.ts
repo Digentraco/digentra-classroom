@@ -113,6 +113,7 @@ const env = {
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL: "false",
+  ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL: "false",
@@ -142,6 +143,7 @@ const env = {
   ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_USAGE_REPORT_READ_MODEL: "false",
   ENTERPRISE_METRICS_ACCESS_TOKEN: "metrics_token_12345678901234567890",
+  ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY: "unit-idp-webhook-secret-encryption-key-2026",
   ENTERPRISE_SESSION_TOKEN_AUDIENCE: "digentra-classroom-api",
   FAL_WEBHOOK_SECRET: "unit-fal-webhook-secret-2026",
   HYPERDRIVE: {
@@ -202,6 +204,47 @@ function falWebhookSignatureFixture(input: {
   return `sha256=${createHmac("sha256", input.secret ?? "unit-fal-webhook-secret-2026")
     .update(`${input.timestamp}.${canonicalAiWebhookJsonFixture(input.payload)}`, "utf8")
     .digest("hex")}`;
+}
+
+function idpWebhookPayloadFixture(input: {
+  deprovisionMissingUsers: boolean;
+  users: Record<string, unknown>[];
+}): string {
+  return canonicalAiWebhookJsonFixture({
+    deprovisionMissingUsers: input.deprovisionMissingUsers,
+    users: input.users
+  });
+}
+
+function idpWebhookSignatureFixture(input: {
+  payload: string;
+  secret?: string;
+  timestamp: string;
+}): string {
+  return `sha256=${createHmac("sha256", input.secret ?? "raw-idp-webhook-secret-2026")
+    .update(`${input.timestamp}.${input.payload}`, "utf8")
+    .digest("hex")}`;
+}
+
+async function encryptedIdpWebhookSecretFixture(
+  secret = "raw-idp-webhook-secret-2026",
+  encryptionKey = env.ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY ?? ""
+): Promise<string> {
+  const keyDigest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(encryptionKey));
+  const key = await crypto.subtle.importKey("raw", keyDigest, "AES-GCM", false, ["encrypt"]);
+  const iv = new Uint8Array([12, 28, 44, 60, 76, 92, 108, 124, 140, 156, 172, 188]);
+  const ciphertext = new Uint8Array(
+    await crypto.subtle.encrypt(
+      {
+        iv,
+        name: "AES-GCM"
+      },
+      key,
+      new TextEncoder().encode(secret)
+    )
+  );
+
+  return `v1:${Buffer.from(iv).toString("base64url")}:${Buffer.from(ciphertext).toString("base64url")}`;
 }
 
 function createWorkerSessionProof(
@@ -2206,6 +2249,18 @@ function idpDirectoryEventRetryPreviewEnv(
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL: "true",
     ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function idpDirectoryWebhookPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -5432,6 +5487,8 @@ function fakePostgresClient(input: {
   failIdpDirectoryHardeningEvidenceSelect?: boolean;
   failIdpDirectoryHardeningOperationalInsert?: boolean;
   failIdpDirectoryEventRetryOperationalInsert?: boolean;
+  failIdpDirectoryWebhookEventOperationalInsert?: boolean;
+  failIdpDirectoryWebhookSecretInsert?: boolean;
   failIdpDirectorySyncOperationalInsert?: boolean;
   failIdpDirectorySyncJobRunEventOperationalInsert?: boolean;
   failIdpDirectorySyncJobOperationalInsert?: boolean;
@@ -5660,6 +5717,9 @@ function fakePostgresClient(input: {
   legalPrivacyRows?: QueryResultRow[];
   idpDirectoryReadinessRows?: QueryResultRow[];
   idpDirectoryEventRows?: QueryResultRow[];
+  idpDirectoryWebhookReplayEventRows?: QueryResultRow[];
+  idpDirectoryWebhookReplayRunRows?: QueryResultRow[];
+  idpDirectoryWebhookSecretRows?: QueryResultRow[];
   idpDirectorySyncJobRows?: QueryResultRow[];
   idpDirectoryHardeningStaffRows?: QueryResultRow[];
   idpDirectorySyncSessionRevokeRows?: QueryResultRow[];
@@ -6612,6 +6672,21 @@ function fakePostgresClient(input: {
         values?.[3] === "idp_directory_event"
       ) {
         throw new Error("simulated IdP directory event retry operational insert failure");
+      }
+
+      if (
+        input.failIdpDirectoryWebhookEventOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "idp_directory_event"
+      ) {
+        throw new Error("simulated IdP directory webhook event operational insert failure");
+      }
+
+      if (
+        input.failIdpDirectoryWebhookSecretInsert &&
+        text.includes("INSERT INTO enterprise_idp_directory_webhook_secrets")
+      ) {
+        throw new Error("simulated IdP directory webhook secret insert failure");
       }
 
       if (
@@ -9610,6 +9685,40 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.idpDirectoryEventRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'idp_directory_sync_run'") &&
+        text.includes("records.external_key = $2") &&
+        text.includes("FOR UPDATE OF records")
+      ) {
+        return {
+          rows: input.idpDirectoryWebhookReplayRunRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'idp_directory_event'") &&
+        text.includes("payload->>'webhookReplayKey' = $3")
+      ) {
+        return {
+          rows: input.idpDirectoryWebhookReplayEventRows ?? []
+        };
+      }
+
+      if (
+        text.includes("SELECT encrypted_secret, secret_sha256, encryption_version") &&
+        text.includes("FROM enterprise_idp_directory_webhook_secrets")
+      ) {
+        return {
+          rows: input.idpDirectoryWebhookSecretRows ?? []
+        };
+      }
+
+      if (text.includes("INSERT INTO enterprise_idp_directory_webhook_secrets")) {
+        return {
+          rows: [{ id: values?.[0] ?? "idp_webhook_secret_uuid" }]
         };
       }
 
@@ -23296,6 +23405,9 @@ describe("Cloudflare API Worker", () => {
       call.values?.[3] === "idp_directory_sync_job"
     );
     const payload = operationalWrite?.values?.[15] as Record<string, unknown>;
+    const secretWrite = writerCalls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_idp_directory_webhook_secrets")
+    );
     const auditWrite = writerCalls.find((call) =>
       call.text.includes("INSERT INTO enterprise_audit_log")
     );
@@ -23350,6 +23462,14 @@ describe("Cloudflare API Worker", () => {
     expect(payload).not.toHaveProperty("webhookSecretHash");
     expect(payload).not.toHaveProperty("webhookSecretPreview");
     expect(JSON.stringify(payload)).not.toContain("raw-webhook-secret");
+    expect(secretWrite?.values?.slice(1, 6)).toEqual([
+      expectedTenantUuid,
+      payload.id,
+      expect.stringMatching(/^v1:[A-Za-z0-9_-]+:[A-Za-z0-9_-]+$/),
+      `sha256:${createHash("sha256").update("raw-webhook-secret").digest("hex")}`,
+      now
+    ]);
+    expect(JSON.stringify(writerCalls)).not.toContain("raw-webhook-secret");
     expect(auditWrite?.values?.[5]).toBe("idp.directory_sync.scheduled");
     expect(auditWrite?.values?.[6]).toBe("idp_directory_sync_job");
     expect(auditWrite?.values?.[10]).toMatchObject({
@@ -23943,6 +24063,612 @@ describe("Cloudflare API Worker", () => {
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker IdP directory webhooks disabled by default in production config", async () => {
+    const timestamp = new Date().toISOString();
+    const users = [snapshotIdpDirectorySampleUser()];
+    const payload = idpWebhookPayloadFixture({ deprovisionMissingUsers: true, users });
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/webhook/idp_job_okta_daily", {
+        body: JSON.stringify({
+          deprovisionMissingUsers: true,
+          users
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Idp-Signature": idpWebhookSignatureFixture({ payload, timestamp }),
+          "X-Digentra-Idp-Timestamp": timestamp,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_idp_directory_webhook_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires an explicit tenant header before Worker IdP directory webhooks open PostgreSQL", async () => {
+    const timestamp = new Date().toISOString();
+    const users = [snapshotIdpDirectorySampleUser()];
+    const payload = idpWebhookPayloadFixture({ deprovisionMissingUsers: true, users });
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/webhook/idp_job_okta_daily", {
+        body: JSON.stringify({
+          deprovisionMissingUsers: true,
+          users
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Idp-Signature": idpWebhookSignatureFixture({ payload, timestamp }),
+          "X-Digentra-Idp-Timestamp": timestamp
+        },
+        method: "POST"
+      }),
+      idpDirectoryWebhookPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects missing Worker IdP directory webhook signed headers before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/webhook/idp_job_okta_daily", {
+        body: JSON.stringify({
+          users: [snapshotIdpDirectorySampleUser()]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryWebhookPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "idp_directory_webhook_timestamp_header_required",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires the Worker IdP directory webhook encryption key before opening PostgreSQL", async () => {
+    const timestamp = new Date().toISOString();
+    const users = [snapshotIdpDirectorySampleUser()];
+    const payload = idpWebhookPayloadFixture({ deprovisionMissingUsers: true, users });
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/webhook/idp_job_okta_daily", {
+        body: JSON.stringify({
+          deprovisionMissingUsers: true,
+          users
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Idp-Signature": idpWebhookSignatureFixture({ payload, timestamp }),
+          "X-Digentra-Idp-Timestamp": timestamp,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryWebhookPreviewEnv({
+        ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY: ""
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_idp_webhook_secret_encryption_key_required",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker IdP directory webhook signatures without mutating rows", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const timestamp = new Date().toISOString();
+    const secret = "raw-idp-webhook-secret-2026";
+    const users = [snapshotIdpDirectorySampleUser()];
+    const fakeClient = fakePostgresClient({
+      idpDirectorySyncJobRows: [
+        snapshotIdpDirectorySyncJobOperationalRow({
+          payload: {
+            adapter: "okta_scim",
+            deprovisionMissingUsers: true,
+            enabled: true,
+            frequency: "daily",
+            id: "idp_job_okta_daily",
+            mode: "dry_run",
+            providerName: "Okta SCIM",
+            sampleUsers: users,
+            status: "scheduled",
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-24T09:05:00.000Z",
+            webhookEnabled: true,
+            webhookSecretConfigured: true
+          }
+        })
+      ],
+      idpDirectoryWebhookSecretRows: [
+        {
+          encrypted_secret: await encryptedIdpWebhookSecretFixture(secret),
+          encryption_version: 1,
+          secret_sha256: `sha256:${createHash("sha256").update(secret).digest("hex")}`
+        }
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/webhook/idp_job_okta_daily", {
+        body: JSON.stringify({
+          deprovisionMissingUsers: true,
+          users
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Idp-Signature": `sha256=${"b".repeat(64)}`,
+          "X-Digentra-Idp-Timestamp": timestamp,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryWebhookPreviewEnv(),
+      context()
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toEqual({
+      error: "idp_directory_webhook_signature_invalid",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("processes signed Worker IdP directory webhooks through PostgreSQL without snapshots", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const now = new Date().toISOString();
+    const nextRunAt = new Date(Date.parse(now) + 24 * 60 * 60 * 1000).toISOString();
+    const secret = "raw-idp-webhook-secret-2026";
+    const users = [snapshotIdpDirectorySampleUser()];
+    const payload = idpWebhookPayloadFixture({ deprovisionMissingUsers: false, users });
+    const signature = idpWebhookSignatureFixture({ payload, secret, timestamp: now });
+    const jobRow = snapshotIdpDirectorySyncJobOperationalRow({
+      payload: {
+        adapter: "okta_scim",
+        deprovisionMissingUsers: true,
+        enabled: true,
+        frequency: "daily",
+        id: "idp_job_okta_daily",
+        lastRunAt: "2026-06-24T09:00:00.000Z",
+        lastRunStatus: "completed",
+        mode: "dry_run",
+        nextRunAt: "2026-06-25T09:00:00.000Z",
+        providerName: "Okta SCIM",
+        sampleUsers: users,
+        status: "scheduled",
+        tenantId: "tenant_northview",
+        updatedAt: "2026-06-24T09:05:00.000Z",
+        webhookEnabled: true,
+        webhookSecretConfigured: true
+      }
+    });
+    const writerClient = fakePostgresClient({
+      idpDirectorySyncJobRows: [jobRow],
+      idpDirectoryWebhookSecretRows: [
+        {
+          encrypted_secret: await encryptedIdpWebhookSecretFixture(secret),
+          encryption_version: 1,
+          secret_sha256: `sha256:${createHash("sha256").update(secret).digest("hex")}`
+        }
+      ],
+      latestAuditHashRows: [{ hash: "previous_idp_directory_webhook_hash" }],
+      ssoClaimsEvaluationMappingRows: [snapshotSsoClaimMappingOperationalRow()]
+    });
+    const createPostgresClient = vi.fn(() => writerClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/webhook/idp_job_okta_daily", {
+        body: JSON.stringify({
+          deprovisionMissingUsers: false,
+          users
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "okta-scim-webhook/unit-test",
+          "X-Digentra-Idp-Signature": signature,
+          "X-Digentra-Idp-Timestamp": now,
+          "X-Digentra-Request-Id": "req_idp_directory_webhook_001",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryWebhookPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      event: Record<string, unknown>;
+      job: Record<string, unknown>;
+      replayed: boolean;
+      snapshot?: unknown;
+      success: boolean;
+      syncRun: Record<string, unknown>;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const eventWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "idp_directory_event"
+    );
+    const syncRunWrite = writerCalls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "idp_directory_sync_run"
+    );
+    const jobWrite = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "idp_directory_sync_job"
+    ).at(-1);
+    const auditActions = writerCalls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
+      .map((call) => call.values?.[5]);
+
+    expect(response.status).toBe(202);
+    expect(body.success).toBe(true);
+    expect(body.replayed).toBe(false);
+    expect(body).not.toHaveProperty("snapshot");
+    expect(body.syncRun).toMatchObject({
+      createdAt: now,
+      jobId: "idp_job_okta_daily",
+      mode: "dry_run",
+      providerName: "Okta SCIM",
+      status: "completed",
+      tenantId: "tenant_northview",
+      trigger: "webhook"
+    });
+    expect(body.event).toMatchObject({
+      attempts: 1,
+      completedAt: now,
+      deprovisionMissingUsers: false,
+      jobId: "idp_job_okta_daily",
+      status: "completed",
+      trigger: "webhook",
+      userCount: 1,
+      webhookTimestamp: now
+    });
+    expect(body.event.syncRunId).toBe(body.syncRun.id);
+    expect(body.job).toMatchObject({
+      id: "idp_job_okta_daily",
+      lastRunAt: now,
+      lastRunStatus: "completed",
+      nextRunAt,
+      status: "scheduled"
+    });
+    expect(body.job).not.toHaveProperty("webhookSecret");
+    expect(body.job).not.toHaveProperty("webhookSecretHash");
+    expect(createPostgresClient).toHaveBeenCalledOnce();
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(writerCalls[0]).toEqual({
+      text: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+      values: undefined
+    });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerSql.some((statement) =>
+      statement.includes("FROM enterprise_idp_directory_webhook_secrets") &&
+      statement.includes("FOR UPDATE")
+    )).toBe(true);
+    expect(writerSql.some((statement) =>
+      statement.includes("payload->>'webhookReplayKey' = $3")
+    )).toBe(true);
+    expect(eventWrites.map((call) => (call.values?.[15] as Record<string, unknown>).status)).toEqual([
+      "queued",
+      "processing",
+      "completed"
+    ]);
+    expect(eventWrites[0]?.values?.[15]).toMatchObject({
+      deprovisionMissingUsers: false,
+      trigger: "webhook",
+      webhookTimestamp: now
+    });
+    expect(eventWrites[0]?.values?.[15]).toHaveProperty("webhookReplayKey");
+    expect(syncRunWrite?.values?.[15]).toMatchObject({
+      jobId: "idp_job_okta_daily",
+      requestedById: "idp_webhook_idp_job_okta_daily",
+      requestedByName: "Okta SCIM webhook",
+      status: "completed",
+      trigger: "webhook"
+    });
+    expect(jobWrite?.values?.[15]).toMatchObject({
+      id: "idp_job_okta_daily",
+      lastRunAt: now,
+      lastRunStatus: "completed",
+      nextRunAt,
+      status: "scheduled"
+    });
+    expect(auditActions).toEqual([
+      "idp.directory_event.queued",
+      "idp.directory_sync.run",
+      "idp.directory_sync.webhook_received"
+    ]);
+    expect(writerSql.filter((statement) => statement === "COMMIT")).toHaveLength(1);
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(JSON.stringify(writerCalls)).not.toContain(secret);
+    expect(JSON.stringify(body)).not.toContain(secret);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("replays completed Worker IdP directory webhook events idempotently", async () => {
+    const now = new Date().toISOString();
+    const secret = "raw-idp-webhook-secret-2026";
+    const users = [snapshotIdpDirectorySampleUser()];
+    const payload = idpWebhookPayloadFixture({ deprovisionMissingUsers: true, users });
+    const signature = idpWebhookSignatureFixture({ payload, secret, timestamp: now });
+    const replayKey = createHash("sha256").update(canonicalAiWebhookJsonFixture({
+      jobId: "idp_job_okta_daily",
+      payload,
+      signature: signature.replace(/^sha256=/, "").toLowerCase(),
+      timestamp: now
+    })).digest("hex");
+    const replayRunId = "idp_sync_webhook_replay";
+    const fakeClient = fakePostgresClient({
+      idpDirectorySyncJobRows: [
+        snapshotIdpDirectorySyncJobOperationalRow({
+          payload: {
+            adapter: "okta_scim",
+            deprovisionMissingUsers: true,
+            enabled: true,
+            frequency: "daily",
+            id: "idp_job_okta_daily",
+            mode: "dry_run",
+            providerName: "Okta SCIM",
+            sampleUsers: users,
+            status: "scheduled",
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-24T09:05:00.000Z",
+            webhookEnabled: true,
+            webhookSecretConfigured: true
+          }
+        })
+      ],
+      idpDirectoryWebhookReplayEventRows: [
+        snapshotIdpDirectoryEventOperationalRow({
+          externalKey: "idp_event_webhook_replay",
+          payload: {
+            adapter: "okta_scim",
+            attempts: 1,
+            completedAt: now,
+            createdAt: now,
+            deprovisionMissingUsers: true,
+            id: "idp_event_webhook_replay",
+            jobId: "idp_job_okta_daily",
+            maxAttempts: 3,
+            mode: "dry_run",
+            payloadHash: "sha256:idp-event-webhook-replay",
+            providerName: "Okta SCIM",
+            status: "completed",
+            syncRunId: replayRunId,
+            tenantId: "tenant_northview",
+            trigger: "webhook",
+            updatedAt: now,
+            userCount: 1,
+            users,
+            webhookReplayKey: replayKey,
+            webhookTimestamp: now
+          },
+          status: "completed"
+        })
+      ],
+      idpDirectoryWebhookReplayRunRows: [
+        snapshotIdpDirectorySyncRunOperationalRow({
+          externalKey: replayRunId,
+          payload: {
+            createdAt: now,
+            id: replayRunId,
+            issues: [],
+            jobId: "idp_job_okta_daily",
+            mode: "dry_run",
+            providerName: "Okta SCIM",
+            requestedById: "idp_webhook_idp_job_okta_daily",
+            requestedByName: "Okta SCIM webhook",
+            status: "completed",
+            summary: {
+              errors: 0,
+              sessionsToRevoke: 0,
+              skipped: 0,
+              staffToCreate: 1,
+              staffToDeprovision: 0,
+              staffToUpdate: 0,
+              usersSeen: 1,
+              warnings: 0
+            },
+            tenantId: "tenant_northview",
+            trigger: "webhook"
+          },
+          status: "completed"
+        })
+      ],
+      idpDirectoryWebhookSecretRows: [
+        {
+          encrypted_secret: await encryptedIdpWebhookSecretFixture(secret),
+          encryption_version: 1,
+          secret_sha256: `sha256:${createHash("sha256").update(secret).digest("hex")}`
+        }
+      ],
+      latestAuditHashRows: [{ hash: "previous_idp_directory_webhook_replay_hash" }]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/webhook/idp_job_okta_daily", {
+        body: JSON.stringify({
+          deprovisionMissingUsers: true,
+          users
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Idp-Signature": signature,
+          "X-Digentra-Idp-Timestamp": now,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryWebhookPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      event: { id: string; status: string; syncRunId?: string };
+      replayed: boolean;
+      success: boolean;
+      syncRun: { id: string; status: string };
+    };
+    const sql = fakeClient.calls.map((call) => call.text);
+    const auditActions = fakeClient.calls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
+      .map((call) => call.values?.[5]);
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      event: {
+        id: "idp_event_webhook_replay",
+        status: "completed",
+        syncRunId: replayRunId
+      },
+      replayed: true,
+      success: true,
+      syncRun: {
+        id: replayRunId,
+        status: "completed"
+      }
+    });
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(sql.some((statement) => statement.includes("payload->>'webhookReplayKey' = $3"))).toBe(true);
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    )).toBe(false);
+    expect(auditActions).toEqual(["idp.directory_event.replay_ignored"]);
+  });
+
+  it("rolls back Worker IdP directory webhooks when event persistence fails", async () => {
+    const now = new Date().toISOString();
+    const secret = "raw-idp-webhook-secret-2026";
+    const users = [snapshotIdpDirectorySampleUser()];
+    const payload = idpWebhookPayloadFixture({ deprovisionMissingUsers: true, users });
+    const signature = idpWebhookSignatureFixture({ payload, secret, timestamp: now });
+    const fakeClient = fakePostgresClient({
+      failIdpDirectoryWebhookEventOperationalInsert: true,
+      idpDirectorySyncJobRows: [
+        snapshotIdpDirectorySyncJobOperationalRow({
+          payload: {
+            adapter: "okta_scim",
+            deprovisionMissingUsers: true,
+            enabled: true,
+            frequency: "daily",
+            id: "idp_job_okta_daily",
+            mode: "dry_run",
+            providerName: "Okta SCIM",
+            sampleUsers: users,
+            status: "scheduled",
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-24T09:05:00.000Z",
+            webhookEnabled: true,
+            webhookSecretConfigured: true
+          }
+        })
+      ],
+      idpDirectoryWebhookSecretRows: [
+        {
+          encrypted_secret: await encryptedIdpWebhookSecretFixture(secret),
+          encryption_version: 1,
+          secret_sha256: `sha256:${createHash("sha256").update(secret).digest("hex")}`
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/webhook/idp_job_okta_daily", {
+        body: JSON.stringify({
+          deprovisionMissingUsers: true,
+          users
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Idp-Signature": signature,
+          "X-Digentra-Idp-Timestamp": now,
+          "X-Digentra-Request-Id": "req_idp_directory_webhook_failure",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryWebhookPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "idp_directory_webhook_unavailable",
+      requestId: "req_idp_directory_webhook_failure",
+      success: false
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain(secret);
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
