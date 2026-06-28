@@ -28591,6 +28591,74 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("keeps Worker curriculum standard creation disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/curriculum/standards", {
+        body: JSON.stringify({
+          code: "SCI.4.WEATHER.2",
+          description: "Students explain local weather patterns.",
+          gradeBand: "Grade 4",
+          strand: "Earth systems",
+          subject: "science"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_curriculum_standard_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker curriculum standard creation bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/curriculum/standards", {
+        body: JSON.stringify({
+          code: "SCI.4.WEATHER.2",
+          description: "Students explain local weather patterns.",
+          gradeBand: "Grade 4",
+          secret: "should_not_cross_boundary",
+          subject: "science"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      curriculumStandardWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid Worker curriculum standard bodies before opening PostgreSQL", async () => {
     const createPostgresClient = vi.fn();
     const worker = createApiWorkerApp({
@@ -28740,6 +28808,260 @@ describe("Cloudflare API Worker", () => {
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects duplicate Worker curriculum standard creation codes inside the PostgreSQL transaction", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      curriculumStandardDuplicateRows: [
+        snapshotCurriculumStandardOperationalRow({
+          externalKey: "std_sci_4_weather_existing",
+          payload: {
+            code: "SCI.4.WEATHER.2",
+            description: "Existing weather standard.",
+            gradeBand: "Grade 4",
+            id: "std_sci_4_weather_existing",
+            strand: "Earth systems",
+            subject: "science",
+            tenantId: "tenant_northview"
+          }
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["curriculum_lead"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T17:12:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/curriculum/standards", {
+        body: JSON.stringify({
+          code: "sci.4.weather.2",
+          description: "Students explain local weather patterns.",
+          gradeBand: "Grade 4",
+          strand: "Earth systems",
+          subject: "science"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_curriculum_standard_create_duplicate",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      curriculumStandardWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "curriculum_standard_code_exists",
+      success: false
+    });
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["curriculum_lead"],
+      "curriculum.manage"
+    ]);
+    expect(calls[4]?.text).toContain("upper(records.payload->>'code') = $2");
+    expect(calls[4]?.values?.[0]).toBe(expectedTenantUuid);
+    expect(calls[4]?.values?.[1]).toBe("SCI.4.WEATHER.2");
+    expect(calls[4]?.values?.[2]).toMatch(/^std_[a-f0-9]{32}$/);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("creates Worker curriculum standards through Hyperdrive with sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T17:10:00.000Z";
+    const fakeClient = fakePostgresClient({
+      curriculumStandardDuplicateRows: [],
+      latestAuditHashRows: [
+        {
+          hash: "previous_curriculum_standard_create_audit_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["curriculum_lead"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/curriculum/standards", {
+        body: JSON.stringify({
+          code: " sci.4.weather.2 ",
+          description: " Students explain local weather patterns. ",
+          gradeBand: " Grade 4 ",
+          strand: " Earth systems ",
+          subject: "science"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-curriculum-standard-create",
+          "X-Digentra-Request-Id": "req_curriculum_standard_create_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      curriculumStandardWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        standard: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const standardId = body.result.standard.id as string;
+    const standardWrite = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "curriculum_standard"
+    );
+    const standardPayload = standardWrite?.values?.[15] as Record<string, unknown>;
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(201);
+    expect(body).toEqual({
+      result: {
+        standard: expect.objectContaining({
+          code: "SCI.4.WEATHER.2",
+          description: "Students explain local weather patterns.",
+          gradeBand: "Grade 4",
+          id: expect.stringMatching(/^std_[a-f0-9]{32}$/),
+          strand: "Earth systems",
+          subject: "science",
+          tenantId: "tenant_northview"
+        })
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["curriculum_lead"],
+      "curriculum.manage"
+    ]);
+    expect(calls[4]?.text).toContain("upper(records.payload->>'code') = $2");
+    expect(calls[4]?.values).toEqual([
+      expectedTenantUuid,
+      "SCI.4.WEATHER.2",
+      standardId
+    ]);
+    expect(standardWrite?.values?.[2]).toBe(standardId);
+    expect(standardWrite?.values?.[3]).toBe("curriculum_standard");
+    expect(standardWrite?.values?.[4]).toBeNull();
+    expect(standardWrite?.values?.[5]).toBe("SCI.4.WEATHER.2");
+    expect(standardPayload).toEqual({
+      code: "SCI.4.WEATHER.2",
+      description: "Students explain local weather patterns.",
+      gradeBand: "Grade 4",
+      id: standardId,
+      strand: "Earth systems",
+      subject: "science",
+      tenantId: "tenant_northview"
+    });
+    expect(standardWrite?.values?.[16]).toBe(operationalRecordPayloadDigest(standardPayload));
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_curriculum_standard_created_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_curriculum_standard_create_001",
+      "curriculum.standard.created",
+      "curriculum_standard",
+      standardId,
+      null,
+      "unit-curriculum-standard-create",
+      {
+        code: "SCI.4.WEATHER.2",
+        gradeBand: "Grade 4",
+        subject: "science"
+      },
+      "previous_curriculum_standard_create_audit_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker curriculum standard creation when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      curriculumStandardDuplicateRows: [],
+      failCurriculumStandardOperationalUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["curriculum_lead"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T17:13:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/curriculum/standards", {
+        body: JSON.stringify({
+          code: "SCI.4.WEATHER.2",
+          description: "Students explain local weather patterns.",
+          gradeBand: "Grade 4",
+          subject: "science"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_curriculum_standard_create_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      curriculumStandardWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "curriculum_standard_create_unavailable",
+      requestId: "req_curriculum_standard_create_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

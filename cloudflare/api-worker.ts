@@ -29731,6 +29731,30 @@ function applyWorkerCurriculumStandardUpdate(input: {
   };
 }
 
+async function createWorkerCurriculumStandard(input: {
+  now: Date;
+  requestBody: WorkerCurriculumStandardInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerCurriculumStandard> {
+  const standardHash = await sha256Hex([
+    input.tenantExternalKey,
+    input.requestBody.code,
+    input.requestId,
+    input.now.toISOString()
+  ].join(":"));
+
+  return {
+    code: normalizeCurriculumStandardCode(input.requestBody.code),
+    description: input.requestBody.description.trim(),
+    gradeBand: input.requestBody.gradeBand.trim(),
+    id: `std_${standardHash.slice(0, 32)}`,
+    ...(input.requestBody.strand ? { strand: input.requestBody.strand.trim() } : {}),
+    subject: input.requestBody.subject,
+    tenantId: input.tenantExternalKey
+  };
+}
+
 function workerCurriculumStandardRecordWrite(input: {
   standard: WorkerCurriculumStandard;
 }): WorkerOperationalRecordWrite {
@@ -29759,6 +29783,130 @@ function curriculumStandardAuditMetadata(
     gradeBand: standard.gradeBand,
     subject: standard.subject
   };
+}
+
+async function createCurriculumStandardInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerCurriculumStandardInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerCurriculumStandard> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "curriculum.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const standard = await createWorkerCurriculumStandard({
+      now: input.now,
+      requestBody: input.requestBody,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const duplicateResult = await client.query(curriculumStandardDuplicateCodeForUpdateSql, [
+      tenantUuid,
+      standard.code,
+      standard.id
+    ]);
+
+    for (const duplicateRow of duplicateResult.rows) {
+      const duplicateStandard = await curriculumStandardFromRow(
+        duplicateRow,
+        input.tenantExternalKey
+      );
+
+      if (
+        duplicateStandard.id !== standard.id &&
+        normalizeCurriculumStandardCode(duplicateStandard.code) === standard.code
+      ) {
+        throw new WorkerAuthorizationError(409, "curriculum_standard_code_exists");
+      }
+    }
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerCurriculumStandardRecordWrite({
+        standard
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "curriculum.standard.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: standard.id,
+      entityType: "curriculum_standard",
+      metadata: curriculumStandardAuditMetadata(standard),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return standard;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "curriculum_standard_create_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "curriculum_standard_create_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
 }
 
 async function updateCurriculumStandardInPostgres(input: {
@@ -47960,6 +48108,105 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "invitation_revoke_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/curriculum/standards", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.curriculumStandardWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_curriculum_standard_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await curriculumStandardInputFromRequest(c.req.raw);
+      const standard = await createCurriculumStandardInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result: {
+            standard
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "curriculum_standard_create_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "curriculum_standard_create_unavailable",
           requestId,
           success: false
         },

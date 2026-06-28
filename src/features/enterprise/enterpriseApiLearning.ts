@@ -31,6 +31,7 @@ import { runLocalStudentSubmissionCreation } from "./enterpriseLocalStudentSubmi
 import { runLocalStudentSubmissionReview } from "./enterpriseLocalSubmissionReview";
 import { runLocalTeacherSeatCreation } from "./enterpriseLocalTeacherSeatCreation";
 import type { EnterpriseClassroomMutationWireResult } from "./enterpriseClassroomMutationResult";
+import type { EnterpriseCurriculumStandardMutationWireResult } from "./enterpriseCurriculumStandardMutationResult";
 import type { EnterpriseStudentMutationWireResult } from "./enterpriseStudentMutationResult";
 import type { EnterpriseTeacherSeatMutationWireResult } from "./enterpriseTeacherSeatMutationResult";
 import {
@@ -226,7 +227,7 @@ export async function upsertEnterpriseAssignmentRubric(
 
 export async function createEnterpriseCurriculumStandard(
   input: CreateCurriculumStandardInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseCurriculumStandardMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalCurriculumStandardCreation({
       input,
@@ -237,7 +238,10 @@ export async function createEnterpriseCurriculumStandard(
     });
     commitLocalEnterpriseState(result);
 
-    return localEnterpriseState.snapshot;
+    return {
+      snapshot: localEnterpriseState.snapshot,
+      standard: result.standard
+    };
   }
 
   const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/curriculum/standards`, {
@@ -246,12 +250,31 @@ export async function createEnterpriseCurriculumStandard(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await response.clone().json().catch(() => undefined) as
+    | {
+        result?: EnterpriseCurriculumStandardMutationWireResult;
+        snapshot?: EnterpriseSnapshot;
+        success?: boolean;
+      }
+    | undefined;
+
+  if (payload?.success === true && payload.snapshot) {
+    return parseEnterpriseSnapshotResponse(response);
+  }
+
+  if (payload?.success !== true || !payload.result) {
+    return parseEnterpriseSnapshotResponse(response);
+  }
+
+  return parseEnterpriseResponse<EnterpriseCurriculumStandardMutationWireResult>(
+    response,
+    "result"
+  );
 }
 
 export async function updateEnterpriseCurriculumStandard(
   input: UpdateCurriculumStandardInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseCurriculumStandardMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalCurriculumStandardUpdate({
       input,
@@ -262,7 +285,10 @@ export async function updateEnterpriseCurriculumStandard(
     });
     commitLocalEnterpriseState(result);
 
-    return localEnterpriseState.snapshot;
+    return {
+      snapshot: localEnterpriseState.snapshot,
+      standard: result.standard
+    };
   }
 
   const response = await enterpriseFetch(
@@ -274,7 +300,26 @@ export async function updateEnterpriseCurriculumStandard(
     }
   );
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await response.clone().json().catch(() => undefined) as
+    | {
+        result?: EnterpriseCurriculumStandardMutationWireResult;
+        snapshot?: EnterpriseSnapshot;
+        success?: boolean;
+      }
+    | undefined;
+
+  if (payload?.success === true && payload.snapshot) {
+    return parseEnterpriseSnapshotResponse(response);
+  }
+
+  if (payload?.success !== true || !payload.result) {
+    return parseEnterpriseSnapshotResponse(response);
+  }
+
+  return parseEnterpriseResponse<EnterpriseCurriculumStandardMutationWireResult>(
+    response,
+    "result"
+  );
 }
 
 export async function createEnterpriseStudentSubmission(
