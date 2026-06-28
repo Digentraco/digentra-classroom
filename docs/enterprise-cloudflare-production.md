@@ -139,7 +139,8 @@ The first database-backed Worker migration slices are
 `POST /api/enterprise/assignments/:id/lms-sync`, and
 `POST /api/enterprise/assignments/:id/submissions`, and
 `POST /api/enterprise/reports/exports`, and
-`POST /api/enterprise/compliance/violations/:id/acknowledge`.
+`POST /api/enterprise/compliance/violations/:id/acknowledge`, and
+`POST /api/enterprise/customer-success/health-review`.
 They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, open a per-request client, start a
 transaction, set PostgreSQL RLS context with
@@ -297,8 +298,16 @@ operational record with `FOR UPDATE`, persist the acknowledged status and
 actor/time evidence, append sealed `policy.violation.acknowledged` audit
 evidence, roll back on operational or audit failure, and refresh frontend/mobile
 state through the canonical PostgreSQL snapshot after the narrow Worker result;
-data
-retention runs require `data.manage`, validate bounded retention mode bodies
+tenant health review writes require `implementation.manage`, reject non-empty
+action bodies before PostgreSQL, validate the presented session against
+PostgreSQL `enterprise_sessions`, lock the digest-verified singleton
+`tenant_health` operational record with `FOR UPDATE`, reject malformed
+health/signal/review lifecycle payloads, persist reviewed actor/time evidence,
+create customer-success notification evidence for `critical`/`at_risk` health,
+append sealed `tenant.health.reviewed` audit evidence, roll back on operational,
+notification, or audit failure, and refresh frontend/mobile state through the
+canonical PostgreSQL snapshot after the narrow Worker result; data retention
+runs require `data.manage`, validate bounded retention mode bodies
 before PostgreSQL, lock tenant security policy settings with `FOR UPDATE`,
 compute cutoff summaries from live PostgreSQL tenant data, preserve
 append-only audit logs and policy decisions while reporting them as summary

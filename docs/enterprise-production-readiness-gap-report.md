@@ -139,6 +139,25 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `790dae1` moved
+  `POST /api/enterprise/customer-success/health-review` into the
+  Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_TENANT_HEALTH_REVIEW_WRITE_MODEL=false` in production config,
+  refuses tenant-data Hyperdrive query caching, validates session authority
+  against PostgreSQL `enterprise_sessions`, requires `implementation.manage`,
+  validates the empty action body before PostgreSQL, locks the digest-verified
+  singleton `tenant_health` operational record with `FOR UPDATE`, rejects
+  malformed tenant-health lifecycle and signal payloads, writes reviewed
+  actor/time evidence, creates customer-success admin notification evidence for
+  `critical`/`at_risk` health, appends sealed `tenant.health.reviewed` audit
+  evidence in the same transaction, returns a narrow snapshot-less Worker
+  mutation result, and refreshes frontend/mobile state through the canonical
+  PostgreSQL snapshot read-model. The local contract now reports 141 canonical
+  routes, 110 moved routes, 42 moved POST routes, and 31 missing write routes.
+  Remaining closure is unchanged: no production flag enablement, external
+  Worker deploy, live Hyperdrive probe, or protected live edge/session authority
+  evidence has been captured for this route yet.
+
 - 2026-06-28: Commit `c64e29f` moved
   `POST /api/enterprise/compliance/violations/:id/acknowledge` into the
   Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by

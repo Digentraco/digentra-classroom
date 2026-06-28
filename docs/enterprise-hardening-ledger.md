@@ -32,6 +32,27 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the tenant health review write route into the
+  Cloudflare/Hono API Worker in commit `790dae1`. `POST
+  /api/enterprise/customer-success/health-review` is production-disabled by
+  `ENABLE_WORKER_TENANT_HEALTH_REVIEW_WRITE_MODEL=false`, refuses tenant-data
+  Hyperdrive cache, requires a valid PostgreSQL-backed session proof, requires
+  `implementation.manage`, validates an empty action body before PostgreSQL,
+  locks the digest-verified singleton `tenant_health` operational record with
+  `FOR UPDATE`, fail-closes malformed health payloads including missing
+  `scoreImpact` or invalid review metadata, writes reviewed actor/time evidence,
+  creates a customer-success notification for `critical`/`at_risk` health, and
+  appends sealed `tenant.health.reviewed` audit evidence in the same
+  transaction. Frontend/mobile mutation hydration now refreshes the canonical
+  PostgreSQL snapshot after the narrow Worker result. Verification:
+  `npm run test:unit -- cloudflare/api-worker.test.ts
+  src/features/enterprise/enterpriseApiOperations.test.ts` passed 734/734,
+  `npm run verify:cloudflare-api-worker -- --json` passed 7/7 with 141
+  canonical routes, 110 moved routes, 42 moved POST routes, and 31 missing write
+  routes, `npm run typecheck -- --pretty false` passed, `npm run lint` passed,
+  `npm audit --audit-level=moderate` reported 0 vulnerabilities, and
+  `git diff --check` passed.
+
 - 2026-06-28: Docs commit `ed52843` records the `c64e29f` policy violation
   acknowledgement Worker write-model migration across the Cloudflare production
   runbook, production readiness gap report, hardening ledger, and security
