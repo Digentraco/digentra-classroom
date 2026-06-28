@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 31,
-  movedRoutes: 110,
+  missingWriteRoutes: 30,
+  movedRoutes: 111,
   total: 141,
-  workerDeclarations: 114,
-  workerEffectiveRoutes: 117,
+  workerDeclarations: 115,
+  workerEffectiveRoutes: 118,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 42,
+    POST: 43,
     PUT: 3
   }
 };
@@ -173,6 +173,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/session-policy-exceptions/:id/status",
   "POST /api/enterprise/sessions/:id/policy-exception-approvals",
   "POST /api/enterprise/sessions/:id/revoke",
+  "POST /api/enterprise/risk-register/remediation-plan",
   "PUT /api/enterprise/assignments/:id/rubric"
 ];
 
@@ -200,7 +201,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/implementation/sign-off",
   "POST /api/enterprise/lms/readiness-hardening",
   "POST /api/enterprise/renewal/readiness-hardening",
-  "POST /api/enterprise/risk-register/remediation-plan",
   "POST /api/enterprise/roster/imports",
   "POST /api/enterprise/roster/sync-jobs",
   "POST /api/enterprise/roster/sync-jobs/:id/run",
@@ -522,6 +522,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL",
     "ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL",
     "ENABLE_WORKER_RISK_REGISTER_READ_MODEL",
+    "ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL",
     "ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL",
     "ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL",
@@ -638,6 +639,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_RISK_REGISTER_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL !== "false"
@@ -767,6 +769,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL,
       riskRegisterReadModelEnabled:
         productionVars.ENABLE_WORKER_RISK_REGISTER_READ_MODEL,
+      riskRemediationPlanWriteModelEnabled:
+        productionVars.ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL,
       reviewTaskQueueReadModelEnabled:
         productionVars.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL,
       renewalEvidenceReadModelEnabled:
@@ -1134,12 +1138,18 @@ function checkApiWorkerSource(source) {
     "metadata ? 'aiSafetyEvaluationId'",
     "record_type = 'analytics_snapshot'",
     "ENABLE_WORKER_RISK_REGISTER_READ_MODEL",
+    "ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL",
     "riskRegisterTenantProfileSql",
+    "riskRemediationTenantProfileForUpdateSql",
     "riskRegisterOperationalReadModelSql",
     "riskRegisterOperationalRecordTypes",
+    "riskRemediationActiveAdminNotificationsForUpdateSql",
     "buildWorkerRiskRegister",
+    "createRiskRemediationPlanInPostgres",
     "worker_risk_register_read_model_route_disabled",
+    "worker_risk_remediation_plan_write_model_route_disabled",
     "risk_register_unavailable",
+    "risk_remediation_plan_unavailable",
     "ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL",
     "implementationReadinessReadModelSql",
     "implementationReadinessFromRow",
@@ -1988,6 +1998,7 @@ function checkApiWorkerTests(source) {
     "worker_curriculum_coverage_read_model_route_disabled",
     "worker_progress_analytics_read_model_route_disabled",
     "worker_risk_register_read_model_route_disabled",
+    "worker_risk_remediation_plan_write_model_route_disabled",
     "worker_implementation_readiness_read_model_route_disabled",
     "worker_usage_report_read_model_route_disabled",
     "worker_ai_budget_read_model_route_disabled",
@@ -2197,6 +2208,10 @@ function checkApiWorkerTests(source) {
     "record_type = 'analytics_snapshot'",
     "record_type = 'curriculum_standard'",
     "risk_register_unavailable",
+    "risk_remediation_plan_unavailable",
+    "simulated risk remediation audit insert failure",
+    "creates Worker risk remediation plans through tenant-scoped Hyperdrive transactions",
+    "rolls back Worker risk remediation plans when audit persistence fails",
     "simulated risk register operational read-model failure",
     "riskRegisterOperationalRows",
     "implementation_readiness_unavailable",

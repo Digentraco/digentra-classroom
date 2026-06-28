@@ -143,7 +143,22 @@ export async function createEnterpriseRiskRemediationPlan(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseResponse<CreateRiskRemediationPlanResult>(response, "result");
+  const result = await parseEnterpriseResponse<Partial<CreateRiskRemediationPlanResult>>(
+    response,
+    "result"
+  );
+
+  if (!result.plan) {
+    throw new EnterpriseApiError("Risk remediation response did not include a plan.", {
+      code: "risk_remediation_plan_missing"
+    });
+  }
+
+  return {
+    snapshot: result.snapshot ?? await fetchEnterpriseSnapshot(),
+    register: result.register ?? await fetchEnterpriseRiskRegister(),
+    plan: result.plan
+  };
 }
 
 export async function fetchEnterpriseAiSafetyEvaluations(): Promise<AiSafetyEvaluationSummary> {

@@ -108,6 +108,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_POLICY_VIOLATION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL?: string;
+  ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_REPORT_EXPORT_CREATE_WRITE_MODEL?: string;
@@ -252,6 +253,7 @@ type ApiWorkerConfig = {
   policyViolationStatusWriteModelEnabled: boolean;
   procurementReadinessReadModelEnabled: boolean;
   riskRegisterReadModelEnabled: boolean;
+  riskRemediationPlanWriteModelEnabled: boolean;
   reviewTaskQueueReadModelEnabled: boolean;
   renewalEvidenceReadModelEnabled: boolean;
   reportExportCreateWriteModelEnabled: boolean;
@@ -1995,6 +1997,13 @@ type WorkerRiskRegister = {
   total: number;
   warning: number;
   watch: number;
+};
+
+type WorkerCreateRiskRemediationPlanInput = {
+  includeWatchItems?: boolean;
+  notifyOwners?: boolean;
+  note?: string;
+  riskIds?: string[];
 };
 
 type RiskRegisterTenantProfile = EnterpriseTenantProcurementProfile & {
@@ -5781,6 +5790,13 @@ WHERE id = $1
   AND deleted_at IS NULL
 LIMIT 1
 `;
+const riskRemediationTenantProfileForUpdateSql = `
+SELECT external_key, name, billing_status, settings
+FROM enterprise_tenants
+WHERE id = $1
+  AND deleted_at IS NULL
+FOR UPDATE
+`;
 const riskRegisterOperationalReadModelSql = `
 SELECT external_key, record_type, status, title, severity, payload, payload_sha256,
   payload_integrity_version, updated_at
@@ -5789,6 +5805,17 @@ WHERE tenant_id = $1
   AND record_type = ANY($2::text[])
   AND deleted_at IS NULL
 ORDER BY record_type ASC, order_index ASC, updated_at DESC, external_key ASC
+`;
+const riskRemediationActiveAdminNotificationsForUpdateSql = `
+SELECT external_key, record_type, status, title, severity, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'admin_notification'
+  AND COALESCE(records.status, 'unread') <> 'resolved'
+  AND records.deleted_at IS NULL
+ORDER BY records.updated_at DESC, records.external_key ASC
+FOR UPDATE OF records
 `;
 const generatedResourcesReadModelSql = `
 SELECT resources.id::text AS id,
@@ -8789,6 +8816,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_RISK_REGISTER_READ_MODEL,
       false
     ),
+    riskRemediationPlanWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL,
+      false
+    ),
     reviewTaskQueueReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL,
       false
@@ -9885,6 +9916,110 @@ async function adminNotificationStatusInputFromRequest(
   return {
     status: parsed.status as WorkerAdminNotificationStatusInput["status"]
   };
+}
+
+async function riskRemediationPlanInputFromRequest(
+  request: Request
+): Promise<WorkerCreateRiskRemediationPlanInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (
+    keys.some(
+      (key) =>
+        key !== "riskIds" &&
+        key !== "includeWatchItems" &&
+        key !== "notifyOwners" &&
+        key !== "note"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const input: WorkerCreateRiskRemediationPlanInput = {};
+
+  if (parsed.riskIds !== undefined) {
+    if (!Array.isArray(parsed.riskIds) || parsed.riskIds.length > 12) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    input.riskIds = parsed.riskIds.map((riskId) => {
+      if (typeof riskId !== "string") {
+        throw new WorkerAuthorizationError(400, "invalid_request_body");
+      }
+
+      const trimmed = riskId.trim();
+
+      if (!trimmed || trimmed.length > 200) {
+        throw new WorkerAuthorizationError(400, "invalid_request_body");
+      }
+
+      return trimmed;
+    });
+  }
+
+  if (parsed.includeWatchItems !== undefined) {
+    if (typeof parsed.includeWatchItems !== "boolean") {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    input.includeWatchItems = parsed.includeWatchItems;
+  }
+
+  if (parsed.notifyOwners !== undefined) {
+    if (typeof parsed.notifyOwners !== "boolean") {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    input.notifyOwners = parsed.notifyOwners;
+  }
+
+  if (parsed.note !== undefined) {
+    if (typeof parsed.note !== "string") {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    const note = parsed.note.trim();
+
+    if (note.length > 500) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    if (note) {
+      input.note = note;
+    }
+  }
+
+  return input;
 }
 
 async function implementationChecklistStatusInputFromRequest(
@@ -38572,6 +38707,183 @@ async function readRiskRegisterFromPostgres(input: {
   }
 }
 
+async function createRiskRemediationPlanInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  generatedAt: Date;
+  request: Request;
+  requestBody: WorkerCreateRiskRemediationPlanInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  notifications: WorkerAdminNotification[];
+  plan: WorkerRiskRemediationPlan;
+  register: WorkerRiskRegister;
+}> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantProfileResult = await client.query(riskRemediationTenantProfileForUpdateSql, [
+      tenantUuid
+    ]);
+    const tenantProfileRow = tenantProfileResult.rows[0];
+
+    if (!tenantProfileRow) {
+      throw new WorkerAuthorizationError(404, "tenant_not_found");
+    }
+
+    const launchPolicyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
+    const operationalResult = await client.query(riskRegisterOperationalReadModelSql, [
+      tenantUuid,
+      [...riskRegisterOperationalRecordTypes]
+    ]);
+    const aiSafetyResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
+    const activeNotificationResult = await client.query(
+      riskRemediationActiveAdminNotificationsForUpdateSql,
+      [tenantUuid]
+    );
+    const operationalRows = await riskRegisterVerifiedOperationalRows(
+      operationalResult.rows,
+      input.tenantExternalKey
+    );
+    const activeNotifications = await Promise.all(
+      activeNotificationResult.rows.map((row) =>
+        adminNotificationFromOperationalRow({
+          row: row as AdminNotificationOperationalRow,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      )
+    );
+    const generatedAt = input.generatedAt.toISOString();
+    const register = await buildWorkerRiskRegister({
+      aiSafetyEvaluations: aiSafetyResult.rows.map((row) =>
+        aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
+      ),
+      generatedAt,
+      operationalRows,
+      policy: launchOperationsPolicyFromRow(launchPolicyResult.rows[0]),
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile: riskRegisterTenantProfileFromRow(
+        tenantProfileRow,
+        input.tenantExternalKey
+      )
+    });
+    const selectedRisks = selectWorkerRiskRemediationItems(input.requestBody, register);
+    const notifications = await buildWorkerRiskRemediationNotifications({
+      activeNotifications,
+      now: generatedAt,
+      requestBody: input.requestBody,
+      selectedRisks,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const plan = buildWorkerRiskRemediationPlanForRequest({
+      activeNotifications,
+      authority,
+      generatedAt,
+      notifications,
+      requestBody: input.requestBody,
+      selectedRisks,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    for (const notification of notifications) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerAdminNotificationRecordWrite({
+          notification,
+          occurredAt: generatedAt
+        }),
+        tenantUuid
+      });
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "risk.remediation_plan.created",
+      authority,
+      client,
+      createdAt: input.generatedAt,
+      entityId: input.tenantExternalKey,
+      entityType: "enterprise",
+      metadata: workerRiskRemediationAuditMetadata({
+        notificationsCreated: notifications.length,
+        plan,
+        shouldNotifyOwners: input.requestBody.notifyOwners !== false
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      notifications,
+      plan,
+      register
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "risk_remediation_plan_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "risk_remediation_plan_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readProgressAnalyticsFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -39463,6 +39775,7 @@ function buildWorkerRiskRemediationPlan(input: {
   const creationAudit = input.auditLog.find((entry) =>
     [
       "risk.remediation.plan.created",
+      "risk.remediation_plan.created",
       "risk.remediation.created",
       "policy.violation.work_orders.created"
     ].includes(entry.action)
@@ -40515,6 +40828,247 @@ async function buildWorkerRiskRegister(input: {
     total: sortedItems.length,
     warning: sortedItems.filter((item) => item.severity === "warning").length,
     watch: sortedItems.filter((item) => item.status === "watch").length
+  };
+}
+
+function workerRiskNotificationCategory(
+  category: WorkerRiskCategory
+): WorkerAdminNotificationCategory {
+  if (category === "launch") {
+    return "launch_readiness";
+  }
+
+  if (category === "billing" || category === "capacity") {
+    return "billing";
+  }
+
+  if (category === "customer_health") {
+    return "customer_success";
+  }
+
+  if (category === "security" || category === "incident_response" || category === "service_health") {
+    return category === "security" ? "security" : category;
+  }
+
+  return "policy";
+}
+
+function workerRiskNotificationEntityType(entityType?: string): string | undefined {
+  if (
+    entityType === "ai_safety_evaluation" ||
+    entityType === "policy_violation" ||
+    entityType === "launch_work_order" ||
+    entityType === "data_subject_request" ||
+    entityType === "tenant_health"
+  ) {
+    return entityType;
+  }
+
+  if (entityType === "plan_limit_event") {
+    return "plan_limit";
+  }
+
+  if (entityType === "launch_readiness_check") {
+    return "implementation_step";
+  }
+
+  if (
+    entityType === "sso_configuration" ||
+    entityType === "security_policy" ||
+    entityType === "tenant_account" ||
+    entityType === "launch_sla_monitor_digest"
+  ) {
+    return "enterprise";
+  }
+
+  return undefined;
+}
+
+function workerRiskNotificationKey(input: {
+  category: WorkerAdminNotificationCategory;
+  entityId?: string;
+  entityType?: string;
+  title: string;
+}): string {
+  return `${input.category}:${input.entityType ?? "none"}:${input.entityId ?? "none"}:${input.title}`;
+}
+
+function selectWorkerRiskRemediationItems(
+  input: WorkerCreateRiskRemediationPlanInput,
+  register: WorkerRiskRegister
+): WorkerRiskItem[] {
+  const requestedIds = new Set(input.riskIds ?? []);
+  const candidates = requestedIds.size
+    ? register.items.filter((risk) => requestedIds.has(risk.id))
+    : register.items.filter(
+        (risk) =>
+          risk.status === "open" ||
+          risk.severity === "critical" ||
+          (input.includeWatchItems && risk.status === "watch")
+      );
+
+  return candidates.slice(0, 12);
+}
+
+async function workerRiskNotificationId(input: {
+  entityId: string;
+  tenantExternalKey: string;
+  title: string;
+}): Promise<string> {
+  const hash = await sha256Hex([
+    input.tenantExternalKey,
+    input.entityId,
+    input.title
+  ].join(":"));
+
+  return `notification_risk_${hash.slice(0, 32)}`;
+}
+
+async function buildWorkerRiskRemediationNotifications(input: {
+  activeNotifications: WorkerAdminNotification[];
+  now: string;
+  requestBody: WorkerCreateRiskRemediationPlanInput;
+  selectedRisks: WorkerRiskItem[];
+  tenantExternalKey: string;
+}): Promise<WorkerAdminNotification[]> {
+  if (input.requestBody.notifyOwners === false) {
+    return [];
+  }
+
+  const activeNotificationKeys = new Set(
+    input.activeNotifications
+      .filter((notification) => notification.status !== "resolved")
+      .map((notification) =>
+        workerRiskNotificationKey({
+          category: notification.category,
+          entityId: notification.entityId,
+          entityType: notification.entityType,
+          title: notification.title
+        })
+      )
+  );
+  const notifications: WorkerAdminNotification[] = [];
+
+  for (const risk of input.selectedRisks) {
+    const category = workerRiskNotificationCategory(risk.category);
+    const entityType = workerRiskNotificationEntityType(risk.entityType);
+    const entityId = risk.entityId ?? risk.id;
+    const title = `Risk remediation: ${risk.title}`;
+    const notificationKey = workerRiskNotificationKey({
+      category,
+      entityId,
+      entityType,
+      title
+    });
+
+    if (activeNotificationKeys.has(notificationKey)) {
+      continue;
+    }
+
+    activeNotificationKeys.add(notificationKey);
+    notifications.push({
+      category,
+      createdAt: input.now,
+      entityId,
+      ...(entityType ? { entityType } : {}),
+      id: await workerRiskNotificationId({
+        entityId,
+        tenantExternalKey: input.tenantExternalKey,
+        title
+      }),
+      message: risk.recommendedAction,
+      severity: risk.severity,
+      status: "unread",
+      tenantId: input.tenantExternalKey,
+      title
+    });
+  }
+
+  return notifications;
+}
+
+function uniqueWorkerRiskStrings(items: string[]): string[] {
+  return Array.from(new Set(items.filter(Boolean)));
+}
+
+function buildWorkerRiskRemediationPlanForRequest(input: {
+  activeNotifications: WorkerAdminNotification[];
+  authority: WorkerSessionAuthority;
+  generatedAt: string;
+  notifications: WorkerAdminNotification[];
+  requestBody: WorkerCreateRiskRemediationPlanInput;
+  selectedRisks: WorkerRiskItem[];
+  tenantExternalKey: string;
+}): WorkerRiskRemediationPlan {
+  const notificationByKey = new Map(
+    [...input.notifications, ...input.activeNotifications].map((notification) => [
+      workerRiskNotificationKey({
+        category: notification.category,
+        entityId: notification.entityId,
+        entityType: notification.entityType,
+        title: notification.title
+      }),
+      notification
+    ])
+  );
+  const actions: WorkerRiskRemediationPlan["actions"] = input.selectedRisks.map((risk) => {
+    const category = workerRiskNotificationCategory(risk.category);
+    const entityType = workerRiskNotificationEntityType(risk.entityType);
+    const title = `Risk remediation: ${risk.title}`;
+    const notification = notificationByKey.get(
+      workerRiskNotificationKey({
+        category,
+        entityId: risk.entityId ?? risk.id,
+        entityType,
+        title
+      })
+    );
+
+    return {
+      category: risk.category,
+      ...(risk.entityId ? { entityId: risk.entityId } : {}),
+      ...(risk.entityType ? { entityType: risk.entityType } : {}),
+      ...(notification ? { notificationId: notification.id } : {}),
+      ...(risk.ownerRole ? { ownerRole: risk.ownerRole } : {}),
+      recommendedAction: risk.recommendedAction,
+      riskId: risk.id,
+      severity: risk.severity,
+      status: risk.status,
+      title: risk.title
+    };
+  });
+
+  return {
+    actions,
+    createdById: input.authority.userExternalKey,
+    createdByName: input.authority.userName,
+    critical: input.selectedRisks.filter((risk) => risk.severity === "critical").length,
+    generatedAt: input.generatedAt,
+    info: input.selectedRisks.filter((risk) => risk.severity === "info").length,
+    ...(input.requestBody.note ? { note: input.requestBody.note } : {}),
+    notificationsCreated: input.notifications.length,
+    recommendedSequence: uniqueWorkerRiskStrings([
+      "Assign accountable owners for all critical risk items.",
+      ...input.selectedRisks.map((risk) => risk.recommendedAction),
+      "Run the enterprise risk register again after remediation evidence is captured."
+    ]).slice(0, 8),
+    selectedRiskCount: input.selectedRisks.length,
+    tenantId: input.tenantExternalKey,
+    warning: input.selectedRisks.filter((risk) => risk.severity === "warning").length
+  };
+}
+
+function workerRiskRemediationAuditMetadata(input: {
+  notificationsCreated: number;
+  plan: WorkerRiskRemediationPlan;
+  shouldNotifyOwners: boolean;
+}): Record<string, string | number | boolean | null> {
+  return {
+    critical: input.plan.critical,
+    notificationsCreated: input.notificationsCreated,
+    notifyOwners: input.shouldNotifyOwners,
+    selectedRiskCount: input.plan.selectedRiskCount,
+    warning: input.plan.warning
   };
 }
 
@@ -51552,6 +52106,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "risk_register_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/risk-register/remediation-plan", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.riskRemediationPlanWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_risk_remediation_plan_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const result = await createRiskRemediationPlanInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        generatedAt: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody: await riskRemediationPlanInputFromRequest(c.req.raw),
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result,
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "risk_remediation_plan_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "risk_remediation_plan_unavailable",
           requestId,
           success: false
         },

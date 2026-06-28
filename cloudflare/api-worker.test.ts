@@ -83,6 +83,7 @@ const env = {
   ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL: "false",
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL: "false",
+  ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL: "false",
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL: "false",
@@ -1642,6 +1643,16 @@ function riskRegisterPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): Api
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_RISK_REGISTER_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function riskRemediationPlanPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...riskRegisterPreviewEnv(),
+    ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -5146,6 +5157,9 @@ function fakePostgresClient(input: {
   failRiskRegisterAiSafetySelect?: boolean;
   failRiskRegisterOperationalSelect?: boolean;
   failRiskRegisterTenantProfileSelect?: boolean;
+  failRiskRemediationAuditInsert?: boolean;
+  failRiskRemediationNotificationInsert?: boolean;
+  failRiskRemediationNotificationSelect?: boolean;
   failRenewalEvidenceCustomerSuccessPlanSelect?: boolean;
   failRenewalEvidenceOperationalSelect?: boolean;
   failSnapshotAccessReviewsCoreSelect?: boolean;
@@ -5321,6 +5335,7 @@ function fakePostgresClient(input: {
   renewalEvidenceCustomerSuccessPlanRows?: QueryResultRow[];
   renewalEvidenceOperationalRows?: QueryResultRow[];
   riskRegisterOperationalRows?: QueryResultRow[];
+  riskRemediationActiveNotificationRows?: QueryResultRow[];
   riskRegisterTenantProfileRows?: QueryResultRow[];
   rows?: QueryResultRow[];
   schoolBrandingUpdateRows?: QueryResultRow[];
@@ -6121,6 +6136,22 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failRiskRemediationNotificationInsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "admin_notification"
+      ) {
+        throw new Error("simulated risk remediation notification insert failure");
+      }
+
+      if (
+        input.failRiskRemediationAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "risk.remediation_plan.created"
+      ) {
+        throw new Error("simulated risk remediation audit insert failure");
+      }
+
+      if (
         input.failDataSubjectRequestStatusOperationalUpdate &&
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
@@ -6503,6 +6534,14 @@ function fakePostgresClient(input: {
         recordTypes.includes("tenant_health")
       ) {
         throw new Error("simulated risk register operational read-model failure");
+      }
+
+      if (
+        input.failRiskRemediationNotificationSelect &&
+        text.includes("record_type = 'admin_notification'") &&
+        text.includes("FOR UPDATE OF records")
+      ) {
+        throw new Error("simulated risk remediation notification select failure");
       }
 
       if (
@@ -8583,6 +8622,15 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.rosterImportIssueStatusRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'admin_notification'") &&
+        text.includes("FOR UPDATE OF records")
+      ) {
+        return {
+          rows: input.riskRemediationActiveNotificationRows ?? []
         };
       }
 
@@ -39504,6 +39552,250 @@ describe("Cloudflare API Worker", () => {
     });
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker risk remediation plan writes disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/risk-register/remediation-plan", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        body: "{}"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_risk_remediation_plan_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker risk remediation plan bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({
+      createPostgresClient
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/risk-register/remediation-plan", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        body: JSON.stringify({
+          riskIds: Array.from({ length: 13 }, (_, index) => `risk_${index}`)
+        })
+      }),
+      riskRemediationPlanPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("creates Worker risk remediation plans through tenant-scoped Hyperdrive transactions", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_risk_remediation_hash" }],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      riskRegisterOperationalRows: [
+        sealedUsageOperationalRow({
+          externalKey: "policy_open",
+          payload: {
+            action: "resource.generate",
+            actorId: "user_teacher",
+            actorName: "Teacher Lead",
+            createdAt: "2026-06-25T10:00:00.000Z",
+            decisionId: "decision_policy_open",
+            entityId: "resource_unsafe",
+            entityType: "resource",
+            id: "policy_open",
+            reasons: ["Blocked topic requires administrator review."],
+            severity: "critical",
+            status: "open",
+            tenantId: "tenant_northview"
+          },
+          recordType: "policy_violation",
+          severity: "critical",
+          status: "open",
+          title: "Open policy violation"
+        })
+      ],
+      riskRegisterTenantProfileRows: [
+        {
+          billing_status: "past_due",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: [],
+              dataRetentionDays: 0
+            },
+            sso: {
+              enforcedForStaff: false,
+              enforcedForStudents: false,
+              provider: "google",
+              status: "configured"
+            }
+          }
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T12:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/risk-register/remediation-plan", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        body: JSON.stringify({
+          includeWatchItems: true,
+          note: "Prepare launch remediation packet.",
+          notifyOwners: true
+        })
+      }),
+      riskRemediationPlanPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        notifications: { id: string; status: string; tenantId: string }[];
+        plan: { generatedAt: string; notificationsCreated: number; selectedRiskCount: number; tenantId: string };
+        register: { tenantId: string; total: number };
+      };
+      success: boolean;
+    };
+    const sql = fakeClient.calls.map((call) => call.text);
+    const notificationInsertCalls = fakeClient.calls.filter(
+      (call) => call.text.includes("INSERT INTO enterprise_operational_records") &&
+        call.values?.[3] === "admin_notification"
+    );
+    const auditInsertCall = fakeClient.calls.find(
+      (call) => call.text.includes("INSERT INTO enterprise_audit_log") &&
+        call.values?.[5] === "risk.remediation_plan.created"
+    );
+
+    expect(response.status).toBe(201);
+    expect(body.success).toBe(true);
+    expect(body.result.register.tenantId).toBe("tenant_northview");
+    expect(body.result.plan).toMatchObject({
+      generatedAt: "2026-06-25T12:00:00.000Z",
+      tenantId: "tenant_northview"
+    });
+    expect(body.result.plan.selectedRiskCount).toBeGreaterThan(0);
+    expect(body.result.plan.notificationsCreated).toBe(notificationInsertCalls.length);
+    expect(body.result.notifications.every((notification) => notification.tenantId === "tenant_northview")).toBe(true);
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "implementation.manage"
+    ]);
+    expect(sql.some((statement) => statement.includes("FOR UPDATE"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("FOR UPDATE OF records"))).toBe(true);
+    expect(notificationInsertCalls.length).toBeGreaterThan(0);
+    expect(notificationInsertCalls[0]?.values?.[15]).toMatchObject({
+      status: "unread",
+      tenantId: "tenant_northview"
+    });
+    expect(auditInsertCall?.values?.[10]).toMatchObject({
+      notificationsCreated: notificationInsertCalls.length,
+      notifyOwners: true,
+      selectedRiskCount: body.result.plan.selectedRiskCount
+    });
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker risk remediation plans when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failRiskRemediationAuditInsert: true,
+      launchOperationsPolicyRows: [{ settings: {} }],
+      riskRegisterTenantProfileRows: [
+        {
+          billing_status: "past_due",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: [],
+              dataRetentionDays: 0
+            },
+            sso: {
+              enforcedForStaff: false,
+              provider: "google",
+              status: "configured"
+            }
+          }
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T12:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/risk-register/remediation-plan", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        body: "{}"
+      }),
+      riskRemediationPlanPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "risk_remediation_plan_unavailable",
+      requestId: expect.any(String),
+      success: false
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
