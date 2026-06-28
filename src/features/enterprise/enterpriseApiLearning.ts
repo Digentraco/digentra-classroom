@@ -35,6 +35,7 @@ import type { EnterpriseAssignmentDeliveryMutationWireResult } from "./enterpris
 import type { EnterpriseAssignmentLmsSyncMutationWireResult } from "./enterpriseAssignmentLmsSyncMutationResult";
 import type { EnterpriseAssignmentRubricMutationWireResult } from "./enterpriseAssignmentRubricMutationResult";
 import type { EnterpriseCurriculumStandardMutationWireResult } from "./enterpriseCurriculumStandardMutationResult";
+import type { EnterpriseStudentSubmissionMutationWireResult } from "./enterpriseStudentSubmissionMutationResult";
 import type { EnterpriseStudentMutationWireResult } from "./enterpriseStudentMutationResult";
 import type { EnterpriseTeacherSeatMutationWireResult } from "./enterpriseTeacherSeatMutationResult";
 import {
@@ -412,7 +413,7 @@ export async function updateEnterpriseCurriculumStandard(
 
 export async function createEnterpriseStudentSubmission(
   input: CreateStudentSubmissionInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseStudentSubmissionMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalStudentSubmissionCreation({
       input,
@@ -434,7 +435,29 @@ export async function createEnterpriseStudentSubmission(
     }
   );
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await parseEnterpriseJsonPayload(response);
+
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      `Enterprise student submission failed with status ${response.status}.`,
+      {
+        code: typeof payload.error === "string" ? payload.error : undefined,
+        status: response.status
+      }
+    );
+  }
+
+  if ("result" in payload) {
+    return payload.result as EnterpriseStudentSubmissionMutationWireResult;
+  }
+
+  if ("snapshot" in payload) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  throw new EnterpriseApiError("Enterprise student submission response was invalid.", {
+    status: response.status
+  });
 }
 
 export async function reviewEnterpriseStudentSubmission(

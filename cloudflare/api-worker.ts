@@ -116,6 +116,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL?: string;
   ENABLE_WORKER_ASSIGNMENT_LMS_SYNC_WRITE_MODEL?: string;
   ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL?: string;
+  ENABLE_WORKER_ASSIGNMENT_SUBMISSION_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL?: string;
@@ -249,6 +250,7 @@ type ApiWorkerConfig = {
   assignmentDeliveryWriteModelEnabled: boolean;
   assignmentLmsSyncWriteModelEnabled: boolean;
   assignmentRubricWriteModelEnabled: boolean;
+  assignmentSubmissionWriteModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
   sessionPolicyExceptionApprovalWriteModelEnabled: boolean;
@@ -556,6 +558,41 @@ type WorkerStudentAccount = {
   organizationUnitId?: string;
   status: "active";
   tenantId: string;
+};
+type WorkerAssignmentSubmissionInput = {
+  responseText: string;
+  studentId: string;
+};
+type WorkerAssignmentSubmissionAssignmentSummary = {
+  assignmentId: string;
+  averageScore?: number;
+  reviewedCount: number;
+  studentCompletionRate: number;
+  submittedCount: number;
+};
+type WorkerStudentSubmissionResult = {
+  assignmentId: string;
+  classroomId: string;
+  feedback?: string;
+  id: string;
+  masteryBand?: MasteryBand;
+  maxScore: number;
+  responseText: string;
+  returnedAt?: string;
+  reviewedAt?: string;
+  reviewedById?: string;
+  reviewedByName?: string;
+  rubricScores?: unknown[];
+  score?: number;
+  status: StudentSubmissionStatus;
+  studentId: string;
+  studentName: string;
+  submittedAt: string;
+  tenantId: string;
+};
+type WorkerAssignmentSubmissionResult = {
+  assignmentSummary: WorkerAssignmentSubmissionAssignmentSummary;
+  submission: WorkerStudentSubmissionResult;
 };
 type WorkerInvitationExistingStaff = {
   createdAt: string;
@@ -3828,6 +3865,12 @@ const assignmentLmsSyncStatuses = new Set<AssignmentLmsSyncStatus>([
   "not_synced",
   "synced",
   "failed"
+]);
+const studentSubmissionStatuses = new Set<StudentSubmissionStatus>([
+  "not_started",
+  "submitted",
+  "reviewed",
+  "returned"
 ]);
 const approvalRequestTypes = new Set<ApprovalRequestType>([
   "resource",
@@ -7412,6 +7455,96 @@ RETURNING external_key, status, delivery_status, settings
 `;
 const assignmentLmsSyncAssignmentForUpdateSql = assignmentDeliveryAssignmentForUpdateSql;
 const assignmentLmsSyncUpdateSql = assignmentDeliveryUpdateSql;
+const assignmentSubmissionAssignmentForUpdateSql = assignmentDeliveryAssignmentForUpdateSql;
+const assignmentSubmissionStudentForUpdateSql = `
+SELECT users.id::text AS student_uuid,
+  users.external_key AS student_external_key,
+  users.name AS student_name,
+  users.status AS student_status,
+  users.metadata AS student_metadata,
+  org.external_key AS organization_unit_external_key,
+  classrooms.external_key AS classroom_external_key,
+  classrooms.name AS classroom_name,
+  classrooms.status AS classroom_status,
+  classrooms.student_count,
+  teachers.external_key AS teacher_external_key
+FROM enterprise_users users
+LEFT JOIN enterprise_organization_units org
+  ON org.id = users.organization_unit_id
+  AND org.tenant_id = users.tenant_id
+  AND org.deleted_at IS NULL
+LEFT JOIN enterprise_classrooms classrooms
+  ON classrooms.tenant_id = users.tenant_id
+  AND classrooms.external_key = users.metadata->>'classroomId'
+  AND classrooms.deleted_at IS NULL
+LEFT JOIN enterprise_users teachers
+  ON teachers.id = classrooms.teacher_user_id
+  AND teachers.tenant_id = users.tenant_id
+  AND teachers.deleted_at IS NULL
+WHERE users.tenant_id = $1
+  AND users.external_key = $2
+  AND users.user_type = 'student'
+  AND users.deleted_at IS NULL
+FOR UPDATE OF users
+`;
+const assignmentSubmissionInsertSql = `
+INSERT INTO enterprise_student_submissions (
+  id, tenant_id, external_key, assignment_id, student_user_id, reviewed_by_user_id,
+  status, response, feedback, submitted_at, reviewed_at, created_at, updated_at, deleted_at
+)
+VALUES ($1, $2, $3, $4, $5, NULL, 'submitted', $6::jsonb, $7::jsonb, $8::timestamptz, NULL, $8::timestamptz, $8::timestamptz, NULL)
+ON CONFLICT (tenant_id, assignment_id, student_user_id) DO UPDATE SET
+  external_key = COALESCE(enterprise_student_submissions.external_key, EXCLUDED.external_key),
+  reviewed_by_user_id = NULL,
+  status = 'submitted',
+  response = EXCLUDED.response,
+  feedback = jsonb_build_object(
+    'maxScore',
+    CASE
+      WHEN jsonb_typeof(enterprise_student_submissions.feedback->'maxScore') = 'number'
+      THEN COALESCE((enterprise_student_submissions.feedback->>'maxScore')::double precision, 10)
+      ELSE 10
+    END
+  ),
+  submitted_at = EXCLUDED.submitted_at,
+  reviewed_at = NULL,
+  updated_at = EXCLUDED.updated_at,
+  deleted_at = NULL
+RETURNING id::text, external_key, status, response, feedback, submitted_at, reviewed_at, created_at, updated_at
+`;
+const assignmentSubmissionSummarySql = `
+SELECT COUNT(*)::int AS submitted_count,
+  COUNT(*) FILTER (
+    WHERE status IN ('reviewed', 'returned')
+      AND jsonb_typeof(feedback->'score') = 'number'
+      AND jsonb_typeof(feedback->'maxScore') = 'number'
+      AND (feedback->>'maxScore')::double precision > 0
+  )::int AS reviewed_count,
+  AVG(
+    CASE
+      WHEN status IN ('reviewed', 'returned')
+        AND jsonb_typeof(feedback->'score') = 'number'
+        AND jsonb_typeof(feedback->'maxScore') = 'number'
+        AND (feedback->>'maxScore')::double precision > 0
+      THEN (feedback->>'score')::double precision / (feedback->>'maxScore')::double precision
+      ELSE NULL
+    END
+  )::double precision AS average_score
+FROM enterprise_student_submissions
+WHERE tenant_id = $1
+  AND assignment_id = $2
+  AND deleted_at IS NULL
+`;
+const assignmentSubmissionAssignmentUpdateSql = `
+-- assignment_submission_summary_update
+UPDATE enterprise_assignments
+SET settings = $3::jsonb,
+  updated_at = $4::timestamptz
+WHERE tenant_id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+RETURNING external_key, settings
+`;
 const templateAssignmentRequestedLmsIntegrationSql = `
 SELECT integrations.id::text AS integration_uuid,
   integrations.external_key,
@@ -8035,6 +8168,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     assignmentRubricWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL,
+      false
+    ),
+    assignmentSubmissionWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_ASSIGNMENT_SUBMISSION_WRITE_MODEL,
       false
     ),
     sessionPolicyExceptionApprovalWriteModelEnabled: boolEnabled(
@@ -10035,6 +10172,78 @@ async function assignmentLmsSyncInputFromRequest(
 
   return {
     integrationId
+  };
+}
+
+function assignmentSubmissionPayloadError(
+  status: 400 | 401 | 403 | 404 | 409 | 503,
+  code: string
+): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(status, code);
+}
+
+function assignmentSubmissionText(value: unknown, maxLength: number): string {
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    value.trim().length > maxLength ||
+    !approvalSubmissionSafeTextPattern.test(value)
+  ) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  return value.trim();
+}
+
+function assignmentSubmissionIdentifier(value: unknown): string {
+  const candidate = assignmentSubmissionText(value, 160);
+
+  if (!workerPathParamPattern.test(candidate)) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  return candidate;
+}
+
+async function assignmentSubmissionInputFromRequest(
+  request: Request
+): Promise<WorkerAssignmentSubmissionInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 8192) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 8192) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) => key !== "responseText" && key !== "studentId")
+  ) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  return {
+    responseText: assignmentSubmissionText(parsed.responseText, 4000),
+    studentId: assignmentSubmissionIdentifier(parsed.studentId)
   };
 }
 
@@ -24349,6 +24558,229 @@ function assignmentDeliveryAssignmentFromRow(input: {
   });
 }
 
+function assignmentSubmissionStudentFromRow(input: {
+  row: QueryResultRow;
+  tenantExternalKey: string;
+}): {
+  classroomId: string;
+  classroomName?: string;
+  classroomStatus?: string;
+  id: string;
+  name: string;
+  organizationUnitId?: string;
+  status: string;
+  studentCount: number;
+  studentUuid: string;
+  teacherId?: string;
+  tenantId: string;
+} {
+  const metadata = isRecord(input.row.student_metadata) ? input.row.student_metadata : {};
+  const id = nonEmptyString(input.row.student_external_key);
+  const name = nonEmptyString(input.row.student_name);
+  const studentUuid = nonEmptyString(input.row.student_uuid);
+  const classroomId = nonEmptyString(input.row.classroom_external_key) ??
+    nonEmptyString(metadata.classroomId);
+
+  if (!id || !name || !studentUuid || !classroomId) {
+    throw assignmentSubmissionPayloadError(404, "student_not_found");
+  }
+
+  return {
+    classroomId,
+    ...(nonEmptyString(input.row.classroom_name)
+      ? { classroomName: nonEmptyString(input.row.classroom_name) }
+      : {}),
+    ...(nonEmptyString(input.row.classroom_status)
+      ? { classroomStatus: nonEmptyString(input.row.classroom_status) }
+      : {}),
+    id,
+    name,
+    ...(nonEmptyString(input.row.organization_unit_external_key)
+      ? { organizationUnitId: nonEmptyString(input.row.organization_unit_external_key) }
+      : {}),
+    status: nonEmptyString(input.row.student_status) ?? "suspended",
+    studentCount: nonNegativeInteger(input.row.student_count, 0),
+    studentUuid,
+    ...(nonEmptyString(input.row.teacher_external_key)
+      ? { teacherId: nonEmptyString(input.row.teacher_external_key) }
+      : {}),
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function assignmentSubmissionHasTenantWideRole(authority: WorkerSessionAuthority): boolean {
+  return authority.roles.some((role) =>
+    role === "owner" ||
+    role === "school_admin" ||
+    role === "curriculum_lead"
+  );
+}
+
+function assertAssignmentSubmissionScope(input: {
+  assignment: WorkerStudentAssignment;
+  authority: WorkerSessionAuthority;
+  student: ReturnType<typeof assignmentSubmissionStudentFromRow>;
+}): void {
+  if (input.authority.roles.includes("student")) {
+    if (input.authority.userExternalKey !== input.student.id) {
+      throw assignmentSubmissionPayloadError(403, "student_submission_scope_denied");
+    }
+
+    return;
+  }
+
+  if (assignmentSubmissionHasTenantWideRole(input.authority)) {
+    return;
+  }
+
+  if (input.student.teacherId && input.student.teacherId === input.authority.userExternalKey) {
+    return;
+  }
+
+  if (
+    input.authority.organizationUnitId &&
+    input.student.organizationUnitId &&
+    input.authority.organizationUnitId === input.student.organizationUnitId
+  ) {
+    return;
+  }
+
+  throw assignmentSubmissionPayloadError(403, "student_submission_scope_denied");
+}
+
+function assertAssignmentOpenForSubmission(input: {
+  assignment: WorkerStudentAssignment;
+  student: ReturnType<typeof assignmentSubmissionStudentFromRow>;
+}): void {
+  if (input.student.status !== "active") {
+    throw assignmentSubmissionPayloadError(403, "student_account_inactive");
+  }
+
+  if (input.student.classroomId !== input.assignment.classroomId) {
+    throw assignmentSubmissionPayloadError(409, "assignment_student_classroom_mismatch");
+  }
+
+  if (input.assignment.status === "closed") {
+    throw assignmentSubmissionPayloadError(409, "assignment_closed");
+  }
+
+  if (!input.assignment.studentVisible || input.assignment.deliveryStatus !== "delivered") {
+    throw assignmentSubmissionPayloadError(409, "assignment_not_open_for_submission");
+  }
+}
+
+function buildAssignmentSubmissionPolicyDecision(input: {
+  assignment: WorkerStudentAssignment;
+  authority: WorkerSessionAuthority;
+  now: Date;
+  requestId: string;
+  student: ReturnType<typeof assignmentSubmissionStudentFromRow>;
+  tenantExternalKey: string;
+}): PolicyDecision {
+  return {
+    action: "student.access",
+    actorId: input.authority.userExternalKey,
+    actorName: input.authority.userName,
+    allowed: true,
+    createdAt: input.now.toISOString(),
+    effect: "allow",
+    entityId: input.assignment.id,
+    entityType: "assignment",
+    id: `policy_decision_assignment_submission_${input.now.getTime()}_${crypto.randomUUID().slice(0, 8)}`,
+    reasons: ["Student submission access policy passed."],
+    requestId: input.requestId,
+    requiresApproval: false,
+    ruleIds: [
+      `student:${input.student.id}`,
+      `classroom:${input.student.classroomId}`
+    ],
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function assignmentSubmissionMaxScore(feedback: Record<string, unknown>): number {
+  const value = Number(feedback.maxScore);
+
+  return Number.isFinite(value) && value > 0 ? value : 10;
+}
+
+function assignmentSubmissionFromRow(input: {
+  assignment: WorkerStudentAssignment;
+  row: QueryResultRow;
+  student: ReturnType<typeof assignmentSubmissionStudentFromRow>;
+  tenantExternalKey: string;
+}): WorkerStudentSubmissionResult {
+  const response = isRecord(input.row.response) ? input.row.response : {};
+  const feedback = isRecord(input.row.feedback) ? input.row.feedback : {};
+  const status = nonEmptyString(input.row.status) as StudentSubmissionStatus | undefined;
+  const submittedAt = isoTimestamp(input.row.submitted_at) ?? isoTimestamp(input.row.created_at);
+
+  if (!status || !studentSubmissionStatuses.has(status) || !submittedAt) {
+    throw new Error("assignment_submission_readback_invalid");
+  }
+
+  return {
+    assignmentId: input.assignment.id,
+    classroomId: input.student.classroomId,
+    id: nonEmptyString(input.row.external_key) ??
+      requiredGeneratedResourceText(input.row.id, "assignment_submission_id"),
+    maxScore: assignmentSubmissionMaxScore(feedback),
+    responseText: nonEmptyString(response.responseText) ?? "",
+    status,
+    studentId: input.student.id,
+    studentName: input.student.name,
+    submittedAt,
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function assignmentSubmissionSummaryFromRow(input: {
+  assignmentId: string;
+  row: QueryResultRow;
+  studentCount: number;
+}): WorkerAssignmentSubmissionAssignmentSummary {
+  const submittedCount = nonNegativeInteger(input.row.submitted_count, 0);
+  const reviewedCount = nonNegativeInteger(input.row.reviewed_count, 0);
+  const averageScore = Number(input.row.average_score);
+  const denominator = Math.max(1, input.studentCount || submittedCount || 1);
+  const studentCompletionRate = Math.round((submittedCount / denominator) * 100) / 100;
+
+  return {
+    assignmentId: input.assignmentId,
+    ...(Number.isFinite(averageScore)
+      ? { averageScore: Math.round(averageScore * 100) / 100 }
+      : {}),
+    reviewedCount,
+    studentCompletionRate,
+    submittedCount
+  };
+}
+
+function assignmentSubmissionUpdatedSettings(input: {
+  assignmentRow: QueryResultRow;
+  summary: WorkerAssignmentSubmissionAssignmentSummary;
+}): Record<string, unknown> {
+  const settings = isRecord(input.assignmentRow.settings) ? input.assignmentRow.settings : {};
+  const legacyAssignment = isRecord(settings.legacyAssignment) ? settings.legacyAssignment : {};
+  const summaryPatch = {
+    ...(input.summary.averageScore !== undefined
+      ? { averageScore: input.summary.averageScore }
+      : {}),
+    reviewedCount: input.summary.reviewedCount,
+    studentCompletionRate: input.summary.studentCompletionRate,
+    submittedCount: input.summary.submittedCount
+  };
+
+  return {
+    ...settings,
+    ...summaryPatch,
+    legacyAssignment: {
+      ...legacyAssignment,
+      ...summaryPatch
+    }
+  };
+}
+
 function assignmentDeliveryApprovalStatus(assignment: WorkerStudentAssignment): ApprovalStatus {
   const status = nonEmptyString(assignment.approvalStatus);
 
@@ -24661,6 +25093,220 @@ function assignmentDeliveryAuditMetadata(input: {
     policyDecisionId: input.policyDecisionId ?? null,
     studentVisible: input.studentVisible
   };
+}
+
+async function createAssignmentSubmissionInPostgres(input: {
+  assignmentId: string;
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAssignmentSubmissionInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerAssignmentSubmissionResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw assignmentSubmissionPayloadError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "student.access",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const assignmentResult = await client.query(assignmentSubmissionAssignmentForUpdateSql, [
+      tenantUuid,
+      input.assignmentId
+    ]);
+    const assignmentRow = assignmentResult.rows[0];
+
+    if (!assignmentRow) {
+      throw assignmentSubmissionPayloadError(404, "assignment_not_found");
+    }
+
+    const assignmentUuid = nonEmptyString(assignmentRow.assignment_uuid);
+    const assignment = assignmentDeliveryAssignmentFromRow({
+      row: assignmentRow,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    if (!assignmentUuid) {
+      throw new Error("assignment_submission_assignment_uuid_missing");
+    }
+
+    const studentResult = await client.query(assignmentSubmissionStudentForUpdateSql, [
+      tenantUuid,
+      input.requestBody.studentId
+    ]);
+    const studentRow = studentResult.rows[0];
+
+    if (!studentRow) {
+      throw assignmentSubmissionPayloadError(404, "student_not_found");
+    }
+
+    const student = assignmentSubmissionStudentFromRow({
+      row: studentRow,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    assertAssignmentSubmissionScope({
+      assignment,
+      authority,
+      student
+    });
+    assertAssignmentOpenForSubmission({
+      assignment,
+      student
+    });
+
+    const policyDecision = buildAssignmentSubmissionPolicyDecision({
+      assignment,
+      authority,
+      now: input.now,
+      requestId: input.requestId,
+      student,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await insertWorkerPolicyDecision({
+      authority,
+      client,
+      decision: policyDecision,
+      tenantUuid
+    });
+
+    const nowIso = input.now.toISOString();
+    const submissionExternalKey =
+      `submission_${input.assignmentId}_${student.id}_${input.now.getTime()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+    const submissionResult = await client.query(assignmentSubmissionInsertSql, [
+      await workerLegacyIdToUuid("enterprise_student_submission", submissionExternalKey),
+      tenantUuid,
+      submissionExternalKey,
+      assignmentUuid,
+      student.studentUuid,
+      {
+        responseText: input.requestBody.responseText
+      },
+      {
+        maxScore: 10
+      },
+      nowIso
+    ]);
+    const submissionRow = submissionResult.rows[0];
+
+    if (!submissionRow) {
+      throw new Error("assignment_submission_upsert_failed");
+    }
+
+    const summaryResult = await client.query(assignmentSubmissionSummarySql, [
+      tenantUuid,
+      assignmentUuid
+    ]);
+    const summary = assignmentSubmissionSummaryFromRow({
+      assignmentId: assignment.id,
+      row: summaryResult.rows[0] ?? {},
+      studentCount: student.studentCount
+    });
+    const updateResult = await client.query(assignmentSubmissionAssignmentUpdateSql, [
+      tenantUuid,
+      input.assignmentId,
+      assignmentSubmissionUpdatedSettings({
+        assignmentRow,
+        summary
+      }),
+      nowIso
+    ]);
+
+    if (!updateResult.rows[0]) {
+      throw new Error("assignment_submission_assignment_summary_update_failed");
+    }
+
+    const submission = assignmentSubmissionFromRow({
+      assignment,
+      row: submissionRow,
+      student,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "assignment.submission.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.assignmentId,
+      entityType: "assignment",
+      metadata: {
+        classroomId: student.classroomId,
+        policyDecisionId: policyDecision.id,
+        studentId: student.id,
+        submissionId: submission.id
+      },
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      assignmentSummary: summary,
+      submission
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "assignment_submission_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "assignment_submission_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
 }
 
 async function updateAssignmentDeliveryInPostgres(input: {
@@ -49856,6 +50502,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "assignment_delivery_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/assignments/:id/submissions", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.assignmentSubmissionWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_assignment_submission_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const assignmentId = workerPathParam(c.req.param("id"));
+      const requestBody = await assignmentSubmissionInputFromRequest(c.req.raw);
+      const result = await createAssignmentSubmissionInPostgres({
+        assignmentId,
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result,
+        success: true
+      }, 201);
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "assignment_submission_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "assignment_submission_unavailable",
           requestId,
           success: false
         },

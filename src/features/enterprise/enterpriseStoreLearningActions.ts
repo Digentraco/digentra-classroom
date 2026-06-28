@@ -23,6 +23,7 @@ import { hydrateEnterpriseAssignmentDeliveryMutationResult } from "./enterpriseA
 import { hydrateEnterpriseAssignmentLmsSyncMutationResult } from "./enterpriseAssignmentLmsSyncMutationResult";
 import { hydrateEnterpriseAssignmentRubricMutationResult } from "./enterpriseAssignmentRubricMutationResult";
 import { hydrateEnterpriseCurriculumStandardMutationResult } from "./enterpriseCurriculumStandardMutationResult";
+import { hydrateEnterpriseStudentSubmissionMutationResult } from "./enterpriseStudentSubmissionMutationResult";
 import { errorMessage } from "./enterpriseStoreActionUtils";
 import type { ApprovalStatus, EnterpriseSnapshot } from "./types";
 
@@ -266,7 +267,10 @@ export function createEnterpriseStoreLearningActions(
       set({ isSaving: true, error: undefined });
 
       try {
-        const snapshot = await createEnterpriseStudentSubmission(input);
+        const result = await createEnterpriseStudentSubmission(input);
+        const { snapshot } = "submission" in result
+          ? hydrateEnterpriseStudentSubmissionMutationResult(previousSnapshot, result)
+          : { snapshot: result };
         set({
           snapshot,
           mode: snapshot.user.mode,

@@ -1374,6 +1374,18 @@ function assignmentLmsSyncPreviewEnv(
   };
 }
 
+function assignmentSubmissionPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_ASSIGNMENT_SUBMISSION_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function templateUsePreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -2238,6 +2250,16 @@ function assignmentLmsSyncRequestBody(
   };
 }
 
+function assignmentSubmissionRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    responseText: " I observed producers, consumers, and decomposers in the school garden. ",
+    studentId: "student_eco_001",
+    ...overrides
+  };
+}
+
 function templatePublishRequestBody(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
@@ -2561,6 +2583,90 @@ function assignmentDeliveryAssignmentRow(overrides: QueryResultRow = {}): QueryR
     status: "draft",
     ...overrides
   });
+}
+
+function assignmentSubmissionAssignmentRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return assignmentDeliveryAssignmentRow({
+    delivery_status: "delivered",
+    settings: {
+      classroomId: "classroom_5a",
+      approvalStatus: "approved",
+      deliveryReadiness: {
+        blockers: [],
+        recommendedActions: [],
+        status: "delivered",
+        studentVisible: true,
+        warnings: []
+      },
+      legacyAssignment: {
+        approvalStatus: "approved",
+        classroomId: "classroom_5a",
+        deliveryStatus: "delivered",
+        dueAt: "2026-07-20T09:00:00.000Z",
+        id: "assignment_eco_001",
+        lmsSyncStatus: "synced",
+        resourceType: "worksheet",
+        status: "assigned",
+        studentCompletionRate: 0,
+        studentVisible: true,
+        submittedCount: 0,
+        reviewedCount: 0,
+        title: "Ecosystem Field Assignment"
+      },
+      lms: {
+        status: "synced"
+      },
+      reviewedCount: 0,
+      standardIds: ["standard_eco_001"],
+      studentCompletionRate: 0,
+      studentVisible: true,
+      submittedCount: 0
+    },
+    status: "assigned",
+    ...overrides
+  });
+}
+
+function assignmentSubmissionStudentRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    classroom_external_key: "classroom_5a",
+    classroom_name: "Grade 5A",
+    classroom_status: "active",
+    organization_unit_external_key: "org_school_northview_elementary",
+    student_count: 24,
+    student_external_key: "student_eco_001",
+    student_metadata: {
+      classroomId: "classroom_5a",
+      gradeLevel: "Grade 5"
+    },
+    student_name: "Kai Student",
+    student_status: "active",
+    student_uuid: legacyIdToUuid("enterprise_user", "student_eco_001"),
+    teacher_external_key: "user_admin",
+    ...overrides
+  };
+}
+
+function assignmentSubmissionInsertRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    created_at: new Date("2026-06-25T23:00:00.000Z"),
+    external_key: "submission_assignment_eco_001_student_eco_001",
+    feedback: {
+      maxScore: 10
+    },
+    id: legacyIdToUuid(
+      "enterprise_student_submission",
+      "submission_assignment_eco_001_student_eco_001"
+    ),
+    response: {
+      responseText: "I observed producers, consumers, and decomposers in the school garden."
+    },
+    reviewed_at: null,
+    status: "submitted",
+    submitted_at: new Date("2026-06-25T23:00:00.000Z"),
+    updated_at: new Date("2026-06-25T23:00:00.000Z"),
+    ...overrides
+  };
 }
 
 function templateAssignmentLmsIntegrationRow(overrides: QueryResultRow = {}): QueryResultRow {
@@ -4716,6 +4822,9 @@ function fakePostgresClient(input: {
   failAssignmentLmsSyncOperationalRecord?: boolean;
   failAssignmentLmsSyncSelect?: boolean;
   failAssignmentLmsSyncUpdate?: boolean;
+  failAssignmentSubmissionAssignmentUpdate?: boolean;
+  failAssignmentSubmissionInsert?: boolean;
+  failAssignmentSubmissionSelect?: boolean;
   failAssignmentRubricSelect?: boolean;
   failAssignmentRubricUpdate?: boolean;
   failSupportSlaSelect?: boolean;
@@ -4878,6 +4987,11 @@ function fakePostgresClient(input: {
   assignmentLmsSyncIntegrationRows?: QueryResultRow[];
   assignmentLmsSyncTenantPolicyRows?: QueryResultRow[];
   assignmentLmsSyncUpdateRows?: QueryResultRow[];
+  assignmentSubmissionAssignmentRows?: QueryResultRow[];
+  assignmentSubmissionInsertRows?: QueryResultRow[];
+  assignmentSubmissionStudentRows?: QueryResultRow[];
+  assignmentSubmissionSummaryRows?: QueryResultRow[];
+  assignmentSubmissionUpdateRows?: QueryResultRow[];
   assignmentRubricAssignmentRows?: QueryResultRow[];
   assignmentRubricCurriculumStandardRows?: QueryResultRow[];
   assignmentRubricUpdateRows?: QueryResultRow[];
@@ -6519,6 +6633,16 @@ function fakePostgresClient(input: {
 
       if (
         text.includes("FROM enterprise_users users") &&
+        text.includes("users.user_type = 'student'") &&
+        text.includes("FOR UPDATE OF users")
+      ) {
+        return {
+          rows: input.assignmentSubmissionStudentRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_users users") &&
         text.includes("users.metadata") &&
         text.includes("array_agg(roles.role") &&
         text.includes("FOR UPDATE OF users")
@@ -7351,6 +7475,71 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failAssignmentSubmissionSelect &&
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("LEFT JOIN enterprise_resources resources") &&
+        text.includes("FOR UPDATE OF assignments")
+      ) {
+        throw new Error("simulated assignment submission select failure");
+      }
+
+      if (
+        text.includes("INSERT INTO enterprise_student_submissions") &&
+        text.includes("ON CONFLICT (tenant_id, assignment_id, student_user_id)")
+      ) {
+        if (input.failAssignmentSubmissionInsert) {
+          throw new Error("simulated assignment submission insert failure");
+        }
+
+        return {
+          rows: input.assignmentSubmissionInsertRows ?? [
+            assignmentSubmissionInsertRow({
+              external_key: values?.[2],
+              id: values?.[0],
+              response: values?.[5],
+              submitted_at: values?.[7],
+              updated_at: values?.[7]
+            })
+          ]
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_student_submissions") &&
+        text.includes("submitted_count") &&
+        text.includes("average_score")
+      ) {
+        return {
+          rows: input.assignmentSubmissionSummaryRows ?? [
+            {
+              average_score: null,
+              reviewed_count: 0,
+              submitted_count: 1
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_assignments") &&
+        text.includes("assignment_submission_summary_update") &&
+        text.includes("settings = $3::jsonb")
+      ) {
+        if (input.failAssignmentSubmissionAssignmentUpdate) {
+          throw new Error("simulated assignment submission assignment summary update failure");
+        }
+
+        return {
+          rows: input.assignmentSubmissionUpdateRows ?? [
+            {
+              external_key: values?.[1],
+              settings: values?.[2]
+            }
+          ]
+        };
+      }
+
+      if (
         (input.failAssignmentDeliverySelect || input.failAssignmentLmsSyncSelect) &&
         text.includes("FROM enterprise_assignments assignments") &&
         text.includes("LEFT JOIN enterprise_resources resources") &&
@@ -7365,7 +7554,11 @@ function fakePostgresClient(input: {
         text.includes("FOR UPDATE OF assignments")
       ) {
         return {
-          rows: input.assignmentLmsSyncAssignmentRows ?? input.assignmentDeliveryAssignmentRows ?? []
+          rows:
+            input.assignmentSubmissionAssignmentRows ??
+            input.assignmentLmsSyncAssignmentRows ??
+            input.assignmentDeliveryAssignmentRows ??
+            []
         };
       }
 
@@ -40719,6 +40912,339 @@ describe("Cloudflare API Worker", () => {
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker assignment submission writes disabled by default", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/submissions", {
+        body: JSON.stringify(assignmentSubmissionRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_assignment_submission_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker assignment submission bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/submissions", {
+        body: JSON.stringify(assignmentSubmissionRequestBody({
+          sessionToken: "dst1.secret"
+        })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentSubmissionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before Worker assignment submission writes can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/submissions", {
+        body: JSON.stringify(assignmentSubmissionRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentSubmissionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires student.access before Worker assignment submission writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["student"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/submissions", {
+        body: JSON.stringify(assignmentSubmissionRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentSubmissionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.values?.[2] === "student.access")).toBe(true);
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_student_submissions"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("denies Worker assignment submission when a student submits for another account", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "student_other"
+    });
+    const fakeClient = fakePostgresClient({
+      assignmentSubmissionAssignmentRows: [assignmentSubmissionAssignmentRow()],
+      assignmentSubmissionStudentRows: [assignmentSubmissionStudentRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["student"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/submissions", {
+        body: JSON.stringify(assignmentSubmissionRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentSubmissionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "student_submission_scope_denied",
+      success: false
+    });
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_student_submissions"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("creates Worker assignment submissions through Hyperdrive with policy decision, summary, and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const expectedAssignmentUuid = legacyIdToUuid("enterprise_assignment", "assignment_eco_001");
+    const expectedStudentUuid = legacyIdToUuid("enterprise_user", "student_eco_001");
+    const sessionProof = createWorkerSessionProof({
+      userId: "student_eco_001"
+    });
+    const now = "2026-06-25T23:00:00.000Z";
+    const fakeClient = fakePostgresClient({
+      assignmentSubmissionAssignmentRows: [assignmentSubmissionAssignmentRow()],
+      assignmentSubmissionStudentRows: [assignmentSubmissionStudentRow()],
+      latestAuditHashRows: [{ hash: "previous_assignment_submission_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["student"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/submissions", {
+        body: JSON.stringify(assignmentSubmissionRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-assignment-submission",
+          "X-Digentra-Request-Id": "req_assignment_submission_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentSubmissionPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        assignmentSummary: Record<string, unknown>;
+        submission: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const policyDecisionInsert = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_policy_decisions")
+    );
+    const submissionInsert = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_student_submissions")
+    );
+    const assignmentUpdate = calls.find((call) =>
+      call.text.includes("assignment_submission_summary_update")
+    );
+    const auditCall = calls.find((call) => call.text.includes("INSERT INTO enterprise_audit_log"));
+    const updatedSettings = assignmentUpdate?.values?.[2] as Record<string, unknown>;
+
+    expect(response.status).toBe(201);
+    expect(body).toMatchObject({
+      result: {
+        assignmentSummary: {
+          assignmentId: "assignment_eco_001",
+          reviewedCount: 0,
+          studentCompletionRate: 0.04,
+          submittedCount: 1
+        },
+        submission: {
+          assignmentId: "assignment_eco_001",
+          classroomId: "classroom_5a",
+          maxScore: 10,
+          responseText: "I observed producers, consumers, and decomposers in the school garden.",
+          status: "submitted",
+          studentId: "student_eco_001",
+          studentName: "Kai Student",
+          submittedAt: now,
+          tenantId: "tenant_northview"
+        }
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["student"],
+      "student.access"
+    ]);
+    expect(policyDecisionInsert?.values?.[5]).toBe("student.access");
+    expect(policyDecisionInsert?.values?.[6]).toBe("allow");
+    expect(submissionInsert?.values?.slice(1, 8)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^submission_assignment_eco_001_student_eco_001_1782428400000_[a-f0-9]{8}$/),
+      expectedAssignmentUuid,
+      expectedStudentUuid,
+      {
+        responseText: "I observed producers, consumers, and decomposers in the school garden."
+      },
+      {
+        maxScore: 10
+      },
+      now
+    ]);
+    expect(updatedSettings).toMatchObject({
+      reviewedCount: 0,
+      studentCompletionRate: 0.04,
+      submittedCount: 1
+    });
+    expect(updatedSettings.legacyAssignment).toMatchObject({
+      reviewedCount: 0,
+      studentCompletionRate: 0.04,
+      submittedCount: 1
+    });
+    expect(auditCall?.values?.[5]).toBe("assignment.submission.created");
+    expect(auditCall?.values?.[10]).toMatchObject({
+      classroomId: "classroom_5a",
+      policyDecisionId: expect.stringMatching(/^policy_decision_assignment_submission_/),
+      studentId: "student_eco_001",
+      submissionId: expect.stringMatching(/^submission_assignment_eco_001_student_eco_001_/)
+    });
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker assignment submission writes when persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "student_eco_001"
+    });
+    const fakeClient = fakePostgresClient({
+      assignmentSubmissionAssignmentRows: [assignmentSubmissionAssignmentRow()],
+      assignmentSubmissionStudentRows: [assignmentSubmissionStudentRow()],
+      failAssignmentSubmissionInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["student"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/submissions", {
+        body: JSON.stringify(assignmentSubmissionRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentSubmissionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "assignment_submission_unavailable",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_student_submissions"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
