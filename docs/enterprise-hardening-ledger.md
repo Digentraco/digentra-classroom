@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the compliance policy write route into the
+  Cloudflare/Hono API Worker as IMPL-008 (`24bed7a`). `PATCH
+  /api/enterprise/compliance/policies/:id` is now production-disabled by
+  default behind `ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL`, refuses enabled
+  tenant-data Hyperdrive cache, missing Hyperdrive bindings, missing tenant
+  headers, invalid policy ids, invalid JSON/content types, unknown fields,
+  unsupported effect/severity/status/approval values, unsafe organization unit
+  ids, invalid rollback versions, and malformed persisted version history
+  before or during PostgreSQL mutation. The route uses tenant-scoped
+  session-token hash authority, `security.manage`, RLS context, a locked
+  digest-verified `compliance_policy` operational record, organization-unit
+  scope authority, shared compliance policy lifecycle versioning, sealed
+  `policy.rule.updated` audit metadata, narrow response output, and
+  rollback-on-failure behavior. Focused Worker coverage now includes
+  disabled/cache/Hyperdrive/tenant/id/body/permission/organization-unit/
+  success/rollback cases for the route; `npm run test:unit --
+  cloudflare/api-worker.test.ts` passed 492/492, `npm run
+  verify:cloudflare-api-worker` passed with 141 canonical routes, 79 moved
+  routes, and 62 missing write routes, and `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed. No Cloudflare deployment, production flag
+  enablement, live Hyperdrive probe, or external mutation was performed.
+
 - 2026-06-28: Migrated the tenant billing plan write route into the
   Cloudflare/Hono API Worker as IMPL-007 (`c86a264`). `PATCH /api/enterprise/billing/plan`
   is now production-disabled by default behind
@@ -11266,3 +11288,34 @@ context compaction.
   435/435; `npm run verify:cloudflare-api-worker` passed 7/7;
   `npm run typecheck` passed; `npm run lint` passed; and scoped
   `git diff --check` passed.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `PATCH /api/enterprise/compliance/policies/:id`. The route is
+  production disabled by `ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL=false`
+  in Worker config and `wrangler.api.jsonc`, rejects unsafe tenant-data
+  Hyperdrive cache mode, missing Hyperdrive binding, missing tenant header,
+  invalid path ids, invalid/extra body fields, unsupported policy
+  effect/severity/status/approval values, malformed effective timestamps,
+  unsafe organization unit ids, missing organization unit authority, invalid
+  rollback versions, unknown rollback targets, malformed payload digests, and
+  compliance-policy version history without `createdAt` before or during
+  PostgreSQL mutation. The Worker transaction sets `app.tenant_id`, validates
+  the presented session token hash against PostgreSQL `enterprise_sessions`
+  authority, requires `security.manage`, locks the target `compliance_policy`
+  operational record with `FOR UPDATE`, verifies its
+  `canonical-json-sha256-v1` payload digest, checks requested organization
+  unit ids against tenant-scoped PostgreSQL authority, applies shared
+  compliance policy lifecycle versioning and rollback logic, writes the
+  updated digest-sealed operational record, and appends a sealed
+  `policy.rule.updated` audit entry before commit. Permission failures,
+  missing organization units, missing rollback targets, malformed persisted
+  policy payloads, and persistence failures roll back without leaking the
+  Hyperdrive connection string or token material. The response is
+  intentionally narrow (`{ success, result: { policyRule } }`) and does not
+  return snapshot fallback data. Route inventory after this slice: Express API
+  141 total (`GET` 44, write 97); Worker/Hono declarations 83 total;
+  Express-equivalent routes moved 79 total (`GET` 44, write 35); Express
+  remaining 62 total (`GET` 0, write 62). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 492/492;
+  `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
+  passed; `npm run lint` passed; and scoped `git diff --check` passed.
