@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Recorded the curriculum standard creation Worker migration docs
+  follow-up as `f376860`. The follow-up updated the Cloudflare production
+  runbook and production readiness gap report to include `POST
+  /api/enterprise/classrooms` plus `POST
+  /api/enterprise/curriculum/standards`, the production-disabled Worker flags,
+  the current 141 canonical / 95 moved / 46 missing-write route inventory, and
+  the remaining no-live-edge/no-deploy/no-production-flag boundary. This entry
+  exists so continuity checks can recover that docs-only material change after
+  context compaction without treating it as untracked production work.
+
 - 2026-06-28: Migrated the curriculum standard creation write route into the
   Cloudflare/Hono API Worker as IMPL-023 (`eaf164b`). `POST
   /api/enterprise/curriculum/standards` now shares the production-disabled
