@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the customer success milestone write route into the
+  Cloudflare/Hono API Worker as IMPL-009 (`c749edb`). `PATCH
+  /api/enterprise/customer-success/milestones/:id` is now production-disabled
+  by default behind `ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL`,
+  refuses enabled tenant-data Hyperdrive cache, missing Hyperdrive bindings,
+  missing tenant headers, invalid milestone ids, invalid JSON/content types,
+  unknown fields, unsupported milestone status values, unsafe notes, missing
+  milestones, malformed digest-verified `customer_success_plan` payloads,
+  duplicate milestones, invalid timestamp fields, and completed timestamps on
+  non-completed milestones before or during PostgreSQL mutation. The route uses
+  tenant-scoped session-token hash authority, `implementation.manage`, RLS
+  context, a locked digest-verified `customer_success_plan` operational record,
+  narrow response output, sealed `success.milestone.updated` audit metadata,
+  and rollback-on-failure behavior. Focused Worker coverage now includes
+  disabled/cache/Hyperdrive/tenant/id/body/permission/missing-milestone/
+  malformed-plan/success/rollback cases for the route; `npm run test:unit --
+  cloudflare/api-worker.test.ts` passed 502/502, `npm run
+  verify:cloudflare-api-worker` passed with 141 canonical routes, 80 moved
+  routes, and 61 missing write routes, and `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed. No Cloudflare deployment, production flag
+  enablement, live Hyperdrive probe, or external mutation was performed.
+
 - 2026-06-28: Migrated the compliance policy write route into the
   Cloudflare/Hono API Worker as IMPL-008 (`24bed7a`). `PATCH
   /api/enterprise/compliance/policies/:id` is now production-disabled by
@@ -11317,5 +11339,33 @@ context compaction.
   Express-equivalent routes moved 79 total (`GET` 44, write 35); Express
   remaining 62 total (`GET` 0, write 62). Verification before docs logging:
   `npm run test:unit -- cloudflare/api-worker.test.ts` passed 492/492;
+  `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
+  passed; `npm run lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `PATCH /api/enterprise/customer-success/milestones/:id`. The route is
+  production disabled by
+  `ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL=false` in Worker config
+  and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache mode,
+  missing Hyperdrive binding, missing tenant header, invalid milestone ids,
+  invalid/extra body fields, unsupported milestone status values, unsafe notes,
+  missing milestones, duplicate persisted milestone ids, malformed payload
+  digests, invalid persisted timestamps, and completed timestamps on
+  non-completed milestones before or during PostgreSQL mutation. The Worker
+  transaction sets `app.tenant_id`, validates the presented session token hash
+  against PostgreSQL `enterprise_sessions` authority, requires
+  `implementation.manage`, locks the digest-verified `customer_success_plan`
+  operational record with `FOR UPDATE`, updates the selected milestone and plan
+  `updatedAt`, writes the updated digest-sealed operational record, and appends
+  a sealed `success.milestone.updated` audit entry before commit. Permission
+  failures, missing milestones, malformed persisted plan payloads, and
+  persistence failures roll back without leaking the Hyperdrive connection
+  string or token material. The response is intentionally narrow
+  (`{ success, result: { customerSuccessPlan, milestone } }`) and does not
+  return snapshot fallback data. Route inventory after this slice: Express API
+  141 total (`GET` 44, write 97); Worker/Hono declarations 84 total;
+  Express-equivalent routes moved 80 total (`GET` 44, write 36); Express
+  remaining 61 total (`GET` 0, write 61). Verification before docs logging:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 502/502;
   `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck`
   passed; `npm run lint` passed; and scoped `git diff --check` passed.
