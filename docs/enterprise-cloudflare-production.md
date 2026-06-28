@@ -130,6 +130,7 @@ The first database-backed Worker migration slices are
 `POST /api/enterprise/students`,
 `POST /api/enterprise/classrooms`, and
 `POST /api/enterprise/curriculum/standards`,
+`POST /api/enterprise/assignments`,
 `PUT /api/enterprise/assignments/:id/rubric`, and
 `POST /api/enterprise/assignments/:id/delivery`, and
 `POST /api/enterprise/assignments/:id/lms-sync`, and
@@ -337,6 +338,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL=false`, and
 `ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL=false`, and
+`ENABLE_WORKER_ASSIGNMENT_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL=false`, and
 `ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL=false`, and
 `ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL=false`, and
@@ -382,6 +384,27 @@ the digest-sealed `curriculum_standard` operational record, and appends sealed
 invalid JSON, unknown fields, missing session authority, unsafe tenant-data
 Hyperdrive caching, and persistence failures before durable success, and both
 return narrow snapshot-less DTOs for frontend/mobile hydration.
+
+The `POST /api/enterprise/assignments` Worker write slice follows the same
+disabled-by-default production posture with
+`ENABLE_WORKER_ASSIGNMENT_CREATE_WRITE_MODEL=false`. When enabled for reviewed
+preview traffic, it rejects unsafe tenant-data Hyperdrive caching, missing
+tenant headers, invalid content types, invalid JSON, oversized or unknown body
+fields, unsafe classroom/approval ids, malformed resource metadata, future or
+inverted resource timestamps, nested secret-shaped resource keys, missing
+session authority, missing `assignment.create`, classroom scope mismatches, and
+approval/resource mismatches before durable success. The PostgreSQL transaction
+sets tenant RLS context, validates session-token authority against
+`enterprise_sessions`, reads tenant policy, locks the classroom with
+`FOR UPDATE`, enforces tenant-wide staff or classroom-teacher scope, inserts the
+`assignment.create` policy decision, upserts the generated resource into
+`enterprise_resources`, inserts the assignment into `enterprise_assignments`,
+and appends sealed `assignment.created` audit evidence before commit. The
+response is snapshot-less and narrow
+(`{ success, result: { assignment, blockers, status, warnings } }`), and clients
+hydrate it only through a fail-closed frontend/mobile validator that rejects
+malformed, cross-tenant, cross-classroom, cross-organization, or secret-bearing
+assignment payloads instead of trusting stale JSON fallback state.
 
 The `PUT /api/enterprise/assignments/:id/rubric` Worker write slice follows the
 same disabled-by-default production posture with

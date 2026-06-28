@@ -12086,6 +12086,44 @@ context compaction.
   reported 0 vulnerabilities; `npm run verify:cloudflare-api-worker` passed
   7/7; and `git diff --check` passed.
 
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/assignments` in commit `b4010bb`. The route is
+  production disabled by `ENABLE_WORKER_ASSIGNMENT_CREATE_WRITE_MODEL=false` in
+  Worker config and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive
+  cache mode, missing Hyperdrive binding, missing tenant header, invalid content
+  types, invalid JSON, oversized bodies, invalid/extra body fields, invalid
+  classroom/approval identifiers, invalid resource types, invalid subjects,
+  future/malformed resource timestamps, and nested secret-shaped resource keys
+  before durable success. The Worker transaction sets `app.tenant_id`, validates
+  the presented session token hash against PostgreSQL `enterprise_sessions`
+  authority, requires `assignment.create`, reads tenant security policy, locks
+  the classroom with `FOR UPDATE OF classrooms`, enforces tenant-wide
+  owner/school-admin/curriculum-lead authority or classroom-teacher scope, reads
+  and digest-verifies the optional approval request, inserts the
+  `assignment.create` policy decision, upserts the generated resource into
+  `enterprise_resources`, inserts the assignment into `enterprise_assignments`,
+  and appends sealed `assignment.created` audit evidence before commit. Policy,
+  approval-resource mismatch, scope, resource insert, assignment insert, and
+  audit failures roll back without leaking the Hyperdrive connection string or
+  token material. The response is intentionally narrow
+  (`{ success, result: { assignment, blockers, status, warnings } }`) and does
+  not return snapshot fallback data. Frontend/mobile hydration now accepts this
+  snapshot-less Worker creation response only through a fail-closed assignment
+  creation wire validator that rejects malformed, cross-tenant,
+  cross-classroom, cross-organization, or secret-bearing results, while full
+  legacy snapshots remain authoritative when returned. Route inventory after
+  this slice: Express API 141 total (`GET` 44, write 97); Worker/Hono
+  declarations 105 total; Express-equivalent routes moved 101 total (`GET` 44,
+  write 57); Express remaining 40 total (`GET` 0, write 40). Verification before
+  docs logging: focused `npx vitest run cloudflare/api-worker.test.ts -t
+  "assignment creation"` passed 7/7 with 661 unrelated tests skipped; focused
+  `npx vitest run
+  src/features/enterprise/enterpriseAssignmentCreationMutationResult.test.ts`
+  passed 4/4; `npm run typecheck -- --pretty false` passed; `npm run lint`
+  passed; `npm audit --audit-level=moderate` reported 0 vulnerabilities;
+  `npm run verify:cloudflare-api-worker` passed 7/7; and `git diff --check`
+  passed.
+
 - 2026-06-28: Docs commit `fe5968b` records the `919dbd5` assignment
   submission review Worker write-model migration across the Cloudflare
   production runbook, production readiness gap report, hardening ledger, and
