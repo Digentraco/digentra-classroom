@@ -32,6 +32,27 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the data export creation write route into the
+  Cloudflare/Hono API Worker in commit `ad09ae4`. `POST
+  /api/enterprise/data-governance/exports` is production-disabled by
+  `ENABLE_WORKER_DATA_EXPORT_CREATE_WRITE_MODEL=false`, refuses tenant-data
+  Hyperdrive cache, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, requires `data.manage`, validates bounded
+  JSON bodies and secret-shaped field names before PostgreSQL work, locks
+  student or organization-unit scope references when provided, computes export
+  record counts from live PostgreSQL tenant data, writes the digest-sealed
+  `data_export` operational record, and appends sealed
+  `data.export.completed` plus `data.export.requested` audit evidence in the
+  same transaction. Verification: focused data-export Worker coverage passed
+  8/8, full `cloudflare/api-worker.test.ts` passed 705/705,
+  `npm run verify:cloudflare-api-worker` passed 7/7 with 141 canonical routes,
+  106 moved routes, 35 missing write routes, 110 Worker declarations, and 113
+  effective Worker routes, `npm run typecheck -- --pretty false` passed,
+  `npm run lint` passed, `npm audit --audit-level=moderate` reported 0
+  vulnerabilities, and `git diff --check` passed. No Cloudflare deployment,
+  production flag enablement, live Hyperdrive probe, or external mutation was
+  performed.
+
 - 2026-06-28: Docs commit `27a2e06` records the `5f2cfd6`
   data subject request creation Worker write-model migration across the
   Cloudflare production runbook, production readiness gap report, hardening

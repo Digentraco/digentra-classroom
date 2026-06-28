@@ -273,10 +273,16 @@ digest-verify the existing `lms_sync_run` operational record, reject
 already-synced or retry-exhausted runs, update assignment LMS metadata plus
 delivery readiness, upsert the retried `lms_sync_run`, and append sealed
 `assignment.lms_sync.retry` plus `assignment.lms_synced` audit evidence inside
-one PostgreSQL transaction; data subject request creation writes require
-`data.manage`, validate bounded privacy-request bodies before PostgreSQL, lock
-the active student user row, require persisted student-role authority, upsert
-the digest-sealed `data_subject_request` operational record, and append sealed
+one PostgreSQL transaction; data export creation writes require `data.manage`,
+validate bounded export bodies before PostgreSQL, lock student or
+organization-unit scope references when provided, compute export record counts
+from live PostgreSQL tenant data, upsert the digest-sealed `data_export`
+operational record, and append sealed `data.export.completed` plus
+`data.export.requested` audit evidence inside one PostgreSQL transaction; data
+subject request creation writes require `data.manage`, validate bounded
+privacy-request bodies before PostgreSQL, lock the active student user row,
+require persisted student-role authority, upsert the digest-sealed
+`data_subject_request` operational record, and append sealed
 `data.subject_request.created` audit evidence inside one PostgreSQL
 transaction; assignment submission writes require
 `student.access`, lock the assignment and student rows, enforce student
