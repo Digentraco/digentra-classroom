@@ -32,6 +32,18 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Docs commit `ed52843` records the `c64e29f` policy violation
+  acknowledgement Worker write-model migration across the Cloudflare production
+  runbook, production readiness gap report, hardening ledger, and security
+  baseline. The ledger now preserves the route, shared production-disabled
+  policy-violation status feature flag, PostgreSQL/RLS/session-authority
+  behavior, `security.manage` permission boundary, empty-body validation,
+  digest-verified `policy_violation` operational-record locking, sealed
+  `policy.violation.acknowledged` audit evidence, rollback coverage,
+  frontend/mobile snapshot refresh hydration, verification evidence,
+  route-count delta, and remaining live-edge evidence boundary after context
+  compaction.
+
 - 2026-06-28: Migrated the policy violation acknowledgement compatibility route
   into the Cloudflare/Hono API Worker in commit `c64e29f`. `POST
   /api/enterprise/compliance/violations/:id/acknowledge` now reuses the
