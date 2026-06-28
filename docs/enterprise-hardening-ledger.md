@@ -32,6 +32,17 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Docs commit `27a2e06` records the `5f2cfd6`
+  data subject request creation Worker write-model migration across the
+  Cloudflare production runbook, production readiness gap report, hardening
+  ledger, and security baseline. The ledger now preserves the route,
+  production-disabled feature flag, PostgreSQL/RLS/session-authority behavior,
+  `data.manage` permission boundary, active student row lock, persisted
+  student-role authority, digest-sealed `data_subject_request` operational
+  persistence, sealed creation audit evidence, snapshot-less frontend/mobile
+  hydration, verification evidence, route-count delta, and remaining live-edge
+  evidence boundary after context compaction.
+
 - 2026-06-28: Migrated the data subject request creation write route into the
   Cloudflare/Hono API Worker in commit `5f2cfd6`. `POST
   /api/enterprise/data-governance/subject-requests` is production-disabled by
