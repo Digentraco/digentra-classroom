@@ -48,18 +48,18 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 46,
-  movedRoutes: 95,
+  missingWriteRoutes: 45,
+  movedRoutes: 96,
   total: 141,
-  workerDeclarations: 99,
-  workerEffectiveRoutes: 102,
+  workerDeclarations: 100,
+  workerEffectiveRoutes: 103,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
     POST: 28,
-    PUT: 2
+    PUT: 3
   }
 };
 
@@ -158,7 +158,8 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/ai/outbox-events/:id/retry",
   "POST /api/enterprise/session-policy-exceptions/:id/status",
   "POST /api/enterprise/sessions/:id/policy-exception-approvals",
-  "POST /api/enterprise/sessions/:id/revoke"
+  "POST /api/enterprise/sessions/:id/revoke",
+  "PUT /api/enterprise/assignments/:id/rubric"
 ];
 
 const expectedWorkerOnlyRoutes = [
@@ -216,8 +217,7 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/security/sso-hardening",
   "POST /api/enterprise/submissions/:id/review",
   "POST /api/enterprise/workspace-mode",
-  "POST /api/generate-resource",
-  "PUT /api/enterprise/assignments/:id/rubric"
+  "POST /api/generate-resource"
 ];
 
 function stripJsonComments(source) {
@@ -533,6 +533,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_SSO_WRITE_MODEL",
     "ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
+    "ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL",
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
     "ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL",
@@ -636,6 +637,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_SSO_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL !== "false"
@@ -1347,6 +1349,13 @@ function checkApiWorkerSource(source) {
     "permission: \"assignment.create\"",
     "template.assignment.created",
     "assignment.created",
+    "ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL",
+    "worker_assignment_rubric_write_model_route_disabled",
+    "assignmentRubricAssignmentForUpdateSql",
+    "assignmentRubricUpdateSql",
+    "upsertAssignmentRubricInPostgres",
+    "permission: \"assignment.review\"",
+    "assignment.rubric.updated",
     "enterprise_assignments",
     "ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL",
     "worker_template_rollback_write_model_route_disabled",
@@ -1369,6 +1378,7 @@ function checkApiWorkerSource(source) {
     "ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
+    "ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL",

@@ -99,6 +99,7 @@ const env = {
   ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL: "false",
   ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL: "false",
+  ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL: "false",
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL: "false",
   ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL: "false",
   ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL: "false",
@@ -1335,6 +1336,18 @@ function templateAssignmentPreviewEnv(
   };
 }
 
+function assignmentRubricPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function templateUsePreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -2155,6 +2168,31 @@ function templateAssignmentRequestBody(
   };
 }
 
+function assignmentRubricRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    criteria: [
+      {
+        description: "Explains the ecosystem evidence clearly.",
+        id: "criterion_evidence",
+        label: "Evidence",
+        maxScore: 4,
+        standardIds: ["standard_eco_001"]
+      },
+      {
+        description: "Uses vocabulary with precision.",
+        label: "Vocabulary",
+        maxScore: 3,
+        standardIds: ["standard_vocab_001", "standard_eco_001"]
+      }
+    ],
+    standardIds: ["standard_eco_001"],
+    title: "Ecosystem Investigation Rubric",
+    ...overrides
+  };
+}
+
 function templatePublishRequestBody(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
@@ -2377,6 +2415,47 @@ function templateAssignmentCurriculumStandardRow(
 ): QueryResultRow {
   return {
     external_key: "standard_eco_001",
+    ...overrides
+  };
+}
+
+function assignmentRubricAssignmentRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    assignment_uuid: legacyIdToUuid("enterprise_assignment", "assignment_eco_001"),
+    classroom_external_key: "classroom_5a",
+    delivery_status: "delivered",
+    due_at: new Date("2026-07-20T09:00:00.000Z"),
+    external_key: "assignment_eco_001",
+    settings: {
+      classroomId: "classroom_5a",
+      legacyAssignment: {
+        id: "assignment_eco_001",
+        rubric: {
+          assignmentId: "assignment_eco_001",
+          createdAt: "2026-06-20T09:00:00.000Z",
+          criteria: [],
+          id: "rubric_assignment_eco_001",
+          standardIds: ["standard_eco_001"],
+          tenantId: "tenant_northview",
+          title: "Existing Rubric"
+        },
+        standardIds: ["standard_eco_001"]
+      },
+      rubric: {
+        assignmentId: "assignment_eco_001",
+        createdAt: "2026-06-20T09:00:00.000Z",
+        criteria: [],
+        id: "rubric_assignment_eco_001",
+        standardIds: ["standard_eco_001"],
+        tenantId: "tenant_northview",
+        title: "Existing Rubric"
+      },
+      standardIds: ["standard_eco_001"],
+      studentVisible: true
+    },
+    status: "assigned",
+    teacher_external_key: "user_admin",
+    title: "Ecosystem Field Assignment",
     ...overrides
   };
 }
@@ -4529,6 +4608,8 @@ function fakePostgresClient(input: {
   failStudentAssignmentsAuditInsert?: boolean;
   failStudentAssignmentsSelect?: boolean;
   failStudentAssignmentsStudentSelect?: boolean;
+  failAssignmentRubricSelect?: boolean;
+  failAssignmentRubricUpdate?: boolean;
   failSupportSlaSelect?: boolean;
   failTemplateAssignmentInsert?: boolean;
   failTemplateAssignmentPolicyDecisionInsert?: boolean;
@@ -4679,6 +4760,9 @@ function fakePostgresClient(input: {
   ssoReadinessStaffSessionRows?: QueryResultRow[];
   studentAssignmentRows?: QueryResultRow[];
   studentAssignmentStudentRows?: QueryResultRow[];
+  assignmentRubricAssignmentRows?: QueryResultRow[];
+  assignmentRubricCurriculumStandardRows?: QueryResultRow[];
+  assignmentRubricUpdateRows?: QueryResultRow[];
   supportRows?: QueryResultRow[];
   templateAssignmentClassroomRows?: QueryResultRow[];
   templateAssignmentConnectedLmsIntegrationRows?: QueryResultRow[];
@@ -5187,6 +5271,22 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_audit_log")
       ) {
         throw new Error("simulated student assignments audit insert failure");
+      }
+
+      if (
+        input.failAssignmentRubricSelect &&
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("FOR UPDATE OF assignments")
+      ) {
+        throw new Error("simulated assignment rubric select failure");
+      }
+
+      if (
+        input.failAssignmentRubricUpdate &&
+        text.includes("UPDATE enterprise_assignments") &&
+        text.includes("settings = $3::jsonb")
+      ) {
+        throw new Error("simulated assignment rubric update failure");
       }
 
       if (
@@ -7127,11 +7227,23 @@ function fakePostgresClient(input: {
       }
 
       if (
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("FOR UPDATE OF assignments")
+      ) {
+        return {
+          rows: input.assignmentRubricAssignmentRows ?? []
+        };
+      }
+
+      if (
         text.includes("record_type = 'curriculum_standard'") &&
         text.includes("external_key = ANY($2::text[])")
       ) {
         return {
-          rows: input.templateAssignmentCurriculumStandardRows ?? []
+          rows:
+            input.assignmentRubricCurriculumStandardRows ??
+            input.templateAssignmentCurriculumStandardRows ??
+            []
         };
       }
 
@@ -7170,6 +7282,20 @@ function fakePostgresClient(input: {
           rows: input.templateAssignmentInsertRows ?? [
             {
               external_key: values?.[2]
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_assignments") &&
+        text.includes("settings = $3::jsonb")
+      ) {
+        return {
+          rows: input.assignmentRubricUpdateRows ?? [
+            {
+              external_key: values?.[1],
+              settings: values?.[2]
             }
           ]
         };
@@ -39689,6 +39815,368 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_resource_templates"))).toBe(true);
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker assignment rubric writes disabled by default", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/rubric", {
+        body: JSON.stringify(assignmentRubricRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PUT"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_assignment_rubric_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker assignment rubric bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/rubric", {
+        body: JSON.stringify(assignmentRubricRequestBody({
+          webhookSecret: "should-not-cross-boundary"
+        })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PUT"
+      }),
+      assignmentRubricPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before Worker assignment rubric writes can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/rubric", {
+        body: JSON.stringify(assignmentRubricRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PUT"
+      }),
+      assignmentRubricPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires assignment.review before Worker assignment rubric writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/rubric", {
+        body: JSON.stringify(assignmentRubricRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PUT"
+      }),
+      assignmentRubricPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.values?.[2] === "assignment.review")).toBe(true);
+    expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("rejects Worker assignment rubric writes for teachers outside the assignment classroom", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "teacher_northview_001"
+    });
+    const fakeClient = fakePostgresClient({
+      assignmentRubricAssignmentRows: [
+        assignmentRubricAssignmentRow({
+          teacher_external_key: "teacher_other_classroom"
+        })
+      ],
+      sessionRows: [
+        sessionAuthorityRow({
+          proof: sessionProof,
+          roles: ["teacher"]
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/rubric", {
+        body: JSON.stringify(assignmentRubricRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PUT"
+      }),
+      assignmentRubricPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "teacher_assignment_scope_denied",
+      success: false
+    });
+    expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("rejects Worker assignment rubric writes with unknown curriculum standards", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      assignmentRubricAssignmentRows: [assignmentRubricAssignmentRow()],
+      assignmentRubricCurriculumStandardRows: [
+        templateAssignmentCurriculumStandardRow({ external_key: "standard_eco_001" })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/rubric", {
+        body: JSON.stringify(assignmentRubricRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PUT"
+      }),
+      assignmentRubricPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "assignment_rubric_unknown_standards",
+      success: false
+    });
+    expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("upserts Worker assignment rubrics through Hyperdrive with sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T20:00:00.000Z";
+    const fakeClient = fakePostgresClient({
+      assignmentRubricAssignmentRows: [assignmentRubricAssignmentRow()],
+      assignmentRubricCurriculumStandardRows: [
+        templateAssignmentCurriculumStandardRow({ external_key: "standard_eco_001" }),
+        templateAssignmentCurriculumStandardRow({ external_key: "standard_vocab_001" })
+      ],
+      latestAuditHashRows: [{ hash: "previous_assignment_rubric_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/rubric", {
+        body: JSON.stringify(assignmentRubricRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-assignment-rubric",
+          "X-Digentra-Request-Id": "req_assignment_rubric_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PUT"
+      }),
+      assignmentRubricPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        assignmentId: string;
+        rubric: Record<string, unknown>;
+        standardIds: string[];
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const updateCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_assignments") &&
+      call.text.includes("settings = $3::jsonb")
+    );
+    const updatedSettings = updateCall?.values?.[2] as Record<string, unknown>;
+    const updatedLegacyAssignment = updatedSettings.legacyAssignment as Record<string, unknown>;
+    const auditCall = calls.find((call) => call.text.includes("INSERT INTO enterprise_audit_log"));
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        assignmentId: "assignment_eco_001",
+        rubric: {
+          assignmentId: "assignment_eco_001",
+          createdAt: "2026-06-20T09:00:00.000Z",
+          id: "rubric_assignment_eco_001",
+          standardIds: ["standard_eco_001", "standard_vocab_001"],
+          tenantId: "tenant_northview",
+          title: "Ecosystem Investigation Rubric",
+          updatedAt: now
+        },
+        standardIds: ["standard_eco_001", "standard_vocab_001"]
+      },
+      success: true
+    });
+    expect((body.result.rubric.criteria as Record<string, unknown>[])[1].id).toMatch(
+      /^crit_assignment_eco_001_2_[a-f0-9]{8}$/
+    );
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "assignment.review"
+    ]);
+    expect(sql.some((entry) =>
+      entry.includes("FROM enterprise_assignments assignments") &&
+      entry.includes("FOR UPDATE OF assignments")
+    )).toBe(true);
+    expect(sql.some((entry) => entry.includes("record_type = 'curriculum_standard'"))).toBe(true);
+    expect(updateCall?.values?.slice(0, 2)).toEqual([
+      expectedTenantUuid,
+      "assignment_eco_001"
+    ]);
+    expect(updatedSettings.rubric).toEqual(body.result.rubric);
+    expect(updatedSettings.standardIds).toEqual(["standard_eco_001", "standard_vocab_001"]);
+    expect(updatedLegacyAssignment.rubric).toEqual(body.result.rubric);
+    expect(updatedLegacyAssignment.standardIds).toEqual([
+      "standard_eco_001",
+      "standard_vocab_001"
+    ]);
+    expect(auditCall?.values?.[5]).toBe("assignment.rubric.updated");
+    expect(auditCall?.values?.[10]).toEqual({
+      criteria: 2,
+      rubricId: "rubric_assignment_eco_001",
+      standards: 2
+    });
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker assignment rubric writes when persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      assignmentRubricAssignmentRows: [assignmentRubricAssignmentRow()],
+      assignmentRubricCurriculumStandardRows: [
+        templateAssignmentCurriculumStandardRow({ external_key: "standard_eco_001" }),
+        templateAssignmentCurriculumStandardRow({ external_key: "standard_vocab_001" })
+      ],
+      failAssignmentRubricUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments/assignment_eco_001/rubric", {
+        body: JSON.stringify(assignmentRubricRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PUT"
+      }),
+      assignmentRubricPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "assignment_rubric_unavailable",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

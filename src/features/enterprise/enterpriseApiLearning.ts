@@ -31,6 +31,7 @@ import { runLocalStudentSubmissionCreation } from "./enterpriseLocalStudentSubmi
 import { runLocalStudentSubmissionReview } from "./enterpriseLocalSubmissionReview";
 import { runLocalTeacherSeatCreation } from "./enterpriseLocalTeacherSeatCreation";
 import type { EnterpriseClassroomMutationWireResult } from "./enterpriseClassroomMutationResult";
+import type { EnterpriseAssignmentRubricMutationWireResult } from "./enterpriseAssignmentRubricMutationResult";
 import type { EnterpriseCurriculumStandardMutationWireResult } from "./enterpriseCurriculumStandardMutationResult";
 import type { EnterpriseStudentMutationWireResult } from "./enterpriseStudentMutationResult";
 import type { EnterpriseTeacherSeatMutationWireResult } from "./enterpriseTeacherSeatMutationResult";
@@ -200,7 +201,7 @@ export async function updateEnterpriseAssignmentDelivery(
 
 export async function upsertEnterpriseAssignmentRubric(
   input: UpsertAssignmentRubricInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseAssignmentRubricMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalAssignmentRubricUpsert({
       input,
@@ -222,7 +223,35 @@ export async function upsertEnterpriseAssignmentRubric(
     }
   );
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await parseEnterpriseJsonPayload(response);
+
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      typeof payload.error === "string"
+        ? payload.error
+        : `Assignment rubric update failed with status ${response.status}.`
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  const result = payload.result;
+
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("assignmentId" in result) ||
+    !("rubric" in result) ||
+    !("standardIds" in result)
+  ) {
+    throw new EnterpriseApiError(
+      `Assignment rubric update failed with status ${response.status}.`
+    );
+  }
+
+  return result as EnterpriseAssignmentRubricMutationWireResult;
 }
 
 export async function createEnterpriseCurriculumStandard(

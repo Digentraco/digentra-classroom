@@ -113,6 +113,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL?: string;
   ENABLE_WORKER_APPROVAL_STATUS_WRITE_MODEL?: string;
+  ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL?: string;
@@ -243,6 +244,7 @@ type ApiWorkerConfig = {
   adminNotificationStatusWriteModelEnabled: boolean;
   approvalSubmissionWriteModelEnabled: boolean;
   approvalStatusWriteModelEnabled: boolean;
+  assignmentRubricWriteModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
   sessionPolicyExceptionApprovalWriteModelEnabled: boolean;
@@ -3424,6 +3426,41 @@ type WorkerTemplateAssignmentInput = {
   publishImmediately?: boolean;
   syncToLms?: boolean;
   title?: string;
+};
+
+type WorkerAssignmentRubricCriterionInput = {
+  description: string;
+  id?: string;
+  label: string;
+  maxScore: number;
+  standardIds: string[];
+};
+
+type WorkerAssignmentRubricCriterion = WorkerAssignmentRubricCriterionInput & {
+  id: string;
+};
+
+type WorkerAssignmentRubricInput = {
+  criteria: WorkerAssignmentRubricCriterionInput[];
+  standardIds: string[];
+  title: string;
+};
+
+type WorkerAssignmentRubric = {
+  assignmentId: string;
+  createdAt: string;
+  criteria: WorkerAssignmentRubricCriterion[];
+  id: string;
+  standardIds: string[];
+  tenantId: string;
+  title: string;
+  updatedAt: string;
+};
+
+type WorkerAssignmentRubricResult = {
+  assignmentId: string;
+  rubric: WorkerAssignmentRubric;
+  standardIds: string[];
 };
 
 type WorkerTemplateAssignmentClassroom = {
@@ -7270,6 +7307,39 @@ WHERE records.tenant_id = $1
   AND records.external_key = ANY($2::text[])
   AND records.deleted_at IS NULL
 `;
+const assignmentRubricAssignmentForUpdateSql = `
+SELECT assignments.id::text AS assignment_uuid,
+  assignments.external_key,
+  assignments.title,
+  assignments.status,
+  assignments.delivery_status,
+  assignments.due_at,
+  assignments.settings,
+  classrooms.external_key AS classroom_external_key,
+  teachers.external_key AS teacher_external_key
+FROM enterprise_assignments assignments
+LEFT JOIN enterprise_classrooms classrooms
+  ON classrooms.tenant_id = assignments.tenant_id
+  AND classrooms.external_key = assignments.settings->>'classroomId'
+  AND classrooms.deleted_at IS NULL
+LEFT JOIN enterprise_users teachers
+  ON teachers.id = classrooms.teacher_user_id
+  AND teachers.tenant_id = assignments.tenant_id
+  AND teachers.deleted_at IS NULL
+WHERE assignments.tenant_id = $1
+  AND assignments.external_key = $2
+  AND assignments.deleted_at IS NULL
+FOR UPDATE OF assignments
+`;
+const assignmentRubricUpdateSql = `
+UPDATE enterprise_assignments
+SET settings = $3::jsonb,
+  updated_at = $4::timestamptz
+WHERE tenant_id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+RETURNING external_key, settings
+`;
 const templateAssignmentRequestedLmsIntegrationSql = `
 SELECT integrations.id::text AS integration_uuid,
   integrations.external_key,
@@ -7880,6 +7950,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     approvalStatusWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_APPROVAL_STATUS_WRITE_MODEL,
+      false
+    ),
+    assignmentRubricWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL,
       false
     ),
     sessionPolicyExceptionApprovalWriteModelEnabled: boolEnabled(
@@ -9606,6 +9680,154 @@ async function templateAssignmentInputFromRequest(
     ...(optionalTemplateAssignmentText(parsed.title, 120)
       ? { title: optionalTemplateAssignmentText(parsed.title, 120) }
       : {})
+  };
+}
+
+function assignmentRubricPayloadError(
+  status: 400 | 401 | 403 | 404 | 409 | 503,
+  code: string
+): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(status, code);
+}
+
+function requiredAssignmentRubricText(value: unknown, maxLength: number): string {
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    value.trim().length > maxLength ||
+    !approvalSubmissionSafeTextPattern.test(value)
+  ) {
+    throw assignmentRubricPayloadError(400, "invalid_request_body");
+  }
+
+  return value.trim();
+}
+
+function optionalAssignmentRubricIdentifier(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  const candidate = requiredAssignmentRubricText(value, 80);
+
+  if (!workerPathParamPattern.test(candidate)) {
+    throw assignmentRubricPayloadError(400, "invalid_request_body");
+  }
+
+  return candidate;
+}
+
+function assignmentRubricStandardIds(value: unknown, maxLength: number): string[] {
+  if (value === undefined) {
+    return [];
+  }
+
+  if (!Array.isArray(value) || value.length > maxLength) {
+    throw assignmentRubricPayloadError(400, "invalid_request_body");
+  }
+
+  return Array.from(
+    new Set(
+      value.map((item) => {
+        const standardId = requiredAssignmentRubricText(item, 160);
+
+        if (!workerPathParamPattern.test(standardId)) {
+          throw assignmentRubricPayloadError(400, "invalid_request_body");
+        }
+
+        return standardId;
+      })
+    )
+  );
+}
+
+function assignmentRubricCriterionInput(value: unknown): WorkerAssignmentRubricCriterionInput {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some((key) =>
+      key !== "description" &&
+      key !== "id" &&
+      key !== "label" &&
+      key !== "maxScore" &&
+      key !== "standardIds"
+    )
+  ) {
+    throw assignmentRubricPayloadError(400, "invalid_request_body");
+  }
+
+  const maxScore = typeof value.maxScore === "number" ? value.maxScore : NaN;
+
+  if (!Number.isInteger(maxScore) || maxScore < 1 || maxScore > 20) {
+    throw assignmentRubricPayloadError(400, "invalid_request_body");
+  }
+
+  const id = optionalAssignmentRubricIdentifier(value.id);
+
+  return {
+    ...(id ? { id } : {}),
+    description: requiredAssignmentRubricText(value.description, 300),
+    label: requiredAssignmentRubricText(value.label, 80),
+    maxScore,
+    standardIds: assignmentRubricStandardIds(value.standardIds, 8).sort()
+  };
+}
+
+async function assignmentRubricInputFromRequest(
+  request: Request
+): Promise<WorkerAssignmentRubricInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 8192) {
+    throw assignmentRubricPayloadError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw assignmentRubricPayloadError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 8192) {
+    throw assignmentRubricPayloadError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw assignmentRubricPayloadError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) =>
+      key !== "criteria" &&
+      key !== "standardIds" &&
+      key !== "title"
+    )
+  ) {
+    throw assignmentRubricPayloadError(400, "invalid_request_body");
+  }
+
+  if (!Array.isArray(parsed.criteria) || parsed.criteria.length < 1 || parsed.criteria.length > 8) {
+    throw assignmentRubricPayloadError(400, "invalid_request_body");
+  }
+
+  const criteria = parsed.criteria.map(assignmentRubricCriterionInput);
+  const standardIds = Array.from(
+    new Set([
+      ...assignmentRubricStandardIds(parsed.standardIds, 12),
+      ...criteria.flatMap((criterion) => criterion.standardIds)
+    ])
+  ).sort();
+
+  return {
+    criteria,
+    standardIds,
+    title: requiredAssignmentRubricText(parsed.title, 120)
   };
 }
 
@@ -23647,6 +23869,249 @@ function copyWorkerTemplateRubricToAssignment(input: {
     tenantId: input.tenantExternalKey,
     updatedAt: input.now
   };
+}
+
+function workerHasTenantWideAssignmentRubricRole(authority: WorkerSessionAuthority): boolean {
+  return authority.roles.some((role) =>
+    role === "owner" ||
+    role === "school_admin" ||
+    role === "curriculum_lead"
+  );
+}
+
+function assignmentRubricSettingsFromRow(row: QueryResultRow): Record<string, unknown> {
+  return isRecord(row.settings) ? structuredClone(row.settings) : {};
+}
+
+function assignmentRubricFromInput(input: {
+  assignmentExternalKey: string;
+  existingRubric: Record<string, unknown> | undefined;
+  now: string;
+  requestBody: WorkerAssignmentRubricInput;
+  tenantExternalKey: string;
+}): WorkerAssignmentRubric {
+  const existingId = nonEmptyString(input.existingRubric?.id);
+  const existingCreatedAt = isoTimestamp(input.existingRubric?.createdAt);
+  const criteria = input.requestBody.criteria.map((criterion, index) => ({
+    ...criterion,
+    id:
+      criterion.id ??
+      `crit_${input.assignmentExternalKey}_${index + 1}_${crypto.randomUUID().slice(0, 8)}`
+  }));
+
+  return {
+    assignmentId: input.assignmentExternalKey,
+    createdAt: existingCreatedAt ?? input.now,
+    criteria,
+    id: existingId ?? `rubric_${input.assignmentExternalKey}_${crypto.randomUUID().slice(0, 8)}`,
+    standardIds: input.requestBody.standardIds,
+    tenantId: input.tenantExternalKey,
+    title: input.requestBody.title,
+    updatedAt: input.now
+  };
+}
+
+function assignmentRubricUpdatedSettings(input: {
+  row: QueryResultRow;
+  rubric: WorkerAssignmentRubric;
+}): Record<string, unknown> {
+  const settings = assignmentRubricSettingsFromRow(input.row);
+  const legacyAssignment = isRecord(settings.legacyAssignment)
+    ? structuredClone(settings.legacyAssignment)
+    : {};
+
+  return {
+    ...settings,
+    legacyAssignment: {
+      ...legacyAssignment,
+      rubric: input.rubric,
+      standardIds: input.rubric.standardIds
+    },
+    rubric: input.rubric,
+    standardIds: input.rubric.standardIds
+  };
+}
+
+function assertAssignmentRubricActorScope(input: {
+  authority: WorkerSessionAuthority;
+  assignmentRow: QueryResultRow;
+}): void {
+  if (workerHasTenantWideAssignmentRubricRole(input.authority)) {
+    return;
+  }
+
+  const teacherExternalKey = nonEmptyString(input.assignmentRow.teacher_external_key);
+
+  if (!teacherExternalKey || teacherExternalKey !== input.authority.userExternalKey) {
+    throw assignmentRubricPayloadError(403, "teacher_assignment_scope_denied");
+  }
+}
+
+function assignmentRubricAuditMetadata(
+  rubric: WorkerAssignmentRubric
+): Record<string, string | number | boolean | null> {
+  return {
+    criteria: rubric.criteria.length,
+    rubricId: rubric.id,
+    standards: rubric.standardIds.length
+  };
+}
+
+async function upsertAssignmentRubricInPostgres(input: {
+  audience: string;
+  assignmentId: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAssignmentRubricInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerAssignmentRubricResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw assignmentRubricPayloadError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "assignment.review",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const assignmentResult = await client.query(assignmentRubricAssignmentForUpdateSql, [
+      tenantUuid,
+      input.assignmentId
+    ]);
+    const assignmentRow = assignmentResult.rows[0];
+
+    if (!assignmentRow) {
+      throw assignmentRubricPayloadError(404, "assignment_not_found");
+    }
+
+    assertAssignmentRubricActorScope({
+      assignmentRow,
+      authority
+    });
+
+    if (input.requestBody.standardIds.length) {
+      const standardsResult = await client.query(templateAssignmentCurriculumStandardsSql, [
+        tenantUuid,
+        input.requestBody.standardIds
+      ]);
+      const knownStandardIds = new Set(
+        standardsResult.rows
+          .map((row) => nonEmptyString(row.external_key))
+          .filter((id): id is string => Boolean(id))
+      );
+      const unknownStandardIds = input.requestBody.standardIds.filter((id) => !knownStandardIds.has(id));
+
+      if (unknownStandardIds.length) {
+        throw assignmentRubricPayloadError(409, "assignment_rubric_unknown_standards");
+      }
+    }
+
+    const settings = assignmentRubricSettingsFromRow(assignmentRow);
+    const legacyAssignment = isRecord(settings.legacyAssignment) ? settings.legacyAssignment : {};
+    const existingRubric = isRecord(settings.rubric)
+      ? settings.rubric
+      : isRecord(legacyAssignment.rubric)
+        ? legacyAssignment.rubric
+        : undefined;
+    const nowIso = input.now.toISOString();
+    const rubric = assignmentRubricFromInput({
+      assignmentExternalKey: input.assignmentId,
+      existingRubric,
+      now: nowIso,
+      requestBody: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const updateResult = await client.query(assignmentRubricUpdateSql, [
+      tenantUuid,
+      input.assignmentId,
+      assignmentRubricUpdatedSettings({
+        row: assignmentRow,
+        rubric
+      }),
+      nowIso
+    ]);
+
+    if (!updateResult.rows[0]) {
+      throw new Error("assignment_rubric_update_failed");
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "assignment.rubric.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.assignmentId,
+      entityType: "assignment",
+      metadata: assignmentRubricAuditMetadata(rubric),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      assignmentId: input.assignmentId,
+      rubric,
+      standardIds: rubric.standardIds
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "assignment_rubric_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "assignment_rubric_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
 }
 
 function templateAssignmentResourceInput(resource: GeneratedResource): Record<string, unknown> {
@@ -48108,6 +48573,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "invitation_revoke_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.put("/api/enterprise/assignments/:id/rubric", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.assignmentRubricWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_assignment_rubric_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const assignmentId = workerPathParam(c.req.param("id"));
+      const requestBody = await assignmentRubricInputFromRequest(c.req.raw);
+      const result = await upsertAssignmentRubricInPostgres({
+        assignmentId,
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "assignment_rubric_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "assignment_rubric_unavailable",
           requestId,
           success: false
         },
