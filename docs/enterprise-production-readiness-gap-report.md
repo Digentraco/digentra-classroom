@@ -139,6 +139,26 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `e7a4c79` moved
+  `POST /api/enterprise/lms-sync-runs/:id/retry` into the Cloudflare/Hono API
+  Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_LMS_SYNC_RETRY_WRITE_MODEL=false` in production config,
+  refuses tenant-data Hyperdrive query caching, validates session authority
+  against PostgreSQL `enterprise_sessions`, requires `assignment.lms_sync`,
+  locks and digest-verifies the `lms_sync_run` operational record before
+  trusting retry state, rejects already-synced or retry-exhausted runs before
+  assignment mutation, locks assignment/classroom authority, enforces teacher
+  classroom scope, checks connected LMS integration authority, updates
+  assignment LMS metadata plus delivery readiness, upserts the retried
+  `lms_sync_run` operational record, appends sealed
+  `assignment.lms_sync.retry` and `assignment.lms_synced` audit evidence in the
+  same transaction, and returns the narrow snapshot-less LMS mutation result for
+  frontend/mobile hydration. The local contract now reports 141 canonical
+  routes, 104 moved routes, and 37 missing write routes. Remaining closure is
+  unchanged: no production flag enablement, external Worker deploy, live
+  Hyperdrive probe, or protected live edge/session authority evidence has been
+  captured for this route yet.
+
 - 2026-06-28: Commit `5c50d50` moved
   `POST /api/enterprise/incidents` into the Cloudflare/Hono API Worker
   PostgreSQL write path. The route is protected by

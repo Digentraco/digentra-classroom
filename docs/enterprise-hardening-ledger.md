@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the LMS sync retry write route into the
+  Cloudflare/Hono API Worker in commit `e7a4c79`. `POST
+  /api/enterprise/lms-sync-runs/:id/retry` is production-disabled by
+  `ENABLE_WORKER_LMS_SYNC_RETRY_WRITE_MODEL=false`, refuses tenant-data
+  Hyperdrive cache, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, requires `assignment.lms_sync`, locks the
+  `lms_sync_run` operational record with `FOR UPDATE`, verifies its
+  `payload_sha256`/`canonical-json-sha256-v1` digest before trusting the run,
+  rejects synced or retry-exhausted runs before assignment mutation, locks the
+  assignment and classroom authority, enforces teacher classroom scope, checks
+  connected LMS integration authority, updates `enterprise_assignments.settings`
+  LMS metadata plus delivery readiness, upserts the retried `lms_sync_run`
+  operational record, and appends sealed `assignment.lms_sync.retry` plus
+  `assignment.lms_synced` audit evidence in the same transaction. Frontend/mobile
+  retry hydration now accepts the same snapshot-less LMS mutation result as
+  direct LMS sync while keeping full snapshots authoritative. Verification:
+  focused Worker LMS coverage passed 8/8, full `cloudflare/api-worker.test.ts`
+  passed 688/688, LMS hydration/local readiness tests passed 12/12,
+  `npm run verify:cloudflare-api-worker` passed 7/7 with 141 canonical routes,
+  104 moved routes, 37 missing write routes, 108 Worker declarations, and 111
+  effective Worker routes, `npm run typecheck -- --pretty false` passed,
+  `npm run lint` passed, `npm audit --audit-level=moderate` reported 0
+  vulnerabilities, and `git diff --check` passed. No Cloudflare deployment,
+  production flag enablement, live Hyperdrive probe, or external mutation was
+  performed.
+
 - 2026-06-28: Recorded the curriculum standard creation Worker migration docs
   follow-up as `f376860`. The follow-up updated the Cloudflare production
   runbook and production readiness gap report to include `POST

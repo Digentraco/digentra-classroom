@@ -267,7 +267,12 @@ Hyperdrive cache fail-closed, and require `resource.generate`; service health re
 `assignment.lms_sync` permission; assignment LMS sync writes update assignment
 LMS metadata plus delivery readiness, insert the matching `lms_sync_run`
 operational record, and append sealed `assignment.lms_synced` audit evidence
-inside one PostgreSQL transaction; assignment submission writes require
+inside one PostgreSQL transaction; LMS sync retry writes lock and
+digest-verify the existing `lms_sync_run` operational record, reject
+already-synced or retry-exhausted runs, update assignment LMS metadata plus
+delivery readiness, upsert the retried `lms_sync_run`, and append sealed
+`assignment.lms_sync.retry` plus `assignment.lms_synced` audit evidence inside
+one PostgreSQL transaction; assignment submission writes require
 `student.access`, lock the assignment and student rows, enforce student
 self-access or tenant/classroom scope, insert the matching
 `assignment.submit` policy decision, upsert `enterprise_student_submissions`,
