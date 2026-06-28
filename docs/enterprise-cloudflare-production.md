@@ -132,7 +132,8 @@ The first database-backed Worker migration slices are
 `POST /api/enterprise/curriculum/standards`,
 `PUT /api/enterprise/assignments/:id/rubric`, and
 `POST /api/enterprise/assignments/:id/delivery`, and
-`POST /api/enterprise/assignments/:id/lms-sync`.
+`POST /api/enterprise/assignments/:id/lms-sync`, and
+`POST /api/enterprise/assignments/:id/submissions`.
 They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, open a per-request client, start a
 transaction, set PostgreSQL RLS context with
@@ -263,7 +264,13 @@ Hyperdrive cache fail-closed, and require `resource.generate`; service health re
 `assignment.lms_sync` permission; assignment LMS sync writes update assignment
 LMS metadata plus delivery readiness, insert the matching `lms_sync_run`
 operational record, and append sealed `assignment.lms_synced` audit evidence
-inside one PostgreSQL transaction; incident queue reads
+inside one PostgreSQL transaction; assignment submission writes require
+`student.access`, lock the assignment and student rows, enforce student
+self-access or tenant/classroom scope, insert the matching
+`assignment.submit` policy decision, upsert `enterprise_student_submissions`,
+refresh assignment submission summary fields, and append sealed
+`assignment.submission.created` audit evidence inside one PostgreSQL
+transaction; incident queue reads
 `record_type = 'enterprise_incident'`, validates tenant/status/severity/category
 and runbook/timeline payload authority before commit, summarizes active,
 resolved, severity, and SLA counts, and requires `implementation.manage`;
