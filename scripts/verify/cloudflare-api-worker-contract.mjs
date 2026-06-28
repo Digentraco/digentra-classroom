@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 55,
-  movedRoutes: 86,
+  missingWriteRoutes: 54,
+  movedRoutes: 87,
   total: 141,
-  workerDeclarations: 90,
-  workerEffectiveRoutes: 93,
+  workerDeclarations: 91,
+  workerEffectiveRoutes: 94,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 19,
+    POST: 20,
     PUT: 2
   }
 };
@@ -130,6 +130,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/launch-operations-policy",
   "PATCH /api/enterprise/launch-work-orders/:id",
   "POST /api/enterprise/templates/:id/use",
+  "POST /api/enterprise/templates/:id/versions",
   "POST /api/enterprise/launch-work-orders/sla-monitor",
   "POST /api/enterprise/launch-work-orders/sla-review",
   "POST /api/enterprise/access-control/reviews/:id/complete",
@@ -214,7 +215,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/templates",
   "POST /api/enterprise/templates/:id/assign",
   "POST /api/enterprise/templates/:id/rollback",
-  "POST /api/enterprise/templates/:id/versions",
   "POST /api/enterprise/workspace-mode",
   "POST /api/generate-resource",
   "PUT /api/enterprise/assignments/:id/rubric"
@@ -533,6 +533,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL",
     "ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL",
+    "ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL",
     "ENABLE_WORKER_USAGE_REPORT_READ_MODEL",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
     "REQUIRE_HYPERDRIVE",
@@ -628,6 +629,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_USAGE_REPORT_READ_MODEL !== "false"
     || productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE !== "digentra-classroom-api"
     || productionVars.ENTERPRISE_METRICS_ACCESS_TOKEN !== undefined
@@ -754,6 +756,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL,
       templateLineageReadModelEnabled: productionVars.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL,
       templateUseWriteModelEnabled: productionVars.ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL,
+      templateVersionWriteModelEnabled:
+        productionVars.ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL,
       tenantDataCacheDisabled: productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA,
       usageReportReadModelEnabled: productionVars.ENABLE_WORKER_USAGE_REPORT_READ_MODEL,
       workerAiOutboxDispatchQueueRetryDelaySeconds:
@@ -1261,6 +1265,11 @@ function checkApiWorkerSource(source) {
     "recordTemplateUseInPostgres",
     "permission: \"resource.generate\"",
     "template.used",
+    "ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL",
+    "worker_template_version_write_model_route_disabled",
+    "templateVersionTemplateUpdateSql",
+    "createTemplateVersionInPostgres",
+    "template.version.created",
     "worker_trust_evidence_read_model_route_disabled",
     "ENTERPRISE_METRICS_ACCESS_TOKEN",
     "metrics_access_token_not_configured",
@@ -1273,6 +1282,7 @@ function checkApiWorkerSource(source) {
     "ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL",
     "ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL",
+    "ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL",
     "ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL",
     "FROM enterprise_operational_records",
     "idp_directory_sync_job",

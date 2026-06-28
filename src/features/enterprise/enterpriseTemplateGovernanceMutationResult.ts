@@ -1,6 +1,11 @@
 import type {
+  AdminNotification,
+  ApprovalRequest,
   EnterpriseSnapshot,
-  TemplateLibraryItem
+  ReviewTask,
+  TemplateLineageReport,
+  TemplateLibraryItem,
+  TemplateVersionMutationResult
 } from "./types";
 
 export type EnterpriseTemplateGovernanceMutationWireResult = {
@@ -10,6 +15,15 @@ export type EnterpriseTemplateGovernanceMutationWireResult = {
 
 export type EnterpriseTemplateMutationWireResult =
   EnterpriseTemplateGovernanceMutationWireResult;
+
+export type EnterpriseTemplateVersionMutationWireResult = {
+  adminNotification?: AdminNotification;
+  approval?: ApprovalRequest;
+  lineage?: TemplateLineageReport;
+  reviewTask?: ReviewTask;
+  snapshot?: EnterpriseSnapshot;
+  template?: TemplateLibraryItem;
+};
 
 const templateGovernanceAllowedKeys = new Set([
   "approved",
@@ -103,6 +117,65 @@ function isTemplateLibraryItem(value: unknown): value is TemplateLibraryItem {
   );
 }
 
+function isApprovalRequest(value: unknown): value is ApprovalRequest {
+  return (
+    isRecord(value) &&
+    !hasSensitiveKey(value) &&
+    typeof value.id === "string" &&
+    typeof value.title === "string" &&
+    value.requestType === "template_version" &&
+    value.status === "pending" &&
+    typeof value.requesterName === "string" &&
+    typeof value.resourceType === "string" &&
+    typeof value.subject === "string" &&
+    typeof value.submittedAt === "string" &&
+    Array.isArray(value.riskFlags)
+  );
+}
+
+function isReviewTask(value: unknown): value is ReviewTask {
+  return (
+    isRecord(value) &&
+    !hasSensitiveKey(value) &&
+    typeof value.id === "string" &&
+    typeof value.approvalId === "string" &&
+    value.approvalRequestType === "template_version" &&
+    value.taskType === "template_version_approval" &&
+    value.status === "open" &&
+    typeof value.title === "string" &&
+    typeof value.dueAt === "string" &&
+    typeof value.createdAt === "string" &&
+    typeof value.slaHours === "number"
+  );
+}
+
+function isAdminNotification(value: unknown): value is AdminNotification {
+  return (
+    isRecord(value) &&
+    !hasSensitiveKey(value) &&
+    typeof value.id === "string" &&
+    value.category === "review_queue" &&
+    value.status === "unread" &&
+    typeof value.title === "string" &&
+    typeof value.message === "string" &&
+    typeof value.createdAt === "string"
+  );
+}
+
+function isTemplateLineageReport(value: unknown): value is TemplateLineageReport {
+  return (
+    isRecord(value) &&
+    !hasSensitiveKey(value) &&
+    typeof value.tenantId === "string" &&
+    typeof value.generatedAt === "string" &&
+    isTemplateLibraryItem(value.template) &&
+    Array.isArray(value.versions) &&
+    Array.isArray(value.assignments) &&
+    typeof value.totalAssignments === "number" &&
+    typeof value.rollbackAvailable === "boolean"
+  );
+}
+
 export function hydrateEnterpriseTemplateMutationResult(
   previousSnapshot: EnterpriseSnapshot,
   result: EnterpriseTemplateMutationWireResult
@@ -125,3 +198,66 @@ export function hydrateEnterpriseTemplateMutationResult(
 
 export const hydrateEnterpriseTemplateGovernanceMutationResult =
   hydrateEnterpriseTemplateMutationResult;
+
+export function hydrateEnterpriseTemplateVersionMutationResult(
+  previousSnapshot: EnterpriseSnapshot,
+  result: EnterpriseTemplateVersionMutationWireResult
+): TemplateVersionMutationResult {
+  if (
+    isEnterpriseSnapshot(result.snapshot) &&
+    isTemplateLibraryItem(result.template) &&
+    isTemplateLineageReport(result.lineage)
+  ) {
+    return {
+      snapshot: result.snapshot,
+      template: result.template,
+      lineage: result.lineage,
+      ...(isApprovalRequest(result.approval) ? { approval: result.approval } : {})
+    };
+  }
+
+  if (
+    !isTemplateLibraryItem(result.template) ||
+    !isApprovalRequest(result.approval) ||
+    !isReviewTask(result.reviewTask) ||
+    !isAdminNotification(result.adminNotification) ||
+    !isTemplateLineageReport(result.lineage)
+  ) {
+    throw new Error("Invalid enterprise template version mutation result.");
+  }
+
+  const snapshotWithTemplate = hydrateEnterpriseTemplateMutationResult(previousSnapshot, {
+    template: result.template
+  });
+  const snapshot = {
+    ...snapshotWithTemplate,
+    adminNotifications: [
+      result.adminNotification,
+      ...snapshotWithTemplate.adminNotifications.filter(
+        (notification) => notification.id !== result.adminNotification?.id
+      )
+    ],
+    approvals: [
+      result.approval,
+      ...snapshotWithTemplate.approvals.filter(
+        (approval) => approval.id !== result.approval?.id
+      )
+    ],
+    reviewTasks: [
+      result.reviewTask,
+      ...snapshotWithTemplate.reviewTasks.filter(
+        (task) => task.id !== result.reviewTask?.id
+      )
+    ]
+  };
+
+  return {
+    snapshot,
+    template: result.template,
+    lineage: {
+      ...result.lineage,
+      template: result.template
+    },
+    approval: result.approval
+  };
+}

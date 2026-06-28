@@ -32,8 +32,10 @@ import {
 import {
   hydrateEnterpriseTemplateMutationResult,
   hydrateEnterpriseTemplateGovernanceMutationResult,
+  hydrateEnterpriseTemplateVersionMutationResult,
   type EnterpriseTemplateMutationWireResult,
-  type EnterpriseTemplateGovernanceMutationWireResult
+  type EnterpriseTemplateGovernanceMutationWireResult,
+  type EnterpriseTemplateVersionMutationWireResult
 } from "./enterpriseTemplateGovernanceMutationResult";
 import {
   buildCreateTemplateVersionRequestBody,
@@ -118,9 +120,33 @@ export async function createEnterpriseTemplateVersion(
     }
   );
 
-  return parseEnterpriseResultWithSnapshot<TemplateVersionMutationResult>(response, {
-    normalizeSnapshot: withEnterpriseSnapshotDefaults
-  });
+  const payload = await response.clone().json().catch(() => undefined) as
+    | {
+        result?: EnterpriseTemplateVersionMutationWireResult;
+        success?: boolean;
+      }
+    | undefined;
+
+  if (payload?.success !== true || !payload.result) {
+    return parseEnterpriseResultWithSnapshot<TemplateVersionMutationResult>(response, {
+      normalizeSnapshot: withEnterpriseSnapshotDefaults
+    });
+  }
+
+  if (payload.result.snapshot) {
+    return hydrateEnterpriseTemplateVersionMutationResult(
+      localEnterpriseState.snapshot,
+      {
+        ...payload.result,
+        snapshot: withEnterpriseSnapshotDefaults(payload.result.snapshot)
+      }
+    );
+  }
+
+  return hydrateEnterpriseTemplateVersionMutationResult(
+    localEnterpriseState.snapshot,
+    payload.result
+  );
 }
 
 export async function rollbackEnterpriseTemplateVersion(
