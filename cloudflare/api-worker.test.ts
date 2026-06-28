@@ -93,6 +93,7 @@ const env = {
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL: "false",
   ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_SSO_READINESS_READ_MODEL: "false",
+  ENABLE_WORKER_SSO_WRITE_MODEL: "false",
   ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL: "false",
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL: "false",
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL: "false",
@@ -1764,6 +1765,18 @@ function tenantSecurityPolicyPreviewEnv(
   };
 }
 
+function ssoWritePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_SSO_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function tenantPlanPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -1835,6 +1848,18 @@ function tenantSecurityPolicyRequestBody(
     defaultTemplateVisibility: "school",
     legalHoldEnabled: false,
     requireApprovalBeforeSharing: true,
+    ...overrides
+  };
+}
+
+function ssoRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    provider: "Microsoft Entra ID",
+    status: "connected",
+    enforcedForStaff: true,
+    enforcedForStudents: false,
     ...overrides
   };
 }
@@ -3885,6 +3910,7 @@ function fakePostgresClient(input: {
   failCustomerSuccessMilestoneOperationalUpdate?: boolean;
   failTenantPlanUpdate?: boolean;
   failOrganizationUnitUpdate?: boolean;
+  failSsoConfigurationUpdate?: boolean;
   failTenantSecurityPolicyUpdate?: boolean;
   failUserDeprovisionSessionRevoke?: boolean;
   failUserDeprovisionUpdate?: boolean;
@@ -4076,6 +4102,8 @@ function fakePostgresClient(input: {
   tenantPlanUpdateRows?: QueryResultRow[];
   tenantSecurityPolicyRows?: QueryResultRow[];
   tenantSecurityPolicyUpdateRows?: QueryResultRow[];
+  ssoConfigurationRows?: QueryResultRow[];
+  ssoConfigurationUpdateRows?: QueryResultRow[];
   sessionPolicyExceptionApprovalDuplicateRows?: QueryResultRow[];
   sessionPolicyExceptionApprovalSessionRows?: QueryResultRow[];
   sessionPolicyExceptionStatusApprovalRows?: QueryResultRow[];
@@ -4727,6 +4755,14 @@ function fakePostgresClient(input: {
         text.includes("securityPolicy")
       ) {
         throw new Error("simulated tenant security policy update failure");
+      }
+
+      if (
+        input.failSsoConfigurationUpdate &&
+        text.includes("UPDATE enterprise_tenants") &&
+        text.includes("'sso'")
+      ) {
+        throw new Error("simulated SSO configuration update failure");
       }
 
       if (
@@ -7175,9 +7211,16 @@ function fakePostgresClient(input: {
         text.includes("FOR UPDATE")
       ) {
         return {
-          rows: input.tenantSecurityPolicyRows ?? [
+          rows: input.ssoConfigurationRows ??
+            input.tenantSecurityPolicyRows ?? [
             {
               settings: {
+                sso: {
+                  provider: "Google Workspace",
+                  status: "not_connected",
+                  enforcedForStaff: false,
+                  enforcedForStudents: false
+                },
                 securityPolicy: {
                   allowStudentSelfAccess: false,
                   allowedEmailDomains: ["northview.edu"],
@@ -7187,6 +7230,21 @@ function fakePostgresClient(input: {
                   requireApprovalBeforeSharing: true,
                   updatedAt: "2026-06-25T09:00:00.000Z"
                 }
+              }
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_tenants") &&
+        text.includes("'sso'")
+      ) {
+        return {
+          rows: input.ssoConfigurationUpdateRows ?? [
+            {
+              settings: {
+                sso: values?.[1]
               }
             }
           ]
@@ -10295,6 +10353,323 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "tenant_export_policy_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps SSO writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sso", {
+        body: JSON.stringify(ssoRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_sso_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects SSO writes when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sso", {
+        body: JSON.stringify(ssoRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      ssoWritePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires Hyperdrive before SSO writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sso", {
+        body: JSON.stringify(ssoRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      ssoWritePreviewEnv({
+        HYPERDRIVE: undefined
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "hyperdrive_binding_required",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a tenant header before SSO writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sso", {
+        body: JSON.stringify(ssoRequestBody()),
+        headers: {
+          "Content-Type": "application/json"
+        },
+        method: "PATCH"
+      }),
+      ssoWritePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates SSO bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sso", {
+        body: JSON.stringify(
+          ssoRequestBody({
+            clientSecret: "secret-leak",
+            status: "configured"
+          })
+        ),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      ssoWritePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before SSO writes can persist", async () => {
+    const fakeClient = fakePostgresClient();
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sso", {
+        body: JSON.stringify(ssoRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      ssoWritePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(fakeClient.calls).toHaveLength(0);
+  });
+
+  it("requires security.manage before SSO writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sso", {
+        body: JSON.stringify(ssoRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      ssoWritePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "security.manage"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("UPDATE enterprise_tenants") &&
+          call.text.includes("'sso'")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("updates SSO settings with sealed audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      ssoConfigurationRows: [
+        {
+          settings: {
+            sso: {
+              provider: "Google Workspace",
+              status: "not_connected",
+              enforcedForStaff: false,
+              enforcedForStudents: false
+            }
+          }
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sso", {
+        body: JSON.stringify(ssoRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_sso_update",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      ssoWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: { sso: Record<string, unknown> };
+      success: boolean;
+    };
+    const tenantForUpdate = fakeClient.calls.find(
+      (call) => call.text.includes("FROM enterprise_tenants") && call.text.includes("FOR UPDATE")
+    );
+    const settingsUpdate = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("UPDATE enterprise_tenants") &&
+        call.text.includes("'sso'")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+    const expectedSso = {
+      provider: "Microsoft Entra ID",
+      status: "connected",
+      enforcedForStaff: true,
+      enforcedForStudents: false
+    };
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      result: {
+        sso: expectedSso
+      },
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("secret");
+    expect(tenantForUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      "tenant_northview"
+    ]);
+    expect(settingsUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      expectedSso,
+      "tenant_northview"
+    ]);
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]?.values?.[5]).toBe("sso.updated");
+    expect(auditWrites[0]?.values?.[6]).toBe("enterprise");
+    expect(auditWrites[0]?.values?.[7]).toBe("sso");
+    expect(auditWrites[0]?.values?.[10]).toEqual(expectedSso);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back SSO writes when tenant settings persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failSsoConfigurationUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/sso", {
+        body: JSON.stringify(ssoRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      ssoWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "sso_configuration_unavailable",
       success: false
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);

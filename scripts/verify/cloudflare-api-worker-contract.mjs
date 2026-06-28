@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 58,
-  movedRoutes: 83,
+  missingWriteRoutes: 57,
+  movedRoutes: 84,
   total: 141,
-  workerDeclarations: 87,
-  workerEffectiveRoutes: 90,
+  workerDeclarations: 88,
+  workerEffectiveRoutes: 91,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    PATCH: 18,
+    PATCH: 19,
     POST: 18,
     PUT: 2
   }
@@ -121,6 +121,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/incidents/:incidentId",
   "PATCH /api/enterprise/organization-units/:id",
   "PATCH /api/enterprise/security-policy",
+  "PATCH /api/enterprise/sso",
   "PATCH /api/enterprise/implementation-checklist/:id",
   "PATCH /api/enterprise/data-governance/subject-requests/:id",
   "PATCH /api/enterprise/curriculum/standards/:id",
@@ -160,7 +161,6 @@ const expectedWorkerOnlyRoutes = [
 ];
 
 const expectedWorkerMissingWriteRoutes = [
-  "PATCH /api/enterprise/sso",
   "PATCH /api/enterprise/templates/:id/governance",
   "POST /api/enterprise/adoption/readiness-hardening",
   "POST /api/enterprise/assignments",
@@ -526,6 +526,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
     "ENABLE_WORKER_SSO_READINESS_READ_MODEL",
+    "ENABLE_WORKER_SSO_WRITE_MODEL",
     "ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
@@ -618,6 +619,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SSO_READINESS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_SSO_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
@@ -738,6 +740,7 @@ function checkWranglerApiConfig(config) {
       invitationCreateWriteModelEnabled:
         productionVars.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL,
       ssoReadinessReadModelEnabled: productionVars.ENABLE_WORKER_SSO_READINESS_READ_MODEL,
+      ssoWriteModelEnabled: productionVars.ENABLE_WORKER_SSO_WRITE_MODEL,
       userDeprovisionWriteModelEnabled:
         productionVars.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL,
       studentAssignmentsReadModelEnabled:
@@ -1233,6 +1236,11 @@ function checkApiWorkerSource(source) {
     "approval.status.updated",
     "worker_idp_directory_readiness_read_model_route_disabled",
     "worker_sso_readiness_read_model_route_disabled",
+    "ENABLE_WORKER_SSO_WRITE_MODEL",
+    "worker_sso_write_model_route_disabled",
+    "sso_configuration_write_model_failed",
+    "sso_configuration_unavailable",
+    "sso.updated",
     "worker_trust_evidence_read_model_route_disabled",
     "ENTERPRISE_METRICS_ACCESS_TOKEN",
     "metrics_access_token_not_configured",

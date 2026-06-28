@@ -118,6 +118,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL?: string;
   ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_SSO_READINESS_READ_MODEL?: string;
+  ENABLE_WORKER_SSO_WRITE_MODEL?: string;
   ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL?: string;
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL?: string;
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
@@ -240,6 +241,7 @@ type ApiWorkerConfig = {
   invitationRevokeWriteModelEnabled: boolean;
   invitationCreateWriteModelEnabled: boolean;
   ssoReadinessReadModelEnabled: boolean;
+  ssoWriteModelEnabled: boolean;
   userDeprovisionWriteModelEnabled: boolean;
   studentAssignmentsReadModelEnabled: boolean;
   supportSlaReadModelEnabled: boolean;
@@ -613,7 +615,14 @@ type LaunchReadinessCheckCategory =
   | "onboarding"
   | "lms_sync"
   | "policy";
-type EnterpriseTenantSsoStatus = "not_configured" | "configured" | "connected";
+type EnterpriseTenantSsoStatus = "not_connected" | "connected" | "needs_attention";
+type WorkerSsoProvider = "Google Workspace" | "Microsoft Entra ID" | "SAML";
+type WorkerSsoConfiguration = {
+  provider: WorkerSsoProvider;
+  status: EnterpriseTenantSsoStatus;
+  enforcedForStaff: boolean;
+  enforcedForStudents: boolean;
+};
 type WorkerTenantStatus = "implementation" | "active" | "suspended";
 type WorkerTenantPlan = "pilot" | "school" | "district" | "enterprise";
 type WorkerBillingStatus = "trialing" | "active" | "past_due" | "paused";
@@ -3824,9 +3833,14 @@ const enterpriseAiProviderSlaStatuses = new Set<EnterpriseAiProviderSlaStatus>([
   "insufficient_data"
 ]);
 const enterpriseTenantSsoStatuses = new Set<EnterpriseTenantSsoStatus>([
-  "not_configured",
-  "configured",
-  "connected"
+  "not_connected",
+  "connected",
+  "needs_attention"
+]);
+const workerSsoProviders = new Set<WorkerSsoProvider>([
+  "Google Workspace",
+  "Microsoft Entra ID",
+  "SAML"
 ]);
 const workerTenantStatuses = new Set<WorkerTenantStatus>([
   "implementation",
@@ -4188,6 +4202,26 @@ const tenantSecurityPolicyUpdateSql = `
 UPDATE enterprise_tenants
 SET settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object(
     'securityPolicy',
+    $2::jsonb
+  ),
+  updated_at = now()
+WHERE id = $1
+  AND external_key = $3
+  AND deleted_at IS NULL
+RETURNING settings
+`;
+const ssoConfigurationForUpdateSql = `
+SELECT settings
+FROM enterprise_tenants
+WHERE id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+FOR UPDATE
+`;
+const ssoConfigurationUpdateSql = `
+UPDATE enterprise_tenants
+SET settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object(
+    'sso',
     $2::jsonb
   ),
   updated_at = now()
@@ -7161,6 +7195,7 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_SSO_READINESS_READ_MODEL,
       false
     ),
+    ssoWriteModelEnabled: boolEnabled(env.ENABLE_WORKER_SSO_WRITE_MODEL, false),
     userDeprovisionWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL,
       false
@@ -9099,6 +9134,74 @@ async function tenantSecurityPolicyInputFromRequest(
     legalHoldEnabled: parsed.legalHoldEnabled,
     ...(legalHoldReason ? { legalHoldReason } : {}),
     requireApprovalBeforeSharing: parsed.requireApprovalBeforeSharing
+  };
+}
+
+async function ssoConfigurationInputFromRequest(
+  request: Request
+): Promise<WorkerSsoConfiguration> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = [
+    "provider",
+    "status",
+    "enforcedForStaff",
+    "enforcedForStudents"
+  ];
+  const keys = Object.keys(parsed);
+
+  if (
+    !keys.includes("provider") ||
+    !keys.includes("status") ||
+    !keys.includes("enforcedForStaff") ||
+    !keys.includes("enforcedForStudents") ||
+    keys.some((key) => !allowedKeys.includes(key))
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !workerSsoProviders.has(parsed.provider as WorkerSsoProvider) ||
+    !enterpriseTenantSsoStatuses.has(parsed.status as EnterpriseTenantSsoStatus) ||
+    typeof parsed.enforcedForStaff !== "boolean" ||
+    typeof parsed.enforcedForStudents !== "boolean"
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    provider: parsed.provider as WorkerSsoProvider,
+    status: parsed.status as EnterpriseTenantSsoStatus,
+    enforcedForStaff: parsed.enforcedForStaff,
+    enforcedForStudents: parsed.enforcedForStudents
   };
 }
 
@@ -14066,7 +14169,7 @@ function tenantSsoStatus(value: unknown): EnterpriseTenantSsoStatus {
 
   return candidate && enterpriseTenantSsoStatuses.has(candidate as EnterpriseTenantSsoStatus)
     ? (candidate as EnterpriseTenantSsoStatus)
-    : "not_configured";
+    : "not_connected";
 }
 
 function procurementTenantProfileFromRow(
@@ -16068,6 +16171,36 @@ function tenantSecurityPolicyFromRow(row: QueryResultRow | undefined): TenantSec
         ? policy.requireApprovalBeforeSharing
         : defaultTenantSecurityPolicy.requireApprovalBeforeSharing,
     ...(updatedAt ? { updatedAt } : {})
+  };
+}
+
+function ssoConfigurationFromRow(row: QueryResultRow | undefined): WorkerSsoConfiguration {
+  if (!row) {
+    throw new Error("invalid_sso_configuration_row");
+  }
+
+  const rawSettings = (row as { settings?: unknown }).settings;
+  const settings: Record<string, unknown> = isRecord(rawSettings) ? rawSettings : {};
+  const rawSso = settings.sso;
+
+  if (!isRecord(rawSso)) {
+    throw new Error("invalid_sso_configuration_payload");
+  }
+
+  if (
+    !workerSsoProviders.has(rawSso.provider as WorkerSsoProvider) ||
+    !enterpriseTenantSsoStatuses.has(rawSso.status as EnterpriseTenantSsoStatus) ||
+    typeof rawSso.enforcedForStaff !== "boolean" ||
+    typeof rawSso.enforcedForStudents !== "boolean"
+  ) {
+    throw new Error("invalid_sso_configuration_payload");
+  }
+
+  return {
+    provider: rawSso.provider as WorkerSsoProvider,
+    status: rawSso.status as EnterpriseTenantSsoStatus,
+    enforcedForStaff: rawSso.enforcedForStaff,
+    enforcedForStudents: rawSso.enforcedForStudents
   };
 }
 
@@ -33040,6 +33173,17 @@ function tenantSecurityPolicyUpdatedAuditMetadata(
   };
 }
 
+function ssoConfigurationUpdatedAuditMetadata(
+  configuration: WorkerSsoConfiguration
+): Record<string, string | boolean> {
+  return {
+    provider: configuration.provider,
+    status: configuration.status,
+    enforcedForStaff: configuration.enforcedForStaff,
+    enforcedForStudents: configuration.enforcedForStudents
+  };
+}
+
 function tenantPlanUpdatedAuditMetadata(
   plan: WorkerTenantPlanUpdate
 ): Record<string, string | number | boolean | null> {
@@ -33505,6 +33649,118 @@ async function updateTenantSecurityPolicyInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "tenant_security_policy_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function updateSsoConfigurationInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerSsoConfiguration;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerSsoConfiguration> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const currentResult = await client.query(ssoConfigurationForUpdateSql, [
+      tenantUuid,
+      input.tenantExternalKey
+    ]);
+
+    if (currentResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "sso_configuration_not_found");
+    }
+
+    const updateResult = await client.query(ssoConfigurationUpdateSql, [
+      tenantUuid,
+      input.requestBody,
+      input.tenantExternalKey
+    ]);
+
+    if (updateResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "sso_configuration_not_found");
+    }
+
+    const persistedSso = ssoConfigurationFromRow(updateResult.rows[0]);
+
+    await appendWorkerAuditLogEntry({
+      action: "sso.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: "sso",
+      entityType: "enterprise",
+      metadata: ssoConfigurationUpdatedAuditMetadata(persistedSso),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return persistedSso;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "sso_configuration_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "sso_configuration_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -43151,6 +43407,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "tenant_export_policy_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/sso", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.ssoWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_sso_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await ssoConfigurationInputFromRequest(c.req.raw);
+      const sso = await updateSsoConfigurationInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          sso
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "sso_configuration_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "sso_configuration_unavailable",
           requestId,
           success: false
         },

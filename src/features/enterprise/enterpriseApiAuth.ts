@@ -13,9 +13,11 @@ import {
   persistRuntimeEnterpriseSessionToken
 } from "./enterpriseApiRuntime";
 import {
+  parseEnterpriseJsonPayload,
   parseEnterpriseResponse,
   parseEnterpriseSnapshotResponse
 } from "./enterpriseApiResponse";
+import { EnterpriseApiError } from "./enterpriseApiErrors";
 import { buildEnterpriseDemoSessionRequestBody } from "./enterpriseAuthRequest";
 import {
   LocalDemoSessionBlockedError,
@@ -37,6 +39,9 @@ import {
   runLocalSsoClaimsEvaluation,
   runLocalSsoUpdate
 } from "./enterpriseLocalSsoSecurityUpdates";
+import {
+  hydrateEnterpriseSsoMutationResult
+} from "./enterpriseSsoMutationResult";
 import {
   LocalEnterpriseSessionBlockedError,
   runLocalEnterpriseSsoSession
@@ -120,7 +125,34 @@ export async function updateEnterpriseSso(input: UpdateSsoInput): Promise<Enterp
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await parseEnterpriseJsonPayload(response);
+
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      typeof payload.error === "string"
+        ? payload.error
+        : `SSO update failed with status ${response.status}.`
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  const result = payload.result;
+
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("sso" in result)
+  ) {
+    throw new EnterpriseApiError(`SSO update failed with status ${response.status}.`);
+  }
+
+  return hydrateEnterpriseSsoMutationResult(
+    localEnterpriseState.snapshot,
+    result as { sso: EnterpriseSnapshot["sso"] }
+  );
 }
 
 export async function upsertEnterpriseSsoClaimMapping(
