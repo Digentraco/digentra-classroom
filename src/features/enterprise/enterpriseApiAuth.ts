@@ -17,6 +17,7 @@ import {
   parseEnterpriseResponse,
   parseEnterpriseSnapshotResponse
 } from "./enterpriseApiResponse";
+import { withEnterpriseSnapshotDefaults } from "./enterpriseLocalSnapshotDefaults";
 import { EnterpriseApiError } from "./enterpriseApiErrors";
 import { buildEnterpriseDemoSessionRequestBody } from "./enterpriseAuthRequest";
 import {
@@ -40,13 +41,13 @@ import {
   runLocalSsoUpdate
 } from "./enterpriseLocalSsoSecurityUpdates";
 import {
+  hydrateEnterpriseSsoClaimMappingMutationResult,
   hydrateEnterpriseSsoMutationResult
 } from "./enterpriseSsoMutationResult";
 import {
   LocalEnterpriseSessionBlockedError,
   runLocalEnterpriseSsoSession
 } from "./enterpriseLocalSsoSessions";
-import { withEnterpriseSnapshotDefaults } from "./enterpriseLocalSnapshotDefaults";
 import type { EnterpriseSsoCallbackExchangeInput } from "./enterpriseSsoCallbackState";
 import type {
   AcceptEnterpriseInvitationInput,
@@ -57,6 +58,7 @@ import type {
   EnterpriseSnapshot,
   EnterpriseSsoReadinessSummary,
   EvaluateSsoClaimsInput,
+  SsoClaimMapping,
   SsoClaimsEvaluation,
   UpdateSsoInput,
   UpsertSsoClaimMappingInput
@@ -176,7 +178,37 @@ export async function upsertEnterpriseSsoClaimMapping(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await parseEnterpriseJsonPayload(response) as {
+    result?: {
+      mapping?: SsoClaimMapping;
+      snapshot?: EnterpriseSnapshot;
+    };
+    snapshot?: EnterpriseSnapshot;
+    success?: boolean;
+  };
+
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      `Enterprise SSO claim mapping upsert failed with status ${response.status}.`
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot);
+  }
+
+  if (payload.result?.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.result.snapshot);
+  }
+
+  if (payload.result?.mapping) {
+    return hydrateEnterpriseSsoClaimMappingMutationResult(
+      localEnterpriseState.snapshot,
+      { mapping: payload.result.mapping }
+    );
+  }
+
+  throw new EnterpriseApiError("Enterprise SSO claim mapping response did not include a snapshot or mapping.");
 }
 
 export async function evaluateEnterpriseSsoClaims(

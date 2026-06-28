@@ -138,6 +138,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL?: string;
   ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL?: string;
+  ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL?: string;
   ENABLE_WORKER_SSO_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_SSO_WRITE_MODEL?: string;
   ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL?: string;
@@ -287,6 +288,7 @@ type ApiWorkerConfig = {
   idpDirectoryReadinessReadModelEnabled: boolean;
   invitationRevokeWriteModelEnabled: boolean;
   invitationCreateWriteModelEnabled: boolean;
+  ssoClaimMappingWriteModelEnabled: boolean;
   ssoReadinessReadModelEnabled: boolean;
   ssoWriteModelEnabled: boolean;
   userDeprovisionWriteModelEnabled: boolean;
@@ -792,9 +794,25 @@ type WorkerSsoConfiguration = {
 };
 type WorkerSsoClaimValue = string | string[] | boolean | number;
 type WorkerSsoClaimMapping = ReturnType<typeof snapshotSsoClaimMappingsFromRows>[number];
+type WorkerSsoClaimMappingInput = {
+  allowStudentAccess: boolean;
+  assignedRoles: EnterpriseRole[];
+  claimKey?: string;
+  id?: string;
+  matchType: WorkerSsoClaimMapping["matchType"];
+  matchValue: string;
+  organizationUnitId?: string;
+  status: WorkerSsoClaimMapping["status"];
+};
 type WorkerEvaluateSsoClaimsInput = {
   claims: Record<string, WorkerSsoClaimValue>;
   email: string;
+};
+type WorkerSsoClaimMappingOrganizationUnit = {
+  id: string;
+  name: string;
+  status: string;
+  uuid: string;
 };
 type WorkerSsoClaimsEvaluation = {
   allowed: boolean;
@@ -8973,6 +8991,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL,
       false
     ),
+    ssoClaimMappingWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL,
+      false
+    ),
     ssoReadinessReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_SSO_READINESS_READ_MODEL,
       false
@@ -12863,6 +12885,8 @@ async function ssoConfigurationInputFromRequest(
 }
 
 const workerSsoEmailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const workerSsoDomainPattern =
+  /^(?!-)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/;
 const workerSsoSafeTextPattern = /^[^\u0000-\u001F\u007F]*$/;
 
 function workerSsoSafeText(value: unknown, maxLength: number): string {
@@ -12981,6 +13005,188 @@ async function evaluateSsoClaimsInputFromRequest(
   return {
     claims: workerSsoClaims(parsed.claims),
     email
+  };
+}
+
+function workerSsoOptionalSafeText(
+  value: unknown,
+  maxLength: number
+): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  const text = workerSsoSafeText(value, maxLength);
+
+  return text || undefined;
+}
+
+function workerSsoClaimMappingId(value: unknown): string | undefined {
+  const id = workerSsoOptionalSafeText(value, 120);
+
+  if (!id) {
+    return undefined;
+  }
+
+  if (id.length < 3 || !/^[A-Za-z0-9_.:-]+$/.test(id)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return id;
+}
+
+function workerSsoClaimMappingStatus(
+  value: unknown
+): WorkerSsoClaimMappingInput["status"] {
+  if (value === "enabled" || value === "disabled") {
+    return value;
+  }
+
+  throw new WorkerAuthorizationError(400, "invalid_request_body");
+}
+
+function workerSsoClaimMappingMatchType(
+  value: unknown
+): WorkerSsoClaimMappingInput["matchType"] {
+  if (value === "email_domain" || value === "group" || value === "claim") {
+    return value;
+  }
+
+  throw new WorkerAuthorizationError(400, "invalid_request_body");
+}
+
+function workerSsoClaimMappingRoles(
+  value: unknown,
+  allowStudentAccess: boolean
+): EnterpriseRole[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 6) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const roles = value.map((role) => {
+    if (typeof role !== "string" || !enterpriseRoles.has(role as EnterpriseRole)) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    return role as EnterpriseRole;
+  });
+
+  if (new Set(roles).size !== roles.length) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return workerSsoAssignedRoles(roles, allowStudentAccess);
+}
+
+function workerSsoClaimMappingMatchValue(input: {
+  matchType: WorkerSsoClaimMappingInput["matchType"];
+  value: unknown;
+}): string {
+  const matchValue = workerSsoSafeText(input.value, 500);
+
+  if (!matchValue) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (input.matchType !== "email_domain") {
+    return matchValue;
+  }
+
+  const domain = workerSsoDomain(matchValue);
+
+  if (!domain || !workerSsoDomainPattern.test(domain)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return domain;
+}
+
+async function ssoClaimMappingInputFromRequest(
+  request: Request
+): Promise<WorkerSsoClaimMappingInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 8192) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 8192) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = new Set([
+    "allowStudentAccess",
+    "assignedRoles",
+    "claimKey",
+    "id",
+    "matchType",
+    "matchValue",
+    "organizationUnitId",
+    "status"
+  ]);
+  const keys = Object.keys(parsed);
+
+  if (
+    !keys.includes("assignedRoles") ||
+    !keys.includes("matchType") ||
+    !keys.includes("matchValue") ||
+    !keys.includes("status") ||
+    keys.some((key) => !allowedKeys.has(key))
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowStudentAccess = parsed.allowStudentAccess === undefined
+    ? false
+    : parsed.allowStudentAccess;
+
+  if (typeof allowStudentAccess !== "boolean") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const matchType = workerSsoClaimMappingMatchType(parsed.matchType);
+  const claimKey = matchType === "email_domain"
+    ? undefined
+    : workerSsoOptionalSafeText(parsed.claimKey, 120);
+  const id = workerSsoClaimMappingId(parsed.id);
+  const organizationUnitId = workerSsoClaimMappingId(parsed.organizationUnitId);
+
+  if (matchType === "claim" && !claimKey) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    allowStudentAccess,
+    assignedRoles: workerSsoClaimMappingRoles(parsed.assignedRoles, allowStudentAccess),
+    ...(claimKey ? { claimKey } : {}),
+    ...(id ? { id } : {}),
+    matchType,
+    matchValue: workerSsoClaimMappingMatchValue({
+      matchType,
+      value: parsed.matchValue
+    }),
+    ...(organizationUnitId ? { organizationUnitId } : {}),
+    status: workerSsoClaimMappingStatus(parsed.status)
   };
 }
 
@@ -46188,6 +46394,260 @@ async function readWorkerSsoClaimMappingsForEvaluation(input: {
   }));
 }
 
+async function resolveWorkerSsoClaimMappingOrganizationUnit(input: {
+  client: PostgresClientLike;
+  organizationUnitId?: string;
+  tenantUuid: string;
+}): Promise<WorkerSsoClaimMappingOrganizationUnit | undefined> {
+  if (!input.organizationUnitId) {
+    return undefined;
+  }
+
+  const result = await input.client.query(organizationUnitForUpdateSql, [
+    input.tenantUuid,
+    input.organizationUnitId
+  ]);
+  const row = result.rows[0];
+
+  if (!row) {
+    throw new WorkerAuthorizationError(404, "sso_claim_mapping_organization_unit_not_found");
+  }
+
+  const status = nonEmptyString(row.status) ?? "unknown";
+
+  if (status === "archived") {
+    throw new WorkerAuthorizationError(409, "sso_claim_mapping_organization_unit_archived");
+  }
+
+  return {
+    id: invitationRowText(row.external_key, "sso_claim_mapping_organization_unit_id", 120),
+    name: invitationRowText(row.name, "sso_claim_mapping_organization_unit_name", 160),
+    status,
+    uuid: invitationRowText(
+      row.organization_unit_uuid,
+      "sso_claim_mapping_organization_unit_uuid",
+      80
+    )
+  };
+}
+
+function workerSsoClaimMappingExternalKey(input: WorkerSsoClaimMappingInput): string {
+  return input.id ?? `sso_map_${crypto.randomUUID()}`;
+}
+
+function buildWorkerSsoClaimMapping(input: {
+  authority: WorkerSessionAuthority;
+  existing?: WorkerSsoClaimMapping;
+  now: string;
+  organizationUnit?: WorkerSsoClaimMappingOrganizationUnit;
+  requestBody: WorkerSsoClaimMappingInput;
+  tenantExternalKey: string;
+}): WorkerSsoClaimMapping {
+  const id = input.existing?.id ?? workerSsoClaimMappingExternalKey(input.requestBody);
+  const claimKey = input.requestBody.matchType === "email_domain"
+    ? undefined
+    : input.requestBody.claimKey ?? (input.requestBody.matchType === "group" ? "groups" : undefined);
+
+  if (input.requestBody.matchType === "claim" && !claimKey) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    allowStudentAccess: input.requestBody.allowStudentAccess,
+    assignedRoles: workerSsoAssignedRoles(
+      input.requestBody.assignedRoles,
+      input.requestBody.allowStudentAccess
+    ),
+    ...(claimKey ? { claimKey } : {}),
+    createdAt: input.existing?.createdAt ?? input.now,
+    id,
+    matchType: input.requestBody.matchType,
+    matchValue: input.requestBody.matchValue,
+    ...(input.organizationUnit
+      ? {
+          organizationUnitId: input.organizationUnit.id,
+          organizationUnitName: input.organizationUnit.name
+        }
+      : {}),
+    status: input.requestBody.status,
+    tenantId: input.tenantExternalKey,
+    updatedAt: input.now,
+    updatedByName: input.authority.userName
+  };
+}
+
+function workerSsoClaimMappingRecordWrite(input: {
+  mapping: WorkerSsoClaimMapping;
+  occurredAt: string;
+}): WorkerOperationalRecordWrite {
+  return {
+    externalKey: input.mapping.id,
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: {
+      allowStudentAccess: input.mapping.allowStudentAccess ?? false,
+      assignedRoles: input.mapping.assignedRoles,
+      ...(input.mapping.claimKey ? { claimKey: input.mapping.claimKey } : {}),
+      createdAt: input.mapping.createdAt,
+      id: input.mapping.id,
+      matchType: input.mapping.matchType,
+      matchValue: input.mapping.matchValue,
+      ...(input.mapping.organizationUnitId
+        ? { organizationUnitId: input.mapping.organizationUnitId }
+        : {}),
+      ...(input.mapping.organizationUnitName
+        ? { organizationUnitName: input.mapping.organizationUnitName }
+        : {}),
+      status: input.mapping.status,
+      tenantId: input.mapping.tenantId,
+      updatedAt: input.mapping.updatedAt,
+      updatedByName: input.mapping.updatedByName
+    },
+    recordType: "sso_claim_mapping",
+    relatedEntityId: input.mapping.organizationUnitId ?? null,
+    relatedEntityType: input.mapping.organizationUnitId ? "organization_unit" : null,
+    status: input.mapping.status,
+    title: `SSO claim mapping ${input.mapping.matchType}:${input.mapping.matchValue}`
+  };
+}
+
+function ssoClaimMappingUpsertedAuditMetadata(
+  mapping: WorkerSsoClaimMapping
+): Record<string, string | number | boolean | null> {
+  return {
+    assignedRoles: mapping.assignedRoles.join(","),
+    claimKey: mapping.claimKey ?? null,
+    matchType: mapping.matchType,
+    matchValue: mapping.matchValue,
+    organizationUnitId: mapping.organizationUnitId ?? null,
+    roleCount: mapping.assignedRoles.length,
+    status: mapping.status
+  };
+}
+
+async function upsertSsoClaimMappingInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerSsoClaimMappingInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerSsoClaimMapping> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const existingMappings = await readWorkerSsoClaimMappingsForEvaluation({
+      client,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const organizationUnit = await resolveWorkerSsoClaimMappingOrganizationUnit({
+      client,
+      organizationUnitId: input.requestBody.organizationUnitId,
+      tenantUuid
+    });
+    const nowIso = input.now.toISOString();
+    const mapping = buildWorkerSsoClaimMapping({
+      authority,
+      existing: input.requestBody.id
+        ? existingMappings.find((candidate) => candidate.id === input.requestBody.id)
+        : undefined,
+      now: nowIso,
+      organizationUnit,
+      requestBody: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      organizationUnitUuid: organizationUnit?.uuid ?? null,
+      record: workerSsoClaimMappingRecordWrite({
+        mapping,
+        occurredAt: nowIso
+      }),
+      tenantUuid
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "sso.claim_mapping.upserted",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: mapping.id,
+      entityType: "sso_claim_mapping",
+      metadata: ssoClaimMappingUpsertedAuditMetadata(mapping),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return mapping;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "sso_claim_mapping_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "sso_claim_mapping_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 function buildWorkerSsoClaimsEvaluation(input: {
   mappings: WorkerSsoClaimMapping[];
   policy: TenantSecurityPolicy;
@@ -59565,6 +60025,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "sso_configuration_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/security/sso-claim-mappings", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.ssoClaimMappingWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_sso_claim_mapping_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await ssoClaimMappingInputFromRequest(c.req.raw);
+      const mapping = await upsertSsoClaimMappingInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          mapping
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "sso_claim_mapping_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "sso_claim_mapping_unavailable",
           requestId,
           success: false
         },

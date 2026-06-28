@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 29,
-  movedRoutes: 112,
+  missingWriteRoutes: 28,
+  movedRoutes: 113,
   total: 141,
-  workerDeclarations: 116,
-  workerEffectiveRoutes: 119,
+  workerDeclarations: 117,
+  workerEffectiveRoutes: 120,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 44,
+    POST: 45,
     PUT: 3
   }
 };
@@ -174,6 +174,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/sessions/:id/policy-exception-approvals",
   "POST /api/enterprise/sessions/:id/revoke",
   "POST /api/enterprise/risk-register/remediation-plan",
+  "POST /api/enterprise/security/sso-claim-mappings",
   "POST /api/enterprise/security/sso-claims/evaluate",
   "PUT /api/enterprise/assignments/:id/rubric"
 ];
@@ -215,7 +216,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/security/idp-directory-sync/jobs/:jobId/run",
   "POST /api/enterprise/security/idp-directory-sync/webhook/:jobId",
   "POST /api/enterprise/security/policy-readiness-hardening",
-  "POST /api/enterprise/security/sso-claim-mappings",
   "POST /api/enterprise/security/sso-hardening",
   "POST /api/generate-resource"
 ];
@@ -534,6 +534,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_SNAPSHOT_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
+    "ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL",
     "ENABLE_WORKER_SSO_READINESS_READ_MODEL",
     "ENABLE_WORKER_SSO_WRITE_MODEL",
     "ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL",
@@ -651,6 +652,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SSO_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SSO_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL !== "false"
@@ -803,6 +805,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL,
       invitationCreateWriteModelEnabled:
         productionVars.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL,
+      ssoClaimMappingWriteModelEnabled:
+        productionVars.ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL,
       ssoReadinessReadModelEnabled: productionVars.ENABLE_WORKER_SSO_READINESS_READ_MODEL,
       ssoWriteModelEnabled: productionVars.ENABLE_WORKER_SSO_WRITE_MODEL,
       ssoClaimsEvaluationWriteModelEnabled:
@@ -1154,6 +1158,12 @@ function checkApiWorkerSource(source) {
     "worker_risk_remediation_plan_write_model_route_disabled",
     "risk_register_unavailable",
     "risk_remediation_plan_unavailable",
+    "ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL",
+    "ssoClaimMappingInputFromRequest",
+    "upsertSsoClaimMappingInPostgres",
+    "worker_sso_claim_mapping_write_model_route_disabled",
+    "sso.claim_mapping.upserted",
+    "sso_claim_mapping_unavailable",
     "ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL",
     "ssoClaimsTenantSettingsForUpdateSql",
     "ssoClaimsMappingsForUpdateSql",
@@ -1406,6 +1416,13 @@ function checkApiWorkerSource(source) {
     "sso_configuration_write_model_failed",
     "sso_configuration_unavailable",
     "sso.updated",
+    "ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL",
+    "ssoClaimMappingInputFromRequest",
+    "upsertSsoClaimMappingInPostgres",
+    "worker_sso_claim_mapping_write_model_route_disabled",
+    "sso_claim_mapping_write_model_rollback_failed",
+    "sso_claim_mapping_unavailable",
+    "sso.claim_mapping.upserted",
     "ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL",
     "worker_template_governance_write_model_route_disabled",
     "templateGovernanceTemplateForUpdateSql",
@@ -1504,6 +1521,7 @@ function checkApiWorkerSource(source) {
     "SELECT 1::int AS ok",
     "worker_database_readiness_unavailable",
     "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
+    "ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL",
     "ENABLE_WORKER_SSO_READINESS_READ_MODEL",
     "ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL",
@@ -2224,6 +2242,10 @@ function checkApiWorkerTests(source) {
     "simulated risk remediation audit insert failure",
     "creates Worker risk remediation plans through tenant-scoped Hyperdrive transactions",
     "rolls back Worker risk remediation plans when audit persistence fails",
+    "worker_sso_claim_mapping_write_model_route_disabled",
+    "simulated SSO claim mapping audit insert failure",
+    "upserts SSO claim mappings through tenant-scoped Hyperdrive transactions",
+    "rolls back SSO claim mapping writes when audit persistence fails",
     "worker_sso_claims_evaluation_write_model_route_disabled",
     "simulated SSO claims evaluation audit insert failure",
     "evaluates SSO claims through tenant-scoped Hyperdrive transactions",

@@ -1,7 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "./mockEnterpriseData";
-import { hydrateEnterpriseSsoMutationResult } from "./enterpriseSsoMutationResult";
-import type { EnterpriseSnapshot } from "./types";
+import {
+  hydrateEnterpriseSsoClaimMappingMutationResult,
+  hydrateEnterpriseSsoMutationResult
+} from "./enterpriseSsoMutationResult";
+import type { EnterpriseSnapshot, SsoClaimMapping } from "./types";
 
 function cloneSnapshot(): EnterpriseSnapshot {
   return structuredClone(enterpriseSnapshot);
@@ -70,5 +73,68 @@ describe("hydrate enterprise SSO mutation result", () => {
         } as never
       })
     ).toThrow("Invalid enterprise SSO mutation result.");
+  });
+});
+
+describe("hydrate enterprise SSO claim mapping mutation result", () => {
+  it("hydrates snapshot-less Worker mapping results into the previous snapshot", () => {
+    const previousSnapshot = cloneSnapshot();
+    const mapping = {
+      allowStudentAccess: false,
+      assignedRoles: ["teacher", "school_admin"],
+      claimKey: "groups",
+      createdAt: "2026-06-25T12:15:00.000Z",
+      id: "sso_map_teacher_group",
+      matchType: "group" as const,
+      matchValue: "Teachers",
+      organizationUnitId: "org_school_northview_elementary",
+      organizationUnitName: "Northview Elementary",
+      status: "enabled" as const,
+      tenantId: previousSnapshot.tenant.id,
+      updatedAt: "2026-06-25T12:15:00.000Z",
+      updatedByName: "Northview Admin"
+    } satisfies SsoClaimMapping;
+
+    const hydrated = hydrateEnterpriseSsoClaimMappingMutationResult(previousSnapshot, {
+      mapping
+    });
+
+    expect(hydrated.ssoClaimMappings[0]).toEqual(mapping);
+    expect(hydrated.ssoClaimMappings.filter((item) => item.id === mapping.id)).toHaveLength(1);
+    expect(hydrated.tenant).toBe(previousSnapshot.tenant);
+    expect(hydrated.user).toBe(previousSnapshot.user);
+  });
+
+  it("keeps full mapping snapshots authoritative when the API returns one", () => {
+    const previousSnapshot = cloneSnapshot();
+    const snapshot = {
+      ...cloneSnapshot(),
+      ssoClaimMappings: []
+    };
+    const mapping = previousSnapshot.ssoClaimMappings[0];
+
+    expect(
+      hydrateEnterpriseSsoClaimMappingMutationResult(previousSnapshot, {
+        mapping,
+        snapshot
+      })
+    ).toBe(snapshot);
+  });
+
+  it("rejects malformed Worker mapping payloads before mutating local state", () => {
+    const previousSnapshot = cloneSnapshot();
+
+    expect(() =>
+      hydrateEnterpriseSsoClaimMappingMutationResult(previousSnapshot, {
+        mapping: {
+          assignedRoles: ["teacher"],
+          id: "sso_map_bad",
+          matchType: "group",
+          matchValue: "Teachers",
+          status: "configured",
+          tenantId: previousSnapshot.tenant.id
+        } as never
+      })
+    ).toThrow("Invalid enterprise SSO claim mapping mutation result.");
   });
 });

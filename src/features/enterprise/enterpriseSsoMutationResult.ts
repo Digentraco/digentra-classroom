@@ -1,7 +1,12 @@
-import type { EnterpriseSnapshot, SsoConfiguration } from "./types";
+import type { EnterpriseSnapshot, SsoClaimMapping, SsoConfiguration } from "./types";
 
 export type EnterpriseSsoMutationWireResult = {
   sso: SsoConfiguration;
+  snapshot?: EnterpriseSnapshot;
+};
+
+export type EnterpriseSsoClaimMappingMutationWireResult = {
+  mapping: SsoClaimMapping;
   snapshot?: EnterpriseSnapshot;
 };
 
@@ -47,6 +52,31 @@ function isSsoConfiguration(value: unknown): value is SsoConfiguration {
   );
 }
 
+function isSsoClaimMapping(value: unknown): value is SsoClaimMapping {
+  if (typeof value !== "object" || value === null) {
+    return false;
+  }
+
+  const candidate = value as SsoClaimMapping;
+
+  return (
+    typeof candidate.id === "string" &&
+    typeof candidate.tenantId === "string" &&
+    (candidate.status === "enabled" || candidate.status === "disabled") &&
+    (
+      candidate.matchType === "email_domain" ||
+      candidate.matchType === "group" ||
+      candidate.matchType === "claim"
+    ) &&
+    typeof candidate.matchValue === "string" &&
+    Array.isArray(candidate.assignedRoles) &&
+    candidate.assignedRoles.every((role) => typeof role === "string") &&
+    typeof candidate.createdAt === "string" &&
+    typeof candidate.updatedAt === "string" &&
+    typeof candidate.updatedByName === "string"
+  );
+}
+
 export function hydrateEnterpriseSsoMutationResult(
   previousSnapshot: EnterpriseSnapshot,
   result: EnterpriseSsoMutationWireResult
@@ -62,5 +92,26 @@ export function hydrateEnterpriseSsoMutationResult(
   return {
     ...previousSnapshot,
     sso: result.sso
+  };
+}
+
+export function hydrateEnterpriseSsoClaimMappingMutationResult(
+  previousSnapshot: EnterpriseSnapshot,
+  result: EnterpriseSsoClaimMappingMutationWireResult
+): EnterpriseSnapshot {
+  if (isEnterpriseSnapshot(result.snapshot)) {
+    return result.snapshot;
+  }
+
+  if (!isSsoClaimMapping(result.mapping)) {
+    throw new Error("Invalid enterprise SSO claim mapping mutation result.");
+  }
+
+  return {
+    ...previousSnapshot,
+    ssoClaimMappings: [
+      result.mapping,
+      ...previousSnapshot.ssoClaimMappings.filter((mapping) => mapping.id !== result.mapping.id)
+    ]
   };
 }
