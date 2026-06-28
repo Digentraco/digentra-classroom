@@ -49,6 +49,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_BRANDING_WRITE_MODEL?: string;
   ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL?: string;
+  ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL?: string;
   ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL?: string;
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL?: string;
@@ -191,6 +192,7 @@ type ApiWorkerConfig = {
   aiSafetyEvaluationsReadModelEnabled: boolean;
   compliancePolicyWriteModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
+  customerSuccessMilestoneWriteModelEnabled: boolean;
   curriculumStandardWriteModelEnabled: boolean;
   dataSubjectRequestStatusWriteModelEnabled: boolean;
   generatedResourcesReadModelEnabled: boolean;
@@ -2019,6 +2021,12 @@ type WorkerCustomerSuccessPlan = {
   ownerName: string;
   tenantId: string;
   updatedAt: string;
+};
+
+type WorkerCustomerSuccessMilestoneInput = {
+  id: string;
+  note?: string;
+  status: WorkerCustomerSuccessMilestoneStatus;
 };
 
 type WorkerRiskRemediationPlan = {
@@ -4931,6 +4939,18 @@ WHERE tenant_id = $1
 ORDER BY updated_at DESC, external_key ASC
 LIMIT 1
 `;
+const customerSuccessPlanForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.severity, records.payload, records.payload_sha256,
+  records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'customer_success_plan'
+  AND records.deleted_at IS NULL
+ORDER BY records.order_index ASC, records.updated_at DESC, records.external_key ASC
+LIMIT 1
+FOR UPDATE
+`;
 const usageReportAuditCountSql = `
 SELECT COUNT(*)::int AS audit_events
 FROM enterprise_audit_log audit
@@ -6752,6 +6772,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       false
     ),
     continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
+    customerSuccessMilestoneWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL,
+      false
+    ),
     curriculumStandardWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL,
       false
@@ -8899,6 +8923,72 @@ async function compliancePolicyRuleInputFromRequest(input: {
     severity: parsed.severity as PolicySeverity,
     status: parsed.status as PolicyRuleStatus
   };
+}
+
+async function customerSuccessMilestoneInputFromRequest(input: {
+  milestoneId: string;
+  request: Request;
+}): Promise<WorkerCustomerSuccessMilestoneInput> {
+  const contentLength = input.request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = input.request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await input.request.text();
+
+  if (rawBody.length > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = ["note", "status"];
+  const keys = Object.keys(parsed);
+
+  if (
+    !keys.includes("status") ||
+    keys.some((key) => !allowedKeys.includes(key)) ||
+    !customerSuccessMilestoneStatuses.has(
+      parsed.status as WorkerCustomerSuccessMilestoneStatus
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const note = compliancePolicyString(parsed.note, 500);
+
+  return {
+    id: input.milestoneId,
+    ...(note ? { note } : {}),
+    status: parsed.status as WorkerCustomerSuccessMilestoneStatus
+  };
+}
+
+function validatedCustomerSuccessMilestoneId(value: string | undefined): string | undefined {
+  try {
+    const milestoneId = workerPathParam(value);
+
+    return milestoneId.includes("..") ? undefined : milestoneId;
+  } catch {
+    return undefined;
+  }
 }
 
 async function launchOperationsPolicyInputFromRequest(
@@ -22324,6 +22414,204 @@ function policyViolationStatusAuditMetadata(input: {
   };
 }
 
+function customerSuccessMilestoneRecordWrite(input: {
+  externalKey: string;
+  occurredAt: string;
+  plan: WorkerCustomerSuccessPlan;
+  status: string | null;
+  title: string | null;
+}): WorkerOperationalRecordWrite {
+  return {
+    externalKey: input.externalKey,
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: { ...input.plan },
+    recordType: "customer_success_plan",
+    relatedEntityId: input.plan.tenantId,
+    relatedEntityType: "tenant",
+    severity: null,
+    status: input.status ?? "active",
+    title: input.title ?? "Customer success plan"
+  };
+}
+
+function applyWorkerCustomerSuccessMilestoneUpdate(input: {
+  milestone: WorkerCustomerSuccessMilestone;
+  now: string;
+  request: WorkerCustomerSuccessMilestoneInput;
+}): WorkerCustomerSuccessMilestone {
+  return {
+    ...input.milestone,
+    completedAt:
+      input.request.status === "completed"
+        ? input.milestone.completedAt ?? input.now
+        : undefined,
+    note: input.request.note?.trim() || input.milestone.note,
+    status: input.request.status,
+    updatedAt: input.now
+  };
+}
+
+function customerSuccessMilestoneUpdatedAuditMetadata(input: {
+  previousMilestone: WorkerCustomerSuccessMilestone;
+  request: WorkerCustomerSuccessMilestoneInput;
+  updatedMilestone: WorkerCustomerSuccessMilestone;
+}): Record<string, string | number | boolean | null> {
+  return {
+    completedAt: input.updatedMilestone.completedAt ?? null,
+    milestoneTitle: input.updatedMilestone.title,
+    note: input.request.note?.trim() || null,
+    previousStatus: input.previousMilestone.status,
+    status: input.updatedMilestone.status
+  };
+}
+
+async function updateCustomerSuccessMilestoneInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  milestoneId: string;
+  now: Date;
+  request: Request;
+  requestBody: WorkerCustomerSuccessMilestoneInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  customerSuccessPlan: WorkerCustomerSuccessPlan;
+  milestone: WorkerCustomerSuccessMilestone;
+}> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const planResult = await client.query(customerSuccessPlanForUpdateSql, [tenantUuid]);
+    const existingRow = planResult.rows[0] as UsageOperationalRecordRow | undefined;
+
+    if (!existingRow) {
+      throw new WorkerAuthorizationError(404, "customer_success_plan_not_found");
+    }
+
+    const existingPlan = await customerSuccessPlanFromRowForUpdate(
+      existingRow,
+      input.tenantExternalKey
+    );
+    const existingMilestone = existingPlan.milestones.find(
+      (milestone) => milestone.id === input.milestoneId
+    );
+
+    if (!existingMilestone) {
+      throw new WorkerAuthorizationError(404, "customer_success_milestone_not_found");
+    }
+
+    const nowIso = input.now.toISOString();
+    const updatedMilestone = applyWorkerCustomerSuccessMilestoneUpdate({
+      milestone: existingMilestone,
+      now: nowIso,
+      request: input.requestBody
+    });
+    const updatedPlan: WorkerCustomerSuccessPlan = {
+      ...existingPlan,
+      milestones: existingPlan.milestones.map((milestone) =>
+        milestone.id === input.milestoneId ? updatedMilestone : milestone
+      ),
+      updatedAt: nowIso
+    };
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: customerSuccessMilestoneRecordWrite({
+        externalKey: existingRow.external_key,
+        occurredAt: nowIso,
+        plan: updatedPlan,
+        status: existingRow.status,
+        title: existingRow.title
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "success.milestone.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: updatedMilestone.id,
+      entityType: "success_plan",
+      metadata: customerSuccessMilestoneUpdatedAuditMetadata({
+        previousMilestone: existingMilestone,
+        request: input.requestBody,
+        updatedMilestone
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      customerSuccessPlan: updatedPlan,
+      milestone: updatedMilestone
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "customer_success_milestone_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "customer_success_milestone_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 function compliancePolicyRuleRecordWrite(input: {
   occurredAt: string;
   rule: WorkerCompliancePolicyRule;
@@ -25574,6 +25862,83 @@ async function customerSuccessPlanFromRow(
     ownerName: nonEmptyString(payload.ownerName) ?? "Customer Success",
     tenantId: tenantExternalKey,
     updatedAt: requiredIsoTimestamp(payload.updatedAt ?? row.updated_at, "customer_success_plan_updated_at")
+  };
+}
+
+async function customerSuccessPlanFromRowForUpdate(
+  row: UsageOperationalRecordRow,
+  tenantExternalKey: string
+): Promise<WorkerCustomerSuccessPlan> {
+  const payload = await verifiedOperationalPayload(row, {
+    recordType: "customer_success_plan",
+    tenantExternalKey
+  });
+  const milestones = Array.isArray(payload.milestones) ? payload.milestones : undefined;
+  const ownerName = nonEmptyString(payload.ownerName);
+  const updatedAt = requiredIsoTimestamp(
+    payload.updatedAt ?? row.updated_at,
+    "customer_success_plan_updated_at"
+  );
+
+  if (!milestones?.length || !ownerName) {
+    throw new Error("invalid_customer_success_plan_payload");
+  }
+
+  const parsedMilestones = milestones.map((item) => {
+    if (!isRecord(item)) {
+      throw new Error("invalid_customer_success_milestone");
+    }
+
+    const completedAt = isoTimestamp(item.completedAt);
+    const dueAt = isoTimestamp(item.dueAt);
+    const id = nonEmptyString(item.id);
+    const milestoneUpdatedAt = isoTimestamp(item.updatedAt);
+    const note = nonEmptyString(item.note);
+    const status = enumValue(
+      customerSuccessMilestoneStatuses,
+      item.status,
+      "customer_success_milestone_status"
+    );
+    const title = nonEmptyString(item.title);
+
+    if (
+      !id ||
+      !title ||
+      (item.completedAt !== undefined && item.completedAt !== null && !completedAt) ||
+      (item.dueAt !== undefined && item.dueAt !== null && !dueAt) ||
+      (item.updatedAt !== undefined && item.updatedAt !== null && !milestoneUpdatedAt) ||
+      (completedAt && status !== "completed")
+    ) {
+      throw new Error("invalid_customer_success_milestone");
+    }
+
+    return {
+      ...(completedAt ? { completedAt } : {}),
+      ...(dueAt ? { dueAt } : {}),
+      id,
+      ...(note ? { note } : {}),
+      ownerRole: enumValue(enterpriseRoles, item.ownerRole, "customer_success_milestone_owner_role"),
+      status,
+      title,
+      ...(milestoneUpdatedAt ? { updatedAt: milestoneUpdatedAt } : {})
+    };
+  });
+
+  if (new Set(parsedMilestones.map((milestone) => milestone.id)).size !== parsedMilestones.length) {
+    throw new Error("invalid_customer_success_milestone_duplicate");
+  }
+
+  return {
+    goals: stringArray(payload.goals),
+    lifecycleStage: enumValue(
+      customerSuccessLifecycleStages,
+      payload.lifecycleStage,
+      "customer_success_lifecycle_stage"
+    ),
+    milestones: parsedMilestones,
+    ownerName,
+    tenantId: tenantExternalKey,
+    updatedAt
   };
 }
 
@@ -41261,6 +41626,116 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "compliance_policy_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/customer-success/milestones/:id", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.customerSuccessMilestoneWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_customer_success_milestone_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    const milestoneId = validatedCustomerSuccessMilestoneId(c.req.param("id"));
+
+    if (!milestoneId) {
+      return c.json(
+        {
+          error: "invalid_customer_success_milestone_id",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await customerSuccessMilestoneInputFromRequest({
+        milestoneId,
+        request: c.req.raw
+      });
+      const result = await updateCustomerSuccessMilestoneInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        milestoneId,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "customer_success_milestone_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "customer_success_milestone_unavailable",
           requestId,
           success: false
         },

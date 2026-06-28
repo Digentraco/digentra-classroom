@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 62,
-  movedRoutes: 79,
+  missingWriteRoutes: 61,
+  movedRoutes: 80,
   total: 141,
-  workerDeclarations: 83,
-  workerEffectiveRoutes: 86,
+  workerDeclarations: 84,
+  workerEffectiveRoutes: 87,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    PATCH: 14,
+    PATCH: 15,
     POST: 18,
     PUT: 2
   }
@@ -116,6 +116,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/branding",
   "PATCH /api/enterprise/billing/plan",
   "PATCH /api/enterprise/compliance/policies/:id",
+  "PATCH /api/enterprise/customer-success/milestones/:id",
   "PATCH /api/enterprise/security-policy",
   "PATCH /api/enterprise/implementation-checklist/:id",
   "PATCH /api/enterprise/data-governance/subject-requests/:id",
@@ -156,7 +157,6 @@ const expectedWorkerOnlyRoutes = [
 ];
 
 const expectedWorkerMissingWriteRoutes = [
-  "PATCH /api/enterprise/customer-success/milestones/:id",
   "PATCH /api/enterprise/export-policy",
   "PATCH /api/enterprise/incidents/:incidentId",
   "PATCH /api/enterprise/organization-units/:id",
@@ -477,6 +477,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_ANALYTICS_READ_MODEL",
     "ENABLE_WORKER_BRANDING_WRITE_MODEL",
     "ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL",
+    "ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL",
     "ENABLE_WORKER_AI_BUDGET_READ_MODEL",
     "ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL",
     "ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL",
@@ -567,6 +568,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_BRANDING_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL !== "false"
@@ -642,6 +644,8 @@ function checkWranglerApiConfig(config) {
       brandingWriteModelEnabled: productionVars.ENABLE_WORKER_BRANDING_WRITE_MODEL,
       compliancePolicyWriteModelEnabled:
         productionVars.ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL,
+      customerSuccessMilestoneWriteModelEnabled:
+        productionVars.ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL,
       aiBudgetReadModelEnabled: productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL,
       aiEvaluationRegressionsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL,
@@ -871,6 +875,15 @@ function checkApiWorkerSource(source) {
     "worker_compliance_policy_write_model_route_disabled",
     "policy.rule.updated",
     "compliance_policy_unavailable",
+    "ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL",
+    "customerSuccessMilestoneInputFromRequest",
+    "validatedCustomerSuccessMilestoneId",
+    "customerSuccessPlanForUpdateSql",
+    "customerSuccessPlanFromRowForUpdate",
+    "updateCustomerSuccessMilestoneInPostgres",
+    "worker_customer_success_milestone_write_model_route_disabled",
+    "success.milestone.updated",
+    "customer_success_milestone_unavailable",
     "/api/enterprise/sessions/:id/revoke",
     "/api/enterprise/sessions/:id/policy-exception-approvals",
     "/api/enterprise/session-policy-exceptions/:id/status",
@@ -1739,6 +1752,15 @@ function checkApiWorkerTests(source) {
     "rejects compliance policy updates for unknown organization units",
     "updates compliance policy rules with sealed audit evidence",
     "rolls back compliance policy writes when persistence fails",
+    "worker_customer_success_milestone_write_model_route_disabled",
+    "keeps customer success milestone writes disabled by default",
+    "validates customer success milestone bodies before opening PostgreSQL",
+    "requires implementation.manage before customer success milestone writes can persist",
+    "rejects missing customer success milestones before persistence",
+    "rejects malformed customer success plan payloads before persistence",
+    "updates customer success milestones with sealed audit evidence",
+    "rolls back customer success milestone writes when persistence fails",
+    "simulated customer success milestone operational update failure",
     "worker_ai_operations_evidence_read_model_route_disabled",
     "worker_legal_privacy_read_model_route_disabled",
     "worker_lms_sync_queue_read_model_route_disabled",

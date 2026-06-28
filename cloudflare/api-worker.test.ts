@@ -27,6 +27,7 @@ const env = {
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL: "false",
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL: "false",
+  ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL: "false",
   ENABLE_WORKER_AI_BUDGET_READ_MODEL: "false",
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL: "false",
   ENABLE_WORKER_AI_FAL_WEBHOOK_WRITE_MODEL: "false",
@@ -1725,6 +1726,18 @@ function compliancePolicyPreviewEnv(
   };
 }
 
+function customerSuccessMilestonePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function launchOperationsPolicyRequestBody(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
@@ -1777,6 +1790,16 @@ function compliancePolicyRequestBody(
     organizationUnitIds: ["org_school_northview_elementary"],
     severity: "warning",
     status: "enabled",
+    ...overrides
+  };
+}
+
+function customerSuccessMilestoneRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    note: " Complete district LMS production handoff. ",
+    status: "completed",
     ...overrides
   };
 }
@@ -3617,6 +3640,47 @@ function sealedUsageOperationalRow(input: {
   };
 }
 
+function customerSuccessPlanOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  return sealedUsageOperationalRow({
+    externalKey: input.externalKey ?? "customer_success_plan",
+    payload: input.payload ?? {
+      goals: ["Launch safely", "Prepare renewal evidence"],
+      lifecycleStage: "launch",
+      milestones: [
+        {
+          completedAt: "2026-06-25T09:45:00.000Z",
+          dueAt: "2026-06-26T00:00:00.000Z",
+          id: "success_identity_review",
+          ownerRole: "owner",
+          status: "completed",
+          title: "Identity review",
+          updatedAt: "2026-06-25T10:00:00.000Z"
+        },
+        {
+          dueAt: "2026-06-30T00:00:00.000Z",
+          id: "success_lms_handoff",
+          note: "Waiting for district admin approval.",
+          ownerRole: "school_admin",
+          status: "blocked",
+          title: "LMS production handoff",
+          updatedAt: "2026-06-25T10:00:00.000Z"
+        }
+      ],
+      ownerName: "Northview Success",
+      tenantId: "tenant_northview",
+      updatedAt: "2026-06-25T10:00:00.000Z"
+    },
+    recordType: "customer_success_plan",
+    status: "active",
+    tamperDigest: input.tamperDigest,
+    title: "Customer success plan"
+  });
+}
+
 function fakePostgresClient(input: {
   accessibilityRows?: QueryResultRow[];
   aiBudgetCostPolicyRows?: QueryResultRow[];
@@ -3712,6 +3776,7 @@ function fakePostgresClient(input: {
   failUserRolesDelete?: boolean;
   failUserRolesInsert?: boolean;
   failCompliancePolicyOperationalUpdate?: boolean;
+  failCustomerSuccessMilestoneOperationalUpdate?: boolean;
   failTenantPlanUpdate?: boolean;
   failTenantSecurityPolicyUpdate?: boolean;
   failUserDeprovisionSessionRevoke?: boolean;
@@ -3888,6 +3953,7 @@ function fakePostgresClient(input: {
   schoolBrandingUpdateRows?: QueryResultRow[];
   compliancePolicyRows?: QueryResultRow[];
   compliancePolicyOrganizationUnitCountRows?: QueryResultRow[];
+  customerSuccessPlanRows?: QueryResultRow[];
   tenantPlanRows?: QueryResultRow[];
   tenantPlanUsageRows?: QueryResultRow[];
   tenantPlanUpdateRows?: QueryResultRow[];
@@ -4461,6 +4527,14 @@ function fakePostgresClient(input: {
         text.includes("payload_sha256")
       ) {
         throw new Error("simulated compliance policy operational update failure");
+      }
+
+      if (
+        input.failCustomerSuccessMilestoneOperationalUpdate &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        text.includes("payload_sha256")
+      ) {
+        throw new Error("simulated customer success milestone operational update failure");
       }
 
       if (
@@ -5960,6 +6034,15 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.compliancePolicyRows ?? [snapshotCompliancePolicyOperationalRow()]
+        };
+      }
+
+      if (
+        text.includes("record_type = 'customer_success_plan'") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.customerSuccessPlanRows ?? [customerSuccessPlanOperationalRow()]
         };
       }
 
@@ -10461,6 +10544,456 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "compliance_policy_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps customer success milestone writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/customer-success/milestones/success_lms_handoff",
+        {
+          body: JSON.stringify(customerSuccessMilestoneRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_customer_success_milestone_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects customer success milestone writes when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/customer-success/milestones/success_lms_handoff",
+        {
+          body: JSON.stringify(customerSuccessMilestoneRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      customerSuccessMilestonePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires Hyperdrive before customer success milestone writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/customer-success/milestones/success_lms_handoff",
+        {
+          body: JSON.stringify(customerSuccessMilestoneRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      customerSuccessMilestonePreviewEnv({
+        HYPERDRIVE: undefined
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "hyperdrive_binding_required",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires tenant header and valid milestone id before customer success milestone writes", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const missingTenant = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/customer-success/milestones/success_lms_handoff",
+        {
+          body: JSON.stringify(customerSuccessMilestoneRequestBody()),
+          headers: {
+            "Content-Type": "application/json"
+          },
+          method: "PATCH"
+        }
+      ),
+      customerSuccessMilestonePreviewEnv(),
+      context()
+    );
+    const invalidId = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/milestones/..%2Fbad", {
+        body: JSON.stringify(customerSuccessMilestoneRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      customerSuccessMilestonePreviewEnv(),
+      context()
+    );
+
+    await expect(missingTenant.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    await expect(invalidId.json()).resolves.toEqual({
+      error: "invalid_customer_success_milestone_id",
+      success: false
+    });
+    expect(missingTenant.status).toBe(400);
+    expect(invalidId.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates customer success milestone bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/customer-success/milestones/success_lms_handoff",
+        {
+          body: JSON.stringify(
+            customerSuccessMilestoneRequestBody({
+              id: "success_identity_review",
+              note: "bad\u0001",
+              status: "done",
+              unexpected: true
+            })
+          ),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      customerSuccessMilestonePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires implementation.manage before customer success milestone writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/customer-success/milestones/success_lms_handoff",
+        {
+          body: JSON.stringify(customerSuccessMilestoneRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      customerSuccessMilestonePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "implementation.manage"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("INSERT INTO enterprise_operational_records") &&
+          call.text.includes("payload_sha256")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rejects missing customer success milestones before persistence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/customer-success/milestones/missing_milestone",
+        {
+          body: JSON.stringify(customerSuccessMilestoneRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      customerSuccessMilestonePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "customer_success_milestone_not_found",
+      success: false
+    });
+    expect(response.status).toBe(404);
+    expect(
+      fakeClient.calls.some((call) =>
+        call.text.includes("INSERT INTO enterprise_operational_records")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rejects malformed customer success plan payloads before persistence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      customerSuccessPlanRows: [
+        customerSuccessPlanOperationalRow({
+          payload: {
+            goals: [],
+            lifecycleStage: "launch",
+            milestones: [
+              {
+                completedAt: "2026-06-25T10:00:00.000Z",
+                dueAt: "2026-06-30T00:00:00.000Z",
+                id: "success_lms_handoff",
+                ownerRole: "school_admin",
+                status: "blocked",
+                title: "LMS production handoff",
+                updatedAt: "2026-06-25T10:00:00.000Z"
+              }
+            ],
+            ownerName: "Northview Success",
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-25T10:00:00.000Z"
+          }
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/customer-success/milestones/success_lms_handoff",
+        {
+          body: JSON.stringify(customerSuccessMilestoneRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      customerSuccessMilestonePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toMatchObject({
+      error: "customer_success_milestone_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some((call) =>
+        call.text.includes("INSERT INTO enterprise_operational_records")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("updates customer success milestones with sealed audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:20:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/customer-success/milestones/success_lms_handoff",
+        {
+          body: JSON.stringify(customerSuccessMilestoneRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Request-Id": "req_customer_success_milestone",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      customerSuccessMilestonePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        customerSuccessPlan: Record<string, unknown>;
+        milestone: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const planForUpdate = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("record_type = 'customer_success_plan'") &&
+        call.text.includes("FOR UPDATE")
+    );
+    const operationalWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        customerSuccessPlan: {
+          ownerName: "Northview Success",
+          tenantId: "tenant_northview",
+          updatedAt: "2026-06-25T11:20:00.000Z"
+        },
+        milestone: {
+          completedAt: "2026-06-25T11:20:00.000Z",
+          id: "success_lms_handoff",
+          note: "Complete district LMS production handoff.",
+          ownerRole: "school_admin",
+          status: "completed",
+          title: "LMS production handoff",
+          updatedAt: "2026-06-25T11:20:00.000Z"
+        }
+      },
+      success: true
+    });
+    expect(planForUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview")
+    ]);
+    expect(operationalWrites).toHaveLength(1);
+    expect(operationalWrites[0]?.values?.[2]).toBe("customer_success_plan");
+    expect(operationalWrites[0]?.values?.[3]).toBe("customer_success_plan");
+    expect(operationalWrites[0]?.values?.[4]).toBe("active");
+    expect(operationalWrites[0]?.values?.[15]).toMatchObject({
+      milestones: [
+        {
+          id: "success_identity_review",
+          status: "completed"
+        },
+        {
+          completedAt: "2026-06-25T11:20:00.000Z",
+          id: "success_lms_handoff",
+          note: "Complete district LMS production handoff.",
+          status: "completed",
+          updatedAt: "2026-06-25T11:20:00.000Z"
+        }
+      ],
+      updatedAt: "2026-06-25T11:20:00.000Z"
+    });
+    expect(operationalWrites[0]?.values?.[17]).toBe("canonical-json-sha256-v1");
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]?.values?.[5]).toBe("success.milestone.updated");
+    expect(auditWrites[0]?.values?.[6]).toBe("success_plan");
+    expect(auditWrites[0]?.values?.[7]).toBe("success_lms_handoff");
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      completedAt: "2026-06-25T11:20:00.000Z",
+      milestoneTitle: "LMS production handoff",
+      note: "Complete district LMS production handoff.",
+      previousStatus: "blocked",
+      status: "completed"
+    });
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back customer success milestone writes when persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failCustomerSuccessMilestoneOperationalUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:20:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/customer-success/milestones/success_lms_handoff",
+        {
+          body: JSON.stringify(customerSuccessMilestoneRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      customerSuccessMilestonePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "customer_success_milestone_unavailable",
       success: false
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
