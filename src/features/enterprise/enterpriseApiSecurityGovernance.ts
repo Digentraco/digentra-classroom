@@ -78,6 +78,19 @@ import type {
   UpdateTenantSecurityInput
 } from "./types";
 
+async function parseMutationSnapshotOrRefresh(response: Response): Promise<EnterpriseSnapshot> {
+  try {
+    return await parseEnterpriseSnapshotResponse(response.clone());
+  } catch (error) {
+    if (!response.ok) {
+      throw error;
+    }
+  }
+
+  await parseEnterpriseResponse<Record<string, unknown>>(response, "result");
+  return fetchEnterpriseSnapshot();
+}
+
 export async function fetchEnterpriseRiskRegister(): Promise<EnterpriseRiskRegister> {
   if (!API_BASE_URL) {
     return buildLocalEnterpriseRiskRegister(localEnterpriseState.snapshot);
@@ -416,7 +429,7 @@ export async function acknowledgeEnterprisePolicyViolation(
     }
   );
 
-  return parseEnterpriseSnapshotResponse(response);
+  return parseMutationSnapshotOrRefresh(response);
 }
 
 export async function updateEnterprisePolicyViolationStatus(
@@ -445,7 +458,7 @@ export async function updateEnterprisePolicyViolationStatus(
     }
   );
 
-  return parseEnterpriseSnapshotResponse(response);
+  return parseMutationSnapshotOrRefresh(response);
 }
 
 export async function updateEnterpriseRolePermissions(

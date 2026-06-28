@@ -56085,6 +56085,108 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
+  app.post("/api/enterprise/compliance/violations/:id/acknowledge", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.policyViolationStatusWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_policy_violation_acknowledge_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const policyViolationId = workerPathParam(c.req.param("id"));
+
+      await emptyJsonObjectInputFromRequest(c.req.raw);
+
+      const violation = await updatePolicyViolationStatusInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        policyViolationId,
+        request: c.req.raw,
+        requestBody: {
+          status: "acknowledged"
+        },
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          violation
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "policy_violation_acknowledge_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "policy_violation_acknowledge_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
   app.patch("/api/enterprise/roster/import-issues/:id", async (c) => {
     const config = c.get("config");
     const requestId = c.get("requestId");
