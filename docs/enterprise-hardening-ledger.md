@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Docs commit `24f8877` records the `ad09ae4` data export creation
+  Worker write-model migration across the Cloudflare production runbook,
+  production readiness gap report, hardening ledger, and security baseline. The
+  ledger now preserves the route, production-disabled feature flag,
+  PostgreSQL/RLS/session-authority behavior, `data.manage` permission boundary,
+  student and organization-unit scope locking, live PostgreSQL record-count
+  computation, digest-sealed `data_export` operational persistence, sealed
+  completed/requested audit evidence, verification evidence, route-count delta,
+  and remaining live-edge evidence boundary after context compaction.
+
 - 2026-06-28: Migrated the data export creation write route into the
   Cloudflare/Hono API Worker in commit `ad09ae4`. `POST
   /api/enterprise/data-governance/exports` is production-disabled by
