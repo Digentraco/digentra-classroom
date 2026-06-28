@@ -30,6 +30,7 @@ import { runLocalStudentCreation } from "./enterpriseLocalStudentCreation";
 import { runLocalStudentSubmissionCreation } from "./enterpriseLocalStudentSubmissionCreation";
 import { runLocalStudentSubmissionReview } from "./enterpriseLocalSubmissionReview";
 import { runLocalTeacherSeatCreation } from "./enterpriseLocalTeacherSeatCreation";
+import type { EnterpriseClassroomMutationWireResult } from "./enterpriseClassroomMutationResult";
 import type { EnterpriseStudentMutationWireResult } from "./enterpriseStudentMutationResult";
 import type { EnterpriseTeacherSeatMutationWireResult } from "./enterpriseTeacherSeatMutationResult";
 import {
@@ -45,6 +46,7 @@ import {
 } from "./enterpriseLmsSyncRequest";
 import type {
   Assignment,
+  ClassroomGroup,
   CreateAssignmentInput,
   CreateClassroomInput,
   CreateCurriculumStandardInput,
@@ -383,7 +385,7 @@ export async function createEnterpriseTeacherSeat(
 
 export async function createEnterpriseClassroom(
   input: CreateClassroomInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseClassroomMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalClassroomCreation({
       input,
@@ -402,7 +404,35 @@ export async function createEnterpriseClassroom(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await parseEnterpriseJsonPayload(response);
+
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      typeof payload.error === "string"
+        ? payload.error
+        : `Classroom creation failed with status ${response.status}.`
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  const result = payload.result;
+
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("classroom" in result)
+  ) {
+    throw new EnterpriseApiError(
+      `Classroom creation failed with status ${response.status}.`
+    );
+  }
+
+  return {
+    classroom: (result as { classroom: ClassroomGroup }).classroom
+  };
 }
 
 export async function createEnterpriseStudent(

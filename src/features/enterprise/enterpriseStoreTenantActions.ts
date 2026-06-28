@@ -45,6 +45,7 @@ import {
   upsertEnterpriseRosterSyncJob,
   upsertEnterpriseSsoClaimMapping
 } from "./enterpriseApi";
+import { hydrateEnterpriseClassroomMutationResult } from "./enterpriseClassroomMutationResult";
 import { hydrateEnterpriseStudentMutationResult } from "./enterpriseStudentMutationResult";
 import { hydrateEnterpriseTeacherSeatMutationResult } from "./enterpriseTeacherSeatMutationResult";
 import type { EnterpriseState } from "./enterpriseStore";
@@ -172,7 +173,10 @@ export function createEnterpriseStoreTenantActions(
       set({ isSaving: true, error: undefined });
 
       try {
-        const snapshot = await createEnterpriseClassroom(input);
+        const result = await createEnterpriseClassroom(input);
+        const { snapshot } = "classroom" in result
+          ? hydrateEnterpriseClassroomMutationResult(previousSnapshot, result)
+          : { snapshot: result };
         set({
           snapshot,
           mode: snapshot.user.mode,

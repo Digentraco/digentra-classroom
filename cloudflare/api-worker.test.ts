@@ -72,6 +72,7 @@ const env = {
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL: "false",
+  ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL: "false",
   ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL: "false",
@@ -425,6 +426,53 @@ function invitationOrganizationUnitRow(overrides: QueryResultRow = {}): QueryRes
     status: "implementation",
     type: "school",
     ...overrides
+  };
+}
+
+function classroomCreateTeacherRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    organization_unit_external_key: "org_school_northview_elementary",
+    organization_unit_uuid: legacyIdToUuid(
+      "enterprise_organization_unit",
+      "org_school_northview_elementary"
+    ),
+    roles: ["teacher"],
+    teacher_external_key: "teacher_northview_001",
+    teacher_name: "Ava Teacher",
+    teacher_status: "active",
+    teacher_user_uuid: legacyIdToUuid("enterprise_user", "teacher_northview_001"),
+    user_type: "staff",
+    ...overrides
+  };
+}
+
+function classroomCreateInsertRow(input: {
+  classroomExternalKey?: string;
+  classroomUuid?: string;
+  metadata?: Record<string, unknown>;
+  organizationUnitId?: string;
+  row?: QueryResultRow;
+  subjectFocus?: string[];
+} = {}): QueryResultRow {
+  const classroomExternalKey = input.classroomExternalKey ?? "class_worker_created";
+
+  return {
+    classroom_uuid: input.classroomUuid ?? legacyIdToUuid("enterprise_classroom", classroomExternalKey),
+    created_at: new Date("2026-06-26T09:00:00.000Z"),
+    external_key: classroomExternalKey,
+    grade_level: "Grade 4",
+    metadata: input.metadata ?? {
+      legacyId: classroomExternalKey,
+      organizationUnitId: input.organizationUnitId ?? "org_school_northview_elementary",
+      source: "worker.classroom",
+      teacherId: "teacher_northview_001",
+      teacherName: "Ava Teacher"
+    },
+    name: "New Classroom",
+    status: "active",
+    student_count: 12,
+    subject_focus: input.subjectFocus ?? ["science", "english_language_arts"],
+    ...input.row
   };
 }
 
@@ -1609,6 +1657,20 @@ function teacherSeatCreateWritePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function classroomCreateWritePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -4365,6 +4427,7 @@ function fakePostgresClient(input: {
   failUserDeprovisionUpdate?: boolean;
   failInvitationCreateInsert?: boolean;
   failInvitationCreateUserUpsert?: boolean;
+  failClassroomCreateInsert?: boolean;
   failStudentCreateInsert?: boolean;
   failTeacherSeatCreateInsert?: boolean;
   failPolicyViolationStatusOperationalUpdate?: boolean;
@@ -4506,6 +4569,8 @@ function fakePostgresClient(input: {
   invitationCreateRows?: QueryResultRow[];
   invitationCreateStaffRows?: QueryResultRow[];
   invitationCreateStaffUpsertRows?: QueryResultRow[];
+  classroomCreateInsertRows?: QueryResultRow[];
+  classroomCreateTeacherRows?: QueryResultRow[];
   studentActiveAssignmentRows?: QueryResultRow[];
   studentClassroomRows?: QueryResultRow[];
   studentClassroomUpdateRows?: QueryResultRow[];
@@ -5979,6 +6044,56 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.invitationCreateOrganizationUnitRows ?? [invitationOrganizationUnitRow()]
+        };
+      }
+
+      if (
+        text.includes("classroom_create_teacher_for_update") &&
+        text.includes("FROM enterprise_users users")
+      ) {
+        return {
+          rows: input.classroomCreateTeacherRows ?? [classroomCreateTeacherRow()]
+        };
+      }
+
+      if (
+        input.failClassroomCreateInsert &&
+        text.includes("classroom_create_insert") &&
+        text.includes("INSERT INTO enterprise_classrooms")
+      ) {
+        throw new Error("simulated classroom insert failure");
+      }
+
+      if (
+        text.includes("classroom_create_insert") &&
+        text.includes("INSERT INTO enterprise_classrooms")
+      ) {
+        const metadata = values?.[9] && typeof values[9] === "object"
+          ? values[9] as Record<string, unknown>
+          : {};
+        const subjectFocus = Array.isArray(values?.[8])
+          ? values[8] as string[]
+          : [];
+
+        return {
+          rows: input.classroomCreateInsertRows ??
+            [
+              classroomCreateInsertRow({
+                classroomExternalKey: String(values?.[4]),
+                classroomUuid: String(values?.[0]),
+                metadata,
+                organizationUnitId: typeof metadata.organizationUnitId === "string"
+                  ? metadata.organizationUnitId
+                  : undefined,
+                row: {
+                  created_at: values?.[10],
+                  grade_level: values?.[6],
+                  name: values?.[5],
+                  student_count: values?.[7]
+                },
+                subjectFocus
+              })
+            ]
         };
       }
 
@@ -26538,6 +26653,482 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "teacher_seat_create_unavailable",
       requestId: "req_teacher_seat_create_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker classroom creation disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/classrooms", {
+        body: JSON.stringify({
+          gradeLevel: "Grade 4",
+          name: "New Classroom",
+          subjectFocus: ["science"],
+          teacherId: "teacher_northview_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_classroom_create_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects Worker classroom creation when tenant Hyperdrive query cache is not disabled", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/classrooms", {
+        body: JSON.stringify({
+          gradeLevel: "Grade 4",
+          name: "New Classroom",
+          subjectFocus: ["science"],
+          teacherId: "teacher_northview_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      classroomCreateWritePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker classroom creation bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/classrooms", {
+        body: JSON.stringify({
+          gradeLevel: "Grade 4",
+          name: "N",
+          subjectFocus: ["math"],
+          teacherId: "teacher_northview_001",
+          webhookSecret: "should_not_cross_boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      classroomCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a runtime session before Worker classroom creation opens a transaction", async () => {
+    const fakeClient = fakePostgresClient();
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/classrooms", {
+        body: JSON.stringify({
+          gradeLevel: "Grade 4",
+          name: "New Classroom",
+          subjectFocus: ["science"],
+          teacherId: "teacher_northview_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      classroomCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(fakeClient.connect).not.toHaveBeenCalled();
+    expect(fakeClient.calls).toEqual([]);
+  });
+
+  it("rejects Worker classroom creation without roster.manage permission", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/classrooms", {
+        body: JSON.stringify({
+          gradeLevel: "Grade 4",
+          name: "New Classroom",
+          subjectFocus: ["science"],
+          teacherId: "teacher_northview_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      classroomCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["teacher"],
+      "roster.manage"
+    ]);
+    expect(sql.some((statement) => statement.includes("classroom_create_teacher_for_update"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("classroom_create_insert"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects Worker classroom creation when the teacher seat is missing", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      classroomCreateTeacherRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/classrooms", {
+        body: JSON.stringify({
+          gradeLevel: "Grade 4",
+          name: "New Classroom",
+          subjectFocus: ["science"],
+          teacherId: "missing_teacher"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      classroomCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(404);
+    expect(body).toEqual({
+      error: "teacher_seat_not_found",
+      success: false
+    });
+    expect(sql.some((statement) => statement.includes("classroom_create_teacher_for_update"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("classroom_create_insert"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects Worker classroom creation for archived organization units", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      invitationCreateOrganizationUnitRows: [
+        invitationOrganizationUnitRow({
+          status: "archived"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/classrooms", {
+        body: JSON.stringify({
+          gradeLevel: "Grade 4",
+          name: "New Classroom",
+          organizationUnitId: "org_school_northview_elementary",
+          subjectFocus: ["science"],
+          teacherId: "teacher_northview_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      classroomCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "organization_unit_archived",
+      success: false
+    });
+    expect(sql.some((statement) => statement.includes("FROM enterprise_organization_units"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("classroom_create_insert"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("creates Worker classrooms through Hyperdrive with teacher and organization locks plus sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const expectedOrganizationUnitUuid = legacyIdToUuid(
+      "enterprise_organization_unit",
+      "org_school_northview_elementary"
+    );
+    const expectedTeacherUuid = legacyIdToUuid("enterprise_user", "teacher_northview_001");
+    const actorUuid = legacyIdToUuid("enterprise_user", "user_admin");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-26T09:00:00.000Z";
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_classroom_create_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/classrooms", {
+        body: JSON.stringify({
+          gradeLevel: "Grade 4",
+          name: "  New Classroom  ",
+          organizationUnitId: "org_school_northview_elementary",
+          studentCount: 12,
+          subjectFocus: ["science", "english_language_arts", "science"],
+          teacherId: "teacher_northview_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-classroom-create",
+          "X-Digentra-Request-Id": "req_classroom_create_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      classroomCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        classroom: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const teacherLockCall = calls.find((call) =>
+      call.text.includes("classroom_create_teacher_for_update")
+    );
+    const organizationLockCall = calls.find((call) =>
+      call.text.includes("FROM enterprise_organization_units") &&
+      call.text.includes("FOR UPDATE")
+    );
+    const classroomInsertCall = calls.find((call) =>
+      call.text.includes("classroom_create_insert")
+    );
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+    const classroomUuid = classroomInsertCall?.values?.[0];
+
+    expect(response.status).toBe(201);
+    expect(body).toEqual({
+      result: {
+        classroom: {
+          gradeLevel: "Grade 4",
+          id: expect.stringMatching(/^class_\d+_[a-f0-9]{8}$/),
+          name: "New Classroom",
+          organizationUnitId: "org_school_northview_elementary",
+          studentCount: 12,
+          subjectFocus: ["science", "english_language_arts"],
+          teacherId: "teacher_northview_001",
+          tenantId: "tenant_northview"
+        }
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "roster.manage"
+    ]);
+    expect(teacherLockCall?.values).toEqual([expectedTenantUuid, "teacher_northview_001"]);
+    expect(organizationLockCall?.values).toEqual([
+      expectedTenantUuid,
+      "org_school_northview_elementary"
+    ]);
+    expect(classroomInsertCall?.values).toEqual([
+      expect.any(String),
+      expectedTenantUuid,
+      expectedOrganizationUnitUuid,
+      expectedTeacherUuid,
+      body.result.classroom.id,
+      "New Classroom",
+      "Grade 4",
+      12,
+      ["science", "english_language_arts"],
+      {
+        legacyId: body.result.classroom.id,
+        organizationUnitId: "org_school_northview_elementary",
+        source: "worker.classroom",
+        teacherId: "teacher_northview_001",
+        teacherName: "Ava Teacher"
+      },
+      now
+    ]);
+    expect(classroomUuid).toBe(
+      legacyIdToUuid("enterprise_classroom", body.result.classroom.id as string)
+    );
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_classroom_created_[a-f0-9]{32}$/),
+      actorUuid,
+      "req_classroom_create_001",
+      "classroom.created",
+      "classroom",
+      body.result.classroom.id,
+      null,
+      "unit-classroom-create",
+      {
+        gradeLevel: "Grade 4",
+        organizationUnitId: "org_school_northview_elementary",
+        teacherId: "teacher_northview_001"
+      },
+      "previous_classroom_create_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(auditCall?.values?.[13]).toBe(now);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker classroom creation when classroom persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failClassroomCreateInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-26T09:05:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/classrooms", {
+        body: JSON.stringify({
+          gradeLevel: "Grade 4",
+          name: "New Classroom",
+          organizationUnitId: "org_school_northview_elementary",
+          studentCount: 12,
+          subjectFocus: ["science"],
+          teacherId: "teacher_northview_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_classroom_create_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      classroomCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "classroom_create_unavailable",
+      requestId: "req_classroom_create_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
