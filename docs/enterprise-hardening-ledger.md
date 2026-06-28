@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Docs commit `9ef3751` records the `c19213a` policy violation
+  work-order creation Worker write-model migration across the Cloudflare
+  production runbook, production readiness gap report, hardening ledger, and
+  security baseline. The ledger now preserves the route, production-disabled
+  feature flag, PostgreSQL/RLS/session-authority behavior, `security.manage`
+  permission boundary, bounded work-order input validation, policy-violation
+  locking, active-work-order dedupe, operational persistence, sealed audit
+  evidence, verification evidence, route-count delta, and remaining live-edge
+  evidence boundary after context compaction.
+
 - 2026-06-28: Migrated the policy violation work-order creation route into the
   Cloudflare/Hono API Worker in commit `c19213a`. `POST
   /api/enterprise/compliance/violations/work-orders` is production-disabled by
