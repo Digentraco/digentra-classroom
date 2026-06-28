@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the SSO claims evaluation write route into the
+  Cloudflare/Hono API Worker in commit `e2743b2`. `POST
+  /api/enterprise/security/sso-claims/evaluate` is production-disabled by
+  `ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL=false`, refuses tenant-data
+  Hyperdrive cache, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, requires `security.manage`, validates an
+  exact bounded JSON body with only `email` and `claims` before PostgreSQL,
+  rejects raw `id_token` top-level payloads, sets tenant RLS context, locks
+  tenant settings with `FOR UPDATE`, locks digest-verified SSO claim-mapping
+  operational rows with `FOR UPDATE OF records`, evaluates allowed domains and
+  enabled SSO claim mappings from PostgreSQL authority, returns no raw or
+  normalized claim values (`normalizedClaims: {}`), and appends sealed
+  `sso.claims.evaluated` audit evidence with safe metadata in the same
+  transaction. Mapping, permission, and audit failures roll back without
+  leaking the Hyperdrive connection string or token material. Verification:
+  `npm run test:unit -- cloudflare/api-worker.test.ts` passed 741/741,
+  `npm run test:unit -- server/api/enterpriseGovernanceRoutes.test.ts
+  src/features/enterprise/enterpriseApiAuth.test.ts` passed 6/6, `npm run
+  verify:cloudflare-api-worker -- --json` passed 7/7 with 141 canonical routes,
+  116 Worker declarations, 119 effective Worker routes, 112
+  Express-equivalent routes moved, 44 moved POST routes, and 29 missing write
+  routes, `npm run typecheck -- --pretty false` passed, `npm run lint` passed,
+  `npm audit --audit-level=moderate` reported 0 vulnerabilities, and `git diff
+  --check` passed. No Cloudflare deployment, production flag enablement, live
+  Hyperdrive probe, or protected live edge/session-authority evidence was
+  performed for this route yet.
+
 - 2026-06-28: Docs commit `b33c752` records the `dbe1aaf` risk remediation
   plan Worker write-model migration across the Cloudflare production runbook,
   production readiness gap report, hardening ledger, and security baseline. The

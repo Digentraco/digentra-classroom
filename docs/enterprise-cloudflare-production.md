@@ -140,7 +140,8 @@ The first database-backed Worker migration slices are
 `POST /api/enterprise/assignments/:id/submissions`, and
 `POST /api/enterprise/reports/exports`, and
 `POST /api/enterprise/compliance/violations/:id/acknowledge`, and
-`POST /api/enterprise/customer-success/health-review`.
+`POST /api/enterprise/customer-success/health-review`, and
+`POST /api/enterprise/security/sso-claims/evaluate`.
 They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, open a per-request client, start a
 transaction, set PostgreSQL RLS context with
@@ -315,7 +316,16 @@ plans from PostgreSQL risk-register read models, create deterministic SHA-256
 admin notification ids, append sealed `risk.remediation_plan.created` audit
 evidence, roll back on notification or audit persistence failure, and refresh
 frontend/mobile state through the canonical PostgreSQL snapshot after the
-narrow Worker result; data retention runs require `data.manage`, validate
+narrow Worker result; SSO claims evaluation writes require `security.manage`,
+validate an exact bounded `email` plus `claims` body before PostgreSQL, reject
+top-level token material, validate the presented session against PostgreSQL
+`enterprise_sessions`, lock tenant security settings with `FOR UPDATE`, lock
+digest-verified `sso_claim_mapping` operational rows with `FOR UPDATE OF
+records`, evaluate allowed email domains and enabled SSO claim mappings from
+PostgreSQL authority, return no raw or normalized claim values, append sealed
+`sso.claims.evaluated` audit evidence with only safe metadata, and roll back on
+mapping, authorization, or audit failure; data retention runs require
+`data.manage`, validate
 bounded retention mode bodies
 before PostgreSQL, lock tenant security policy settings with `FOR UPDATE`,
 compute cutoff summaries from live PostgreSQL tenant data, preserve

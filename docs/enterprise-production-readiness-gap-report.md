@@ -139,6 +139,25 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `e2743b2` moved
+  `POST /api/enterprise/security/sso-claims/evaluate` into the Cloudflare/Hono
+  API Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL=false` in production config,
+  refuses tenant-data Hyperdrive query caching, validates session authority
+  against PostgreSQL `enterprise_sessions`, requires `security.manage`,
+  validates only bounded `email` and `claims` request bodies before PostgreSQL,
+  rejects raw top-level token material, locks tenant settings and
+  digest-verified SSO claim mappings, evaluates allowed domains and enabled
+  mapping authority from PostgreSQL, returns no raw or normalized claim values,
+  appends sealed `sso.claims.evaluated` audit evidence in the same transaction,
+  and rolls back on mapping, authorization, or audit persistence failure. The
+  local contract now reports 141 canonical routes, 116 Worker declarations, 119
+  effective Worker routes, 112 Express-equivalent routes moved, 44 moved POST
+  routes, and 29 missing write routes. Remaining closure is unchanged: no
+  production flag enablement, external Worker deploy, live Hyperdrive probe, or
+  protected live edge/session authority evidence has been captured for this
+  route yet.
+
 - 2026-06-28: Commit `dbe1aaf` moved
   `POST /api/enterprise/risk-register/remediation-plan` into the
   Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by
