@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the SSO configuration update write route into the
+  Cloudflare/Hono API Worker as IMPL-013 (`1bb12c2`). `PATCH
+  /api/enterprise/sso` is now production-disabled by default behind
+  `ENABLE_WORKER_SSO_WRITE_MODEL`, refuses enabled tenant-data Hyperdrive cache,
+  missing Hyperdrive bindings, missing tenant headers, invalid JSON/content
+  types, unknown body fields, unsupported SSO providers/statuses, missing
+  session authority, and missing `security.manage` before durable mutation. The
+  Worker transaction sets tenant RLS context, validates the presented session
+  token hash against PostgreSQL `enterprise_sessions`, locks the tenant settings
+  row with `FOR UPDATE`, persists an allow-listed
+  `enterprise_tenants.settings.sso` payload, fail-closed validates the persisted
+  SSO readback, and appends sealed `sso.updated` audit metadata before commit.
+  SSO status handling is aligned to the domain model
+  (`not_connected`/`connected`/`needs_attention`) so Worker read models do not
+  misclassify Worker-written SSO settings. The frontend SSO API adapter now
+  hydrates snapshot-less Worker mutation results from the previous snapshot and
+  rejects malformed or secret-bearing SSO result payloads. Focused coverage now
+  includes disabled, cache, Hyperdrive, tenant, body, session, permission,
+  success/allow-list, and rollback cases for the route plus frontend hydration
+  coverage; focused Vitest passed 539/539, `npm run verify:cloudflare-api-worker`
+  passed with 141 canonical routes, 84 moved routes, and 57 missing write
+  routes, `npm run typecheck -- --pretty false`, `npm run lint`, and
+  `git diff --check` passed. No Cloudflare deployment, production flag
+  enablement, live Hyperdrive probe, or external mutation was performed.
+
 - 2026-06-28: Migrated the organization unit update write route into the
   Cloudflare/Hono API Worker as IMPL-012 (`bec0842`). `PATCH
   /api/enterprise/organization-units/:id` is now production-disabled by default
