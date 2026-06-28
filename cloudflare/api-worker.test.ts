@@ -81,6 +81,7 @@ const env = {
   ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL: "false",
   ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL: "false",
+  ENABLE_WORKER_POLICY_VIOLATION_WORK_ORDER_WRITE_MODEL: "false",
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL: "false",
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL: "false",
   ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL: "false",
@@ -1920,6 +1921,21 @@ function policyViolationStatusPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_POLICY_VIOLATION_STATUS_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function policyViolationWorkOrderPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_POLICY_VIOLATION_WORK_ORDER_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_POLICY_VIOLATION_WORK_ORDER_WRITE_MODEL: "true",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -4925,6 +4941,51 @@ function snapshotImplementationLifecycleRows(input: {
   ];
 }
 
+function snapshotResponseRows(
+  sessionProof: WorkerSessionProofFixture,
+  overrides: Partial<Parameters<typeof fakePostgresClient>[0]> = {}
+): Parameters<typeof fakePostgresClient>[0] {
+  return {
+    snapshotAnalyticsRows: [
+      sealedAnalyticsRow({
+        payload: snapshotAnalyticsPayload()
+      })
+    ],
+    snapshotApprovalRows: [snapshotApprovalOperationalRow()],
+    snapshotAssignmentRows: [snapshotAssignmentCoreRow()],
+    snapshotClassroomRows: [snapshotClassroomCoreRow()],
+    snapshotCompliancePolicyRows: [snapshotCompliancePolicyOperationalRow()],
+    snapshotCurriculumStandardRows: [snapshotCurriculumStandardOperationalRow()],
+    snapshotIntegrationRows: [snapshotIntegrationCoreRow()],
+    snapshotInvitationRows: [snapshotInvitationCoreRow()],
+    snapshotLmsSyncRunRows: [snapshotLmsSyncRunOperationalRow()],
+    snapshotSsoClaimMappingRows: [snapshotSsoClaimMappingOperationalRow()],
+    snapshotIdpDirectoryRows: snapshotIdpDirectoryOperationalRows(),
+    snapshotRosterRows: snapshotRosterOperationalRows(),
+    snapshotOperationsEvidenceRows: snapshotOperationsEvidenceOperationalRows(),
+    snapshotComplianceEvidenceRows: snapshotComplianceEvidenceOperationalRows(),
+    snapshotDataGovernanceBillingRows: snapshotDataGovernanceBillingOperationalRows(),
+    snapshotOperationalWorkflowRows: snapshotOperationalWorkflowRows(),
+    snapshotImplementationLifecycleRows: snapshotImplementationLifecycleRows(),
+    snapshotOrganizationUnitRows: [snapshotOrganizationUnitCoreRow()],
+    snapshotPolicyDecisionRows: [snapshotPolicyDecisionCoreRow()],
+    snapshotPolicyViolationRows: [snapshotPolicyViolationOperationalRow()],
+    snapshotResourceRows: [snapshotResourceCoreRow()],
+    snapshotRolePermissionRows: snapshotRolePermissionOperationalRows(),
+    snapshotSessionRows: [snapshotSessionRow(sessionProof)],
+    snapshotStudentSubmissionRows: [snapshotStudentSubmissionCoreRow()],
+    snapshotTemplateRows: [snapshotTemplateCoreRow()],
+    snapshotTenantCoreRows: [snapshotTenantCoreRow()],
+    snapshotUserRows: [
+      snapshotRootUserRow(),
+      snapshotTeacherUserRow(),
+      snapshotStudentUserRow()
+    ],
+    sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+    ...overrides
+  };
+}
+
 function sealedUsageOperationalRow(input: {
   externalKey: string;
   payload: Record<string, unknown>;
@@ -5156,6 +5217,7 @@ function fakePostgresClient(input: {
   failClassroomCreateInsert?: boolean;
   failStudentCreateInsert?: boolean;
   failTeacherSeatCreateInsert?: boolean;
+  failPolicyViolationWorkOrderOperationalInsert?: boolean;
   failPolicyViolationStatusOperationalUpdate?: boolean;
   failImplementationChecklistOperationalUpdate?: boolean;
   failRosterImportIssueStatusOperationalUpdate?: boolean;
@@ -5343,6 +5405,7 @@ function fakePostgresClient(input: {
   invitationRevokeRows?: QueryResultRow[];
   invitationRevokeUpdateRows?: QueryResultRow[];
   policyViolationStatusRows?: QueryResultRow[];
+  policyViolationWorkOrderRows?: QueryResultRow[];
   implementationChecklistStatusRows?: QueryResultRow[];
   rosterImportIssueStatusRows?: QueryResultRow[];
   adminNotificationStatusRows?: QueryResultRow[];
@@ -6251,6 +6314,14 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
         throw new Error("simulated policy violation status operational update failure");
+      }
+
+      if (
+        input.failPolicyViolationWorkOrderOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "launch_work_order"
+      ) {
+        throw new Error("simulated policy violation work-order operational insert failure");
       }
 
       if (
@@ -8666,6 +8737,16 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.policyViolationStatusRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'policy_violation'") &&
+        text.includes("$2::text[]") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.policyViolationWorkOrderRows ?? []
         };
       }
 
@@ -34211,6 +34292,360 @@ describe("Cloudflare API Worker", () => {
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker policy violation work-order creation disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/compliance/violations/work-orders", {
+        body: JSON.stringify({
+          violationIds: ["policy_violation_resource_ela"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_policy_violation_work_order_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker policy violation work-order bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/compliance/violations/work-orders", {
+        body: JSON.stringify({
+          note: "x".repeat(501),
+          webhookSecret: "raw-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      policyViolationWorkOrderPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("creates Worker policy violation work orders through Hyperdrive with sealed audit and snapshot response", async () => {
+    const violationId = "policy_violation_resource_ela";
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const expectedOrganizationUnitUuid = legacyIdToUuid(
+      "enterprise_organization_unit",
+      "org_district_northview"
+    );
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T17:45:00.000Z";
+    const writerClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_policy_violation_work_order_audit_hash"
+        }
+      ],
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              autoReviewEnabled: true,
+              dueSoonHours: 24,
+              escalateOverdueHours: 24,
+              notifyOnDueSoon: true,
+              notifyOnOverdue: true
+            }
+          }
+        }
+      ],
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      launchWorkOrderOrganizationUnitUuidRows: [
+        {
+          organization_unit_uuid: expectedOrganizationUnitUuid
+        }
+      ],
+      launchWorkOrderRows: [],
+      policyViolationWorkOrderRows: [
+        snapshotPolicyViolationOperationalRow({
+          externalKey: violationId,
+          payload: {
+            action: "resource.generate",
+            actorId: "teacher_northview_001",
+            actorName: "Ava Teacher",
+            createdAt: "2026-06-21T10:00:45.000Z",
+            decisionId: "policy_decision_resource_ela",
+            entityId: "resource_ela_central_idea",
+            entityType: "resource",
+            id: violationId,
+            reasons: ["Generated resource requires curriculum lead review."],
+            severity: "warning",
+            status: "open",
+            tenantId: "tenant_northview"
+          }
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const snapshotClient = fakePostgresClient(
+      snapshotResponseRows(sessionProof, {
+        snapshotPolicyViolationRows: [
+          snapshotPolicyViolationOperationalRow({
+            externalKey: violationId
+          })
+        ]
+      })
+    );
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/compliance/violations/work-orders", {
+        body: JSON.stringify({
+          note: "Create remediation plan.",
+          violationIds: [violationId]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-policy-work-order",
+          "X-Digentra-Request-Id": "req_policy_violation_work_order_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      policyViolationWorkOrderPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        queue: Record<string, unknown>;
+        skippedViolationIds: string[];
+        snapshot: Record<string, unknown>;
+        workOrders: Array<Record<string, unknown>>;
+      };
+      success: boolean;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const operationalWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const launchWorkOrderWrite = operationalWrites.find((call) => call.values?.[3] === "launch_work_order");
+    const notificationWrite = operationalWrites.find((call) => call.values?.[3] === "admin_notification");
+    const workOrderPayload = launchWorkOrderWrite?.values?.[15] as Record<string, unknown>;
+    const auditWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(201);
+    expect(body.success).toBe(true);
+    expect(body.result.workOrders).toHaveLength(1);
+    expect(body.result.workOrders[0]).toMatchObject({
+      category: "policy_remediation",
+      description: "Create remediation plan. Generated resource requires curriculum lead review.",
+      dueAt: "2026-06-27T17:45:00.000Z",
+      organizationUnitId: "org_district_northview",
+      ownerUserId: "user_admin",
+      priority: "high",
+      sourcePolicyViolationId: violationId,
+      status: "open",
+      tenantId: "tenant_northview",
+      title: "Remediate policy violation: resource.generate",
+      updatedAt: now
+    });
+    expect(body.result.skippedViolationIds).toEqual([]);
+    expect(body.result.queue).toMatchObject({
+      total: 1,
+      urgent: 0,
+      visibleScope: "tenant"
+    });
+    expect(body.result.snapshot).toMatchObject({
+      tenant: {
+        id: "tenant_northview"
+      }
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      1,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      2,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(writerCalls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerCalls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(writerCalls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(writerCalls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(writerCalls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["owner"],
+      "security.manage"
+    ]);
+    expect(writerCalls.some((call) =>
+      {
+        const requestedIds = call.values?.[1];
+
+        return (
+          call.text.includes("record_type = 'policy_violation'") &&
+          call.text.includes("$2::text[]") &&
+          call.text.includes("FOR UPDATE") &&
+          Array.isArray(requestedIds) &&
+          requestedIds[0] === violationId
+        );
+      }
+    )).toBe(true);
+    expect(writerCalls.some((call) =>
+      call.text.includes("record_type = 'launch_work_order'") &&
+      call.text.includes("FOR UPDATE OF records")
+    )).toBe(true);
+    expect(operationalWrites.map((call) => call.values?.[3])).toEqual([
+      "launch_work_order",
+      "admin_notification"
+    ]);
+    expect(launchWorkOrderWrite?.values?.[7]).toBe(expectedOrganizationUnitUuid);
+    expect(workOrderPayload).toMatchObject({
+      dueAt: "2026-06-27T17:45:00.000Z",
+      id: expect.stringMatching(/^launch_work_order_policy_policy_violation_resource_ela_/),
+      priority: "high",
+      sourcePolicyViolationId: violationId,
+      tenantId: "tenant_northview"
+    });
+    expect(launchWorkOrderWrite?.values?.[16]).toBe(
+      operationalRecordPayloadDigest(workOrderPayload)
+    );
+    expect(notificationWrite?.values?.[3]).toBe("admin_notification");
+    expect(auditWrites.map((call) => call.values?.[5])).toEqual([
+      "policy.violation.work_orders.created",
+      "launch.work_order.created"
+    ]);
+    expect(auditWrites[0]?.values?.[10]).toEqual({
+      created: 1,
+      skipped: 0,
+      violationIds: violationId
+    });
+    expect(auditWrites[1]?.values?.[10]).toMatchObject({
+      category: "policy_remediation",
+      dueAt: "2026-06-27T17:45:00.000Z",
+      priority: "high",
+      sourcePolicyViolationId: violationId,
+      status: "open"
+    });
+    expect(writerSql.at(-1)).toBe("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(snapshotClient.calls.some((call) =>
+      call.text.includes("SELECT id::text AS id, external_key, name, status, plan")
+    )).toBe(true);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker policy violation work-order creation when persistence fails", async () => {
+    const violationId = "policy_violation_resource_ela";
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failPolicyViolationWorkOrderOperationalInsert: true,
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      launchWorkOrderOrganizationUnitUuidRows: [
+        {
+          organization_unit_uuid: legacyIdToUuid(
+            "enterprise_organization_unit",
+            "org_district_northview"
+          )
+        }
+      ],
+      launchWorkOrderRows: [],
+      policyViolationWorkOrderRows: [
+        snapshotPolicyViolationOperationalRow({
+          externalKey: violationId
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T17:50:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/compliance/violations/work-orders", {
+        body: JSON.stringify({
+          violationIds: [violationId]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_policy_violation_work_order_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      policyViolationWorkOrderPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "policy_violation_work_order_unavailable",
+      requestId: "req_policy_violation_work_order_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

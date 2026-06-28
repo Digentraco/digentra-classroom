@@ -106,6 +106,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL?: string;
+  ENABLE_WORKER_POLICY_VIOLATION_WORK_ORDER_WRITE_MODEL?: string;
   ENABLE_WORKER_POLICY_VIOLATION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL?: string;
@@ -254,6 +255,7 @@ type ApiWorkerConfig = {
   studentCreateWriteModelEnabled: boolean;
   teacherSeatCreateWriteModelEnabled: boolean;
   progressAnalyticsReadModelEnabled: boolean;
+  policyViolationWorkOrderWriteModelEnabled: boolean;
   policyViolationStatusWriteModelEnabled: boolean;
   procurementReadinessReadModelEnabled: boolean;
   riskRegisterReadModelEnabled: boolean;
@@ -1919,6 +1921,10 @@ type WorkerPolicyViolation = {
 type WorkerPolicyViolationStatusInput = {
   resolutionNote?: string;
   status: Exclude<PolicyViolationStatus, "open">;
+};
+type WorkerPolicyViolationWorkOrdersInput = {
+  note?: string;
+  violationIds?: string[];
 };
 
 type WorkerCompliancePolicyRuleVersion = {
@@ -7649,6 +7655,18 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const policyViolationsForWorkOrdersForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.severity, records.payload, records.payload_sha256,
+  records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'policy_violation'
+  AND ($2::text[] IS NULL OR records.external_key = ANY($2::text[]))
+  AND records.deleted_at IS NULL
+ORDER BY records.order_index ASC NULLS LAST, records.updated_at DESC, records.external_key ASC
+FOR UPDATE
+`;
 const compliancePolicyRuleForUpdateSql = `
 SELECT records.external_key, records.record_type, records.status, records.title,
   records.severity, records.payload, records.payload_sha256,
@@ -8888,6 +8906,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     progressAnalyticsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL,
+      false
+    ),
+    policyViolationWorkOrderWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_POLICY_VIOLATION_WORK_ORDER_WRITE_MODEL,
       false
     ),
     policyViolationStatusWriteModelEnabled: boolEnabled(
@@ -11855,6 +11877,71 @@ async function policyViolationStatusInputFromRequest(
       ? { resolutionNote: resolutionNote.trim() }
       : {}),
     status: parsed.status
+  };
+}
+
+async function policyViolationWorkOrdersInputFromRequest(
+  request: Request
+): Promise<WorkerPolicyViolationWorkOrdersInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) => key !== "violationIds" && key !== "note")
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (parsed.violationIds !== undefined) {
+    if (!Array.isArray(parsed.violationIds) || parsed.violationIds.length > 100) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+  }
+
+  const violationIds = Array.isArray(parsed.violationIds)
+    ? [...new Set(parsed.violationIds.map((value) => {
+        if (typeof value !== "string") {
+          throw new WorkerAuthorizationError(400, "invalid_request_body");
+        }
+
+        const trimmed = value.trim();
+
+        if (!workerPathParamPattern.test(trimmed)) {
+          throw new WorkerAuthorizationError(400, "invalid_request_body");
+        }
+
+        return trimmed;
+      }))]
+    : undefined;
+  const note = launchWorkOrderUpdateSafeText(parsed.note, 500);
+
+  return {
+    ...(note ? { note } : {}),
+    ...(violationIds?.length ? { violationIds } : {})
   };
 }
 
@@ -36099,6 +36186,170 @@ function policyViolationStatusAuditMetadata(input: {
   };
 }
 
+function policyViolationWorkOrderUnit(input: {
+  authority: WorkerSessionAuthority;
+  organizationUnits: WorkerOrganizationUnit[];
+  violation: WorkerPolicyViolation;
+}): WorkerOrganizationUnit {
+  const entityUnit =
+    input.violation.entityType === "organization_unit" && input.violation.entityId
+      ? input.organizationUnits.find((unit) => unit.id === input.violation.entityId)
+      : undefined;
+  const actorUnit = input.authority.organizationUnitId
+    ? input.organizationUnits.find((unit) => unit.id === input.authority.organizationUnitId)
+    : undefined;
+  const districtUnit = input.organizationUnits.find((unit) => unit.type === "district");
+  const fallbackUnit = input.organizationUnits[0];
+  const unit = entityUnit ?? actorUnit ?? districtUnit ?? fallbackUnit;
+
+  if (!unit) {
+    throw new WorkerAuthorizationError(409, "policy_violation_work_order_scope_not_configured");
+  }
+
+  return unit;
+}
+
+function policyViolationWorkOrderPriority(
+  severity: PolicySeverity
+): LaunchWorkOrderPriority {
+  return severity === "critical"
+    ? "urgent"
+    : severity === "warning"
+      ? "high"
+      : "normal";
+}
+
+function policyViolationWorkOrderDueAt(input: {
+  nowMs: number;
+  priority: LaunchWorkOrderPriority;
+}): string {
+  const dueHours = input.priority === "urgent"
+    ? 24
+    : input.priority === "high"
+      ? 48
+      : 72;
+
+  return new Date(input.nowMs + dueHours * 60 * 60 * 1000).toISOString();
+}
+
+function buildWorkerPolicyViolationWorkOrder(input: {
+  authority: WorkerSessionAuthority;
+  note?: string;
+  now: string;
+  organizationUnits: WorkerOrganizationUnit[];
+  tenantExternalKey: string;
+  violation: WorkerPolicyViolation;
+}): LaunchWorkOrder {
+  const unit = policyViolationWorkOrderUnit({
+    authority: input.authority,
+    organizationUnits: input.organizationUnits,
+    violation: input.violation
+  });
+  const priority = policyViolationWorkOrderPriority(input.violation.severity);
+  const reason =
+    input.violation.reasons.join(" ") || "Policy violation requires administrator review.";
+  const nowMs = timestampMs(input.now) ?? Date.now();
+  const notificationId = `notification_policy_remediation_${input.violation.id}_${nowMs}_${crypto.randomUUID().slice(0, 8)}`;
+
+  return {
+    category: "policy_remediation",
+    createdAt: input.now,
+    description: input.note?.trim()
+      ? `${input.note.trim()} ${reason}`
+      : `${reason} Actor: ${input.violation.actorName}. Entity: ${input.violation.entityType}${input.violation.entityId ? ` ${input.violation.entityId}` : ""}.`,
+    dueAt: policyViolationWorkOrderDueAt({
+      nowMs,
+      priority
+    }),
+    id: `launch_work_order_policy_${input.violation.id}_${nowMs}_${crypto.randomUUID().slice(0, 8)}`,
+    organizationUnitId: unit.id,
+    organizationUnitName: unit.name,
+    ownerName: input.authority.userName,
+    ownerUserId: input.authority.userExternalKey,
+    priority,
+    sourceNotificationId: notificationId,
+    sourcePolicyViolationId: input.violation.id,
+    status: "open",
+    tenantId: input.tenantExternalKey,
+    title: `Remediate policy violation: ${input.violation.action}`,
+    updatedAt: input.now
+  };
+}
+
+function workerPolicyViolationWorkOrderNotification(input: {
+  now: string;
+  tenantExternalKey: string;
+  workOrder: LaunchWorkOrder;
+}): WorkerAdminNotification {
+  return {
+    category: "security",
+    createdAt: input.now,
+    entityId: input.workOrder.id,
+    entityType: "launch_work_order",
+    id: input.workOrder.sourceNotificationId ??
+      `notification_policy_remediation_${input.workOrder.id}`,
+    message: input.workOrder.description,
+    severity: input.workOrder.priority === "urgent" ? "critical" : "warning",
+    status: "unread",
+    tenantId: input.tenantExternalKey,
+    title: input.workOrder.title
+  };
+}
+
+function selectWorkerPolicyViolationsForWorkOrders(input: {
+  existingWorkOrders: LaunchWorkOrder[];
+  requestedViolationIds?: Set<string>;
+  violations: WorkerPolicyViolation[];
+}): {
+  skippedViolationIds: string[];
+  violationsToCreate: WorkerPolicyViolation[];
+} {
+  const requestedViolationIds = input.requestedViolationIds ?? new Set<string>();
+  const openViolations = input.violations.filter(
+    (violation) =>
+      violation.status === "open" &&
+      (!requestedViolationIds.size || requestedViolationIds.has(violation.id))
+  );
+  const activeViolationWorkOrderIds = new Set(
+    input.existingWorkOrders
+      .filter((workOrder) => workOrder.status !== "completed" && workOrder.sourcePolicyViolationId)
+      .map((workOrder) => workOrder.sourcePolicyViolationId)
+  );
+
+  return {
+    skippedViolationIds: openViolations
+      .filter((violation) => activeViolationWorkOrderIds.has(violation.id))
+      .map((violation) => violation.id),
+    violationsToCreate: openViolations.filter(
+      (violation) => !activeViolationWorkOrderIds.has(violation.id)
+    )
+  };
+}
+
+function policyViolationWorkOrdersCreatedAuditMetadata(input: {
+  skippedViolationIds: string[];
+  violationsToCreate: WorkerPolicyViolation[];
+  workOrders: LaunchWorkOrder[];
+}): Record<string, string | number | boolean | null> {
+  return {
+    created: input.workOrders.length,
+    skipped: input.skippedViolationIds.length,
+    violationIds: input.violationsToCreate.map((violation) => violation.id).join(",")
+  };
+}
+
+function policyViolationWorkOrderCreatedAuditMetadata(
+  workOrder: LaunchWorkOrder
+): Record<string, string | number | boolean | null> {
+  return {
+    category: workOrder.category,
+    dueAt: workOrder.dueAt,
+    priority: workOrder.priority,
+    sourcePolicyViolationId: workOrder.sourcePolicyViolationId ?? null,
+    status: workOrder.status
+  };
+}
+
 function customerSuccessMilestoneRecordWrite(input: {
   externalKey: string;
   occurredAt: string;
@@ -36854,6 +37105,217 @@ async function updatePolicyViolationStatusInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "policy_violation_status_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function createPolicyViolationWorkOrdersInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerPolicyViolationWorkOrdersInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  queue: LaunchWorkOrderQueueSummary;
+  skippedViolationIds: string[];
+  workOrders: LaunchWorkOrder[];
+}> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    if (!canManageAllLaunchWorkOrdersForAuthority(authority)) {
+      throw new WorkerAuthorizationError(403, "policy_violation_work_order_scope_denied");
+    }
+
+    const requestedViolationIds = new Set(input.requestBody.violationIds ?? []);
+    const requestedViolationIdList = requestedViolationIds.size
+      ? [...requestedViolationIds]
+      : null;
+    const organizationUnitResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
+      tenantUuid
+    ]);
+    const policyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
+    const violationResult = await client.query(policyViolationsForWorkOrdersForUpdateSql, [
+      tenantUuid,
+      requestedViolationIdList
+    ]);
+    const workOrderResult = await client.query(launchWorkOrderSlaReviewForUpdateSql, [
+      tenantUuid
+    ]);
+    const organizationUnits = organizationUnitResult.rows.map(workerOrganizationUnitFromRow);
+    const existingWorkOrders = workOrderResult.rows.map((row) =>
+      launchWorkOrderFromRow(launchWorkOrderRowFromQueryRow(row), input.tenantExternalKey)
+    );
+    const policyViolations = await Promise.all(
+      violationResult.rows.map((row) =>
+        policyViolationFromRow(row as UsageOperationalRecordRow, input.tenantExternalKey)
+      )
+    );
+    const { skippedViolationIds, violationsToCreate } =
+      selectWorkerPolicyViolationsForWorkOrders({
+        existingWorkOrders,
+        requestedViolationIds,
+        violations: policyViolations
+      });
+    const nowIso = input.now.toISOString();
+    const workOrders = violationsToCreate.map((violation) =>
+      buildWorkerPolicyViolationWorkOrder({
+        authority,
+        note: input.requestBody.note,
+        now: nowIso,
+        organizationUnits,
+        tenantExternalKey: input.tenantExternalKey,
+        violation
+      })
+    );
+    const notifications = workOrders.map((workOrder) =>
+      workerPolicyViolationWorkOrderNotification({
+        now: nowIso,
+        tenantExternalKey: input.tenantExternalKey,
+        workOrder
+      })
+    );
+
+    for (const workOrder of workOrders) {
+      const organizationUnitUuid = await resolveLaunchWorkOrderOrganizationUnitUuid({
+        client,
+        organizationUnitId: workOrder.organizationUnitId,
+        tenantUuid
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        organizationUnitUuid,
+        record: workerLaunchWorkOrderRecordWrite({
+          occurredAt: nowIso,
+          workOrder
+        }),
+        tenantUuid
+      });
+    }
+
+    for (const notification of notifications) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerAdminNotificationRecordWrite({
+          notification,
+          occurredAt: nowIso
+        }),
+        tenantUuid
+      });
+    }
+
+    if (workOrders.length) {
+      await appendWorkerAuditLogEntry({
+        action: "policy.violation.work_orders.created",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: input.tenantExternalKey,
+        entityType: "enterprise",
+        metadata: policyViolationWorkOrdersCreatedAuditMetadata({
+          skippedViolationIds,
+          violationsToCreate,
+          workOrders
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      for (const workOrder of workOrders) {
+        await appendWorkerAuditLogEntry({
+          action: "launch.work_order.created",
+          authority,
+          client,
+          createdAt: input.now,
+          entityId: workOrder.id,
+          entityType: "launch_work_order",
+          metadata: policyViolationWorkOrderCreatedAuditMetadata(workOrder),
+          request: input.request,
+          requestId: input.requestId,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        });
+      }
+    }
+
+    const queue = buildLaunchWorkOrderQueueSummary({
+      authority,
+      organizationUnits,
+      policy: launchOperationsPolicyFromRow(policyResult.rows[0]),
+      tenantExternalKey: input.tenantExternalKey,
+      workOrders: [...workOrders, ...existingWorkOrders]
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      queue,
+      skippedViolationIds,
+      workOrders
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "policy_violation_work_order_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "policy_violation_work_order_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -52957,6 +53419,44 @@ async function handleAiOutboxDispatchQueueBatch(input: {
   }
 }
 
+async function readEnterpriseSnapshotForWorkerResponse(input: {
+  audience: string;
+  connectionString: string;
+  dependencies: ApiWorkerDependencies;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<ReturnType<typeof enterpriseSnapshotFromCoreAuthority>> {
+  const snapshotAuthority = await readEnterpriseSnapshotCoreAuthorityFromPostgres({
+    audience: input.audience,
+    connectionString: input.connectionString,
+    dependencies: {
+      assertPermission: assertWorkerPermission,
+      assertTokenMatchesSessionAuthority,
+      createAuthorizationError(
+        status: 400 | 401 | 403 | 404 | 409 | 503,
+        code: string
+      ) {
+        return new WorkerAuthorizationError(status, code);
+      },
+      createPostgresClient: input.dependencies.createPostgresClient,
+      errorType: safeErrorType,
+      logError(entry) {
+        console.error(JSON.stringify(entry));
+      },
+      readSessionAuthority: readWorkerSessionAuthority,
+      requestSessionProof,
+      serviceName,
+      sessionTokenHash: workerSessionTokenHash,
+      sessionTokenPayload: workerSessionTokenPayload,
+      tenantExternalKeyToUuid: workerLegacyIdToUuid
+    },
+    request: input.request,
+    tenantExternalKey: input.tenantExternalKey
+  });
+
+  return enterpriseSnapshotFromCoreAuthority(snapshotAuthority);
+}
+
 function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWorkerDependencies) {
   const app = new Hono<{
     Bindings: ApiWorkerBindings;
@@ -58506,6 +59006,113 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "policy_violation_status_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/compliance/violations/work-orders", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.policyViolationWorkOrderWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_policy_violation_work_order_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await policyViolationWorkOrdersInputFromRequest(c.req.raw);
+      const result = await createPolicyViolationWorkOrdersInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result: {
+            ...result,
+            snapshot
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "policy_violation_work_order_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "policy_violation_work_order_unavailable",
           requestId,
           success: false
         },
