@@ -139,6 +139,27 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `5c199bf` moved
+  `POST /api/enterprise/district-launch-console/actions` into the
+  Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL=false` in production
+  config, refuses tenant-data Hyperdrive query caching, validates session
+  authority against PostgreSQL `enterprise_sessions`, requires
+  `implementation.manage`, validates only bounded `action`, `organizationUnitId`,
+  and `note` request bodies before PostgreSQL, locks the target organization
+  unit, rejects archived or out-of-scope units, reads organization-unit scope
+  from PostgreSQL authority, persists activate/pause status changes, writes
+  digest-sealed `launch_work_order` plus optional `admin_notification`
+  operational records, appends sealed action and work-order audit evidence in
+  one transaction, rolls back on operational or audit persistence failure, and
+  hydrates the success response from PostgreSQL snapshot and district launch
+  console read models. The local contract now reports 141 canonical routes, 120
+  Worker declarations, 123 effective Worker routes, 116 Express-equivalent
+  routes moved, 48 moved POST routes, and 25 missing write routes. Remaining
+  closure is unchanged: no production flag enablement, external Worker deploy,
+  live Hyperdrive probe, or protected live edge/session authority evidence has
+  been captured for this route yet.
+
 - 2026-06-28: Commit `c19213a` moved
   `POST /api/enterprise/compliance/violations/work-orders` into the
   Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by

@@ -709,3 +709,26 @@ appends sealed `policy.violation.work_orders.created` and
 `launch.work_order.created` audit evidence, and rolls back the whole
 transaction on audit or persistence failure. The current local contract reports
 26 remaining write routes after this migration.
+
+## District Launch Unit Action Worker Write Model
+
+As of commit `5c199bf`,
+`POST /api/enterprise/district-launch-console/actions` is implemented in the API
+Worker behind
+`ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL=false`. Keep the flag
+disabled in production until protected deployment evidence, live Hyperdrive
+evidence, and live edge/session authority evidence are captured for the API
+Worker target.
+
+The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data
+Hyperdrive query caching, validates PostgreSQL session authority, requires
+`implementation.manage`, validates the bounded action, note, and
+organization-unit input before PostgreSQL, locks the target organization unit
+with `FOR UPDATE`, rejects archived or out-of-scope units, updates launch unit
+status for activate/pause actions, writes digest-sealed `launch_work_order` and
+optional `admin_notification` operational records, appends sealed
+`district_launch.unit_action` and `launch.work_order.created` audit evidence,
+and rolls back the whole transaction on audit or persistence failure. The
+success response is hydrated from PostgreSQL snapshot and district launch
+console read models. The current local contract reports 25 remaining write
+routes after this migration.

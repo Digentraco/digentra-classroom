@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the district launch unit action route into the
+  Cloudflare/Hono API Worker in commit `5c199bf`. `POST
+  /api/enterprise/district-launch-console/actions` is production-disabled by
+  `ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL=false`, refuses
+  tenant-data Hyperdrive cache, rejects oversized, non-JSON, unknown-field,
+  malformed action, malformed organization-unit id, or oversized note payloads
+  before PostgreSQL, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, requires `implementation.manage`, sets
+  tenant RLS context, locks the target organization unit with `FOR UPDATE`,
+  rejects archived or out-of-scope units, reads organization-unit scope from
+  PostgreSQL authority, updates launch unit status for activate/pause actions,
+  writes the digest-sealed `launch_work_order` and optional
+  `admin_notification` operational records, appends sealed
+  `district_launch.unit_action` plus `launch.work_order.created` audit evidence
+  in the same transaction, and rolls back on operational or audit persistence
+  failure. The success response hydrates from PostgreSQL snapshot and district
+  launch console read models instead of stale JSON. Verification: `npm test --
+  cloudflare/api-worker.test.ts` passed 757/757, `npm run
+  verify:cloudflare-api-worker -- --json` passed 7/7 with 141 canonical routes,
+  120 Worker declarations, 123 effective Worker routes, 116
+  Express-equivalent routes moved, 48 moved POST routes, and 25 missing write
+  routes, `npm run typecheck -- --pretty false` passed, and `git diff --check`
+  passed. No production flag enablement, external Worker deploy, live
+  Hyperdrive probe, or protected live edge/session-authority evidence was
+  performed for this route yet.
+
 - 2026-06-28: Docs commit `9ef3751` records the `c19213a` policy violation
   work-order creation Worker write-model migration across the Cloudflare
   production runbook, production readiness gap report, hardening ledger, and
@@ -12615,6 +12641,37 @@ context compaction.
   `missingWrites: 28`; full `npm run test:unit -- cloudflare/api-worker.test.ts`
   passed 745/745; `npm run typecheck -- --pretty false` passed; `npm run lint`
   passed; `npm audit --audit-level=moderate` reported 0 vulnerabilities; and
+  `git diff --check` passed.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/district-launch-console/actions` in commit
+  `5c199bf`. The route is production disabled by
+  `ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL=false` in Worker
+  config, rejects unsafe tenant-data Hyperdrive cache mode, missing Hyperdrive
+  binding, missing tenant header, invalid content types, invalid JSON,
+  oversized bodies, unexpected fields, malformed action values, malformed
+  organization-unit ids, and malformed notes before opening PostgreSQL. The
+  Worker transaction sets `app.tenant_id`, validates the presented session token
+  hash against PostgreSQL `enterprise_sessions` authority, requires
+  `implementation.manage`, locks the target organization unit with `FOR UPDATE`,
+  rejects archived or out-of-scope units, reads organization-unit scope from
+  PostgreSQL, updates unit status for activate/pause actions, writes the
+  `launch_work_order` and optional `admin_notification` through the canonical
+  `payload_sha256` operational-record upsert path, and appends sealed
+  `district_launch.unit_action` plus `launch.work_order.created` audit evidence
+  before commit. Audit or operational persistence failure rolls back without
+  leaking Hyperdrive connection strings or session material. The success
+  response rehydrates from PostgreSQL snapshot and district launch console read
+  models, so the route does not mask stale JSON state after mutation. Route
+  inventory after this slice: Express API 141 total (`GET` 44, write 97);
+  Worker/Hono declarations 120 total; Worker effective routes 123 total;
+  Express-equivalent routes moved 116 total (`GET` 44, write 72); Express
+  remaining 25 write routes. Verification before docs logging: targeted
+  `npm run test:unit -- cloudflare/api-worker.test.ts -t "applies Worker district launch unit actions"`
+  passed 1/1 with 756 unrelated tests skipped; full `npm test --
+  cloudflare/api-worker.test.ts` passed 757/757; `npm run
+  verify:cloudflare-api-worker -- --json` passed 7/7 and reported
+  `missingWrites: 25`; `npm run typecheck -- --pretty false` passed; and
   `git diff --check` passed.
 
 - 2026-06-28: Extended the Cloudflare API Worker write strangler migration
