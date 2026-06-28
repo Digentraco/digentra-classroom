@@ -33,7 +33,7 @@ context compaction.
 ## Latest Material Update
 
 - 2026-06-28: Migrated the organization-unit creation write route into the
-  Cloudflare/Hono API Worker as IMPL-019. `POST
+  Cloudflare/Hono API Worker as IMPL-019 (`62e2391`). `POST
   /api/enterprise/organization-units` is now production-disabled by default
   behind `ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL`, refuses enabled
   tenant-data Hyperdrive cache, missing Hyperdrive bindings, missing tenant
