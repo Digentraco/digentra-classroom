@@ -17,7 +17,8 @@ import {
 } from "./api-worker/aiOutboxQueue";
 import {
   enterpriseSnapshotFromCoreAuthority,
-  readEnterpriseSnapshotCoreAuthorityFromPostgres
+  readEnterpriseSnapshotCoreAuthorityFromPostgres,
+  snapshotSsoClaimMappingsFromRows
 } from "./api-worker/snapshotReadModel";
 import { buildEnterpriseSessionRiskAssessment } from "../src/features/enterprise/enterpriseSessionSecurityPolicy";
 import {
@@ -109,6 +110,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL?: string;
   ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL?: string;
+  ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_REPORT_EXPORT_CREATE_WRITE_MODEL?: string;
@@ -254,6 +256,7 @@ type ApiWorkerConfig = {
   procurementReadinessReadModelEnabled: boolean;
   riskRegisterReadModelEnabled: boolean;
   riskRemediationPlanWriteModelEnabled: boolean;
+  ssoClaimsEvaluationWriteModelEnabled: boolean;
   reviewTaskQueueReadModelEnabled: boolean;
   renewalEvidenceReadModelEnabled: boolean;
   reportExportCreateWriteModelEnabled: boolean;
@@ -786,6 +789,23 @@ type WorkerSsoConfiguration = {
   status: EnterpriseTenantSsoStatus;
   enforcedForStaff: boolean;
   enforcedForStudents: boolean;
+};
+type WorkerSsoClaimValue = string | string[] | boolean | number;
+type WorkerSsoClaimMapping = ReturnType<typeof snapshotSsoClaimMappingsFromRows>[number];
+type WorkerEvaluateSsoClaimsInput = {
+  claims: Record<string, WorkerSsoClaimValue>;
+  email: string;
+};
+type WorkerSsoClaimsEvaluation = {
+  allowed: boolean;
+  assignedRoles: EnterpriseRole[];
+  blockReason?: string;
+  email: string;
+  matchedMappingIds: string[];
+  normalizedClaims: Record<string, never>;
+  organizationUnitId?: string;
+  organizationUnitName?: string;
+  tenantId: string;
 };
 type WorkerTenantStatus = "implementation" | "active" | "suspended";
 type WorkerTenantPlan = "pilot" | "school" | "district" | "enterprise";
@@ -5038,6 +5058,24 @@ WHERE tenant_id = $1
   AND deleted_at IS NULL
 ORDER BY order_index ASC, updated_at DESC, external_key ASC
 `;
+const ssoClaimsTenantSettingsForUpdateSql = `
+SELECT settings
+FROM enterprise_tenants
+WHERE id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+FOR UPDATE
+`;
+const ssoClaimsMappingsForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.payload,
+  records.payload_sha256, records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'sso_claim_mapping'
+  AND records.deleted_at IS NULL
+ORDER BY records.order_index ASC, records.updated_at DESC, records.external_key ASC
+FOR UPDATE OF records
+`;
 const ssoReadinessActiveStaffSessionsSql = `
 SELECT COUNT(DISTINCT staff_sessions.id)::int AS active_staff_sessions
 FROM enterprise_sessions staff_sessions
@@ -8818,6 +8856,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     riskRemediationPlanWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL,
+      false
+    ),
+    ssoClaimsEvaluationWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL,
       false
     ),
     reviewTaskQueueReadModelEnabled: boolEnabled(
@@ -12817,6 +12859,128 @@ async function ssoConfigurationInputFromRequest(
     status: parsed.status as EnterpriseTenantSsoStatus,
     enforcedForStaff: parsed.enforcedForStaff,
     enforcedForStudents: parsed.enforcedForStudents
+  };
+}
+
+const workerSsoEmailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const workerSsoSafeTextPattern = /^[^\u0000-\u001F\u007F]*$/;
+
+function workerSsoSafeText(value: unknown, maxLength: number): string {
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const text = value.trim();
+
+  if (text.length > maxLength || !workerSsoSafeTextPattern.test(text)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return text;
+}
+
+function workerSsoClaimValue(value: unknown): WorkerSsoClaimValue {
+  if (typeof value === "string") {
+    return workerSsoSafeText(value, 500);
+  }
+
+  if (Array.isArray(value)) {
+    if (value.length > 50) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    return value.map((item) => workerSsoSafeText(item, 500));
+  }
+
+  if (typeof value === "boolean") {
+    return value;
+  }
+
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+
+  throw new WorkerAuthorizationError(400, "invalid_request_body");
+}
+
+function workerSsoClaims(value: unknown): Record<string, WorkerSsoClaimValue> {
+  if (!isRecord(value)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const entries = Object.entries(value);
+
+  if (entries.length > 50) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const claims: Record<string, WorkerSsoClaimValue> = {};
+
+  for (const [rawKey, rawValue] of entries) {
+    const key = workerSsoSafeText(rawKey, 120);
+
+    if (!key) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    claims[key] = workerSsoClaimValue(rawValue);
+  }
+
+  return claims;
+}
+
+async function evaluateSsoClaimsInputFromRequest(
+  request: Request
+): Promise<WorkerEvaluateSsoClaimsInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 32_768) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 32_768) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (
+    !keys.includes("claims") ||
+    !keys.includes("email") ||
+    keys.some((key) => key !== "claims" && key !== "email")
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const email = workerSsoSafeText(parsed.email, 254).toLowerCase();
+
+  if (!workerSsoEmailPattern.test(email)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    claims: workerSsoClaims(parsed.claims),
+    email
   };
 }
 
@@ -45929,6 +46093,279 @@ function ssoConfigurationUpdatedAuditMetadata(
   };
 }
 
+function workerSsoDomain(value: string | undefined): string | undefined {
+  const normalized = value?.trim().toLowerCase().replace(/^@/, "");
+
+  return normalized || undefined;
+}
+
+function workerSsoClaimComparable(value: string): string {
+  return value.trim().toLowerCase();
+}
+
+function workerSsoClaimValueMatches(
+  value: WorkerSsoClaimValue | undefined,
+  matchValue: string
+): boolean {
+  if (value === undefined) {
+    return false;
+  }
+
+  const expected = workerSsoClaimComparable(matchValue);
+
+  if (Array.isArray(value)) {
+    return value.some((item) => workerSsoClaimComparable(item) === expected);
+  }
+
+  return workerSsoClaimComparable(String(value)) === expected;
+}
+
+function workerSsoAssignedRoles(
+  roles: EnterpriseRole[],
+  allowStudentAccess?: boolean
+): EnterpriseRole[] {
+  const normalizedRoles = Array.from(new Set(roles));
+
+  if (normalizedRoles.length === 0) {
+    throw new WorkerAuthorizationError(409, "sso_claim_mapping_roles_invalid");
+  }
+
+  if (normalizedRoles.includes("owner")) {
+    throw new WorkerAuthorizationError(409, "sso_claim_mapping_owner_role_invalid");
+  }
+
+  if (normalizedRoles.includes("student") && !allowStudentAccess) {
+    throw new WorkerAuthorizationError(409, "sso_claim_mapping_student_role_invalid");
+  }
+
+  return normalizedRoles;
+}
+
+function workerSsoMappingMatches(input: {
+  claims: Record<string, WorkerSsoClaimValue>;
+  email: string;
+  mapping: WorkerSsoClaimMapping;
+}): boolean {
+  if (input.mapping.status !== "enabled") {
+    return false;
+  }
+
+  if (input.mapping.matchType === "email_domain") {
+    const emailDomain = workerSsoDomain(input.email.split("@")[1]);
+
+    return Boolean(emailDomain && emailDomain === workerSsoDomain(input.mapping.matchValue));
+  }
+
+  const claimKey = input.mapping.claimKey ??
+    (input.mapping.matchType === "group" ? "groups" : undefined);
+
+  if (!claimKey) {
+    return false;
+  }
+
+  return workerSsoClaimValueMatches(input.claims[claimKey], input.mapping.matchValue);
+}
+
+async function readWorkerSsoClaimMappingsForEvaluation(input: {
+  client: PostgresClientLike;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<WorkerSsoClaimMapping[]> {
+  const result = await input.client.query(ssoClaimsMappingsForUpdateSql, [
+    input.tenantUuid
+  ]);
+
+  for (const row of result.rows) {
+    await assertOperationalRecordPayloadDigest(row as OperationalRecordDigestRow);
+  }
+
+  return snapshotSsoClaimMappingsFromRows({
+    rows: result.rows,
+    tenantExternalKey: input.tenantExternalKey
+  }).map((mapping) => ({
+    ...mapping,
+    assignedRoles: workerSsoAssignedRoles(mapping.assignedRoles, mapping.allowStudentAccess)
+  }));
+}
+
+function buildWorkerSsoClaimsEvaluation(input: {
+  mappings: WorkerSsoClaimMapping[];
+  policy: TenantSecurityPolicy;
+  requestBody: WorkerEvaluateSsoClaimsInput;
+  tenantExternalKey: string;
+}): WorkerSsoClaimsEvaluation {
+  const emailDomain = workerSsoDomain(input.requestBody.email.split("@")[1]);
+
+  if (!emailDomain) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedDomains = input.policy.allowedEmailDomains.map((domain) =>
+    domain.trim().toLowerCase()
+  );
+  const domainAllowed = allowedDomains.length === 0 || allowedDomains.includes(emailDomain);
+  const matchedMappings = domainAllowed
+    ? input.mappings.filter((mapping) =>
+        workerSsoMappingMatches({
+          claims: input.requestBody.claims,
+          email: input.requestBody.email,
+          mapping
+        })
+      )
+    : [];
+  const assignedRoles = Array.from(
+    new Set(matchedMappings.flatMap((mapping) => mapping.assignedRoles))
+  );
+  const organizationMapping = matchedMappings.find((mapping) => mapping.organizationUnitId);
+  const blockReason = !domainAllowed
+    ? "Email domain is not allowed for this tenant."
+    : !matchedMappings.length
+      ? "No enabled SSO claim mapping matched this identity."
+      : !assignedRoles.length
+        ? "Matched SSO claim mappings did not assign any roles."
+        : undefined;
+
+  return {
+    allowed: !blockReason,
+    assignedRoles,
+    ...(blockReason ? { blockReason } : {}),
+    email: input.requestBody.email,
+    matchedMappingIds: matchedMappings.map((mapping) => mapping.id),
+    normalizedClaims: {},
+    ...(organizationMapping?.organizationUnitId
+      ? { organizationUnitId: organizationMapping.organizationUnitId }
+      : {}),
+    ...(organizationMapping?.organizationUnitName
+      ? { organizationUnitName: organizationMapping.organizationUnitName }
+      : {}),
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function ssoClaimsEvaluatedAuditMetadata(
+  evaluation: WorkerSsoClaimsEvaluation
+): Record<string, string | number | boolean | null> {
+  return {
+    allowed: evaluation.allowed,
+    assignedRoles: evaluation.assignedRoles.join(","),
+    blockReason: evaluation.blockReason ?? null,
+    emailDomain: workerSsoDomain(evaluation.email.split("@")[1]) ?? "unknown",
+    matchedMappingCount: evaluation.matchedMappingIds.length
+  };
+}
+
+async function evaluateSsoClaimsInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerEvaluateSsoClaimsInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerSsoClaimsEvaluation> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantSettingsResult = await client.query(ssoClaimsTenantSettingsForUpdateSql, [
+      tenantUuid,
+      input.tenantExternalKey
+    ]);
+
+    if (tenantSettingsResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "tenant_not_found");
+    }
+
+    const mappings = await readWorkerSsoClaimMappingsForEvaluation({
+      client,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const evaluation = buildWorkerSsoClaimsEvaluation({
+      mappings,
+      policy: tenantSecurityPolicyFromRow(tenantSettingsResult.rows[0]),
+      requestBody: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "sso.claims.evaluated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: evaluation.matchedMappingIds[0] ?? "unmatched",
+      entityType: "sso_claim_mapping",
+      metadata: ssoClaimsEvaluatedAuditMetadata(evaluation),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return evaluation;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "sso_claims_evaluation_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "sso_claims_evaluation_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 function tenantPlanUpdatedAuditMetadata(
   plan: WorkerTenantPlanUpdate
 ): Record<string, string | number | boolean | null> {
@@ -59128,6 +59565,100 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "sso_configuration_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/security/sso-claims/evaluate", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.ssoClaimsEvaluationWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_sso_claims_evaluation_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await evaluateSsoClaimsInputFromRequest(c.req.raw);
+      const evaluation = await evaluateSsoClaimsInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        evaluation,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "sso_claims_evaluation_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "sso_claims_evaluation_unavailable",
           requestId,
           success: false
         },

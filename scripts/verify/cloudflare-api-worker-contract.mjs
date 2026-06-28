@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 30,
-  movedRoutes: 111,
+  missingWriteRoutes: 29,
+  movedRoutes: 112,
   total: 141,
-  workerDeclarations: 115,
-  workerEffectiveRoutes: 118,
+  workerDeclarations: 116,
+  workerEffectiveRoutes: 119,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 43,
+    POST: 44,
     PUT: 3
   }
 };
@@ -174,6 +174,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/sessions/:id/policy-exception-approvals",
   "POST /api/enterprise/sessions/:id/revoke",
   "POST /api/enterprise/risk-register/remediation-plan",
+  "POST /api/enterprise/security/sso-claims/evaluate",
   "PUT /api/enterprise/assignments/:id/rubric"
 ];
 
@@ -215,7 +216,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/security/idp-directory-sync/webhook/:jobId",
   "POST /api/enterprise/security/policy-readiness-hardening",
   "POST /api/enterprise/security/sso-claim-mappings",
-  "POST /api/enterprise/security/sso-claims/evaluate",
   "POST /api/enterprise/security/sso-hardening",
   "POST /api/generate-resource"
 ];
@@ -536,6 +536,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
     "ENABLE_WORKER_SSO_READINESS_READ_MODEL",
     "ENABLE_WORKER_SSO_WRITE_MODEL",
+    "ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL",
     "ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
     "ENABLE_WORKER_ASSIGNMENT_CREATE_WRITE_MODEL",
@@ -652,6 +653,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SSO_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SSO_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ASSIGNMENT_CREATE_WRITE_MODEL !== "false"
@@ -803,6 +805,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL,
       ssoReadinessReadModelEnabled: productionVars.ENABLE_WORKER_SSO_READINESS_READ_MODEL,
       ssoWriteModelEnabled: productionVars.ENABLE_WORKER_SSO_WRITE_MODEL,
+      ssoClaimsEvaluationWriteModelEnabled:
+        productionVars.ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL,
       userDeprovisionWriteModelEnabled:
         productionVars.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL,
       studentAssignmentsReadModelEnabled:
@@ -1150,6 +1154,14 @@ function checkApiWorkerSource(source) {
     "worker_risk_remediation_plan_write_model_route_disabled",
     "risk_register_unavailable",
     "risk_remediation_plan_unavailable",
+    "ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL",
+    "ssoClaimsTenantSettingsForUpdateSql",
+    "ssoClaimsMappingsForUpdateSql",
+    "evaluateSsoClaimsInputFromRequest",
+    "evaluateSsoClaimsInPostgres",
+    "worker_sso_claims_evaluation_write_model_route_disabled",
+    "sso.claims.evaluated",
+    "sso_claims_evaluation_unavailable",
     "ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL",
     "implementationReadinessReadModelSql",
     "implementationReadinessFromRow",
@@ -2212,6 +2224,10 @@ function checkApiWorkerTests(source) {
     "simulated risk remediation audit insert failure",
     "creates Worker risk remediation plans through tenant-scoped Hyperdrive transactions",
     "rolls back Worker risk remediation plans when audit persistence fails",
+    "worker_sso_claims_evaluation_write_model_route_disabled",
+    "simulated SSO claims evaluation audit insert failure",
+    "evaluates SSO claims through tenant-scoped Hyperdrive transactions",
+    "rolls back SSO claims evaluation when audit persistence fails",
     "simulated risk register operational read-model failure",
     "riskRegisterOperationalRows",
     "implementation_readiness_unavailable",

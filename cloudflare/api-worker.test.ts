@@ -84,6 +84,7 @@ const env = {
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL: "false",
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL: "false",
   ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL: "false",
+  ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL: "false",
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL: "false",
@@ -2145,6 +2146,18 @@ function ssoWritePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_SSO_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
+function ssoClaimsEvaluationPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -5212,6 +5225,8 @@ function fakePostgresClient(input: {
   failSessionRevokeSelect?: boolean;
   failSessionRevokeUpdate?: boolean;
   failInvitationRevoke?: boolean;
+  failSsoClaimsEvaluationAuditInsert?: boolean;
+  failSsoClaimsEvaluationMappingSelect?: boolean;
   failSsoReadinessAuditSignalsSelect?: boolean;
   failSsoReadinessClaimMappingsSelect?: boolean;
   failSsoReadinessStaffSessionsSelect?: boolean;
@@ -5361,6 +5376,7 @@ function fakePostgresClient(input: {
   tenantSecurityPolicyUpdateRows?: QueryResultRow[];
   ssoConfigurationRows?: QueryResultRow[];
   ssoConfigurationUpdateRows?: QueryResultRow[];
+  ssoClaimsEvaluationMappingRows?: QueryResultRow[];
   sessionPolicyExceptionApprovalDuplicateRows?: QueryResultRow[];
   sessionPolicyExceptionApprovalSessionRows?: QueryResultRow[];
   sessionPolicyExceptionStatusApprovalRows?: QueryResultRow[];
@@ -6149,6 +6165,14 @@ function fakePostgresClient(input: {
         values?.[5] === "risk.remediation_plan.created"
       ) {
         throw new Error("simulated risk remediation audit insert failure");
+      }
+
+      if (
+        input.failSsoClaimsEvaluationAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "sso.claims.evaluated"
+      ) {
+        throw new Error("simulated SSO claims evaluation audit insert failure");
       }
 
       if (
@@ -8900,6 +8924,26 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.idpDirectoryReadinessRows ?? []
+        };
+      }
+
+      if (
+        input.failSsoClaimsEvaluationMappingSelect &&
+        text.includes("record_type = 'sso_claim_mapping'") &&
+        text.includes("FOR UPDATE OF records")
+      ) {
+        throw new Error("simulated SSO claims evaluation mapping failure");
+      }
+
+      if (
+        text.includes("record_type = 'sso_claim_mapping'") &&
+        text.includes("FOR UPDATE OF records")
+      ) {
+        return {
+          rows: input.ssoClaimsEvaluationMappingRows ??
+            input.ssoReadinessClaimMappingRows ?? [
+              snapshotSsoClaimMappingOperationalRow()
+            ]
         };
       }
 
@@ -13884,6 +13928,213 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "tenant_security_policy_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps SSO claims evaluation writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-claims/evaluate", {
+        body: JSON.stringify({
+          claims: { groups: ["Teachers"] },
+          email: "teacher@northview.edu"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_sso_claims_evaluation_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates SSO claims evaluation bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-claims/evaluate", {
+        body: JSON.stringify({
+          claims: { groups: ["Teachers"] },
+          email: "teacher@northview.edu",
+          id_token: "raw-secret-token"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      ssoClaimsEvaluationPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("evaluates SSO claims through tenant-scoped Hyperdrive transactions", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_sso_claims_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      ssoClaimsEvaluationMappingRows: [
+        snapshotSsoClaimMappingOperationalRow({
+          externalKey: "sso_map_teacher_group",
+          payload: {
+            allowStudentAccess: false,
+            assignedRoles: ["teacher", "school_admin"],
+            claimKey: "groups",
+            createdAt: "2026-06-23T09:00:00.000Z",
+            id: "sso_map_teacher_group",
+            matchType: "group",
+            matchValue: "Teachers",
+            organizationUnitId: "org_school_northview_elementary",
+            organizationUnitName: "Northview Elementary",
+            status: "enabled",
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-24T09:00:00.000Z",
+            updatedByName: "Northview Admin"
+          }
+        })
+      ],
+      tenantSecurityPolicyRows: [
+        {
+          settings: {
+            securityPolicy: {
+              allowStudentSelfAccess: false,
+              allowedEmailDomains: ["northview.edu"],
+              dataRetentionDays: 730,
+              defaultTemplateVisibility: "school",
+              legalHoldEnabled: false,
+              requireApprovalBeforeSharing: true,
+              updatedAt: "2026-06-25T09:00:00.000Z"
+            }
+          }
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T12:15:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-claims/evaluate", {
+        body: JSON.stringify({
+          claims: {
+            groups: ["Teachers"],
+            id_token: "raw-secret-token"
+          },
+          email: "Teacher@Northview.edu"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "Vitest",
+          "X-Digentra-Request-Id": "req_sso_claims_eval",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      ssoClaimsEvaluationPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      evaluation: Record<string, unknown>;
+      success: boolean;
+    };
+    const sql = fakeClient.calls.map((call) => call.text).join("\n\n");
+    const auditWrite = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log") &&
+      call.values?.[5] === "sso.claims.evaluated"
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      evaluation: {
+        allowed: true,
+        assignedRoles: ["teacher", "school_admin"],
+        email: "teacher@northview.edu",
+        matchedMappingIds: ["sso_map_teacher_group"],
+        normalizedClaims: {},
+        organizationUnitId: "org_school_northview_elementary",
+        organizationUnitName: "Northview Elementary",
+        tenantId: "tenant_northview"
+      },
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("raw-secret-token");
+    expect(sql).toContain("SELECT set_config('app.tenant_id', $1, true)");
+    expect(sql).toContain("FROM enterprise_sessions sessions");
+    expect(sql).toContain("record_type = 'role_permission'");
+    expect(sql).toContain("FOR UPDATE OF records");
+    expect(sql).toContain("payload_sha256");
+    expect(
+      fakeClient.calls.some((call) => call.values?.[2] === "security.manage")
+    ).toBe(true);
+    expect(auditWrite?.values?.[6]).toBe("sso_claim_mapping");
+    expect(auditWrite?.values?.[7]).toBe("sso_map_teacher_group");
+    expect(auditWrite?.values?.[10]).toEqual({
+      allowed: true,
+      assignedRoles: "teacher,school_admin",
+      blockReason: null,
+      emailDomain: "northview.edu",
+      matchedMappingCount: 1
+    });
+    expect(JSON.stringify(auditWrite?.values)).not.toContain("raw-secret-token");
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back SSO claims evaluation when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failSsoClaimsEvaluationAuditInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T12:15:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-claims/evaluate", {
+        body: JSON.stringify({
+          claims: {
+            groups: ["Teachers"]
+          },
+          email: "teacher@northview.edu"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      ssoClaimsEvaluationPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "sso_claims_evaluation_unavailable",
       success: false
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
