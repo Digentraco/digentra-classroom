@@ -11934,3 +11934,12 @@ context compaction.
   typecheck -- --pretty false` passed; `npm run lint -- --max-warnings=0`
   passed; `npm run audit` passed with 0 vulnerabilities; and `git diff --check`
   passed.
+
+- 2026-06-28: Docs commit `f9b81b9` records the `7a2ef5e` assignment delivery
+  Worker write-model migration across the Cloudflare production runbook,
+  production readiness gap report, hardening ledger, and security baseline. The
+  ledger now preserves the route, production-disabled feature flag,
+  PostgreSQL/RLS/session-authority behavior, `assignment.create` permission
+  boundary, delivery policy/readiness guard, snapshot-less frontend/mobile
+  hydration, verification evidence, route-count delta, and remaining live-edge
+  evidence boundary after context compaction.
