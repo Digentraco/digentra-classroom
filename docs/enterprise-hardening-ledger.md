@@ -32,6 +32,17 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Docs commit `c0af4cf` records the `e7a4c79`
+  LMS sync retry Worker write-model migration across the Cloudflare production
+  runbook, production readiness gap report, hardening ledger, and security
+  baseline. The ledger now preserves the route, production-disabled feature
+  flag, PostgreSQL/RLS/session-authority behavior, `assignment.lms_sync`
+  permission boundary, digest-verified `lms_sync_run` authority, non-retryable
+  run refusal, assignment/classroom locking, connected LMS integration
+  authority, sealed retry/synced audit evidence, snapshot-less frontend/mobile
+  hydration, verification evidence, route-count delta, and remaining live-edge
+  evidence boundary after context compaction.
+
 - 2026-06-28: Migrated the LMS sync retry write route into the
   Cloudflare/Hono API Worker in commit `e7a4c79`. `POST
   /api/enterprise/lms-sync-runs/:id/retry` is production-disabled by
