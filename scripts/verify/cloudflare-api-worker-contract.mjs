@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 14,
-  movedRoutes: 127,
+  missingWriteRoutes: 13,
+  movedRoutes: 128,
   total: 141,
-  workerDeclarations: 131,
-  workerEffectiveRoutes: 134,
+  workerDeclarations: 132,
+  workerEffectiveRoutes: 135,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 59,
+    POST: 60,
     PUT: 3
   }
 };
@@ -186,6 +186,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/security/idp-directory-hardening",
   "POST /api/enterprise/security/idp-directory-sync",
   "POST /api/enterprise/security/idp-directory-sync/jobs",
+  "POST /api/enterprise/security/idp-directory-sync/jobs/:jobId/run",
   "POST /api/enterprise/security/policy-readiness-hardening",
   "POST /api/enterprise/security/sso-hardening",
   "POST /api/enterprise/security/sso-claim-mappings",
@@ -215,7 +216,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/roster/sync-jobs",
   "POST /api/enterprise/roster/sync-jobs/:id/run",
   "POST /api/enterprise/security/idp-directory-sync/events/:eventId/retry",
-  "POST /api/enterprise/security/idp-directory-sync/jobs/:jobId/run",
   "POST /api/enterprise/security/idp-directory-sync/webhook/:jobId",
   "POST /api/generate-resource"
 ];
@@ -541,6 +541,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_SNAPSHOT_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL",
+    "ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
@@ -669,6 +670,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL !== "false"
@@ -835,6 +837,8 @@ function checkWranglerApiConfig(config) {
       serviceHealthReadModelEnabled: productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL,
       idpDirectoryHardeningWriteModelEnabled:
         productionVars.ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL,
+      idpDirectorySyncJobRunWriteModelEnabled:
+        productionVars.ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL,
       idpDirectorySyncJobWriteModelEnabled:
         productionVars.ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL,
       idpDirectorySyncWriteModelEnabled:
@@ -1271,6 +1275,13 @@ function checkApiWorkerSource(source) {
     "idp_directory_sync_job_write_model_rollback_failed",
     "idp_directory_sync_job_unavailable",
     "idp.directory_sync.scheduled",
+    "ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL",
+    "runIdpDirectorySyncJobInputFromRequest",
+    "runIdpDirectorySyncJobInPostgres",
+    "worker_idp_directory_sync_job_run_write_model_route_disabled",
+    "idp_directory_sync_job_run_write_model_rollback_failed",
+    "idp_directory_sync_job_run_unavailable",
+    "idp.directory_event.queued",
     "ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL",
     "runIdpDirectorySyncInputFromRequest",
     "runIdpDirectorySyncInPostgres",
@@ -1537,6 +1548,11 @@ function checkApiWorkerSource(source) {
     "upsertIdpDirectorySyncJobInPostgres",
     "worker_idp_directory_sync_job_write_model_route_disabled",
     "idp_directory_sync_job_unavailable",
+    "ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL",
+    "runIdpDirectorySyncJobInputFromRequest",
+    "runIdpDirectorySyncJobInPostgres",
+    "worker_idp_directory_sync_job_run_write_model_route_disabled",
+    "idp_directory_sync_job_run_unavailable",
     "ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL",
     "runIdpDirectorySyncInputFromRequest",
     "runIdpDirectorySyncInPostgres",
@@ -2570,6 +2586,16 @@ function checkApiWorkerTests(source) {
     "updates Worker IdP directory sync jobs by locking the existing PostgreSQL operational row",
     "rolls back Worker IdP directory sync job upsert when operational persistence fails",
     "simulated IdP directory sync job operational insert failure",
+    "ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL",
+    "worker_idp_directory_sync_job_run_write_model_route_disabled",
+    "idp_directory_sync_job_run_unavailable",
+    "keeps Worker IdP directory sync job runs disabled by default in production config",
+    "rejects invalid Worker IdP directory sync job run bodies before opening PostgreSQL",
+    "requires a runtime session before Worker IdP directory sync job run opens PostgreSQL",
+    "runs Worker IdP directory sync jobs through PostgreSQL event lifecycle atomically",
+    "returns retrying Worker IdP directory sync job events for blocked runs without rollback",
+    "rolls back Worker IdP directory sync job runs when event persistence fails",
+    "simulated IdP directory sync job run event operational insert failure",
     "ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL",
     "worker_idp_directory_sync_write_model_route_disabled",
     "idp_directory_sync_unavailable",

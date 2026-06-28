@@ -829,3 +829,26 @@ audit, persistence, malformed-row, or evidence-read failure. The response
 preserves the existing top-level snapshot/review hardening contract after
 commit. The current local contract reports 19 remaining write routes after this
 migration.
+
+## IdP Directory Sync Job Run Worker Write Model
+
+`POST /api/enterprise/security/idp-directory-sync/jobs/:jobId/run` is
+implemented in the API Worker behind
+`ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL=false`. Keep the flag
+disabled in production until protected deployment evidence, live Hyperdrive
+evidence, and live edge/session authority evidence are captured for the API
+Worker target.
+
+The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data Hyperdrive
+query caching, validates PostgreSQL session authority, requires
+`security.manage`, validates the bounded `{ trigger }` body and `jobId` path
+parameter before PostgreSQL mutation, locks the `idp_directory_sync_job`
+operational record with `FOR UPDATE`, writes queued/processing/finalized
+`idp_directory_event` operational records, runs the shared IdP directory sync
+core, updates the job `lastRunAt`, `lastRunStatus`, `nextRunAt`, and status
+from the same transaction, appends sealed `idp.directory_event.queued` and
+`idp.directory_sync.run` audit evidence, and rolls back on persistence, audit,
+or malformed authority failure. Blocked syncs remain committed business results:
+the run returns `blocked`, the event moves to `retrying`, and the job moves to
+`needs_attention` without falling back to JSON state. The current local
+contract reports 13 remaining write routes after this migration.
