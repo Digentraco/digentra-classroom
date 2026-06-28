@@ -3,6 +3,7 @@ import { enterpriseSnapshot } from "./mockEnterpriseData";
 import {
   hydrateEnterpriseTemplateGovernanceMutationResult,
   hydrateEnterpriseTemplateMutationResult,
+  hydrateEnterpriseTemplateRollbackMutationResult,
   hydrateEnterpriseTemplateVersionMutationResult
 } from "./enterpriseTemplateGovernanceMutationResult";
 import type { EnterpriseSnapshot } from "./types";
@@ -243,5 +244,117 @@ describe("hydrate enterprise template governance mutation result", () => {
         template
       })
     ).toThrow("Invalid enterprise template version mutation result.");
+  });
+
+  it("hydrates snapshot-less Worker template rollback mutation results without approval artifacts", () => {
+    const previousSnapshot = cloneSnapshot();
+    const existingTemplate = previousSnapshot.templates[0];
+    const rolledBackAt = "2026-06-28T05:00:00.000Z";
+    const rollbackTarget = {
+      approved: true,
+      changeSummary: "Initial publication.",
+      createdAt: "2026-06-20T09:00:00.000Z",
+      governanceStatus: "school_safe" as const,
+      gradeBand: existingTemplate.gradeBand,
+      id: `${existingTemplate.id}_v1`,
+      lifecycleStatus: "published" as const,
+      resourceType: existingTemplate.resourceType,
+      subject: existingTemplate.subject,
+      tags: existingTemplate.tags,
+      templateId: existingTemplate.id,
+      tenantId: previousSnapshot.tenant.id,
+      title: existingTemplate.title,
+      version: 1,
+      visibility: existingTemplate.visibility
+    };
+    const template = {
+      ...existingTemplate,
+      approved: true,
+      changeSummary: "Restore approved baseline.",
+      currentVersionId: `${existingTemplate.id}_v${existingTemplate.version + 1}`,
+      governanceNote: "Restore approved baseline.",
+      governanceStatus: "school_safe" as const,
+      lifecycleStatus: "published" as const,
+      rollbackOfVersionId: rollbackTarget.id,
+      version: existingTemplate.version + 1,
+      versionCreatedAt: rolledBackAt,
+      versionCreatedById: previousSnapshot.user.id,
+      versionCreatedByName: previousSnapshot.user.name,
+      versionHistory: [
+        {
+          approved: existingTemplate.approved,
+          changeSummary: existingTemplate.changeSummary ?? "Previous version.",
+          createdAt: rolledBackAt,
+          governanceStatus: existingTemplate.governanceStatus,
+          gradeBand: existingTemplate.gradeBand,
+          id: existingTemplate.currentVersionId ?? `${existingTemplate.id}_v${existingTemplate.version}`,
+          lifecycleStatus: existingTemplate.lifecycleStatus,
+          resourceType: existingTemplate.resourceType,
+          subject: existingTemplate.subject,
+          tags: existingTemplate.tags,
+          templateId: existingTemplate.id,
+          tenantId: previousSnapshot.tenant.id,
+          title: existingTemplate.title,
+          version: existingTemplate.version,
+          visibility: existingTemplate.visibility
+        },
+        rollbackTarget
+      ]
+    };
+    const lineage = {
+      assignments: [],
+      generatedAt: rolledBackAt,
+      rollbackAvailable: true,
+      template,
+      tenantId: previousSnapshot.tenant.id,
+      totalAssignments: 0,
+      versions: [
+        {
+          ...rollbackTarget,
+          id: template.currentVersionId,
+          version: template.version
+        },
+        ...template.versionHistory
+      ]
+    };
+
+    const hydrated = hydrateEnterpriseTemplateRollbackMutationResult(previousSnapshot, {
+      lineage,
+      template
+    });
+
+    expect(hydrated.template).toEqual(template);
+    expect(hydrated.approval).toBeUndefined();
+    expect(hydrated.lineage.template).toEqual(template);
+    expect(hydrated.snapshot.templates.find((candidate) => candidate.id === template.id)).toEqual(template);
+    expect(hydrated.snapshot.approvals).toBe(previousSnapshot.approvals);
+    expect(hydrated.snapshot.reviewTasks).toBe(previousSnapshot.reviewTasks);
+    expect(hydrated.snapshot.adminNotifications).toBe(previousSnapshot.adminNotifications);
+  });
+
+  it("rejects secret-bearing Worker template rollback mutation payloads", () => {
+    const previousSnapshot = cloneSnapshot();
+    const template = {
+      ...previousSnapshot.templates[0],
+      version: previousSnapshot.templates[0].version + 1
+    };
+
+    expect(() =>
+      hydrateEnterpriseTemplateRollbackMutationResult(previousSnapshot, {
+        lineage: {
+          assignments: [],
+          generatedAt: "2026-06-28T05:00:00.000Z",
+          rollbackAvailable: true,
+          template,
+          tenantId: previousSnapshot.tenant.id,
+          totalAssignments: 0,
+          versions: []
+        },
+        template: {
+          ...template,
+          sessionToken: "dst1.secret"
+        } as never
+      })
+    ).toThrow("Invalid enterprise template rollback mutation result.");
   });
 });

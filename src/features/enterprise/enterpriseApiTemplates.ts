@@ -32,9 +32,11 @@ import {
 import {
   hydrateEnterpriseTemplateMutationResult,
   hydrateEnterpriseTemplateGovernanceMutationResult,
+  hydrateEnterpriseTemplateRollbackMutationResult,
   hydrateEnterpriseTemplateVersionMutationResult,
   type EnterpriseTemplateMutationWireResult,
   type EnterpriseTemplateGovernanceMutationWireResult,
+  type EnterpriseTemplateRollbackMutationWireResult,
   type EnterpriseTemplateVersionMutationWireResult
 } from "./enterpriseTemplateGovernanceMutationResult";
 import {
@@ -178,9 +180,34 @@ export async function rollbackEnterpriseTemplateVersion(
     }
   );
 
-  return parseEnterpriseResultWithSnapshot<TemplateVersionMutationResult>(response, {
-    normalizeSnapshot: withEnterpriseSnapshotDefaults
-  });
+  const payload = await response.clone().json().catch(() => undefined) as
+    | {
+        result?: EnterpriseTemplateRollbackMutationWireResult;
+        success?: boolean;
+      }
+    | undefined;
+
+  if (payload?.success !== true || !payload.result) {
+    return parseEnterpriseResultWithSnapshot<TemplateVersionMutationResult>(response, {
+      normalizeSnapshot: withEnterpriseSnapshotDefaults
+    });
+  }
+
+  if (payload.result.snapshot) {
+    return hydrateEnterpriseTemplateRollbackMutationResult(
+      localEnterpriseState.snapshot,
+      {
+        ...payload.result,
+        snapshot: withEnterpriseSnapshotDefaults(payload.result.snapshot)
+      }
+    );
+  }
+
+  return hydrateEnterpriseTemplateRollbackMutationResult(
+    localEnterpriseState.snapshot,
+    payload.result
+  );
+
 }
 
 export async function createEnterpriseAssignmentFromTemplate(

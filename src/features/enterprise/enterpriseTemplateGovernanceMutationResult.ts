@@ -25,6 +25,12 @@ export type EnterpriseTemplateVersionMutationWireResult = {
   template?: TemplateLibraryItem;
 };
 
+export type EnterpriseTemplateRollbackMutationWireResult = {
+  lineage?: TemplateLineageReport;
+  snapshot?: EnterpriseSnapshot;
+  template?: TemplateLibraryItem;
+};
+
 const templateGovernanceAllowedKeys = new Set([
   "approved",
   "approvedVersion",
@@ -259,5 +265,39 @@ export function hydrateEnterpriseTemplateVersionMutationResult(
       template: result.template
     },
     approval: result.approval
+  };
+}
+
+export function hydrateEnterpriseTemplateRollbackMutationResult(
+  previousSnapshot: EnterpriseSnapshot,
+  result: EnterpriseTemplateRollbackMutationWireResult
+): TemplateVersionMutationResult {
+  if (
+    isEnterpriseSnapshot(result.snapshot) &&
+    isTemplateLibraryItem(result.template) &&
+    isTemplateLineageReport(result.lineage)
+  ) {
+    return {
+      snapshot: result.snapshot,
+      template: result.template,
+      lineage: result.lineage
+    };
+  }
+
+  if (!isTemplateLibraryItem(result.template) || !isTemplateLineageReport(result.lineage)) {
+    throw new Error("Invalid enterprise template rollback mutation result.");
+  }
+
+  const snapshot = hydrateEnterpriseTemplateMutationResult(previousSnapshot, {
+    template: result.template
+  });
+
+  return {
+    snapshot,
+    template: result.template,
+    lineage: {
+      ...result.lineage,
+      template: result.template
+    }
   };
 }

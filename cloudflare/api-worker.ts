@@ -124,6 +124,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL?: string;
+  ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL?: string;
   ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL?: string;
@@ -250,6 +251,7 @@ type ApiWorkerConfig = {
   supportSlaReadModelEnabled: boolean;
   templateGovernanceWriteModelEnabled: boolean;
   templateLineageReadModelEnabled: boolean;
+  templateRollbackWriteModelEnabled: boolean;
   templateUseWriteModelEnabled: boolean;
   templateVersionWriteModelEnabled: boolean;
   tenantDataHyperdriveCacheDisabled: boolean;
@@ -3336,6 +3338,11 @@ type WorkerTemplateVersionCreationInput = {
   reviewDueAt?: string;
   tags?: string[];
   title?: string;
+};
+
+type WorkerTemplateRollbackInput = {
+  rollbackNote?: string;
+  versionId: string;
 };
 
 type ApprovalStatusInput = {
@@ -6789,11 +6796,12 @@ RETURNING templates.external_key
 const templateVersionTemplateUpdateSql = `
 UPDATE enterprise_resource_templates templates
 SET name = $3,
-  lifecycle_status = $4,
-  current_version = $5,
-  template = $6::jsonb,
-  governance = $7::jsonb,
-  updated_at = $8::timestamptz
+  visibility = $4,
+  lifecycle_status = $5,
+  current_version = $6,
+  template = $7::jsonb,
+  governance = $8::jsonb,
+  updated_at = $9::timestamptz
 WHERE templates.tenant_id = $1
   AND templates.external_key = $2
   AND templates.deleted_at IS NULL
@@ -7343,6 +7351,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     templateLineageReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL,
+      false
+    ),
+    templateRollbackWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL,
       false
     ),
     templateUseWriteModelEnabled: boolEnabled(
@@ -8732,6 +8744,53 @@ async function templateVersionInputFromRequest(
     ...(optionalTemplateVersionText(parsed.title, 120)
       ? { title: optionalTemplateVersionText(parsed.title, 120) }
       : {})
+  };
+}
+
+async function templateRollbackInputFromRequest(
+  request: Request
+): Promise<WorkerTemplateRollbackInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = ["rollbackNote", "versionId"];
+
+  if (Object.keys(parsed).some((key) => !allowedKeys.includes(key))) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    ...(optionalTemplateVersionText(parsed.rollbackNote, 500)
+      ? { rollbackNote: optionalTemplateVersionText(parsed.rollbackNote, 500) }
+      : {}),
+    versionId: requiredTemplateVersionText(parsed.versionId, 180)
   };
 }
 
@@ -13488,6 +13547,7 @@ async function createTemplateVersionInPostgres(input: {
       tenantUuid,
       input.templateId,
       artifacts.nextTemplate.title,
+      artifacts.nextTemplate.visibility,
       artifacts.nextTemplate.lifecycleStatus,
       artifacts.nextVersion,
       artifacts.nextTemplate,
@@ -13507,7 +13567,8 @@ async function createTemplateVersionInPostgres(input: {
         lifecycle_status: artifacts.nextTemplate.lifecycleStatus,
         name: artifacts.nextTemplate.title,
         template: artifacts.nextTemplate,
-        updated_at: input.now.toISOString()
+        updated_at: input.now.toISOString(),
+        visibility: artifacts.nextTemplate.visibility
       },
       input.tenantExternalKey
     );
@@ -13610,6 +13671,166 @@ async function createTemplateVersionInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "template_version_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function rollbackTemplateVersionInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerTemplateRollbackInput;
+  requestId: string;
+  templateId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  lineage: WorkerTemplateLineageReport;
+  template: WorkerTemplateLibraryItem;
+}> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "template.publish",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const templateResult = await client.query(templateGovernanceTemplateForUpdateSql, [
+      tenantUuid,
+      input.templateId
+    ]);
+    const templateRow = templateResult.rows[0];
+
+    if (!templateRow) {
+      throw new WorkerAuthorizationError(404, "template_not_found");
+    }
+
+    const currentTemplate = templateLineageTemplateFromRow(
+      templateRow,
+      input.tenantExternalKey
+    );
+    const artifacts = workerTemplateVersionRollbackArtifacts({
+      authority,
+      currentTemplate,
+      now: input.now,
+      requestBody: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const updateResult = await client.query(templateVersionTemplateUpdateSql, [
+      tenantUuid,
+      input.templateId,
+      artifacts.nextTemplate.title,
+      artifacts.nextTemplate.visibility,
+      artifacts.nextTemplate.lifecycleStatus,
+      artifacts.nextVersion,
+      artifacts.nextTemplate,
+      artifacts.governance,
+      input.now.toISOString()
+    ]);
+
+    if (!updateResult.rows[0]) {
+      throw new WorkerAuthorizationError(404, "template_not_found");
+    }
+
+    const updatedTemplate = templateLineageTemplateFromRow(
+      {
+        ...templateRow,
+        current_version: artifacts.nextVersion,
+        governance: artifacts.governance,
+        lifecycle_status: artifacts.nextTemplate.lifecycleStatus,
+        name: artifacts.nextTemplate.title,
+        template: artifacts.nextTemplate,
+        updated_at: input.now.toISOString(),
+        visibility: artifacts.nextTemplate.visibility
+      },
+      input.tenantExternalKey
+    );
+
+    await appendWorkerAuditLogEntry({
+      action: "template.version.rollback",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: updatedTemplate.id,
+      entityType: "template",
+      metadata: templateVersionRollbackAuditMetadata({
+        artifacts,
+        previousTemplate: currentTemplate
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    const lineage = buildWorkerTemplateLineageReport({
+      assignmentRows: [],
+      auditRows: [],
+      generatedAt: input.now.toISOString(),
+      template: updatedTemplate,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      lineage,
+      template: updatedTemplate
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "template_rollback_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "template_rollback_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -21223,7 +21444,12 @@ function assertTemplateUsableByAuthority(input: {
   authority: WorkerSessionAuthority;
   template: WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
 }): void {
-  if (!workerTemplateVisibleToAuthority(input)) {
+  if (
+    !workerTemplateVisibleToAuthority({
+      authority: input.authority,
+      template: input.template
+    })
+  ) {
     throw templateUsePayloadError(403, "template_not_visible");
   }
 
@@ -21280,7 +21506,12 @@ function assertTemplateVersionCreatableByAuthority(input: {
   authority: WorkerSessionAuthority;
   template: WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
 }): void {
-  if (!workerTemplateVisibleToAuthority(input)) {
+  if (
+    !workerTemplateVisibleToAuthority({
+      authority: input.authority,
+      template: input.template
+    })
+  ) {
     throw templateVersionPayloadError(403, "template_not_visible");
   }
 
@@ -21291,6 +21522,7 @@ function assertTemplateVersionCreatableByAuthority(input: {
 
 function templateVersionPreviousSnapshot(input: {
   authority: WorkerSessionAuthority;
+  changeSummary?: string;
   now: string;
   template: WorkerTemplateLibraryItem;
 }): WorkerTemplateVersionSnapshot {
@@ -21307,7 +21539,9 @@ function templateVersionPreviousSnapshot(input: {
   return {
     approved: input.template.approved,
     changeSummary:
-      input.template.changeSummary ?? `Snapshot before version ${input.template.version + 1}.`,
+      input.changeSummary ??
+      input.template.changeSummary ??
+      `Snapshot before version ${input.template.version + 1}.`,
     createdAt: input.now,
     createdById:
       input.authority.userExternalKey ??
@@ -21610,6 +21844,154 @@ function templateVersionAuditPayloads(input: {
       previousVersionId: input.artifacts.previousVersion.id,
       toVersion: input.artifacts.nextVersion
     }
+  };
+}
+
+function workerTemplateVersionRollbackTarget(input: {
+  requestBody: WorkerTemplateRollbackInput;
+  template: WorkerTemplateLibraryItem;
+}): WorkerTemplateVersionSnapshot {
+  const target = input.template.versionHistory?.find(
+    (version) => version.id === input.requestBody.versionId
+  );
+
+  if (!target) {
+    throw templateVersionPayloadError(404, "template_version_not_found");
+  }
+
+  return target;
+}
+
+function workerTemplateVersionRollbackArtifacts(input: {
+  authority: WorkerSessionAuthority;
+  currentTemplate: WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+  now: Date;
+  requestBody: WorkerTemplateRollbackInput;
+  tenantExternalKey: string;
+}): {
+  governance: Record<string, unknown>;
+  nextTemplate: WorkerTemplateLibraryItem;
+  nextVersion: number;
+  previousVersion: WorkerTemplateVersionSnapshot;
+  rollbackTarget: WorkerTemplateVersionSnapshot;
+} {
+  if (
+    !workerTemplateVisibleToAuthority({
+      authority: input.authority,
+      template: input.currentTemplate
+    })
+  ) {
+    throw templateVersionPayloadError(403, "template_not_visible");
+  }
+
+  const nowIso = input.now.toISOString();
+  const {
+    organizationUnitParentId: _organizationUnitParentId,
+    ...currentTemplate
+  } = input.currentTemplate;
+  const rollbackTarget = workerTemplateVersionRollbackTarget({
+    requestBody: input.requestBody,
+    template: currentTemplate
+  });
+  const previousVersion = templateVersionPreviousSnapshot({
+    authority: input.authority,
+    changeSummary:
+      currentTemplate.changeSummary ??
+      `Snapshot before rollback from version ${currentTemplate.version}.`,
+    now: nowIso,
+    template: currentTemplate
+  });
+  const nextVersion =
+    Math.max(
+      currentTemplate.version,
+      ...((currentTemplate.versionHistory ?? []).map((version) => version.version))
+    ) + 1;
+  const currentVersionId = templateVersionId(currentTemplate.id, nextVersion);
+  const targetStandardIds = Array.from(
+    new Set([
+      ...(rollbackTarget.standardIds ?? []),
+      ...stringArray(rollbackTarget.rubric?.standardIds)
+    ])
+  );
+  const rollbackNote =
+    input.requestBody.rollbackNote?.trim() ||
+    `Rolled back to version ${rollbackTarget.version}.`;
+  const targetRubric = isRecord(rollbackTarget.rubric)
+    ? {
+        ...rollbackTarget.rubric,
+        assignmentId: currentTemplate.id,
+        standardIds: targetStandardIds,
+        tenantId:
+          nonEmptyString(rollbackTarget.rubric.tenantId) ??
+          currentTemplate.tenantId ??
+          input.tenantExternalKey
+      }
+    : undefined;
+  const nextTemplate: WorkerTemplateLibraryItem = {
+    ...currentTemplate,
+    approved: rollbackTarget.approved,
+    changeSummary:
+      input.requestBody.rollbackNote?.trim() ||
+      `Rollback restored version ${rollbackTarget.version}.`,
+    currentVersionId,
+    governanceNote: rollbackNote,
+    governanceStatus: rollbackTarget.governanceStatus,
+    gradeBand: rollbackTarget.gradeBand,
+    lifecycleStatus: rollbackTarget.lifecycleStatus,
+    organizationUnitId: rollbackTarget.organizationUnitId,
+    organizationUnitName: rollbackTarget.organizationUnitName,
+    provenanceSummary: rollbackTarget.provenanceSummary,
+    resource: rollbackTarget.resource,
+    resourceType: rollbackTarget.resourceType,
+    reviewDueAt: rollbackTarget.reviewDueAt,
+    rollbackOfVersionId: rollbackTarget.id,
+    rubric: targetRubric,
+    sourceApprovalId: rollbackTarget.sourceApprovalId,
+    sourceApprovalStatus: rollbackTarget.sourceApprovalStatus,
+    sourceResourceId: rollbackTarget.sourceResourceId,
+    sourceResourceTitle: rollbackTarget.sourceResourceTitle,
+    standardIds: targetStandardIds,
+    subject: rollbackTarget.subject,
+    tags: rollbackTarget.tags,
+    title: rollbackTarget.title,
+    version: nextVersion,
+    versionCreatedAt: nowIso,
+    versionCreatedById: input.authority.userExternalKey,
+    versionCreatedByName: input.authority.userName,
+    versionHistory: [
+      previousVersion,
+      ...(currentTemplate.versionHistory ?? [])
+    ]
+      .filter((version, index, versions) =>
+        versions.findIndex((candidate) => candidate.id === version.id) === index
+      )
+      .sort((first, second) => second.version - first.version),
+    visibility: rollbackTarget.visibility
+  };
+
+  return {
+    governance: {
+      governanceStatus: nextTemplate.governanceStatus,
+      ...(nextTemplate.sourceApprovalId ? { sourceApprovalId: nextTemplate.sourceApprovalId } : {}),
+      tags: nextTemplate.tags
+    },
+    nextTemplate,
+    nextVersion,
+    previousVersion,
+    rollbackTarget
+  };
+}
+
+function templateVersionRollbackAuditMetadata(input: {
+  artifacts: ReturnType<typeof workerTemplateVersionRollbackArtifacts>;
+  previousTemplate: WorkerTemplateLibraryItem;
+}): Record<string, string | number> {
+  return {
+    fromVersion: input.previousTemplate.version,
+    previousVersionId: input.artifacts.previousVersion.id,
+    rollbackTargetVersion: input.artifacts.rollbackTarget.version,
+    rollbackTargetVersionId: input.artifacts.rollbackTarget.id,
+    toVersion: input.artifacts.nextVersion
   };
 }
 
@@ -41179,6 +41561,110 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "template_version_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/templates/:id/rollback", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.templateRollbackWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_template_rollback_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const result = await rollbackTemplateVersionInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody: await templateRollbackInputFromRequest(c.req.raw),
+        requestId,
+        templateId: workerPathParam(c.req.param("id")),
+        tenantExternalKey
+      });
+      const {
+        organizationUnitParentId: _organizationUnitParentId,
+        ...publicTemplate
+      } = result.template as WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+
+      return c.json({
+        result: {
+          lineage: {
+            ...result.lineage,
+            template: publicTemplate
+          },
+          template: publicTemplate
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "template_rollback_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "template_rollback_unavailable",
           requestId,
           success: false
         },

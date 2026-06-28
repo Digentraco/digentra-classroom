@@ -1264,6 +1264,18 @@ function templateVersionPreviewEnv(
   };
 }
 
+function templateRollbackPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function studentAssignmentsPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -1966,6 +1978,16 @@ function templateVersionRequestBody(
     reviewDueAt: "2026-07-16T00:00:00.000Z",
     tags: ["science", "rubric ready"],
     title: " Ecosystem Investigation District Version ",
+    ...overrides
+  };
+}
+
+function templateRollbackRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    rollbackNote: " Restore the approved district baseline. ",
+    versionId: "template_001_v1",
     ...overrides
   };
 }
@@ -4160,6 +4182,7 @@ function fakePostgresClient(input: {
   failStudentAssignmentsStudentSelect?: boolean;
   failSupportSlaSelect?: boolean;
   failTemplateGovernanceUpdate?: boolean;
+  failTemplateRollbackUpdate?: boolean;
   failTemplateUseUpdate?: boolean;
   failTemplateVersionOperationalInsert?: boolean;
   failTemplateVersionUpdate?: boolean;
@@ -4295,6 +4318,8 @@ function fakePostgresClient(input: {
   templateGovernanceOrganizationUnitRows?: QueryResultRow[];
   templateGovernanceRows?: QueryResultRow[];
   templateGovernanceUpdateRows?: QueryResultRow[];
+  templateRollbackRows?: QueryResultRow[];
+  templateRollbackUpdateRows?: QueryResultRow[];
   templateUseRows?: QueryResultRow[];
   templateUseUpdateRows?: QueryResultRow[];
   templateVersionRows?: QueryResultRow[];
@@ -4957,11 +4982,24 @@ function fakePostgresClient(input: {
         input.failTemplateVersionUpdate &&
         text.includes("UPDATE enterprise_resource_templates templates") &&
         text.includes("name = $3") &&
-        text.includes("current_version = $5") &&
-        text.includes("template = $6::jsonb") &&
-        text.includes("governance = $7::jsonb")
+        text.includes("visibility = $4") &&
+        text.includes("current_version = $6") &&
+        text.includes("template = $7::jsonb") &&
+        text.includes("governance = $8::jsonb")
       ) {
         throw new Error("simulated template version update failure");
+      }
+
+      if (
+        input.failTemplateRollbackUpdate &&
+        text.includes("UPDATE enterprise_resource_templates templates") &&
+        text.includes("name = $3") &&
+        text.includes("visibility = $4") &&
+        text.includes("current_version = $6") &&
+        text.includes("template = $7::jsonb") &&
+        text.includes("governance = $8::jsonb")
+      ) {
+        throw new Error("simulated template rollback update failure");
       }
 
       if (
@@ -6392,6 +6430,7 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows:
+            input.templateRollbackRows ??
             input.templateVersionRows ??
             input.templateUseRows ??
             input.templateGovernanceRows ??
@@ -6442,12 +6481,13 @@ function fakePostgresClient(input: {
       if (
         text.includes("UPDATE enterprise_resource_templates templates") &&
         text.includes("name = $3") &&
-        text.includes("current_version = $5") &&
-        text.includes("template = $6::jsonb") &&
-        text.includes("governance = $7::jsonb")
+        text.includes("visibility = $4") &&
+        text.includes("current_version = $6") &&
+        text.includes("template = $7::jsonb") &&
+        text.includes("governance = $8::jsonb")
       ) {
         return {
-          rows: input.templateVersionUpdateRows ?? [{ external_key: values?.[1] }]
+          rows: input.templateRollbackUpdateRows ?? input.templateVersionUpdateRows ?? [{ external_key: values?.[1] }]
         };
       }
 
@@ -36787,11 +36827,12 @@ describe("Cloudflare API Worker", () => {
     const templateUpdate = calls.find((call) =>
       call.text.includes("UPDATE enterprise_resource_templates templates") &&
       call.text.includes("name = $3") &&
-      call.text.includes("current_version = $5") &&
-      call.text.includes("template = $6::jsonb")
+      call.text.includes("visibility = $4") &&
+      call.text.includes("current_version = $6") &&
+      call.text.includes("template = $7::jsonb")
     );
-    const storedTemplate = templateUpdate?.values?.[5] as Record<string, unknown>;
-    const storedGovernance = templateUpdate?.values?.[6] as Record<string, unknown>;
+    const storedTemplate = templateUpdate?.values?.[6] as Record<string, unknown>;
+    const storedGovernance = templateUpdate?.values?.[7] as Record<string, unknown>;
     const operationalWrites = calls.filter((call) =>
       call.text.includes("INSERT INTO enterprise_operational_records")
     );
@@ -36865,14 +36906,15 @@ describe("Cloudflare API Worker", () => {
       ["curriculum_lead"],
       "template.publish"
     ]);
-    expect(templateUpdate?.values?.slice(0, 5)).toEqual([
+    expect(templateUpdate?.values?.slice(0, 6)).toEqual([
       expectedTenantUuid,
       "template_001",
       "Ecosystem Investigation District Version",
+      "school",
       "needs_review",
       3
     ]);
-    expect(templateUpdate?.values?.[7]).toBe(now);
+    expect(templateUpdate?.values?.[8]).toBe(now);
     expect(storedTemplate).toMatchObject({
       approved: false,
       currentVersionApprovalId: body.result.approval.id,
@@ -36954,6 +36996,474 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "template_version_unavailable",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker template rollbacks disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/rollback", {
+        body: JSON.stringify(templateRollbackRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_template_rollback_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker template rollback bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/rollback", {
+        body: JSON.stringify({
+          versionId: "template_001_v1",
+          webhookSecret: "should-not-cross-boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templateRollbackPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires DB-backed session authority before Worker template rollback persists", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/rollback", {
+        body: JSON.stringify(templateRollbackRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templateRollbackPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires template.publish before Worker template rollback persists", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/rollback", {
+        body: JSON.stringify(templateRollbackRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templateRollbackPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "template.publish"
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text.includes("UPDATE enterprise_resource_templates"))).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rejects missing Worker template rollback targets before persistence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["curriculum_lead"] })],
+      templateRollbackRows: [templateGovernanceTemplateRow()]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/rollback", {
+        body: JSON.stringify(templateRollbackRequestBody({ versionId: "template_001_v_missing" })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templateRollbackPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(404);
+    expect(body).toEqual({
+      error: "template_version_not_found",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text.includes("UPDATE enterprise_resource_templates"))).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rolls back Worker template versions through Hyperdrive with sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T19:15:00.000Z";
+    const rollbackTarget = {
+      approved: true,
+      changeSummary: "Initial district-approved publication.",
+      createdAt: "2026-06-20T09:00:00.000Z",
+      governanceNote: "Approved district baseline.",
+      governanceStatus: "school_safe",
+      gradeBand: "Grade 5",
+      id: "template_001_v1",
+      lifecycleStatus: "published",
+      organizationUnitId: "org_school_northview_elementary",
+      organizationUnitName: "Northview Elementary",
+      provenanceSummary: "District-approved baseline.",
+      resourceType: "worksheet",
+      reviewDueAt: "2026-08-01T00:00:00.000Z",
+      sourceApprovalId: "approval_baseline_001",
+      sourceApprovalStatus: "approved",
+      standardIds: ["std_ecosystems"],
+      subject: "science",
+      tags: ["science", "approved"],
+      templateId: "template_001",
+      tenantId: "tenant_northview",
+      title: "Ecosystem Investigation Baseline",
+      version: 1,
+      visibility: "district"
+    };
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_template_rollback_audit_hash"
+        }
+      ],
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "org_school_northview_elementary",
+          proof: sessionProof,
+          roles: ["curriculum_lead"]
+        })
+      ],
+      templateRollbackRows: [
+        templateGovernanceTemplateRow({
+          current_version: 3,
+          governance: {
+            governanceStatus: "needs_review",
+            tags: ["science", "draft"]
+          },
+          lifecycle_status: "needs_review",
+          name: "Ecosystem Investigation Draft",
+          template: {
+            changeSummary: "Experimental district update.",
+            currentVersionId: "template_001_v3",
+            governanceNote: "Pending re-review.",
+            governanceStatus: "needs_review",
+            gradeBand: "Grade 5",
+            id: "template_001",
+            lifecycleStatus: "needs_review",
+            organizationUnitId: "org_school_northview_elementary",
+            organizationUnitName: "Northview Elementary",
+            resourceType: "worksheet",
+            standardIds: ["std_ecosystems", "std_habitats"],
+            subject: "science",
+            tags: ["science", "draft"],
+            title: "Ecosystem Investigation Draft",
+            version: 3,
+            versionHistory: [
+              rollbackTarget,
+              {
+                ...rollbackTarget,
+                changeSummary: "Second publication.",
+                id: "template_001_v2",
+                title: "Ecosystem Investigation",
+                version: 2
+              }
+            ],
+            visibility: "school"
+          },
+          visibility: "school"
+        })
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/rollback", {
+        body: JSON.stringify(templateRollbackRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-template-rollback",
+          "X-Digentra-Request-Id": "req_template_rollback_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templateRollbackPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        lineage: Record<string, unknown>;
+        template: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const templateUpdate = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_resource_templates templates") &&
+      call.text.includes("name = $3") &&
+      call.text.includes("visibility = $4") &&
+      call.text.includes("current_version = $6") &&
+      call.text.includes("template = $7::jsonb")
+    );
+    const storedTemplate = templateUpdate?.values?.[6] as Record<string, unknown>;
+    const storedGovernance = templateUpdate?.values?.[7] as Record<string, unknown>;
+    const auditWrites = calls.filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"));
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.result.template).toMatchObject({
+      approved: true,
+      changeSummary: "Restore the approved district baseline.",
+      currentVersionId: "template_001_v4",
+      governanceNote: "Restore the approved district baseline.",
+      governanceStatus: "school_safe",
+      id: "template_001",
+      lifecycleStatus: "published",
+      rollbackOfVersionId: "template_001_v1",
+      tags: ["science", "approved"],
+      tenantId: "tenant_northview",
+      title: "Ecosystem Investigation Baseline",
+      version: 4,
+      versionCreatedAt: now,
+      versionCreatedById: "user_admin",
+      versionCreatedByName: "Northview Admin",
+      visibility: "district"
+    });
+    expect(body.result.lineage).toMatchObject({
+      rollbackAvailable: true,
+      template: {
+        id: "template_001",
+        version: 4
+      },
+      tenantId: "tenant_northview",
+      versions: [
+        {
+          id: "template_001_v4",
+          version: 4
+        },
+        {
+          id: "template_001_v3",
+          version: 3
+        },
+        {
+          id: "template_001_v2",
+          version: 2
+        },
+        {
+          id: "template_001_v1",
+          version: 1
+        }
+      ]
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain("organizationUnitParentId");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["curriculum_lead"],
+      "template.publish"
+    ]);
+    expect(templateUpdate?.values?.slice(0, 6)).toEqual([
+      expectedTenantUuid,
+      "template_001",
+      "Ecosystem Investigation Baseline",
+      "district",
+      "published",
+      4
+    ]);
+    expect(templateUpdate?.values?.[8]).toBe(now);
+    expect(storedTemplate).toMatchObject({
+      currentVersionId: "template_001_v4",
+      rollbackOfVersionId: "template_001_v1",
+      version: 4,
+      versionHistory: [
+        expect.objectContaining({
+          id: "template_001_v3",
+          templateId: "template_001",
+          version: 3
+        }),
+        expect.objectContaining({
+          id: "template_001_v2",
+          version: 2
+        }),
+        expect.objectContaining({
+          id: "template_001_v1",
+          version: 1
+        })
+      ]
+    });
+    expect(storedTemplate).not.toHaveProperty("organizationUnitParentId");
+    expect(storedGovernance).toEqual({
+      governanceStatus: "school_safe",
+      sourceApprovalId: "approval_baseline_001",
+      tags: ["science", "approved"]
+    });
+    expect(calls.filter((call) => call.text.includes("INSERT INTO enterprise_operational_records"))).toHaveLength(0);
+    expect(auditWrites.map((call) => call.values?.[5])).toEqual([
+      "template.version.rollback"
+    ]);
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      fromVersion: 3,
+      previousVersionId: "template_001_v3",
+      rollbackTargetVersion: 1,
+      rollbackTargetVersionId: "template_001_v1",
+      toVersion: 4
+    });
+    expect(auditWrites[0]?.values?.[11]).toBe("previous_template_rollback_audit_hash");
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker template rollback failures without leaking the Hyperdrive connection string", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failTemplateRollbackUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["curriculum_lead"] })],
+      templateRollbackRows: [
+        templateGovernanceTemplateRow({
+          template: {
+            changeSummary: "Current draft.",
+            currentVersionId: "template_001_v2",
+            gradeBand: "Grade 5",
+            id: "template_001",
+            resourceType: "worksheet",
+            subject: "science",
+            tags: ["science"],
+            version: 2,
+            versionHistory: [
+              {
+                approved: true,
+                changeSummary: "Initial publication.",
+                createdAt: "2026-06-20T09:00:00.000Z",
+                governanceStatus: "school_safe",
+                gradeBand: "Grade 5",
+                id: "template_001_v1",
+                lifecycleStatus: "published",
+                resourceType: "worksheet",
+                subject: "science",
+                tags: ["science"],
+                templateId: "template_001",
+                tenantId: "tenant_northview",
+                title: "Ecosystem Investigation",
+                version: 1,
+                visibility: "school"
+              }
+            ],
+            visibility: "school"
+          }
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:20:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/rollback", {
+        body: JSON.stringify(templateRollbackRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templateRollbackPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "template_rollback_unavailable",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
