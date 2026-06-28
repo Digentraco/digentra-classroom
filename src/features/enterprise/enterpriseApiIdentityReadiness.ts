@@ -13,12 +13,22 @@ import {
   commitLocalEnterpriseState,
   localEnterpriseState
 } from "./enterpriseApiLocalState";
-import { parseEnterpriseResponse } from "./enterpriseApiResponse";
+import {
+  parseEnterpriseJsonPayload,
+  parseEnterpriseResponse
+} from "./enterpriseApiResponse";
 import { createLocalAuditLogEntry } from "./enterpriseLocalAuditLogEntry";
 import { runEnterpriseIdentityProviderDirectorySync } from "./enterpriseApiIdentityRoster";
 import { buildLocalEnterpriseProcurementReadinessPacket } from "./enterpriseApiEvidencePackets";
+import { EnterpriseApiError } from "./enterpriseApiErrors";
+import { withEnterpriseSnapshotDefaults } from "./enterpriseLocalSnapshotDefaults";
+import {
+  hydrateEnterpriseSsoHardeningMutationResult,
+  type EnterpriseSsoHardeningMutationWireResult
+} from "./enterpriseSsoMutationResult";
 import type {
   EnterpriseIdpDirectoryReadinessSummary,
+  EnterpriseSnapshot,
   HardenEnterpriseIdpDirectoryInput,
   HardenEnterpriseIdpDirectoryResult,
   HardenEnterpriseSsoInput,
@@ -86,5 +96,57 @@ export async function hardenEnterpriseSsoReadiness(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseResponse<HardenEnterpriseSsoResult>(response, "result");
+  const payload = await parseEnterpriseJsonPayload(response) as {
+    error?: unknown;
+    result?: Partial<HardenEnterpriseSsoResult> &
+      Partial<EnterpriseSsoHardeningMutationWireResult>;
+    success?: boolean;
+  };
+  const result = payload.result;
+
+  if (!response.ok || payload.success !== true || !result) {
+    throw new EnterpriseApiError(
+      typeof payload.error === "string"
+        ? payload.error
+        : `Enterprise SSO hardening failed with status ${response.status}.`,
+      { status: response.status }
+    );
+  }
+
+  if (result.snapshot) {
+    const snapshot = withEnterpriseSnapshotDefaults(result.snapshot as EnterpriseSnapshot);
+
+    return {
+      snapshot,
+      ssoReadiness: result.ssoReadiness ??
+        buildLocalEnterpriseSsoReadinessSummary({
+          snapshot,
+          auditLog: localEnterpriseState.auditLog
+        }),
+      procurementReadiness: result.procurementReadiness ??
+        buildLocalEnterpriseProcurementReadinessPacket()
+    };
+  }
+
+  if (result.sso && Array.isArray(result.mappings)) {
+    const snapshot = withEnterpriseSnapshotDefaults(
+      hydrateEnterpriseSsoHardeningMutationResult(
+        localEnterpriseState.snapshot,
+        result as EnterpriseSsoHardeningMutationWireResult
+      )
+    );
+
+    return {
+      snapshot,
+      ssoReadiness: result.ssoReadiness ??
+        buildLocalEnterpriseSsoReadinessSummary({
+          snapshot,
+          auditLog: localEnterpriseState.auditLog
+        }),
+      procurementReadiness: result.procurementReadiness ??
+        buildLocalEnterpriseProcurementReadinessPacket()
+    };
+  }
+
+  throw new EnterpriseApiError("Enterprise SSO hardening response did not include a snapshot or mutation result.");
 }

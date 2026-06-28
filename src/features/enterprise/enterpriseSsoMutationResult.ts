@@ -10,6 +10,12 @@ export type EnterpriseSsoClaimMappingMutationWireResult = {
   snapshot?: EnterpriseSnapshot;
 };
 
+export type EnterpriseSsoHardeningMutationWireResult = {
+  mappings: SsoClaimMapping[];
+  snapshot?: EnterpriseSnapshot;
+  sso: SsoConfiguration;
+};
+
 function isEnterpriseSnapshot(value: unknown): value is EnterpriseSnapshot {
   return (
     typeof value === "object" &&
@@ -112,6 +118,34 @@ export function hydrateEnterpriseSsoClaimMappingMutationResult(
     ssoClaimMappings: [
       result.mapping,
       ...previousSnapshot.ssoClaimMappings.filter((mapping) => mapping.id !== result.mapping.id)
+    ]
+  };
+}
+
+export function hydrateEnterpriseSsoHardeningMutationResult(
+  previousSnapshot: EnterpriseSnapshot,
+  result: EnterpriseSsoHardeningMutationWireResult
+): EnterpriseSnapshot {
+  if (isEnterpriseSnapshot(result.snapshot)) {
+    return result.snapshot;
+  }
+
+  if (
+    !isSsoConfiguration(result.sso) ||
+    !Array.isArray(result.mappings) ||
+    !result.mappings.every(isSsoClaimMapping)
+  ) {
+    throw new Error("Invalid enterprise SSO hardening mutation result.");
+  }
+
+  const changedMappingIds = new Set(result.mappings.map((mapping) => mapping.id));
+
+  return {
+    ...previousSnapshot,
+    sso: result.sso,
+    ssoClaimMappings: [
+      ...result.mappings,
+      ...previousSnapshot.ssoClaimMappings.filter((mapping) => !changedMappingIds.has(mapping.id))
     ]
   };
 }

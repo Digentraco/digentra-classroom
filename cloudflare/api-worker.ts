@@ -139,6 +139,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL?: string;
   ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL?: string;
+  ENABLE_WORKER_SSO_HARDENING_WRITE_MODEL?: string;
   ENABLE_WORKER_SSO_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_SSO_WRITE_MODEL?: string;
   ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL?: string;
@@ -289,6 +290,7 @@ type ApiWorkerConfig = {
   invitationRevokeWriteModelEnabled: boolean;
   invitationCreateWriteModelEnabled: boolean;
   ssoClaimMappingWriteModelEnabled: boolean;
+  ssoHardeningWriteModelEnabled: boolean;
   ssoReadinessReadModelEnabled: boolean;
   ssoWriteModelEnabled: boolean;
   userDeprovisionWriteModelEnabled: boolean;
@@ -813,6 +815,17 @@ type WorkerSsoClaimMappingOrganizationUnit = {
   name: string;
   status: string;
   uuid: string;
+};
+type WorkerHardenSsoReadinessInput = {
+  adminGroup?: string;
+  organizationUnitId?: string;
+  provider?: WorkerSsoProvider;
+  staffEmailDomain?: string;
+};
+type WorkerHardenSsoReadinessResult = {
+  mappings: WorkerSsoClaimMapping[];
+  sso: WorkerSsoConfiguration;
+  ssoReadiness: EnterpriseSsoReadinessSummary;
 };
 type WorkerSsoClaimsEvaluation = {
   allowed: boolean;
@@ -4940,6 +4953,23 @@ WHERE tenant_id = $1
 ORDER BY created_at ASC, external_key ASC
 LIMIT 1
 `;
+const ssoHardeningDefaultOrganizationUnitSql = `
+SELECT id::text AS organization_unit_uuid, external_key, name, type, status
+FROM enterprise_organization_units
+WHERE tenant_id = $1
+  AND status <> 'archived'
+  AND deleted_at IS NULL
+ORDER BY
+  CASE
+    WHEN status = 'active' AND type = 'district' THEN 0
+    WHEN status = 'active' THEN 1
+    ELSE 2
+  END,
+  created_at ASC,
+  external_key ASC
+LIMIT 1
+FOR UPDATE
+`;
 const organizationUnitAdminUserCountSql = `
 SELECT COUNT(*)::int AS matching_admin_users
 FROM enterprise_users
@@ -8993,6 +9023,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     ssoClaimMappingWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL,
+      false
+    ),
+    ssoHardeningWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_SSO_HARDENING_WRITE_MODEL,
       false
     ),
     ssoReadinessReadModelEnabled: boolEnabled(
@@ -13187,6 +13221,105 @@ async function ssoClaimMappingInputFromRequest(
     }),
     ...(organizationUnitId ? { organizationUnitId } : {}),
     status: workerSsoClaimMappingStatus(parsed.status)
+  };
+}
+
+function workerSsoProvider(value: unknown): WorkerSsoProvider | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (typeof value === "string" && workerSsoProviders.has(value as WorkerSsoProvider)) {
+    return value as WorkerSsoProvider;
+  }
+
+  throw new WorkerAuthorizationError(400, "invalid_request_body");
+}
+
+function workerOptionalSsoDomain(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  const rawDomain = workerSsoSafeText(value, 120);
+  const domain = workerSsoDomain(rawDomain);
+
+  if (!domain || !workerSsoDomainPattern.test(domain)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return domain;
+}
+
+function workerSsoHardeningAdminGroup(value: unknown): string | undefined {
+  const group = workerSsoOptionalSafeText(value, 160);
+
+  if (!group) {
+    return undefined;
+  }
+
+  if (group.length < 3) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return group;
+}
+
+async function hardenSsoReadinessInputFromRequest(
+  request: Request
+): Promise<WorkerHardenSsoReadinessInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = new Set([
+    "adminGroup",
+    "organizationUnitId",
+    "provider",
+    "staffEmailDomain"
+  ]);
+  const keys = Object.keys(parsed);
+
+  if (keys.some((key) => !allowedKeys.has(key))) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const provider = workerSsoProvider(parsed.provider);
+  const staffEmailDomain = workerOptionalSsoDomain(parsed.staffEmailDomain);
+  const adminGroup = workerSsoHardeningAdminGroup(parsed.adminGroup);
+  const organizationUnitId = workerSsoClaimMappingId(parsed.organizationUnitId);
+
+  return {
+    ...(adminGroup ? { adminGroup } : {}),
+    ...(organizationUnitId ? { organizationUnitId } : {}),
+    ...(provider ? { provider } : {}),
+    ...(staffEmailDomain ? { staffEmailDomain } : {})
   };
 }
 
@@ -46431,6 +46564,38 @@ async function resolveWorkerSsoClaimMappingOrganizationUnit(input: {
   };
 }
 
+async function resolveWorkerSsoReadinessOrganizationUnit(input: {
+  client: PostgresClientLike;
+  organizationUnitId?: string;
+  tenantUuid: string;
+}): Promise<WorkerSsoClaimMappingOrganizationUnit | undefined> {
+  if (input.organizationUnitId) {
+    const organizationUnit = await resolveWorkerSsoClaimMappingOrganizationUnit(input);
+
+    if (organizationUnit?.status !== "active") {
+      throw new WorkerAuthorizationError(409, "sso_hardening_organization_unit_not_active");
+    }
+
+    return organizationUnit;
+  }
+
+  const result = await input.client.query(ssoHardeningDefaultOrganizationUnitSql, [
+    input.tenantUuid
+  ]);
+  const row = result.rows[0];
+
+  if (!row) {
+    return undefined;
+  }
+
+  return {
+    id: invitationRowText(row.external_key, "sso_hardening_organization_unit_id", 120),
+    name: invitationRowText(row.name, "sso_hardening_organization_unit_name", 160),
+    status: invitationRowText(row.status, "sso_hardening_organization_unit_status", 80),
+    uuid: invitationRowText(row.organization_unit_uuid, "sso_hardening_organization_unit_uuid", 80)
+  };
+}
+
 function workerSsoClaimMappingExternalKey(input: WorkerSsoClaimMappingInput): string {
   return input.id ?? `sso_map_${crypto.randomUUID()}`;
 }
@@ -46640,6 +46805,387 @@ async function upsertSsoClaimMappingInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "sso_claim_mapping_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+function workerSsoConfigurationOrDefault(
+  row: QueryResultRow | undefined
+): WorkerSsoConfiguration {
+  try {
+    return ssoConfigurationFromRow(row);
+  } catch {
+    return {
+      provider: "SAML",
+      status: "not_connected",
+      enforcedForStaff: false,
+      enforcedForStudents: false
+    };
+  }
+}
+
+function workerSsoHardeningMappingId(prefix: string, value: string): string {
+  const normalized = value.replace(/[^a-z0-9]/gi, "_").replace(/_+/g, "_").replace(/^_|_$/g, "");
+
+  return `${prefix}_${(normalized || "default").slice(0, 80)}`;
+}
+
+function workerSsoReadinessMappingNeedsUpdate(input: {
+  assignedRoles: EnterpriseRole[];
+  existing?: WorkerSsoClaimMapping;
+  organizationUnit?: WorkerSsoClaimMappingOrganizationUnit;
+}): boolean {
+  if (!input.existing || input.existing.status !== "enabled") {
+    return true;
+  }
+
+  return (
+    input.assignedRoles.some((role) => !input.existing?.assignedRoles.includes(role)) ||
+    (input.organizationUnit
+      ? input.existing.organizationUnitId !== input.organizationUnit.id
+      : false)
+  );
+}
+
+function findWorkerSsoReadinessMapping(input: {
+  claimKey?: string;
+  mappings: WorkerSsoClaimMapping[];
+  matchType: WorkerSsoClaimMapping["matchType"];
+  matchValue: string;
+}): WorkerSsoClaimMapping | undefined {
+  return input.mappings.find(
+    (mapping) =>
+      mapping.matchType === input.matchType &&
+      mapping.matchValue === input.matchValue &&
+      (mapping.claimKey ?? "") === (input.claimKey ?? "")
+  );
+}
+
+function workerSsoReadinessMappingFromSeed(input: {
+  assignedRoles: EnterpriseRole[];
+  claimKey?: string;
+  existing?: WorkerSsoClaimMapping;
+  id: string;
+  matchType: WorkerSsoClaimMapping["matchType"];
+  matchValue: string;
+  now: string;
+  organizationUnit?: WorkerSsoClaimMappingOrganizationUnit;
+  tenantExternalKey: string;
+  updatedByName: string;
+}): WorkerSsoClaimMapping {
+  return {
+    ...(input.existing ?? {
+      createdAt: input.now,
+      id: input.id,
+      tenantId: input.tenantExternalKey
+    }),
+    allowStudentAccess: false,
+    assignedRoles: workerSsoAssignedRoles(input.assignedRoles, false),
+    ...(input.claimKey ? { claimKey: input.claimKey } : {}),
+    matchType: input.matchType,
+    matchValue: input.matchValue,
+    ...(input.organizationUnit
+      ? {
+          organizationUnitId: input.organizationUnit.id,
+          organizationUnitName: input.organizationUnit.name
+        }
+      : {}),
+    status: "enabled",
+    updatedAt: input.now,
+    updatedByName: input.updatedByName
+  };
+}
+
+function workerSsoReadinessRowsFromMappings(
+  mappings: WorkerSsoClaimMapping[]
+): QueryResultRow[] {
+  return mappings.map((mapping) => ({
+    external_key: mapping.id,
+    payload: {
+      allowStudentAccess: mapping.allowStudentAccess ?? false,
+      assignedRoles: mapping.assignedRoles,
+      ...(mapping.claimKey ? { claimKey: mapping.claimKey } : {}),
+      id: mapping.id,
+      matchType: mapping.matchType,
+      matchValue: mapping.matchValue,
+      ...(mapping.organizationUnitId ? { organizationUnitId: mapping.organizationUnitId } : {}),
+      ...(mapping.organizationUnitName ? { organizationUnitName: mapping.organizationUnitName } : {}),
+      status: mapping.status,
+      tenantId: mapping.tenantId,
+      updatedAt: mapping.updatedAt,
+      updatedByName: mapping.updatedByName
+    },
+    status: mapping.status,
+    updated_at: mapping.updatedAt
+  }));
+}
+
+function ssoHardeningUpdatedAuditMetadata(input: {
+  previousSso: WorkerSsoConfiguration;
+  sso: WorkerSsoConfiguration;
+}): Record<string, string | boolean> {
+  return {
+    provider: input.sso.provider,
+    status: input.sso.status,
+    enforcedForStaff: input.sso.enforcedForStaff,
+    enforcedForStudents: input.sso.enforcedForStudents,
+    previousStatus: input.previousSso.status,
+    hardening: true
+  };
+}
+
+function ssoClaimMappingHardeningAuditMetadata(
+  mapping: WorkerSsoClaimMapping
+): Record<string, string | number | boolean | null> {
+  return {
+    ...ssoClaimMappingUpsertedAuditMetadata(mapping),
+    hardening: true
+  };
+}
+
+async function hardenSsoReadinessInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerHardenSsoReadinessInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerHardenSsoReadinessResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const currentResult = await client.query(ssoConfigurationForUpdateSql, [
+      tenantUuid,
+      input.tenantExternalKey
+    ]);
+
+    if (currentResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "sso_configuration_not_found");
+    }
+
+    const currentRow = currentResult.rows[0];
+    const previousSso = workerSsoConfigurationOrDefault(currentRow);
+    const securityPolicy = tenantSecurityPolicyFromRow(currentRow);
+    const organizationUnit = await resolveWorkerSsoReadinessOrganizationUnit({
+      client,
+      organizationUnitId: input.requestBody.organizationUnitId,
+      tenantUuid
+    });
+    const existingMappings = await readWorkerSsoClaimMappingsForEvaluation({
+      client,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const nowIso = input.now.toISOString();
+    const staffEmailDomain =
+      input.requestBody.staffEmailDomain ??
+      securityPolicy.allowedEmailDomains[0] ??
+      "northview.edu";
+    const adminGroup = input.requestBody.adminGroup ?? "northview-admins";
+    const sso: WorkerSsoConfiguration = {
+      provider: input.requestBody.provider ?? previousSso.provider,
+      status: "connected",
+      enforcedForStaff: true,
+      enforcedForStudents: previousSso.enforcedForStudents
+    };
+    const updateResult = await client.query(ssoConfigurationUpdateSql, [
+      tenantUuid,
+      sso,
+      input.tenantExternalKey
+    ]);
+
+    if (updateResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "sso_configuration_not_found");
+    }
+
+    const persistedSso = ssoConfigurationFromRow(updateResult.rows[0]);
+    const seeds = [
+      {
+        assignedRoles: ["teacher"] as EnterpriseRole[],
+        id: workerSsoHardeningMappingId("sso_map_staff_domain", staffEmailDomain),
+        matchType: "email_domain" as const,
+        matchValue: staffEmailDomain
+      },
+      {
+        assignedRoles: ["school_admin", "teacher"] as EnterpriseRole[],
+        claimKey: "groups",
+        id: workerSsoHardeningMappingId("sso_map_admin_group", adminGroup),
+        matchType: "group" as const,
+        matchValue: adminGroup
+      }
+    ];
+    const nextMappings = [...existingMappings];
+    const changedMappings: WorkerSsoClaimMapping[] = [];
+
+    for (const seed of seeds) {
+      const existing = findWorkerSsoReadinessMapping({
+        claimKey: seed.claimKey,
+        mappings: nextMappings,
+        matchType: seed.matchType,
+        matchValue: seed.matchValue
+      });
+      const assignedRoles = workerSsoAssignedRoles(seed.assignedRoles, false);
+
+      if (
+        !workerSsoReadinessMappingNeedsUpdate({
+          assignedRoles,
+          existing,
+          organizationUnit
+        })
+      ) {
+        continue;
+      }
+
+      const mapping = workerSsoReadinessMappingFromSeed({
+        assignedRoles,
+        claimKey: seed.claimKey,
+        existing,
+        id: seed.id,
+        matchType: seed.matchType,
+        matchValue: seed.matchValue,
+        now: nowIso,
+        organizationUnit,
+        tenantExternalKey: input.tenantExternalKey,
+        updatedByName: authority.userName
+      });
+      const existingIndex = nextMappings.findIndex((candidate) => candidate.id === mapping.id);
+
+      if (existingIndex >= 0) {
+        nextMappings[existingIndex] = mapping;
+      } else {
+        nextMappings.unshift(mapping);
+      }
+
+      await upsertWorkerOperationalRecord({
+        client,
+        organizationUnitUuid: organizationUnit?.uuid ?? null,
+        record: workerSsoClaimMappingRecordWrite({
+          mapping,
+          occurredAt: nowIso
+        }),
+        tenantUuid
+      });
+      changedMappings.push(mapping);
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "sso.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: "sso",
+      entityType: "enterprise",
+      metadata: ssoHardeningUpdatedAuditMetadata({
+        previousSso,
+        sso: persistedSso
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    for (const mapping of changedMappings) {
+      await appendWorkerAuditLogEntry({
+        action: "sso.claim_mapping.upserted",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: mapping.id,
+        entityType: "sso_claim_mapping",
+        metadata: ssoClaimMappingHardeningAuditMetadata(mapping),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    const tenantResult = await client.query(procurementTenantProfileSql, [tenantUuid]);
+    const activeStaffSessionsResult = await client.query(ssoReadinessActiveStaffSessionsSql, [
+      tenantUuid
+    ]);
+    const auditSignalsResult = await client.query(ssoReadinessAuditSignalsSql, [tenantUuid]);
+    const ssoReadiness = buildSsoReadinessSummaryFromPostgres({
+      activeStaffSessions: nonNegativeInteger(
+        activeStaffSessionsResult.rows[0]?.active_staff_sessions,
+        0
+      ),
+      auditSignalsRow: auditSignalsResult.rows[0],
+      mappingRows: workerSsoReadinessRowsFromMappings(nextMappings),
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile: procurementTenantProfileFromRow(
+        tenantResult.rows[0],
+        input.tenantExternalKey
+      )
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      mappings: changedMappings,
+      sso: persistedSso,
+      ssoReadiness
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "sso_hardening_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "sso_hardening_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -60025,6 +60571,100 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "sso_configuration_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/security/sso-hardening", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.ssoHardeningWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_sso_hardening_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await hardenSsoReadinessInputFromRequest(c.req.raw);
+      const result = await hardenSsoReadinessInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "sso_hardening_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "sso_hardening_unavailable",
           requestId,
           success: false
         },

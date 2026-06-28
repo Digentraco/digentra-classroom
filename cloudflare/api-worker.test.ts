@@ -86,6 +86,7 @@ const env = {
   ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL: "false",
   ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL: "false",
   ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL: "false",
+  ENABLE_WORKER_SSO_HARDENING_WRITE_MODEL: "false",
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL: "false",
@@ -2159,6 +2160,18 @@ function ssoClaimMappingPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
+function ssoHardeningPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_SSO_HARDENING_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -5186,6 +5199,8 @@ function fakePostgresClient(input: {
   failRiskRemediationAuditInsert?: boolean;
   failRiskRemediationNotificationInsert?: boolean;
   failRiskRemediationNotificationSelect?: boolean;
+  failSsoHardeningAuditInsert?: boolean;
+  failSsoHardeningMappingUpsert?: boolean;
   failSsoClaimMappingAuditInsert?: boolean;
   failSsoClaimMappingOperationalUpsert?: boolean;
   failRenewalEvidenceCustomerSuccessPlanSelect?: boolean;
@@ -5393,6 +5408,7 @@ function fakePostgresClient(input: {
   ssoConfigurationUpdateRows?: QueryResultRow[];
   ssoClaimMappingOrganizationUnitRows?: QueryResultRow[];
   ssoClaimsEvaluationMappingRows?: QueryResultRow[];
+  ssoHardeningDefaultOrganizationUnitRows?: QueryResultRow[];
   sessionPolicyExceptionApprovalDuplicateRows?: QueryResultRow[];
   sessionPolicyExceptionApprovalSessionRows?: QueryResultRow[];
   sessionPolicyExceptionStatusApprovalRows?: QueryResultRow[];
@@ -6184,6 +6200,22 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failSsoHardeningMappingUpsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "sso_claim_mapping"
+      ) {
+        throw new Error("simulated SSO hardening mapping upsert failure");
+      }
+
+      if (
+        input.failSsoHardeningAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        (values?.[5] === "sso.updated" || values?.[5] === "sso.claim_mapping.upserted")
+      ) {
+        throw new Error("simulated SSO hardening audit insert failure");
+      }
+
+      if (
         input.failSsoClaimMappingOperationalUpsert &&
         text.includes("INSERT INTO enterprise_operational_records") &&
         values?.[3] === "sso_claim_mapping"
@@ -6915,6 +6947,26 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.organizationUnitDefaultParentRows ?? [organizationUnitParentRow()]
+        };
+      }
+
+      if (
+        text.includes("SELECT id::text AS organization_unit_uuid, external_key, name, type, status") &&
+        text.includes("FROM enterprise_organization_units") &&
+        text.includes("WHEN status = 'active' AND type = 'district'")
+      ) {
+        return {
+          rows: input.ssoHardeningDefaultOrganizationUnitRows ?? [
+            organizationUnitUpdateRow({
+              external_key: "org_district_northview",
+              name: "Northview District",
+              organization_unit_uuid: legacyIdToUuid(
+                "enterprise_organization_unit",
+                "org_district_northview"
+              ),
+              type: "district"
+            })
+          ]
         };
       }
 
@@ -10271,7 +10323,7 @@ function aiProviderCredentialRow(input: {
   };
 }
 
-function procurementTenantProfileRow(): QueryResultRow {
+function procurementTenantProfileRow(overrides: QueryResultRow = {}): QueryResultRow {
   return {
     external_key: "tenant_northview",
     name: "Northview Learning Group",
@@ -10286,7 +10338,8 @@ function procurementTenantProfileRow(): QueryResultRow {
         provider: "SAML",
         status: "connected"
       }
-    }
+    },
+    ...overrides
   };
 }
 
@@ -13962,6 +14015,291 @@ describe("Cloudflare API Worker", () => {
       error: "tenant_security_policy_unavailable",
       success: false
     });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps SSO readiness hardening writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-hardening", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_sso_hardening_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates SSO readiness hardening bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-hardening", {
+        body: JSON.stringify({
+          adminGroup: "District Admins",
+          clientSecret: "raw-secret-token",
+          provider: "Microsoft Entra ID",
+          staffEmailDomain: "Staff.Northview.edu"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      ssoHardeningPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("upserts SSO readiness hardening through tenant-scoped Hyperdrive transactions", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const expectedDistrictUuid = legacyIdToUuid(
+      "enterprise_organization_unit",
+      "org_district_northview"
+    );
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_sso_hardening_hash" }],
+      procurementTenantProfileRows: [
+        procurementTenantProfileRow({
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.edu", "secure.edu"],
+              dataRetentionDays: 730,
+              legalHoldEnabled: false
+            },
+            sso: {
+              enforcedForStaff: true,
+              enforcedForStudents: false,
+              provider: "Microsoft Entra ID",
+              status: "connected"
+            }
+          }
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      ssoClaimsEvaluationMappingRows: [],
+      ssoHardeningDefaultOrganizationUnitRows: [
+        organizationUnitUpdateRow({
+          external_key: "org_district_northview",
+          name: "Northview District",
+          organization_unit_uuid: expectedDistrictUuid,
+          type: "district"
+        })
+      ],
+      ssoReadinessAuditSignalsRows: [
+        {
+          blocked_session_attempts: 0,
+          latest_evaluation_at: new Date("2026-06-25T12:15:00.000Z"),
+          latest_sso_session_at: null
+        }
+      ],
+      ssoReadinessStaffSessionRows: [
+        {
+          active_staff_sessions: 3
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T12:15:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-hardening", {
+        body: JSON.stringify({
+          adminGroup: "District Admins",
+          provider: "Microsoft Entra ID",
+          staffEmailDomain: "Staff.Northview.edu"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "Vitest",
+          "X-Digentra-Request-Id": "req_sso_hardening",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      ssoHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        mappings: Record<string, unknown>[];
+        sso: Record<string, unknown>;
+        ssoReadiness: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const sql = fakeClient.calls.map((call) => call.text).join("\n\n");
+    const operationalWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "sso_claim_mapping"
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log") &&
+      (call.values?.[5] === "sso.updated" || call.values?.[5] === "sso.claim_mapping.upserted")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.result.sso).toEqual({
+      enforcedForStaff: true,
+      enforcedForStudents: false,
+      provider: "Microsoft Entra ID",
+      status: "connected"
+    });
+    expect(body.result.mappings).toHaveLength(2);
+    expect(body.result.mappings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          assignedRoles: ["teacher"],
+          id: "sso_map_staff_domain_staff_northview_edu",
+          matchType: "email_domain",
+          matchValue: "staff.northview.edu",
+          organizationUnitId: "org_district_northview",
+          organizationUnitName: "Northview District",
+          status: "enabled",
+          tenantId: "tenant_northview",
+          updatedAt: "2026-06-25T12:15:00.000Z",
+          updatedByName: "Northview Admin"
+        }),
+        expect.objectContaining({
+          assignedRoles: ["school_admin", "teacher"],
+          claimKey: "groups",
+          id: "sso_map_admin_group_District_Admins",
+          matchType: "group",
+          matchValue: "District Admins",
+          organizationUnitId: "org_district_northview",
+          organizationUnitName: "Northview District",
+          status: "enabled",
+          tenantId: "tenant_northview",
+          updatedAt: "2026-06-25T12:15:00.000Z",
+          updatedByName: "Northview Admin"
+        })
+      ])
+    );
+    expect(body.result.ssoReadiness).toMatchObject({
+      activeStaffSessions: 3,
+      adminMappings: 1,
+      blockedSessionAttempts: 0,
+      enabledMappings: 2,
+      enforcedForStaff: true,
+      provider: "Microsoft Entra ID",
+      providerStatus: "connected",
+      staffMappings: 2,
+      status: "ready",
+      tenantId: "tenant_northview"
+    });
+    expect(sql).toContain("SELECT set_config('app.tenant_id', $1, true)");
+    expect(sql).toContain("FROM enterprise_sessions sessions");
+    expect(sql).toContain("record_type = 'role_permission'");
+    expect(sql).toContain("SELECT settings");
+    expect(sql).toContain("FOR UPDATE");
+    expect(sql).toContain("UPDATE enterprise_tenants");
+    expect(sql).toContain("record_type = 'sso_claim_mapping'");
+    expect(sql).toContain("payload_sha256");
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(
+      fakeClient.calls.some((call) => call.values?.[2] === "security.manage")
+    ).toBe(true);
+    expect(operationalWrites).toHaveLength(2);
+    expect(operationalWrites.every((call) => call.values?.[7] === expectedDistrictUuid)).toBe(true);
+    expect(operationalWrites.every((call) => call.values?.[17] === "canonical-json-sha256-v1")).toBe(true);
+    expect(operationalWrites.map((call) => call.values?.[2]).sort()).toEqual([
+      "sso_map_admin_group_District_Admins",
+      "sso_map_staff_domain_staff_northview_edu"
+    ]);
+    expect(auditWrites.map((call) => call.values?.[5])).toEqual([
+      "sso.updated",
+      "sso.claim_mapping.upserted",
+      "sso.claim_mapping.upserted"
+    ]);
+    expect(auditWrites[0]?.values?.[10]).toEqual({
+      enforcedForStaff: true,
+      enforcedForStudents: false,
+      hardening: true,
+      previousStatus: "not_connected",
+      provider: "Microsoft Entra ID",
+      status: "connected"
+    });
+    expect(
+      auditWrites.slice(1).every((call) =>
+        (call.values?.[10] as Record<string, unknown> | undefined)?.hardening === true
+      )
+    ).toBe(true);
+    expect(JSON.stringify(operationalWrites)).not.toContain("raw-secret-token");
+    expect(JSON.stringify(auditWrites)).not.toContain("raw-secret-token");
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back SSO readiness hardening when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failSsoHardeningAuditInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      ssoClaimsEvaluationMappingRows: []
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T12:15:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-hardening", {
+        body: JSON.stringify({
+          adminGroup: "District Admins",
+          provider: "SAML",
+          staffEmailDomain: "northview.edu"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      ssoHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "sso_hardening_unavailable",
+      success: false
+    });
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("INSERT INTO enterprise_operational_records") &&
+          call.values?.[3] === "sso_claim_mapping"
+      )
+    ).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
   });
