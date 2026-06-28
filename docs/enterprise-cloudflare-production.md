@@ -414,6 +414,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL=false`, and
+`ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL=false`, and
 `ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_ASSIGNMENT_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL=false`, and
@@ -461,6 +462,24 @@ the digest-sealed `curriculum_standard` operational record, and appends sealed
 invalid JSON, unknown fields, missing session authority, unsafe tenant-data
 Hyperdrive caching, and persistence failures before durable success, and both
 return narrow snapshot-less DTOs for frontend/mobile hydration.
+
+The `POST /api/enterprise/implementation/activate` Worker write slice follows
+the same disabled-by-default production posture with
+`ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL=false`. When enabled for
+reviewed preview traffic, it rejects unsafe tenant-data Hyperdrive caching,
+missing tenant headers, invalid content types, oversized bodies, unknown body
+fields, missing session authority, missing `implementation.manage`, tenant
+states outside `implementation`, blocked launch readiness, unacknowledged launch
+warnings, and critical-risk activation without remediation evidence before
+durable success. The PostgreSQL transaction sets tenant RLS context, validates
+the session-token hash against `enterprise_sessions`, locks the tenant row with
+`FOR UPDATE`, reads launch readiness, launch policy, risk, audit integrity, AI
+safety, and work-order evidence from PostgreSQL, persists tenant status as
+`active`, and appends sealed `tenant.launch.activated` audit evidence before
+commit. Blocked readiness or warning-gate rejections intentionally commit their
+sealed gate audit before returning 409, while persistence failures roll back.
+The success response hydrates from the canonical PostgreSQL snapshot read model
+instead of stale JSON fallback state.
 
 The `POST /api/enterprise/workspace-mode` Worker write slice follows the same
 disabled-by-default production posture with

@@ -70,6 +70,7 @@ const env = {
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL: "false",
+  ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL: "false",
@@ -1953,6 +1954,21 @@ function launchApprovalWorkOrderPreviewEnv(
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL: "true",
     ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function tenantLaunchActivationPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
+    ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -5250,6 +5266,7 @@ function fakePostgresClient(input: {
   failTeacherSeatCreateInsert?: boolean;
   failPolicyViolationWorkOrderOperationalInsert?: boolean;
   failLaunchApprovalWorkOrderOperationalInsert?: boolean;
+  failTenantLaunchActivationUpdate?: boolean;
   failDistrictLaunchUnitActionOperationalInsert?: boolean;
   failPolicyViolationStatusOperationalUpdate?: boolean;
   failImplementationChecklistOperationalUpdate?: boolean;
@@ -5454,6 +5471,7 @@ function fakePostgresClient(input: {
   launchEvidenceTenantProfileRows?: QueryResultRow[];
   launchOperationsPolicyRows?: QueryResultRow[];
   launchOperationsPolicyUpdateRows?: QueryResultRow[];
+  tenantLaunchActivationUpdateRows?: QueryResultRow[];
   launchWorkOrderOrganizationUnitRows?: QueryResultRow[];
   launchWorkOrderOrganizationUnitUuidRows?: QueryResultRow[];
   launchWorkOrderRows?: QueryResultRow[];
@@ -6402,6 +6420,14 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
         throw new Error("simulated launch work-order update operational update failure");
+      }
+
+      if (
+        input.failTenantLaunchActivationUpdate &&
+        text.includes("UPDATE enterprise_tenants") &&
+        text.includes("SET status = 'active'")
+      ) {
+        throw new Error("simulated tenant launch activation update failure");
       }
 
       if (
@@ -9781,6 +9807,33 @@ function fakePostgresClient(input: {
       if (text.includes("FROM enterprise_organization_units unit")) {
         return {
           rows: input.launchWorkOrderOrganizationUnitRows ?? []
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_tenants") &&
+        text.includes("SET status = 'active'")
+      ) {
+        return {
+          rows: input.tenantLaunchActivationUpdateRows ?? [
+            {
+              billing_status: "active",
+              external_key: "tenant_northview",
+              name: "Northview District",
+              settings: {
+                securityPolicy: {
+                  allowedEmailDomains: ["northview.example"],
+                  dataRetentionDays: 365
+                },
+                sso: {
+                  enforcedForStaff: true,
+                  provider: "google",
+                  status: "connected"
+                }
+              },
+              status: "active"
+            }
+          ]
         };
       }
 
@@ -42132,6 +42185,472 @@ describe("Cloudflare API Worker", () => {
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker tenant launch activation disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/activate", {
+        body: JSON.stringify({ acknowledgeWarnings: true }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_tenant_launch_activation_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker tenant launch activation bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/activate", {
+        body: JSON.stringify({
+          acknowledgeWarnings: "yes",
+          webhookSecret: "raw-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantLaunchActivationPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("activates Worker tenant launch through Hyperdrive with committed audit and snapshot response", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = new Date("2026-06-25T14:00:00.000Z");
+    const readinessPayload = {
+      blockers: 0,
+      checks: [
+        {
+          blocking: true,
+          category: "tenant_setup",
+          evidence: "All required steps complete",
+          id: "required_checklist",
+          message: "Required implementation steps are complete.",
+          status: "passed",
+          title: "Required rollout checklist"
+        },
+        {
+          blocking: false,
+          category: "lms",
+          id: "lms_handoff",
+          message: "LMS integration will be attached after launch.",
+          status: "warning",
+          title: "LMS handoff"
+        }
+      ],
+      completedRequiredSteps: 8,
+      generatedAt: "2026-06-25T13:30:00.000Z",
+      ready: true,
+      requiredSteps: 8,
+      warnings: 1
+    };
+    const remediationWorkOrder = {
+      external_key: "launch_work_order_policy_remediation_completed",
+      organization_unit_external_key: "org_district_northview",
+      organization_unit_name: "Northview District",
+      payload: {
+        category: "policy_remediation",
+        completedAt: "2026-06-25T13:45:00.000Z",
+        createdAt: "2026-06-25T12:45:00.000Z",
+        description: "Attach owner-approved remediation evidence before launch activation.",
+        dueAt: "2026-06-26T12:45:00.000Z",
+        id: "launch_work_order_policy_remediation_completed",
+        organizationUnitId: "org_district_northview",
+        organizationUnitName: "Northview District",
+        ownerName: "Northview Admin",
+        ownerUserId: "user_admin",
+        priority: "high",
+        status: "completed",
+        tenantId: "tenant_northview",
+        title: "Complete critical risk remediation evidence",
+        updatedAt: "2026-06-25T13:45:00.000Z"
+      },
+      status: "completed",
+      title: "Complete critical risk remediation evidence",
+      updated_at: new Date("2026-06-25T13:45:00.000Z")
+    };
+    const writerClient = fakePostgresClient({
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_tenant_launch_hash"
+        }
+      ],
+      launchEvidenceOperationalRows: [],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              provider: "google",
+              status: "connected"
+            }
+          },
+          status: "implementation"
+        }
+      ],
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              dueSoonHours: 24,
+              escalateOverdueHours: 48
+            }
+          }
+        }
+      ],
+      launchWorkOrderRows: [remediationWorkOrder],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })],
+      tenantLaunchActivationUpdateRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              provider: "google",
+              status: "connected"
+            }
+          },
+          status: "active"
+        }
+      ]
+    });
+    const snapshotClient = fakePostgresClient(snapshotResponseRows(sessionProof));
+    const createPostgresClient = vi
+      .fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => now
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/activate", {
+        body: JSON.stringify({ acknowledgeWarnings: true }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_tenant_launch_activate",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantLaunchActivationPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      snapshot: { tenant: { id: string } };
+      success: boolean;
+    };
+    const writerSql = writerClient.calls.map((call) => call.text);
+    const auditActions = writerClient.calls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
+      .map((call) => call.values?.[5]);
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      snapshot: expect.objectContaining({
+        tenant: expect.objectContaining({
+          id: "tenant_northview"
+        })
+      }),
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledTimes(2);
+    expect(writerClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(writerClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(writerClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(writerClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["owner"],
+      "implementation.manage"
+    ]);
+    expect(writerSql.some((sql) =>
+      sql.includes("SELECT external_key, name, status, billing_status, settings") &&
+      sql.includes("FOR UPDATE")
+    )).toBe(true);
+    expect(writerSql.some((sql) =>
+      sql.includes("UPDATE enterprise_tenants") &&
+      sql.includes("SET status = 'active'")
+    )).toBe(true);
+    expect(auditActions).toEqual(["tenant.launch.activated"]);
+    expect(writerSql).toContain("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(snapshotClient.calls.map((call) => call.text)).toContain("COMMIT");
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("commits Worker tenant launch blocked-gate audit before returning conflict", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const readinessPayload = {
+      blockers: 1,
+      checks: [
+        {
+          blocking: true,
+          category: "tenant_setup",
+          evidence: "Complete required implementation checklist",
+          id: "required_checklist",
+          message: "1 required implementation step still needs completion.",
+          status: "blocked",
+          title: "Required rollout checklist"
+        }
+      ],
+      completedRequiredSteps: 7,
+      generatedAt: "2026-06-25T13:30:00.000Z",
+      ready: false,
+      requiredSteps: 8,
+      warnings: 0
+    };
+    const writerClient = fakePostgresClient({
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_tenant_launch_blocked_hash"
+        }
+      ],
+      launchEvidenceOperationalRows: [],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              provider: "google",
+              status: "connected"
+            }
+          },
+          status: "implementation"
+        }
+      ],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      launchWorkOrderRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => writerClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T14:05:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/activate", {
+        body: JSON.stringify({ acknowledgeWarnings: true }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantLaunchActivationPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const writerSql = writerClient.calls.map((call) => call.text);
+    const auditActions = writerClient.calls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
+      .map((call) => call.values?.[5]);
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "tenant_launch_readiness_blocked",
+      success: false
+    });
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(auditActions).toEqual(["tenant.launch.blocked"]);
+    expect(writerSql).toContain("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(writerSql.some((sql) =>
+      sql.includes("UPDATE enterprise_tenants") &&
+      sql.includes("SET status = 'active'")
+    )).toBe(false);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker tenant launch activation when persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const readinessPayload = {
+      blockers: 0,
+      checks: [
+        {
+          blocking: true,
+          category: "tenant_setup",
+          evidence: "All required steps complete",
+          id: "required_checklist",
+          message: "Required implementation steps are complete.",
+          status: "passed",
+          title: "Required rollout checklist"
+        }
+      ],
+      completedRequiredSteps: 8,
+      generatedAt: "2026-06-25T13:30:00.000Z",
+      ready: true,
+      requiredSteps: 8,
+      warnings: 0
+    };
+    const remediationWorkOrder = {
+      external_key: "launch_work_order_policy_remediation_completed",
+      organization_unit_external_key: "org_district_northview",
+      organization_unit_name: "Northview District",
+      payload: {
+        category: "policy_remediation",
+        completedAt: "2026-06-25T13:45:00.000Z",
+        createdAt: "2026-06-25T12:45:00.000Z",
+        description: "Attach owner-approved remediation evidence before launch activation.",
+        dueAt: "2026-06-26T12:45:00.000Z",
+        id: "launch_work_order_policy_remediation_completed",
+        organizationUnitId: "org_district_northview",
+        organizationUnitName: "Northview District",
+        ownerName: "Northview Admin",
+        ownerUserId: "user_admin",
+        priority: "high",
+        status: "completed",
+        tenantId: "tenant_northview",
+        title: "Complete critical risk remediation evidence",
+        updatedAt: "2026-06-25T13:45:00.000Z"
+      },
+      status: "completed",
+      title: "Complete critical risk remediation evidence",
+      updated_at: new Date("2026-06-25T13:45:00.000Z")
+    };
+    const writerClient = fakePostgresClient({
+      failTenantLaunchActivationUpdate: true,
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      launchEvidenceOperationalRows: [],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              provider: "google",
+              status: "connected"
+            }
+          },
+          status: "implementation"
+        }
+      ],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      launchWorkOrderRows: [remediationWorkOrder],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => writerClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T14:10:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/activate", {
+        body: JSON.stringify({ acknowledgeWarnings: true }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_tenant_launch_activate_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantLaunchActivationPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const writerSql = writerClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "tenant_launch_activation_unavailable",
+      requestId: "req_tenant_launch_activate_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(writerSql).toContain("ROLLBACK");
+    expect(writerSql).not.toContain("COMMIT");
+    expect(writerClient.end).toHaveBeenCalledOnce();
   });
 
   it("keeps Worker district launch unit actions disabled by default in production config", async () => {

@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 24,
-  movedRoutes: 117,
+  missingWriteRoutes: 23,
+  movedRoutes: 118,
   total: 141,
-  workerDeclarations: 121,
-  workerEffectiveRoutes: 124,
+  workerDeclarations: 122,
+  workerEffectiveRoutes: 125,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 49,
+    POST: 50,
     PUT: 3
   }
 };
@@ -135,6 +135,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/data-governance/retention-runs",
   "POST /api/enterprise/data-governance/subject-requests",
   "POST /api/enterprise/district-launch-console/actions",
+  "POST /api/enterprise/implementation/activate",
   "POST /api/enterprise/implementation/launch-approval/work-orders",
   "POST /api/enterprise/reports/exports",
   "POST /api/enterprise/customer-success/health-review",
@@ -198,7 +199,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/auth/accept-invitation",
   "POST /api/enterprise/auth/demo-session",
   "POST /api/enterprise/auth/sso-session",
-  "POST /api/enterprise/implementation/activate",
   "POST /api/enterprise/implementation/launch-approval-hardening",
   "POST /api/enterprise/implementation/launch-readiness-hardening",
   "POST /api/enterprise/implementation/sign-off",
@@ -504,6 +504,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL",
     "ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL",
+    "ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL",
     "ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL",
     "ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL",
     "ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL",
@@ -625,6 +626,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL !== "false"
@@ -1276,6 +1278,13 @@ function checkApiWorkerSource(source) {
     "worker_launch_approval_work_order_write_model_route_disabled",
     "launch.approval_work_orders.created",
     "launch_approval_work_order_unavailable",
+    "ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL",
+    "tenantLaunchActivationTenantProfileForUpdateSql",
+    "tenantLaunchActivationInputFromRequest",
+    "activateTenantLaunchInPostgres",
+    "worker_tenant_launch_activation_write_model_route_disabled",
+    "tenant.launch.activated",
+    "tenant_launch_activation_unavailable",
     "ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL",
     "districtLaunchUnitStatusUpdateSql",
     "districtLaunchUnitActionInputFromRequest",
@@ -2482,6 +2491,16 @@ function checkApiWorkerTests(source) {
     "creates Worker launch approval work orders through Hyperdrive with sealed audit and snapshot response",
     "rolls back Worker launch approval work-order creation when persistence fails",
     "simulated launch approval work-order operational insert failure",
+    "ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL",
+    "worker_tenant_launch_activation_write_model_route_disabled",
+    "tenant.launch.activated",
+    "tenant_launch_activation_unavailable",
+    "keeps Worker tenant launch activation disabled by default in production config",
+    "rejects invalid Worker tenant launch activation bodies before opening PostgreSQL",
+    "activates Worker tenant launch through Hyperdrive with committed audit and snapshot response",
+    "commits Worker tenant launch blocked-gate audit before returning conflict",
+    "rolls back Worker tenant launch activation when persistence fails",
+    "simulated tenant launch activation update failure",
     "ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL",
     "worker_district_launch_unit_action_write_model_route_disabled",
     "district_launch.unit_action",

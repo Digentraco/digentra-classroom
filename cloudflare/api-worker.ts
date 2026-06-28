@@ -89,6 +89,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL?: string;
   ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL?: string;
+  ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL?: string;
   ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL?: string;
   ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL?: string;
@@ -240,6 +241,7 @@ type ApiWorkerConfig = {
   incidentQueueReadModelEnabled: boolean;
   incidentUpdateWriteModelEnabled: boolean;
   implementationChecklistWriteModelEnabled: boolean;
+  tenantLaunchActivationWriteModelEnabled: boolean;
   implementationReadinessReadModelEnabled: boolean;
   districtLaunchConsoleReadModelEnabled: boolean;
   districtLaunchUnitActionWriteModelEnabled: boolean;
@@ -1933,6 +1935,10 @@ type WorkerPolicyViolationWorkOrdersInput = {
 
 type WorkerLaunchApprovalWorkOrdersInput = {
   note?: string;
+};
+
+type WorkerTenantLaunchActivationInput = {
+  acknowledgeWarnings?: boolean;
 };
 
 type WorkerCompliancePolicyRuleVersion = {
@@ -5883,6 +5889,24 @@ WHERE id = $1
   AND deleted_at IS NULL
 LIMIT 1
 `;
+const tenantLaunchActivationTenantProfileForUpdateSql = `
+SELECT external_key, name, status, billing_status, settings
+FROM enterprise_tenants
+WHERE id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+FOR UPDATE
+`;
+const tenantLaunchActivationUpdateSql = `
+UPDATE enterprise_tenants
+SET status = 'active',
+  updated_at = $2::timestamptz
+WHERE id = $1
+  AND external_key = $3
+  AND status = 'implementation'
+  AND deleted_at IS NULL
+RETURNING external_key, name, status, billing_status, settings
+`;
 const districtLaunchOrganizationUnitsSql = `
 SELECT unit.external_key, unit.name, parent.external_key AS parent_external_key,
   unit.status, unit.type, unit.settings
@@ -8877,6 +8901,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     implementationChecklistWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL,
+      false
+    ),
+    tenantLaunchActivationWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL,
       false
     ),
     implementationReadinessReadModelEnabled: boolEnabled(
@@ -12023,6 +12051,56 @@ async function launchApprovalWorkOrdersInputFromRequest(
 
   return {
     ...(note ? { note } : {})
+  };
+}
+
+async function tenantLaunchActivationInputFromRequest(
+  request: Request
+): Promise<WorkerTenantLaunchActivationInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) => key !== "acknowledgeWarnings")
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    parsed.acknowledgeWarnings !== undefined &&
+    typeof parsed.acknowledgeWarnings !== "boolean"
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    ...(typeof parsed.acknowledgeWarnings === "boolean"
+      ? { acknowledgeWarnings: parsed.acknowledgeWarnings }
+      : {})
   };
 }
 
@@ -36642,6 +36720,109 @@ function launchApprovalWorkOrderCreatedAuditMetadata(
   };
 }
 
+function workerLaunchReadinessBlockedCheckTitles(
+  readiness: LaunchReadinessReport
+): string[] {
+  return readiness.checks
+    .filter((check) => check.blocking && check.status === "blocked")
+    .map((check) => check.title);
+}
+
+function workerLaunchReadinessWarningCheckTitles(
+  readiness: LaunchReadinessReport
+): string[] {
+  return readiness.checks
+    .filter((check) => check.status === "warning")
+    .map((check) => check.title);
+}
+
+function tenantLaunchBlockedAuditMetadata(input: {
+  blockedChecks: string[];
+  readiness: LaunchReadinessReport;
+}): Record<string, string | number | boolean | null> {
+  return {
+    blockedChecks: input.blockedChecks.slice(0, 5).join("; "),
+    blockers: input.readiness.blockers,
+    warnings: input.readiness.warnings
+  };
+}
+
+function tenantLaunchWarningAcknowledgementAuditMetadata(input: {
+  readiness: LaunchReadinessReport;
+  warningChecks: string[];
+}): Record<string, string | number | boolean | null> {
+  return {
+    warningChecks: input.warningChecks.slice(0, 5).join("; "),
+    warnings: input.readiness.warnings
+  };
+}
+
+function tenantLaunchCriticalRiskBlockedAuditMetadata(input: {
+  criticalRisks: number;
+  remediationActions: number;
+  readiness: LaunchReadinessReport;
+}): Record<string, string | number | boolean | null> {
+  return {
+    approvalGateStatus: "blocked",
+    blockedChecks: "Critical enterprise risks require remediation evidence.",
+    blockers: input.readiness.blockers,
+    criticalRisks: input.criticalRisks,
+    remediationActions: input.remediationActions,
+    warnings: input.readiness.warnings
+  };
+}
+
+function tenantLaunchActivatedAuditMetadata(input: {
+  acknowledgeWarnings?: boolean;
+  criticalRisks: number;
+  readiness: LaunchReadinessReport;
+  remediationActions: number;
+  warningChecks: string[];
+}): Record<string, string | number | boolean | null> {
+  return {
+    completedRequiredSteps: input.readiness.completedRequiredSteps,
+    criticalRisks: input.criticalRisks,
+    remediationActions: input.remediationActions,
+    requiredSteps: input.readiness.requiredSteps,
+    warningChecks: input.warningChecks.slice(0, 5).join("; "),
+    warnings: input.readiness.warnings,
+    warningsAcknowledged: Boolean(input.acknowledgeWarnings)
+  };
+}
+
+async function commitTenantLaunchGateAuditAndReject(input: {
+  action: "tenant.launch.blocked" | "tenant.launch.warning_acknowledgement_required";
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  code: string;
+  createdAt: Date;
+  entityId: string;
+  metadata: Record<string, string | number | boolean | null>;
+  onCommitted(): void;
+  request: Request;
+  requestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<never> {
+  await appendWorkerAuditLogEntry({
+    action: input.action,
+    authority: input.authority,
+    client: input.client,
+    createdAt: input.createdAt,
+    entityId: input.entityId,
+    entityType: "enterprise",
+    metadata: input.metadata,
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+  await input.client.query("COMMIT");
+  input.onCommitted();
+
+  throw new WorkerAuthorizationError(409, input.code);
+}
+
 function districtLaunchUnitActionNextStatus(
   action: WorkerDistrictLaunchUnitAction
 ): WorkerDistrictLaunchUnitStatus | undefined {
@@ -38070,6 +38251,258 @@ async function createLaunchApprovalWorkOrdersInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "launch_approval_work_order_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function activateTenantLaunchInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerTenantLaunchActivationInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<void> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantProfileResult = await client.query(
+      tenantLaunchActivationTenantProfileForUpdateSql,
+      [tenantUuid, input.tenantExternalKey]
+    );
+    const tenantProfile = launchEvidenceTenantProfileFromRow(
+      tenantProfileResult.rows[0],
+      input.tenantExternalKey
+    );
+
+    if (tenantProfile.status === "active") {
+      await client.query("COMMIT");
+      inTransaction = false;
+      return;
+    }
+
+    if (tenantProfile.status !== "implementation") {
+      throw new WorkerAuthorizationError(409, "tenant_launch_activation_status_blocked");
+    }
+
+    const launchPolicyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
+    const readinessResult = await client.query(implementationReadinessReadModelSql, [tenantUuid]);
+    const operationalResult = await client.query(riskRegisterOperationalReadModelSql, [
+      tenantUuid,
+      [...launchEvidenceOperationalRecordTypes]
+    ]);
+    const launchWorkOrderResult = await client.query(launchWorkOrderQueueReadModelSql, [
+      tenantUuid
+    ]);
+    const auditResult = await client.query(auditLogIntegrityReadModelSql, [tenantUuid]);
+    const aiSafetyResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
+    const nowIso = input.now.toISOString();
+    const readiness = await implementationReadinessFromRow(
+      readinessResult.rows[0]
+        ? implementationReadinessRowFromQueryRow(readinessResult.rows[0])
+        : undefined
+    );
+    const operationalRows = await riskRegisterVerifiedOperationalRows(
+      operationalResult.rows,
+      input.tenantExternalKey
+    );
+    const launchWorkOrders = launchWorkOrderResult.rows.map((row) =>
+      launchWorkOrderFromRow(launchWorkOrderRowFromQueryRow(row), input.tenantExternalKey)
+    );
+    const auditIntegrity = await buildAuditIntegrityReportFromRows(
+      auditResult.rows,
+      input.tenantExternalKey
+    );
+    const auditLog = auditLogEntriesFromRows(auditResult.rows, input.tenantExternalKey);
+    const aiSafetyEvaluations = aiSafetyResult.rows.map((row) =>
+      aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
+    );
+    const riskRegister = await buildWorkerRiskRegister({
+      aiSafetyEvaluations,
+      generatedAt: nowIso,
+      operationalRows,
+      policy: launchOperationsPolicyFromRow(launchPolicyResult.rows[0]),
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile
+    });
+    const packet = await buildWorkerLaunchEvidencePacket({
+      aiSafetyEvaluations,
+      auditIntegrity,
+      auditLog,
+      generatedAt: nowIso,
+      launchWorkOrders,
+      operationalRows,
+      readiness,
+      riskRegister,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile
+    });
+
+    if (!readiness.ready) {
+      const blockedChecks = workerLaunchReadinessBlockedCheckTitles(readiness);
+
+      await commitTenantLaunchGateAuditAndReject({
+        action: "tenant.launch.blocked",
+        authority,
+        client,
+        code: "tenant_launch_readiness_blocked",
+        createdAt: input.now,
+        entityId: input.tenantExternalKey,
+        metadata: tenantLaunchBlockedAuditMetadata({
+          blockedChecks,
+          readiness
+        }),
+        onCommitted: () => {
+          inTransaction = false;
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    const warningChecks = workerLaunchReadinessWarningCheckTitles(readiness);
+
+    if (readiness.warnings > 0 && !input.requestBody.acknowledgeWarnings) {
+      await commitTenantLaunchGateAuditAndReject({
+        action: "tenant.launch.warning_acknowledgement_required",
+        authority,
+        client,
+        code: "tenant_launch_warning_acknowledgement_required",
+        createdAt: input.now,
+        entityId: input.tenantExternalKey,
+        metadata: tenantLaunchWarningAcknowledgementAuditMetadata({
+          readiness,
+          warningChecks
+        }),
+        onCommitted: () => {
+          inTransaction = false;
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    if (packet.approvalGate.criticalRisks > 0 && packet.approvalGate.remediationActions <= 0) {
+      await commitTenantLaunchGateAuditAndReject({
+        action: "tenant.launch.blocked",
+        authority,
+        client,
+        code: "tenant_launch_critical_risk_remediation_required",
+        createdAt: input.now,
+        entityId: input.tenantExternalKey,
+        metadata: tenantLaunchCriticalRiskBlockedAuditMetadata({
+          criticalRisks: packet.approvalGate.criticalRisks,
+          readiness,
+          remediationActions: packet.approvalGate.remediationActions
+        }),
+        onCommitted: () => {
+          inTransaction = false;
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    const updateResult = await client.query(tenantLaunchActivationUpdateSql, [
+      tenantUuid,
+      nowIso,
+      input.tenantExternalKey
+    ]);
+    const activatedProfile = launchEvidenceTenantProfileFromRow(
+      updateResult.rows[0],
+      input.tenantExternalKey
+    );
+
+    if (activatedProfile.status !== "active") {
+      throw new Error("tenant_launch_activation_not_persisted");
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "tenant.launch.activated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.tenantExternalKey,
+      entityType: "enterprise",
+      metadata: tenantLaunchActivatedAuditMetadata({
+        acknowledgeWarnings: input.requestBody.acknowledgeWarnings,
+        criticalRisks: packet.approvalGate.criticalRisks,
+        readiness,
+        remediationActions: packet.approvalGate.remediationActions,
+        warningChecks
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "tenant_launch_activation_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "tenant_launch_activation_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -55394,6 +55827,109 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "launch_approval_work_order_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/implementation/activate", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.tenantLaunchActivationWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_tenant_launch_activation_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await tenantLaunchActivationInputFromRequest(c.req.raw);
+
+      await activateTenantLaunchInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        snapshot,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "tenant_launch_activation_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "tenant_launch_activation_unavailable",
           requestId,
           success: false
         },

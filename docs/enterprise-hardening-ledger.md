@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the tenant launch activation route into the
+  Cloudflare/Hono API Worker. `POST /api/enterprise/implementation/activate` is
+  production-disabled by
+  `ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL=false`, refuses
+  tenant-data Hyperdrive cache, rejects oversized, non-JSON, unknown-field, or
+  malformed `acknowledgeWarnings` payloads before PostgreSQL, validates the
+  presented session token hash against PostgreSQL `enterprise_sessions`, requires
+  `implementation.manage`, sets tenant RLS context, locks the tenant row with
+  `FOR UPDATE`, refuses activation outside the `implementation` state, reads
+  launch readiness, launch policy, work-order, audit-integrity, risk-register,
+  and AI-safety evidence from PostgreSQL authority, commits sealed
+  `tenant.launch.blocked` or `tenant.launch.warning_acknowledgement_required`
+  gate audit evidence before returning 409, persists tenant status as `active`
+  only after readiness, warning acknowledgement, and critical-risk remediation
+  gates pass, appends sealed `tenant.launch.activated` audit evidence in the
+  same transaction, and rolls back on persistence failure. The success response
+  hydrates from the PostgreSQL snapshot read model instead of stale JSON.
+  Verification: `npx vitest run cloudflare/api-worker.test.ts -t "Worker tenant
+  launch"` passed 5/5, `npx vitest run cloudflare/api-worker.test.ts` passed
+  766/766, `npm run verify:cloudflare-api-worker -- --json` passed 7/7 with 141
+  canonical routes, 122 Worker declarations, 125 effective Worker routes, 118
+  Express-equivalent routes moved, 50 moved POST routes, and 23 missing write
+  routes, and `npm run typecheck` passed. No production flag enablement,
+  external Worker deploy, live Hyperdrive probe, or protected live
+  edge/session-authority evidence was performed for this route yet.
+
 - 2026-06-28: Docs commit `a72a4fb` records the `5c199bf` district launch
   unit action Worker write-model migration across the Cloudflare production
   runbook, production readiness gap report, hardening ledger, and security
