@@ -93,6 +93,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
+  ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL?: string;
   ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_POLICY_VIOLATION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL?: string;
@@ -211,6 +212,7 @@ type ApiWorkerConfig = {
   launchWorkOrderQueueReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
   lmsSyncQueueReadModelEnabled: boolean;
+  organizationUnitUpdateWriteModelEnabled: boolean;
   progressAnalyticsReadModelEnabled: boolean;
   policyViolationStatusWriteModelEnabled: boolean;
   procurementReadinessReadModelEnabled: boolean;
@@ -371,8 +373,8 @@ type LaunchWorkOrderSlaEventType =
   | "overdue"
   | "breach_escalated"
   | "due_date_changed";
-type OrganizationUnitType = "district" | "school";
-type OrganizationUnitStatus = "active" | "pending" | "archived";
+type OrganizationUnitType = "district" | "school" | "department";
+type OrganizationUnitStatus = "implementation" | "active" | "paused" | "archived";
 type EnterpriseIncidentSeverity = "sev1" | "sev2" | "sev3" | "sev4";
 type EnterpriseIncidentStatus =
   | "open"
@@ -2790,6 +2792,36 @@ type WorkerTenantPlanUsage = {
   teacherSeatsUsed: number;
 };
 
+type WorkerOrganizationUnitUpdateInput = {
+  adminUserIds: string[];
+  domain?: string;
+  gradeBands: string[];
+  name: string;
+  parentId?: string;
+  status: OrganizationUnitStatus;
+  studentLimit: number;
+  teacherSeatLimit: number;
+  type: OrganizationUnitType;
+};
+
+type WorkerOrganizationUnitMutationResult = WorkerOrganizationUnitUpdateInput & {
+  createdAt: string;
+  id: string;
+  tenantId: string;
+  updatedAt?: string;
+};
+
+type WorkerOrganizationUnitParent = {
+  externalKey: string;
+  type: OrganizationUnitType;
+  uuid: string;
+};
+
+type WorkerOrganizationUnitUsage = {
+  studentsUsed: number;
+  teacherSeatsUsed: number;
+};
+
 type LaunchWorkOrderQueueSummary = {
   assignedToMe: number;
   averageHoursOpen: number;
@@ -3680,10 +3712,11 @@ const launchReadinessCheckCategories = new Set<LaunchReadinessCheckCategory>([
   "lms_sync",
   "policy"
 ]);
-const organizationUnitTypes = new Set<OrganizationUnitType>(["district", "school"]);
+const organizationUnitTypes = new Set<OrganizationUnitType>(["district", "school", "department"]);
 const organizationUnitStatuses = new Set<OrganizationUnitStatus>([
+  "implementation",
   "active",
-  "pending",
+  "paused",
   "archived"
 ]);
 const enterpriseIncidentSeverities = new Set<EnterpriseIncidentSeverity>([
@@ -4201,6 +4234,117 @@ WHERE id = $1
   AND external_key = $8
   AND deleted_at IS NULL
 RETURNING external_key, plan, billing_status, settings, updated_at
+`;
+const organizationUnitForUpdateSql = `
+SELECT
+  unit.id::text AS organization_unit_uuid,
+  unit.external_key,
+  unit.name,
+  unit.type,
+  unit.status,
+  unit.domain::text AS domain,
+  unit.grade_bands,
+  unit.settings,
+  unit.created_at,
+  unit.updated_at,
+  parent.external_key AS parent_external_key
+FROM enterprise_organization_units unit
+LEFT JOIN enterprise_organization_units parent
+  ON parent.id = unit.parent_id
+  AND parent.tenant_id = unit.tenant_id
+  AND parent.deleted_at IS NULL
+WHERE unit.tenant_id = $1
+  AND unit.external_key = $2
+  AND unit.deleted_at IS NULL
+FOR UPDATE OF unit
+`;
+const organizationUnitParentSql = `
+SELECT id::text AS organization_unit_uuid, external_key, type, status
+FROM enterprise_organization_units
+WHERE tenant_id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+LIMIT 1
+`;
+const organizationUnitDefaultParentSql = `
+SELECT id::text AS organization_unit_uuid, external_key, type, status
+FROM enterprise_organization_units
+WHERE tenant_id = $1
+  AND external_key <> $2
+  AND type = 'district'
+  AND status <> 'archived'
+  AND deleted_at IS NULL
+ORDER BY created_at ASC, external_key ASC
+LIMIT 1
+`;
+const organizationUnitAdminUserCountSql = `
+SELECT COUNT(*)::int AS matching_admin_users
+FROM enterprise_users
+WHERE tenant_id = $1
+  AND external_key = ANY($2::text[])
+  AND user_type = 'staff'
+  AND status = 'active'
+  AND deleted_at IS NULL
+`;
+const organizationUnitUsageSql = `
+WITH teacher_emails AS (
+  SELECT lower(email::text) AS email
+  FROM enterprise_users
+  WHERE tenant_id = $1
+    AND organization_unit_id = $2
+    AND user_type = 'staff'
+    AND status IN ('active', 'invited')
+    AND email IS NOT NULL
+    AND deleted_at IS NULL
+  UNION
+  SELECT lower(email::text) AS email
+  FROM enterprise_invitations
+  WHERE tenant_id = $1
+    AND organization_unit_id = $2
+    AND status = 'pending'
+    AND email IS NOT NULL
+    AND deleted_at IS NULL
+)
+SELECT
+  (SELECT COUNT(*) FROM teacher_emails)::int AS teacher_seats_used,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_users
+    WHERE tenant_id = $1
+      AND organization_unit_id = $2
+      AND user_type = 'student'
+      AND status = 'active'
+      AND deleted_at IS NULL
+  ) AS students_used
+`;
+const organizationUnitUpdateSql = `
+UPDATE enterprise_organization_units
+SET parent_id = $3::uuid,
+  name = $4,
+  type = $5,
+  status = $6,
+  domain = $7::citext,
+  grade_bands = $8::jsonb,
+  settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object(
+    'adminUserIds', $9::jsonb,
+    'teacherSeatLimit', $10::int,
+    'studentLimit', $11::int
+  ),
+  updated_at = $12::timestamptz
+WHERE tenant_id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+RETURNING
+  id::text AS organization_unit_uuid,
+  external_key,
+  name,
+  type,
+  status,
+  domain::text AS domain,
+  grade_bands,
+  settings,
+  created_at,
+  updated_at
 `;
 const procurementTenantProfileSql = `
 SELECT external_key, name, settings
@@ -6914,6 +7058,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     legalPrivacyReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL, false),
     lmsSyncQueueReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL, false),
+    organizationUnitUpdateWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL,
+      false
+    ),
     progressAnalyticsReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL,
       false
@@ -9075,6 +9223,213 @@ async function tenantPlanInputFromRequest(
     renewalAt: tenantPlanRenewalAt(parsed.renewalAt),
     seatLimit: tenantPlanLimit(parsed.seatLimit, 200000),
     studentLimit: tenantPlanLimit(parsed.studentLimit, 5000000)
+  };
+}
+
+const organizationUnitDomainPattern =
+  /^(?!-)(?:[a-z0-9-]{1,63}\.)+[a-z]{2,63}$/;
+
+function organizationUnitSafeText(
+  value: unknown,
+  minLength: number,
+  maxLength: number
+): string {
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const text = value.trim();
+
+  if (
+    text.length < minLength ||
+    text.length > maxLength ||
+    !brandingTextPattern.test(text)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return text;
+}
+
+function organizationUnitOptionalDomain(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const domain = value.trim().toLowerCase().replace(/^@+/, "");
+
+  if (
+    domain.length > 120 ||
+    !brandingTextPattern.test(domain) ||
+    !organizationUnitDomainPattern.test(domain)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return domain;
+}
+
+function organizationUnitRowDomain(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new Error("invalid_organization_unit_domain");
+  }
+
+  const domain = value.trim().toLowerCase().replace(/^@+/, "");
+
+  if (
+    domain.length > 120 ||
+    !brandingTextPattern.test(domain) ||
+    !organizationUnitDomainPattern.test(domain)
+  ) {
+    throw new Error("invalid_organization_unit_domain");
+  }
+
+  return domain;
+}
+
+function organizationUnitStringList(input: {
+  itemMaxLength: number;
+  maxItems: number;
+  minItems?: number;
+  value: unknown;
+}): string[] {
+  if (!Array.isArray(input.value) || input.value.length > input.maxItems) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const values = Array.from(
+    new Set(
+      input.value.map((item) =>
+        organizationUnitSafeText(item, 1, input.itemMaxLength)
+      )
+    )
+  );
+
+  if (values.length < (input.minItems ?? 0)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return values;
+}
+
+function organizationUnitLimit(value: unknown, max: number): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > max
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return value;
+}
+
+async function organizationUnitUpdateInputFromRequest(
+  request: Request
+): Promise<WorkerOrganizationUnitUpdateInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 8192) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 8192) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = [
+    "adminUserIds",
+    "domain",
+    "gradeBands",
+    "name",
+    "parentId",
+    "status",
+    "studentLimit",
+    "teacherSeatLimit",
+    "type"
+  ];
+  const keys = Object.keys(parsed);
+
+  if (
+    !keys.includes("name") ||
+    !keys.includes("type") ||
+    !keys.includes("gradeBands") ||
+    !keys.includes("teacherSeatLimit") ||
+    !keys.includes("studentLimit") ||
+    keys.some((key) => !allowedKeys.includes(key))
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!organizationUnitTypes.has(parsed.type as OrganizationUnitType)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const status = parsed.status ?? "implementation";
+
+  if (!organizationUnitStatuses.has(status as OrganizationUnitStatus)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const parentId =
+    parsed.parentId === undefined || parsed.parentId === null || parsed.parentId === ""
+      ? undefined
+      : organizationUnitSafeText(parsed.parentId, 1, 160);
+
+  if (parentId && !workerPathParamPattern.test(parentId)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const domain = organizationUnitOptionalDomain(parsed.domain);
+
+  return {
+    adminUserIds: organizationUnitStringList({
+      itemMaxLength: 80,
+      maxItems: 100,
+      value: parsed.adminUserIds ?? []
+    }),
+    ...(domain ? { domain } : {}),
+    gradeBands: organizationUnitStringList({
+      itemMaxLength: 40,
+      maxItems: 12,
+      minItems: 1,
+      value: parsed.gradeBands
+    }),
+    name: organizationUnitSafeText(parsed.name, 2, 120),
+    ...(parentId ? { parentId } : {}),
+    status: status as OrganizationUnitStatus,
+    studentLimit: organizationUnitLimit(parsed.studentLimit, 500000),
+    teacherSeatLimit: organizationUnitLimit(parsed.teacherSeatLimit, 20000),
+    type: parsed.type as OrganizationUnitType
   };
 }
 
@@ -15816,6 +16171,161 @@ function assertTenantPlanCapacity(input: {
   if (input.requestBody.studentLimit < input.usage.studentsUsed) {
     throw new WorkerAuthorizationError(409, "tenant_plan_student_limit_below_usage");
   }
+}
+
+function organizationUnitSettingsInteger(
+  value: unknown,
+  max: number,
+  context: string
+): number {
+  if (
+    typeof value !== "number" ||
+    !Number.isInteger(value) ||
+    value < 1 ||
+    value > max
+  ) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return value;
+}
+
+function organizationUnitRowStringList(
+  value: unknown,
+  context: string,
+  options: { maxItems: number; maxLength: number; minItems?: number }
+): string[] {
+  if (!Array.isArray(value) || value.length > options.maxItems) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  const items = value
+    .map((item) => (typeof item === "string" ? item.trim() : undefined))
+    .filter((item): item is string => Boolean(item));
+
+  if (
+    items.length !== value.length ||
+    items.length < (options.minItems ?? 0) ||
+    items.some((item) => item.length > options.maxLength || !brandingTextPattern.test(item))
+  ) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return Array.from(new Set(items));
+}
+
+function organizationUnitParentFromRow(
+  row: QueryResultRow | undefined
+): WorkerOrganizationUnitParent | undefined {
+  if (!row) {
+    return undefined;
+  }
+
+  const uuid = nonEmptyString(row.organization_unit_uuid);
+  const externalKey = nonEmptyString(row.external_key);
+  const type = nonEmptyString(row.type);
+  const status = nonEmptyString(row.status);
+
+  if (
+    !uuid ||
+    !externalKey ||
+    !type ||
+    !organizationUnitTypes.has(type as OrganizationUnitType) ||
+    status === "archived"
+  ) {
+    throw new Error("invalid_organization_unit_parent_row");
+  }
+
+  return {
+    externalKey,
+    type: type as OrganizationUnitType,
+    uuid
+  };
+}
+
+function organizationUnitUsageFromRow(row: QueryResultRow | undefined): WorkerOrganizationUnitUsage {
+  return {
+    studentsUsed: usageCount(row, "students_used"),
+    teacherSeatsUsed: usageCount(row, "teacher_seats_used")
+  };
+}
+
+function assertOrganizationUnitCapacity(input: {
+  requestBody: WorkerOrganizationUnitUpdateInput;
+  usage: WorkerOrganizationUnitUsage;
+}): void {
+  if (input.requestBody.teacherSeatLimit < input.usage.teacherSeatsUsed) {
+    throw new WorkerAuthorizationError(
+      409,
+      "organization_unit_teacher_seat_limit_below_usage"
+    );
+  }
+
+  if (input.requestBody.studentLimit < input.usage.studentsUsed) {
+    throw new WorkerAuthorizationError(409, "organization_unit_student_limit_below_usage");
+  }
+}
+
+function organizationUnitMutationFromRow(input: {
+  parentExternalKey?: string;
+  row: QueryResultRow | undefined;
+  tenantExternalKey: string;
+}): WorkerOrganizationUnitMutationResult {
+  if (!input.row) {
+    throw new Error("invalid_organization_unit_update_row");
+  }
+
+  const id = nonEmptyString(input.row.external_key);
+  const name = nonEmptyString(input.row.name);
+  const type = nonEmptyString(input.row.type);
+  const status = nonEmptyString(input.row.status);
+  const settings = isRecord(input.row.settings) ? input.row.settings : {};
+  const createdAt = isoTimestamp(input.row.created_at);
+  const updatedAt = isoTimestamp(input.row.updated_at);
+  const domain = organizationUnitRowDomain(input.row.domain);
+
+  if (
+    !id ||
+    !name ||
+    !type ||
+    !organizationUnitTypes.has(type as OrganizationUnitType) ||
+    !status ||
+    !organizationUnitStatuses.has(status as OrganizationUnitStatus) ||
+    !createdAt
+  ) {
+    throw new Error("invalid_organization_unit_update_row");
+  }
+
+  return {
+    adminUserIds: organizationUnitRowStringList(settings.adminUserIds, "organization_unit_admin_user_ids", {
+      maxItems: 100,
+      maxLength: 80
+    }),
+    createdAt,
+    ...(domain ? { domain } : {}),
+    gradeBands: organizationUnitRowStringList(input.row.grade_bands, "organization_unit_grade_bands", {
+      maxItems: 12,
+      maxLength: 40,
+      minItems: 1
+    }),
+    id,
+    name,
+    ...(input.parentExternalKey ? { parentId: input.parentExternalKey } : {}),
+    status: status as OrganizationUnitStatus,
+    studentLimit: organizationUnitSettingsInteger(
+      settings.studentLimit,
+      500000,
+      "organization_unit_student_limit"
+    ),
+    teacherSeatLimit: organizationUnitSettingsInteger(
+      settings.teacherSeatLimit,
+      20000,
+      "organization_unit_teacher_seat_limit"
+    ),
+    tenantId: input.tenantExternalKey,
+    type: type as OrganizationUnitType,
+    ...(updatedAt ? { updatedAt } : {})
+  };
 }
 
 function launchWorkOrderFromRow(
@@ -32668,6 +33178,223 @@ async function updateTenantPlanInPostgres(input: {
   }
 }
 
+async function resolveOrganizationUnitParent(input: {
+  client: PostgresClientLike;
+  requestBody: WorkerOrganizationUnitUpdateInput;
+  tenantUuid: string;
+  unitExternalKey: string;
+}): Promise<WorkerOrganizationUnitParent | undefined> {
+  if (input.requestBody.type === "district") {
+    return undefined;
+  }
+
+  if (input.requestBody.parentId) {
+    if (input.requestBody.parentId === input.unitExternalKey) {
+      throw new WorkerAuthorizationError(409, "organization_unit_self_parent");
+    }
+
+    const parentResult = await input.client.query(organizationUnitParentSql, [
+      input.tenantUuid,
+      input.requestBody.parentId
+    ]);
+    const parent = organizationUnitParentFromRow(parentResult.rows[0]);
+
+    if (!parent) {
+      throw new WorkerAuthorizationError(404, "organization_unit_parent_not_found");
+    }
+
+    return parent;
+  }
+
+  const parentResult = await input.client.query(organizationUnitDefaultParentSql, [
+    input.tenantUuid,
+    input.unitExternalKey
+  ]);
+
+  return organizationUnitParentFromRow(parentResult.rows[0]);
+}
+
+async function assertOrganizationUnitAdminUsers(input: {
+  adminUserIds: string[];
+  client: PostgresClientLike;
+  tenantUuid: string;
+}): Promise<void> {
+  if (input.adminUserIds.length === 0) {
+    return;
+  }
+
+  const result = await input.client.query(organizationUnitAdminUserCountSql, [
+    input.tenantUuid,
+    input.adminUserIds
+  ]);
+  const matchingAdminUsers = usageCount(result.rows[0], "matching_admin_users");
+
+  if (matchingAdminUsers !== input.adminUserIds.length) {
+    throw new WorkerAuthorizationError(404, "organization_unit_admin_user_not_found");
+  }
+}
+
+function organizationUnitUpdatedAuditMetadata(
+  organizationUnit: WorkerOrganizationUnitMutationResult
+): Record<string, string | null> {
+  return {
+    parentId: organizationUnit.parentId ?? null,
+    status: organizationUnit.status,
+    type: organizationUnit.type
+  };
+}
+
+async function updateOrganizationUnitInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerOrganizationUnitUpdateInput;
+  requestId: string;
+  tenantExternalKey: string;
+  unitExternalKey: string;
+}): Promise<WorkerOrganizationUnitMutationResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "workspace.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const unitResult = await client.query(organizationUnitForUpdateSql, [
+      tenantUuid,
+      input.unitExternalKey
+    ]);
+    const existingUnitUuid = nonEmptyString(unitResult.rows[0]?.organization_unit_uuid);
+
+    if (!existingUnitUuid) {
+      throw new WorkerAuthorizationError(404, "organization_unit_not_found");
+    }
+
+    const parent = await resolveOrganizationUnitParent({
+      client,
+      requestBody: input.requestBody,
+      tenantUuid,
+      unitExternalKey: input.unitExternalKey
+    });
+
+    await assertOrganizationUnitAdminUsers({
+      adminUserIds: input.requestBody.adminUserIds,
+      client,
+      tenantUuid
+    });
+
+    const usageResult = await client.query(organizationUnitUsageSql, [
+      tenantUuid,
+      existingUnitUuid
+    ]);
+    const usage = organizationUnitUsageFromRow(usageResult.rows[0]);
+
+    assertOrganizationUnitCapacity({
+      requestBody: input.requestBody,
+      usage
+    });
+
+    const updateResult = await client.query(organizationUnitUpdateSql, [
+      tenantUuid,
+      input.unitExternalKey,
+      parent?.uuid ?? null,
+      input.requestBody.name,
+      input.requestBody.type,
+      input.requestBody.status,
+      input.requestBody.domain ?? null,
+      JSON.stringify(input.requestBody.gradeBands),
+      JSON.stringify(input.requestBody.adminUserIds),
+      input.requestBody.teacherSeatLimit,
+      input.requestBody.studentLimit,
+      input.now.toISOString()
+    ]);
+
+    if (updateResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "organization_unit_not_found");
+    }
+
+    const organizationUnit = organizationUnitMutationFromRow({
+      parentExternalKey: parent?.externalKey,
+      row: updateResult.rows[0],
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "organization_unit.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: organizationUnit.id,
+      entityType: "organization_unit",
+      metadata: organizationUnitUpdatedAuditMetadata(organizationUnit),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return organizationUnit;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "organization_unit_update_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "organization_unit_update_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function updateTenantSecurityPolicyInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -42616,6 +43343,104 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "tenant_plan_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/organization-units/:id", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.organizationUnitUpdateWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_organization_unit_update_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const unitExternalKey = workerPathParam(c.req.param("id"));
+      const requestBody = await organizationUnitUpdateInputFromRequest(c.req.raw);
+      const organizationUnit = await updateOrganizationUnitInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey,
+        unitExternalKey
+      });
+
+      return c.json({
+        result: {
+          organizationUnit
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "organization_unit_update_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "organization_unit_update_unavailable",
           requestId,
           success: false
         },

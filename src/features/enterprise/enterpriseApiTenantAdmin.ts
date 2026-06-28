@@ -21,17 +21,21 @@ import {
 import { withEnterpriseSnapshotDefaults } from "./enterpriseLocalSnapshotDefaults";
 import {
   parseEnterpriseResultWithSnapshot,
+  parseEnterpriseJsonPayload,
   parseEnterpriseSnapshotResponse
 } from "./enterpriseApiResponse";
+import { EnterpriseApiError } from "./enterpriseApiErrors";
 import { createLocalAuditLogEntry } from "./enterpriseLocalAuditLogEntry";
 import { buildUpdateUserRolesRequestBody } from "./enterpriseRbacRequest";
 import { buildDeprovisionEnterpriseUserRequestBody } from "./enterpriseUserDeprovisioningRequest";
 import { buildUpdateWorkspaceModeRequestBody } from "./enterpriseWorkspaceRequest";
+import type { EnterpriseOrganizationUnitMutationWireResult } from "./enterpriseOrganizationUnitMutationResult";
 import type {
   CreateOrganizationUnitInput,
   DeprovisionEnterpriseUserInput,
   DeprovisionEnterpriseUserResult,
   EnterpriseSnapshot,
+  OrganizationUnit,
   UpdateOrganizationUnitInput,
   UpdateSchoolBrandingInput,
   UpdateTenantPlanInput,
@@ -137,7 +141,7 @@ export async function createEnterpriseOrganizationUnit(
 
 export async function updateEnterpriseOrganizationUnit(
   input: UpdateOrganizationUnitInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseOrganizationUnitMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalOrganizationUnitUpdate({
       input,
@@ -150,16 +154,44 @@ export async function updateEnterpriseOrganizationUnit(
     return localEnterpriseState.snapshot;
   }
 
+  const { id, ...body } = input;
   const response = await enterpriseFetch(
-    `${API_BASE_URL}/api/enterprise/organization-units/${input.id}`,
+    `${API_BASE_URL}/api/enterprise/organization-units/${encodeURIComponent(id)}`,
     {
       method: "PATCH",
       headers: enterpriseHeaders(true),
-      body: JSON.stringify(input)
+      body: JSON.stringify(body)
     }
   );
+  const payload = await parseEnterpriseJsonPayload(response);
 
-  return parseEnterpriseSnapshotResponse(response);
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      typeof payload.error === "string"
+        ? payload.error
+        : `Organization unit update failed with status ${response.status}.`
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  const result = payload.result;
+
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("organizationUnit" in result)
+  ) {
+    throw new EnterpriseApiError(
+      `Organization unit update failed with status ${response.status}.`
+    );
+  }
+
+  return {
+    organizationUnit: (result as { organizationUnit: OrganizationUnit }).organizationUnit
+  };
 }
 
 export async function updateEnterpriseUserRoles(

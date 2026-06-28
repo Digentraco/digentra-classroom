@@ -25,6 +25,7 @@ import {
   updateEnterprisePolicyViolationStatus
 } from "./enterpriseApi";
 import { hydrateEnterpriseIncidentMutationResult } from "./enterpriseIncidentMutationResult";
+import { hydrateEnterpriseOrganizationUnitMutationResult } from "./enterpriseOrganizationUnitMutationResult";
 import type { EnterpriseState } from "./enterpriseStore";
 import { errorMessage } from "./enterpriseStoreActionUtils";
 
@@ -545,7 +546,10 @@ export function createEnterpriseStoreOperationsActions(
       set({ isSaving: true, error: undefined });
 
       try {
-        const snapshot = await updateEnterpriseOrganizationUnit(input);
+        const result = await updateEnterpriseOrganizationUnit(input);
+        const { snapshot } = "organizationUnit" in result
+          ? hydrateEnterpriseOrganizationUnitMutationResult(previousSnapshot, result)
+          : { snapshot: result };
         set({
           snapshot,
           mode: snapshot.user.mode,

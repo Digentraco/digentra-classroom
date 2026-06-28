@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 59,
-  movedRoutes: 82,
+  missingWriteRoutes: 58,
+  movedRoutes: 83,
   total: 141,
-  workerDeclarations: 86,
-  workerEffectiveRoutes: 89,
+  workerDeclarations: 87,
+  workerEffectiveRoutes: 90,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    PATCH: 17,
+    PATCH: 18,
     POST: 18,
     PUT: 2
   }
@@ -119,6 +119,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/customer-success/milestones/:id",
   "PATCH /api/enterprise/export-policy",
   "PATCH /api/enterprise/incidents/:incidentId",
+  "PATCH /api/enterprise/organization-units/:id",
   "PATCH /api/enterprise/security-policy",
   "PATCH /api/enterprise/implementation-checklist/:id",
   "PATCH /api/enterprise/data-governance/subject-requests/:id",
@@ -159,7 +160,6 @@ const expectedWorkerOnlyRoutes = [
 ];
 
 const expectedWorkerMissingWriteRoutes = [
-  "PATCH /api/enterprise/organization-units/:id",
   "PATCH /api/enterprise/sso",
   "PATCH /api/enterprise/templates/:id/governance",
   "POST /api/enterprise/adoption/readiness-hardening",
@@ -510,6 +510,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL",
     "ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL",
     "ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL",
+    "ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL",
     "ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL",
     "ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL",
     "ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL",
@@ -602,6 +603,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL !== "false"
@@ -725,6 +727,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL,
       tenantPlanWriteModelEnabled:
         productionVars.ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL,
+      organizationUnitUpdateWriteModelEnabled:
+        productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL,
       snapshotReadModelEnabled: productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL,
       sessionTokenAudience: productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE,
       metricsTokenInPlainVars: productionVars.ENTERPRISE_METRICS_ACCESS_TOKEN !== undefined,
@@ -884,6 +888,17 @@ function checkApiWorkerSource(source) {
     "billing.plan.updated",
     "tenant_plan_unavailable",
     "billing.manage",
+    "ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL",
+    "organizationUnitUpdateInputFromRequest",
+    "organizationUnitForUpdateSql",
+    "organizationUnitParentSql",
+    "organizationUnitUsageSql",
+    "organizationUnitUpdateSql",
+    "updateOrganizationUnitInPostgres",
+    "worker_organization_unit_update_write_model_route_disabled",
+    "organization_unit.updated",
+    "organization_unit_update_unavailable",
+    "workspace.manage",
     "ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL",
     "compliancePolicyRuleInputFromRequest",
     "compliancePolicyRuleForUpdateSql",
@@ -1775,6 +1790,14 @@ function checkApiWorkerTests(source) {
     "rejects tenant plan updates below live PostgreSQL usage",
     "updates tenant plan settings with sealed audit evidence",
     "rolls back tenant plan writes when tenant persistence fails",
+    "worker_organization_unit_update_write_model_route_disabled",
+    "keeps organization unit update writes disabled by default",
+    "validates organization unit update bodies before opening PostgreSQL",
+    "requires workspace.manage before organization unit update writes can persist",
+    "rejects organization unit updates below live PostgreSQL usage",
+    "updates organization units with sealed audit evidence",
+    "rolls back organization unit update writes when organization unit persistence fails",
+    "simulated organization unit update failure",
     "worker_compliance_policy_write_model_route_disabled",
     "keeps compliance policy writes disabled by default",
     "validates compliance policy bodies before opening PostgreSQL",

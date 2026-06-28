@@ -70,6 +70,7 @@ const env = {
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL: "false",
+  ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL: "false",
   ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL: "false",
   ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL: "false",
@@ -288,6 +289,43 @@ function snapshotOrganizationUnitCoreRow(overrides: QueryResultRow = {}): QueryR
     status: "implementation",
     type: "school",
     updated_at: new Date("2026-06-25T09:00:00.000Z"),
+    ...overrides
+  };
+}
+
+function organizationUnitUpdateRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    created_at: new Date("2026-06-01T00:00:00.000Z"),
+    domain: "elementary.northview.edu",
+    external_key: "org_school_northview_elementary",
+    grade_bands: ["Grade 3", "Grade 4", "Grade 5"],
+    name: "Northview Elementary School",
+    organization_unit_uuid: legacyIdToUuid(
+      "enterprise_organization_unit",
+      "org_school_northview_elementary"
+    ),
+    parent_external_key: "org_district_northview",
+    settings: {
+      adminUserIds: ["user_admin", "user_ops"],
+      teacherSeatLimit: 40,
+      studentLimit: 900
+    },
+    status: "active",
+    type: "school",
+    updated_at: new Date("2026-06-25T11:00:00.000Z"),
+    ...overrides
+  };
+}
+
+function organizationUnitParentRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    external_key: "org_district_northview",
+    organization_unit_uuid: legacyIdToUuid(
+      "enterprise_organization_unit",
+      "org_district_northview"
+    ),
+    status: "active",
+    type: "district",
     ...overrides
   };
 }
@@ -1738,6 +1776,18 @@ function tenantPlanPreviewEnv(
   };
 }
 
+function organizationUnitUpdatePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function compliancePolicyPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -1799,6 +1849,23 @@ function tenantPlanRequestBody(
     renewalAt: "2027-06-25T00:00:00.000Z",
     seatLimit: 60,
     studentLimit: 1200,
+    ...overrides
+  };
+}
+
+function organizationUnitUpdateRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    adminUserIds: ["user_admin", "user_ops"],
+    domain: " Elementary.Northview.edu ",
+    gradeBands: ["Grade 3", "Grade 4", "Grade 5"],
+    name: " Northview Elementary School ",
+    parentId: "org_district_northview",
+    status: "active",
+    studentLimit: 900,
+    teacherSeatLimit: 40,
+    type: "school",
     ...overrides
   };
 }
@@ -3817,6 +3884,7 @@ function fakePostgresClient(input: {
   failCompliancePolicyOperationalUpdate?: boolean;
   failCustomerSuccessMilestoneOperationalUpdate?: boolean;
   failTenantPlanUpdate?: boolean;
+  failOrganizationUnitUpdate?: boolean;
   failTenantSecurityPolicyUpdate?: boolean;
   failUserDeprovisionSessionRevoke?: boolean;
   failUserDeprovisionUpdate?: boolean;
@@ -3998,6 +4066,12 @@ function fakePostgresClient(input: {
   customerSuccessPlanRows?: QueryResultRow[];
   tenantPlanRows?: QueryResultRow[];
   tenantExportPolicyUpdateRows?: QueryResultRow[];
+  organizationUnitAdminUserCountRows?: QueryResultRow[];
+  organizationUnitDefaultParentRows?: QueryResultRow[];
+  organizationUnitForUpdateRows?: QueryResultRow[];
+  organizationUnitParentRows?: QueryResultRow[];
+  organizationUnitUpdateRows?: QueryResultRow[];
+  organizationUnitUsageRows?: QueryResultRow[];
   tenantPlanUsageRows?: QueryResultRow[];
   tenantPlanUpdateRows?: QueryResultRow[];
   tenantSecurityPolicyRows?: QueryResultRow[];
@@ -4665,6 +4739,14 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failOrganizationUnitUpdate &&
+        text.includes("UPDATE enterprise_organization_units") &&
+        text.includes("'adminUserIds'")
+      ) {
+        throw new Error("simulated organization unit update failure");
+      }
+
+      if (
         input.failApprovalStatusApprovalSelect &&
         text.includes("record_type = 'approval_request'") &&
         text.includes("records.external_key = $2") &&
@@ -5141,6 +5223,76 @@ function fakePostgresClient(input: {
       if (text.includes("pg_advisory_xact_lock")) {
         return {
           rows: []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_organization_units unit") &&
+        text.includes("FOR UPDATE OF unit")
+      ) {
+        return {
+          rows: input.organizationUnitForUpdateRows ?? [organizationUnitUpdateRow()]
+        };
+      }
+
+      if (
+        text.includes("SELECT id::text AS organization_unit_uuid, external_key, type, status") &&
+        text.includes("FROM enterprise_organization_units") &&
+        text.includes("external_key = $2") &&
+        text.includes("LIMIT 1")
+      ) {
+        return {
+          rows: input.organizationUnitParentRows ?? [organizationUnitParentRow()]
+        };
+      }
+
+      if (
+        text.includes("SELECT id::text AS organization_unit_uuid, external_key, type, status") &&
+        text.includes("type = 'district'") &&
+        text.includes("external_key <> $2")
+      ) {
+        return {
+          rows: input.organizationUnitDefaultParentRows ?? [organizationUnitParentRow()]
+        };
+      }
+
+      if (
+        text.includes("COUNT(*)::int AS matching_admin_users") &&
+        text.includes("FROM enterprise_users") &&
+        text.includes("external_key = ANY($2::text[])")
+      ) {
+        const requestedIds = Array.isArray(values?.[1]) ? values[1] as unknown[] : [];
+
+        return {
+          rows: input.organizationUnitAdminUserCountRows ?? [
+            {
+              matching_admin_users: requestedIds.length
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("WITH teacher_emails AS") &&
+        text.includes("FROM enterprise_invitations") &&
+        text.includes("organization_unit_id = $2")
+      ) {
+        return {
+          rows: input.organizationUnitUsageRows ?? [
+            {
+              students_used: 420,
+              teacher_seats_used: 18
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_organization_units") &&
+        text.includes("'adminUserIds'")
+      ) {
+        return {
+          rows: input.organizationUnitUpdateRows ?? [organizationUnitUpdateRow()]
         };
       }
 
@@ -10846,6 +10998,386 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "tenant_plan_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps organization unit update writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/organization-units/org_school_northview_elementary",
+        {
+          body: JSON.stringify(organizationUnitUpdateRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_organization_unit_update_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects organization unit update writes when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/organization-units/org_school_northview_elementary",
+        {
+          body: JSON.stringify(organizationUnitUpdateRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      organizationUnitUpdatePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates organization unit update bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/organization-units/org_school_northview_elementary",
+        {
+          body: JSON.stringify(
+            organizationUnitUpdateRequestBody({
+              id: "org_school_northview_elementary",
+              status: "pending",
+              teacherSeatLimit: 0
+            })
+          ),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      organizationUnitUpdatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before organization unit updates can persist", async () => {
+    const fakeClient = fakePostgresClient();
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/organization-units/org_school_northview_elementary",
+        {
+          body: JSON.stringify(organizationUnitUpdateRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      organizationUnitUpdatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(fakeClient.calls).toHaveLength(0);
+  });
+
+  it("requires workspace.manage before organization unit update writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/organization-units/org_school_northview_elementary",
+        {
+          body: JSON.stringify(organizationUnitUpdateRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      organizationUnitUpdatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "workspace.manage"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("UPDATE enterprise_organization_units") &&
+          call.text.includes("'adminUserIds'")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rejects organization unit updates below live PostgreSQL usage", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      organizationUnitUsageRows: [
+        {
+          students_used: 420,
+          teacher_seats_used: 42
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/organization-units/org_school_northview_elementary",
+        {
+          body: JSON.stringify(
+            organizationUnitUpdateRequestBody({
+              teacherSeatLimit: 40
+            })
+          ),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      organizationUnitUpdatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "organization_unit_teacher_seat_limit_below_usage",
+      success: false
+    });
+    expect(response.status).toBe(409);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("WITH teacher_emails AS") &&
+          call.values?.[1] ===
+            legacyIdToUuid("enterprise_organization_unit", "org_school_northview_elementary")
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("UPDATE enterprise_organization_units") &&
+          call.text.includes("'adminUserIds'")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("updates organization units with sealed audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/organization-units/org_school_northview_elementary",
+        {
+          body: JSON.stringify(organizationUnitUpdateRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Request-Id": "req_organization_unit_update",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      organizationUnitUpdatePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: { organizationUnit: Record<string, unknown> };
+      success: boolean;
+    };
+    const targetSelect = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("FROM enterprise_organization_units unit") &&
+        call.text.includes("FOR UPDATE OF unit")
+    );
+    const parentSelect = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("SELECT id::text AS organization_unit_uuid, external_key, type, status") &&
+        call.values?.[1] === "org_district_northview"
+    );
+    const adminUserCount = fakeClient.calls.find((call) =>
+      call.text.includes("COUNT(*)::int AS matching_admin_users")
+    );
+    const usageQuery = fakeClient.calls.find((call) =>
+      call.text.includes("WITH teacher_emails AS")
+    );
+    const organizationUnitUpdate = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("UPDATE enterprise_organization_units") &&
+        call.text.includes("'adminUserIds'")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        organizationUnit: {
+          adminUserIds: ["user_admin", "user_ops"],
+          domain: "elementary.northview.edu",
+          gradeBands: ["Grade 3", "Grade 4", "Grade 5"],
+          id: "org_school_northview_elementary",
+          name: "Northview Elementary School",
+          parentId: "org_district_northview",
+          status: "active",
+          studentLimit: 900,
+          teacherSeatLimit: 40,
+          tenantId: "tenant_northview",
+          type: "school",
+          updatedAt: "2026-06-25T11:00:00.000Z"
+        }
+      },
+      success: true
+    });
+    expect(targetSelect?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      "org_school_northview_elementary"
+    ]);
+    expect(parentSelect?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      "org_district_northview"
+    ]);
+    expect(adminUserCount?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      ["user_admin", "user_ops"]
+    ]);
+    expect(usageQuery?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      legacyIdToUuid("enterprise_organization_unit", "org_school_northview_elementary")
+    ]);
+    expect(organizationUnitUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      "org_school_northview_elementary",
+      legacyIdToUuid("enterprise_organization_unit", "org_district_northview"),
+      "Northview Elementary School",
+      "school",
+      "active",
+      "elementary.northview.edu",
+      JSON.stringify(["Grade 3", "Grade 4", "Grade 5"]),
+      JSON.stringify(["user_admin", "user_ops"]),
+      40,
+      900,
+      "2026-06-25T11:00:00.000Z"
+    ]);
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]?.values?.[5]).toBe("organization_unit.updated");
+    expect(auditWrites[0]?.values?.[6]).toBe("organization_unit");
+    expect(auditWrites[0]?.values?.[7]).toBe("org_school_northview_elementary");
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      parentId: "org_district_northview",
+      status: "active",
+      type: "school"
+    });
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back organization unit update writes when organization unit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failOrganizationUnitUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/organization-units/org_school_northview_elementary",
+        {
+          body: JSON.stringify(organizationUnitUpdateRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      organizationUnitUpdatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "organization_unit_update_unavailable",
       success: false
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
