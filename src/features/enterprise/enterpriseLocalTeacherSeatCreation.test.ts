@@ -56,6 +56,7 @@ describe("enterprise local teacher seat creation", () => {
       tenantId: baseSnapshot.tenant.id,
       name: "Alan Turing",
       email: "alan.turing@northview.edu",
+      organizationUnitId: "org_school_northview_elementary",
       roles: ["teacher", "curriculum_lead"],
       status: "invited",
       resourcesCreated: 0,
@@ -68,6 +69,7 @@ describe("enterprise local teacher seat creation", () => {
       entityId: "teacher_created_test",
       metadata: {
         email: "alan.turing@northview.edu",
+        organizationUnitId: "org_school_northview_elementary",
         roles: "teacher,curriculum_lead"
       }
     });

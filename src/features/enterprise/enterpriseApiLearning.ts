@@ -10,8 +10,10 @@ import {
 } from "./enterpriseApiRuntime";
 import {
   parseEnterpriseResponse,
+  parseEnterpriseJsonPayload,
   parseEnterpriseSnapshotResponse
 } from "./enterpriseApiResponse";
+import { EnterpriseApiError } from "./enterpriseApiErrors";
 import { runLocalAssignmentCreation } from "./enterpriseLocalAssignmentCreation";
 import { runLocalAssignmentDeliveryUpdate } from "./enterpriseLocalAssignmentDelivery";
 import { runLocalAssignmentLmsSync } from "./enterpriseLocalAssignmentLmsSync";
@@ -28,6 +30,7 @@ import { runLocalStudentCreation } from "./enterpriseLocalStudentCreation";
 import { runLocalStudentSubmissionCreation } from "./enterpriseLocalStudentSubmissionCreation";
 import { runLocalStudentSubmissionReview } from "./enterpriseLocalSubmissionReview";
 import { runLocalTeacherSeatCreation } from "./enterpriseLocalTeacherSeatCreation";
+import type { EnterpriseTeacherSeatMutationWireResult } from "./enterpriseTeacherSeatMutationResult";
 import {
   buildCreateStudentSubmissionRequestBody,
   buildReviewStudentSubmissionRequestBody,
@@ -53,6 +56,7 @@ import type {
   SyncAssignmentToLmsInput,
   UpdateAssignmentDeliveryInput,
   UpdateCurriculumStandardInput,
+  TeacherSeat,
   UpsertAssignmentRubricInput
 } from "./types";
 
@@ -325,7 +329,7 @@ export async function reviewEnterpriseStudentSubmission(
 
 export async function createEnterpriseTeacherSeat(
   input: CreateTeacherSeatInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseTeacherSeatMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalTeacherSeatCreation({
       input,
@@ -344,8 +348,35 @@ export async function createEnterpriseTeacherSeat(
     headers: enterpriseHeaders(true),
     body: JSON.stringify(input)
   });
+  const payload = await parseEnterpriseJsonPayload(response);
 
-  return parseEnterpriseSnapshotResponse(response);
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      typeof payload.error === "string"
+        ? payload.error
+        : `Teacher seat creation failed with status ${response.status}.`
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  const result = payload.result;
+
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("teacher" in result)
+  ) {
+    throw new EnterpriseApiError(
+      `Teacher seat creation failed with status ${response.status}.`
+    );
+  }
+
+  return {
+    teacher: (result as { teacher: TeacherSeat }).teacher
+  };
 }
 
 export async function createEnterpriseClassroom(

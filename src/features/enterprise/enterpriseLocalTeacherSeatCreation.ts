@@ -40,6 +40,7 @@ export function runLocalTeacherSeatCreation({
     tenantId: snapshot.tenant.id,
     name: input.name.trim(),
     email: input.email.trim().toLowerCase(),
+    organizationUnitId: input.organizationUnitId,
     roles: input.roles,
     status: "invited",
     resourcesCreated: 0,
@@ -54,6 +55,7 @@ export function runLocalTeacherSeatCreation({
     auditLog: [
       createAuditLogEntry("teacher.invited", "teacher", teacher.id, {
         email: teacher.email,
+        organizationUnitId: input.organizationUnitId ?? null,
         roles: input.roles.join(",")
       }),
       ...auditLog

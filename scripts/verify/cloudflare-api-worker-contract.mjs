@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 50,
-  movedRoutes: 91,
+  missingWriteRoutes: 49,
+  movedRoutes: 92,
   total: 141,
-  workerDeclarations: 95,
-  workerEffectiveRoutes: 98,
+  workerDeclarations: 96,
+  workerEffectiveRoutes: 99,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 24,
+    POST: 25,
     PUT: 2
   }
 };
@@ -130,6 +130,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/launch-operations-policy",
   "PATCH /api/enterprise/launch-work-orders/:id",
   "POST /api/enterprise/organization-units",
+  "POST /api/enterprise/teacher-seats",
   "POST /api/enterprise/templates",
   "POST /api/enterprise/templates/:id/assign",
   "POST /api/enterprise/templates/:id/use",
@@ -214,7 +215,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/security/sso-hardening",
   "POST /api/enterprise/students",
   "POST /api/enterprise/submissions/:id/review",
-  "POST /api/enterprise/teacher-seats",
   "POST /api/enterprise/workspace-mode",
   "POST /api/generate-resource",
   "PUT /api/enterprise/assignments/:id/rubric"
@@ -512,6 +512,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL",
     "ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL",
+    "ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL",
     "ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL",
     "ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL",
@@ -613,6 +614,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL !== "false"
@@ -747,6 +749,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL,
       organizationUnitUpdateWriteModelEnabled:
         productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL,
+      teacherSeatCreateWriteModelEnabled:
+        productionVars.ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL,
       snapshotReadModelEnabled: productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL,
       sessionTokenAudience: productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE,
       metricsTokenInPlainVars: productionVars.ENTERPRISE_METRICS_ACCESS_TOKEN !== undefined,
@@ -936,6 +940,15 @@ function checkApiWorkerSource(source) {
     "organization_unit.updated",
     "organization_unit_update_unavailable",
     "workspace.manage",
+    "ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL",
+    "teacherSeatExistingUserForUpdateSql",
+    "teacherSeatUserInsertSql",
+    "createTeacherSeatInputFromRequest",
+    "createTeacherSeatInPostgres",
+    "worker_teacher_seat_create_write_model_route_disabled",
+    "teacher.invited",
+    "teacher_seat_create_unavailable",
+    "roster.manage",
     "ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL",
     "compliancePolicyRuleInputFromRequest",
     "compliancePolicyRuleForUpdateSql",
@@ -1334,6 +1347,7 @@ function checkApiWorkerSource(source) {
     "ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL",
+    "ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL",
     "FROM enterprise_operational_records",
     "idp_directory_sync_job",

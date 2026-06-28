@@ -95,6 +95,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL?: string;
+  ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_POLICY_VIOLATION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL?: string;
@@ -222,6 +223,7 @@ type ApiWorkerConfig = {
   lmsSyncQueueReadModelEnabled: boolean;
   organizationUnitCreateWriteModelEnabled: boolean;
   organizationUnitUpdateWriteModelEnabled: boolean;
+  teacherSeatCreateWriteModelEnabled: boolean;
   progressAnalyticsReadModelEnabled: boolean;
   policyViolationStatusWriteModelEnabled: boolean;
   procurementReadinessReadModelEnabled: boolean;
@@ -493,6 +495,23 @@ type WorkerCreateEnterpriseInvitationInput = {
   name?: string;
   organizationUnitId?: string;
   roles: EnterpriseRole[];
+};
+type WorkerCreateTeacherSeatInput = {
+  email: string;
+  name: string;
+  organizationUnitId?: string;
+  roles: EnterpriseRole[];
+};
+type WorkerTeacherSeat = {
+  email: string;
+  id: string;
+  lastActiveAt: string;
+  name: string;
+  organizationUnitId?: string;
+  resourcesCreated: number;
+  roles: EnterpriseRole[];
+  status: "invited";
+  tenantId: string;
 };
 type WorkerInvitationExistingStaff = {
   createdAt: string;
@@ -6220,6 +6239,33 @@ ORDER BY users.created_at DESC, users.external_key ASC
 LIMIT 1
 FOR UPDATE OF users
 `;
+const teacherSeatExistingUserForUpdateSql = `
+/* teacher_seat_existing_user */
+SELECT users.id::text AS user_uuid,
+  users.external_key,
+  users.email::text AS email,
+  users.name,
+  users.status,
+  users.metadata,
+  users.created_at,
+  organization_units.external_key AS organization_unit_external_key,
+  COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS roles
+FROM enterprise_users users
+LEFT JOIN enterprise_organization_units organization_units
+  ON organization_units.id = users.organization_unit_id
+  AND organization_units.tenant_id = users.tenant_id
+  AND organization_units.deleted_at IS NULL
+LEFT JOIN enterprise_user_roles roles
+  ON roles.user_id = users.id
+  AND roles.tenant_id = users.tenant_id
+WHERE users.tenant_id = $1
+  AND lower(users.email::text) = $2
+  AND users.deleted_at IS NULL
+GROUP BY users.id, organization_units.id
+ORDER BY users.created_at DESC, users.external_key ASC
+LIMIT 1
+FOR UPDATE OF users
+`;
 const enterpriseInvitationUserUpsertSql = `
 INSERT INTO enterprise_users (
   id, tenant_id, organization_unit_id, external_key, email, name,
@@ -6242,6 +6288,21 @@ ON CONFLICT (id) DO UPDATE SET
   updated_at = EXCLUDED.updated_at,
   deprovisioned_at = NULL,
   deleted_at = NULL
+RETURNING id::text AS user_uuid, external_key, email::text AS email,
+  name, status, metadata, created_at
+`;
+const teacherSeatUserInsertSql = `
+/* teacher_seat_user_insert */
+INSERT INTO enterprise_users (
+  id, tenant_id, organization_unit_id, external_key, email, name,
+  user_type, status, metadata, created_at, updated_at, deprovisioned_at,
+  deleted_at
+)
+VALUES (
+  $1::uuid, $2::uuid, $3::uuid, $4, $5, $6,
+  'staff', 'invited', $7::jsonb, $8::timestamptz, $8::timestamptz, NULL,
+  NULL
+)
 RETURNING id::text AS user_uuid, external_key, email::text AS email,
   name, status, metadata, created_at
 `;
@@ -7597,6 +7658,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     organizationUnitUpdateWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL,
+      false
+    ),
+    teacherSeatCreateWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL,
       false
     ),
     progressAnalyticsReadModelEnabled: boolEnabled(
@@ -11367,6 +11432,105 @@ async function createEnterpriseInvitationInputFromRequest(
     ...(name ? { name } : {}),
     ...(organizationUnitId ? { organizationUnitId } : {}),
     roles: workerInvitationInputRoles(parsed.roles)
+  };
+}
+
+function workerTeacherSeatName(value: unknown): string {
+  const name = nonEmptyString(value);
+
+  if (!name || name.length < 2 || name.length > 120) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return name;
+}
+
+function workerTeacherSeatEmail(value: unknown): string {
+  const email = nonEmptyString(value)?.toLowerCase();
+
+  if (
+    !email ||
+    email.length > 254 ||
+    !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return email;
+}
+
+function workerTeacherSeatInputRoles(value: unknown): EnterpriseRole[] {
+  const rawRoles = value === undefined ? ["teacher"] : value;
+
+  if (!Array.isArray(rawRoles) || rawRoles.length < 1 || rawRoles.length > 6) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const roles = rawRoles.map((role) => {
+    const candidate = nonEmptyString(role);
+
+    if (!candidate || !enterpriseRoles.has(candidate as EnterpriseRole)) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    return candidate as EnterpriseRole;
+  });
+
+  return normalizeWorkerStaffRoles(roles, false);
+}
+
+async function createTeacherSeatInputFromRequest(
+  request: Request
+): Promise<WorkerCreateTeacherSeatInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 8192) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 8192) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) =>
+      key !== "email" &&
+      key !== "name" &&
+      key !== "organizationUnitId" &&
+      key !== "roles"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const organizationUnitId = workerInvitationOptionalText(parsed.organizationUnitId, 160);
+
+  if (organizationUnitId && !workerPathParamPattern.test(organizationUnitId)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    email: workerTeacherSeatEmail(parsed.email),
+    name: workerTeacherSeatName(parsed.name),
+    ...(organizationUnitId ? { organizationUnitId } : {}),
+    roles: workerTeacherSeatInputRoles(parsed.roles)
   };
 }
 
@@ -26126,6 +26290,71 @@ function invitationCreatedAuditMetadata(
   };
 }
 
+function teacherSeatMetadata(value: unknown): Record<string, unknown> {
+  if (!isRecord(value)) {
+    throw new WorkerAuthorizationError(409, "teacher_seat_metadata_invalid");
+  }
+
+  assertNoOutboxSecretFields(
+    value,
+    () => new WorkerAuthorizationError(409, "teacher_seat_metadata_invalid")
+  );
+
+  return value;
+}
+
+function teacherInvitedAuditMetadata(
+  teacher: WorkerTeacherSeat
+): Record<string, string | number | boolean | null> {
+  return {
+    email: teacher.email,
+    organizationUnitId: teacher.organizationUnitId ?? null,
+    roles: teacher.roles.join(",")
+  };
+}
+
+function workerTeacherSeatFromPersistedRow(input: {
+  email: string;
+  organizationUnitId?: string;
+  roles: EnterpriseRole[];
+  row: QueryResultRow | undefined;
+  tenantExternalKey: string;
+  teacherExternalKey: string;
+}): WorkerTeacherSeat {
+  if (
+    !input.row ||
+    input.row.external_key !== input.teacherExternalKey ||
+    String(input.row.email).toLowerCase() !== input.email ||
+    input.row.status !== "invited"
+  ) {
+    throw new WorkerAuthorizationError(409, "teacher_seat_not_persisted");
+  }
+
+  const metadata = teacherSeatMetadata(input.row.metadata);
+  const lastActiveAt = isoTimestamp(metadata.lastActiveAt);
+  const resourcesCreated = requiredNonNegativeIntegerMetric(metadata.resourcesCreated);
+
+  if (
+    metadata.source !== "worker.teacher_seat" ||
+    !lastActiveAt ||
+    resourcesCreated === undefined
+  ) {
+    throw new WorkerAuthorizationError(409, "teacher_seat_not_persisted");
+  }
+
+  return {
+    email: invitationRowText(input.row.email, "teacher_seat_email", 254).toLowerCase(),
+    id: invitationRowText(input.row.external_key, "teacher_seat_external_key", 160),
+    lastActiveAt,
+    name: invitationRowText(input.row.name, "teacher_seat_name", 120),
+    ...(input.organizationUnitId ? { organizationUnitId: input.organizationUnitId } : {}),
+    resourcesCreated,
+    roles: input.roles,
+    status: "invited",
+    tenantId: input.tenantExternalKey
+  };
+}
+
 function assertWorkerInvitationStaffPersisted(input: {
   email: string;
   row: QueryResultRow | undefined;
@@ -26428,6 +26657,190 @@ async function createEnterpriseInvitationInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "invitation_create_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function createTeacherSeatInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerCreateTeacherSeatInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerTeacherSeat> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "roster.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    await client.query(enterpriseInvitationCreateEmailLockSql, [
+      input.tenantExternalKey,
+      input.requestBody.email
+    ]);
+
+    const requestedOrganizationUnitId =
+      input.requestBody.organizationUnitId ?? authority.organizationUnitId;
+    const organizationUnitResult = await client.query(enterpriseInvitationOrganizationUnitForUpdateSql, [
+      tenantUuid,
+      requestedOrganizationUnitId ?? null
+    ]);
+    const organizationUnit = assertWorkerInvitationOrganizationUnitAllowed({
+      organizationUnit: workerInvitationOrganizationUnitFromRow(organizationUnitResult.rows[0]),
+      requestedOrganizationUnitId
+    });
+    const existingUserResult = await client.query(teacherSeatExistingUserForUpdateSql, [
+      tenantUuid,
+      input.requestBody.email
+    ]);
+
+    if (existingUserResult.rows[0]) {
+      throw new WorkerAuthorizationError(409, "teacher_seat_email_exists");
+    }
+
+    const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
+
+    if (!planUsageResult.rows[0]) {
+      throw new WorkerAuthorizationError(503, "plan_usage_authority_missing");
+    }
+
+    const planUsage = await planUsageFromRow(
+      usageOperationalRecordRowFromQueryRow(
+        planUsageResult.rows[0],
+        "plan_usage_snapshot"
+      ),
+      input.tenantExternalKey
+    );
+
+    assertWorkerInvitationSeatCapacity({
+      additionalSeats: 1,
+      organizationUnitId: organizationUnit?.externalKey,
+      planUsage
+    });
+
+    const nowIso = input.now.toISOString();
+    const teacherExternalKey = generatedWorkerInvitedTeacherExternalKey(input.now);
+    const teacherUserUuid = await workerLegacyIdToUuid("enterprise_user", teacherExternalKey);
+    const teacherMetadata = {
+      lastActiveAt: nowIso,
+      resourcesCreated: 0,
+      source: "worker.teacher_seat"
+    };
+
+    assertNoOutboxSecretFields(
+      teacherMetadata,
+      () => new WorkerAuthorizationError(409, "teacher_seat_metadata_invalid")
+    );
+
+    const teacherResult = await client.query(teacherSeatUserInsertSql, [
+      teacherUserUuid,
+      tenantUuid,
+      organizationUnit?.uuid ?? null,
+      teacherExternalKey,
+      input.requestBody.email,
+      input.requestBody.name,
+      teacherMetadata,
+      nowIso
+    ]);
+    const insertRolesResult = await client.query(userRolesInsertSql, [
+      tenantUuid,
+      teacherUserUuid,
+      authority.userUuid === teacherUserUuid ? null : authority.userUuid,
+      nowIso,
+      input.requestBody.roles
+    ]);
+    const persistedRoles = insertRolesResult.rows.map(userRoleFromRow);
+
+    if (
+      persistedRoles.length !== input.requestBody.roles.length ||
+      persistedRoles.some((role, index) => role !== input.requestBody.roles[index])
+    ) {
+      throw new WorkerAuthorizationError(409, "teacher_seat_roles_not_persisted");
+    }
+
+    const teacher = workerTeacherSeatFromPersistedRow({
+      email: input.requestBody.email,
+      organizationUnitId: organizationUnit?.externalKey,
+      roles: persistedRoles,
+      row: teacherResult.rows[0],
+      teacherExternalKey,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "teacher.invited",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: teacher.id,
+      entityType: "teacher",
+      metadata: teacherInvitedAuditMetadata(teacher),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return teacher;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "teacher_seat_create_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "teacher_seat_create_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -46118,6 +46531,105 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "invitation_create_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/teacher-seats", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.teacherSeatCreateWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_teacher_seat_create_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await createTeacherSeatInputFromRequest(c.req.raw);
+      const teacher = await createTeacherSeatInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result: {
+            teacher
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "teacher_seat_create_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "teacher_seat_create_unavailable",
           requestId,
           success: false
         },

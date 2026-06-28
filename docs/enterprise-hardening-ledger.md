@@ -32,6 +32,36 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the teacher-seat creation write route into the
+  Cloudflare/Hono API Worker as IMPL-020. `POST /api/enterprise/teacher-seats`
+  is now production-disabled by default behind
+  `ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL`, refuses enabled tenant-data
+  Hyperdrive cache, missing Hyperdrive bindings, missing tenant headers, invalid
+  JSON/content types, unknown body fields, unsafe names/emails/organization-unit
+  ids/roles, missing session authority, missing `roster.manage`, duplicate
+  user emails, missing or archived organization units, missing plan-usage
+  authority, and tenant or organization teacher-seat capacity exhaustion before
+  durable mutation. The Worker transaction sets tenant RLS context, validates
+  the presented session token hash against PostgreSQL `enterprise_sessions`,
+  checks role permission from PostgreSQL, takes an advisory tenant/email lock,
+  resolves organization-unit authority from PostgreSQL, verifies digest-sealed
+  plan-usage capacity, inserts the invited staff row into `enterprise_users`,
+  inserts normalized staff roles into `enterprise_user_roles`, and appends
+  sealed `teacher.invited` audit metadata before commit. The response is narrow
+  and snapshot-less (`{ success, result: { teacher } }`) and avoids returning
+  Hyperdrive connection strings or token material. The frontend/mobile learning
+  API and store now hydrate snapshot-less teacher-seat creation responses by
+  prepending or replacing the teacher while keeping full snapshot responses
+  authoritative; the local fallback now preserves `organizationUnitId` in the
+  teacher and audit metadata. Focused Worker coverage passed 599/599, focused
+  frontend/local teacher coverage passed 5/5, `npm run
+  verify:cloudflare-api-worker` passed with 141 canonical routes, 92 moved
+  routes, 49 missing write routes, 96 Worker declarations, and 99 effective
+  Worker routes, `npm run typecheck` passed, `npm run lint --
+  --max-warnings=0` passed, and `git diff --check` passed. No Cloudflare
+  deployment, production flag enablement, live Hyperdrive probe, or external
+  mutation was performed.
+
 - 2026-06-28: Migrated the organization-unit creation write route into the
   Cloudflare/Hono API Worker as IMPL-019 (`62e2391`). `POST
   /api/enterprise/organization-units` is now production-disabled by default
