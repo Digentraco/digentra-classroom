@@ -688,3 +688,24 @@ transaction on audit or persistence failure. Frontend/mobile clients now hydrate
 the narrow Worker `{ sso, mappings, ssoReadiness }` result without falling back
 to stale JSON snapshot data. The current local contract reports 27 remaining
 write routes after this migration.
+
+## Policy Violation Work-Order Worker Write Model
+
+As of commit `c19213a`,
+`POST /api/enterprise/compliance/violations/work-orders` is implemented in the
+API Worker behind
+`ENABLE_WORKER_POLICY_VIOLATION_WORK_ORDER_WRITE_MODEL=false`. Keep the flag
+disabled in production until protected deployment evidence, live Hyperdrive
+evidence, and live edge/session authority evidence are captured for the API
+Worker target.
+
+The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data
+Hyperdrive query caching, validates PostgreSQL session authority, requires
+`security.manage`, validates bounded `violationIds` and `note` input before
+PostgreSQL, locks matching tenant `policy_violation` operational rows with
+`FOR UPDATE`, skips violations that already have active work orders, writes
+digest-sealed `launch_work_order` and `admin_notification` operational records,
+appends sealed `policy.violation.work_orders.created` and
+`launch.work_order.created` audit evidence, and rolls back the whole
+transaction on audit or persistence failure. The current local contract reports
+26 remaining write routes after this migration.

@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the policy violation work-order creation route into the
+  Cloudflare/Hono API Worker in commit `c19213a`. `POST
+  /api/enterprise/compliance/violations/work-orders` is production-disabled by
+  `ENABLE_WORKER_POLICY_VIOLATION_WORK_ORDER_WRITE_MODEL=false`, refuses
+  tenant-data Hyperdrive cache, rejects oversized, non-JSON, unknown-field,
+  malformed id, oversized batch, or oversized note payloads before PostgreSQL,
+  validates the presented session token hash against PostgreSQL
+  `enterprise_sessions`, requires `security.manage`, sets tenant RLS context,
+  locks selected tenant `policy_violation` operational rows with `FOR UPDATE`,
+  reads launch operations policy and organization-unit authority from
+  PostgreSQL, skips violations that already have active work orders, writes the
+  new digest-sealed `launch_work_order` and matching `admin_notification`
+  operational records, appends sealed batch `policy.violation.work_orders.created`
+  plus per-work-order `launch.work_order.created` audit evidence in the same
+  transaction, and rolls back on operational or audit persistence failure.
+  Verification: `npm test -- cloudflare/api-worker.test.ts` passed 753/753,
+  `npm run verify:cloudflare-api-worker -- --json` passed 7/7 with 141
+  canonical routes, 119 Worker declarations, 122 effective Worker routes, 115
+  Express-equivalent routes moved, 47 moved POST routes, and 26 missing write
+  routes, `npm run typecheck -- --pretty false` passed, and `git diff --check`
+  passed. No production flag enablement, external Worker deploy, live
+  Hyperdrive probe, or protected live edge/session-authority evidence was
+  performed for this route yet.
+
 - 2026-06-28: Docs commit `2536b31` records the `e2743b2` SSO claims
   evaluation Worker write-model migration across the Cloudflare production
   runbook, production readiness gap report, hardening ledger, and security
