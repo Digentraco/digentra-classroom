@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 18,
-  movedRoutes: 123,
+  missingWriteRoutes: 17,
+  movedRoutes: 124,
   total: 141,
-  workerDeclarations: 127,
-  workerEffectiveRoutes: 130,
+  workerDeclarations: 128,
+  workerEffectiveRoutes: 131,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 55,
+    POST: 56,
     PUT: 3
   }
 };
@@ -181,6 +181,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/sessions/:id/revoke",
   "POST /api/enterprise/risk-register/remediation-plan",
   "POST /api/enterprise/security/access-review-hardening",
+  "POST /api/enterprise/security/ai-safety-hardening",
   "POST /api/enterprise/security/data-governance-hardening",
   "POST /api/enterprise/security/policy-readiness-hardening",
   "POST /api/enterprise/security/sso-hardening",
@@ -210,7 +211,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/roster/imports",
   "POST /api/enterprise/roster/sync-jobs",
   "POST /api/enterprise/roster/sync-jobs/:id/run",
-  "POST /api/enterprise/security/ai-safety-hardening",
   "POST /api/enterprise/security/idp-directory-hardening",
   "POST /api/enterprise/security/idp-directory-sync",
   "POST /api/enterprise/security/idp-directory-sync/events/:eventId/retry",
@@ -499,6 +499,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL",
     "ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL",
     "ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL",
+    "ENABLE_WORKER_AI_SAFETY_HARDENING_WRITE_MODEL",
     "ENABLE_WORKER_CONTINUITY_READ_MODEL",
     "ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL",
     "ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL",
@@ -624,6 +625,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_AI_SAFETY_HARDENING_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_DATA_GOVERNANCE_HARDENING_WRITE_MODEL !== "false"
@@ -757,6 +759,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_AI_PROVIDER_OBSERVABILITY_READ_MODEL,
       aiSafetyEvaluationsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL,
+      aiSafetyHardeningWriteModelEnabled:
+        productionVars.ENABLE_WORKER_AI_SAFETY_HARDENING_WRITE_MODEL,
       continuityReadModelEnabled: productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL,
       generatedResourcesReadModelEnabled:
         productionVars.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL,
@@ -1227,6 +1231,13 @@ function checkApiWorkerSource(source) {
     "worker_data_subject_request_status_write_model_route_disabled",
     "data.subject_request.updated",
     "data_subject_request_status_unavailable",
+    "ENABLE_WORKER_AI_SAFETY_HARDENING_WRITE_MODEL",
+    "aiSafetyEvaluationsForHardeningForUpdateSql",
+    "aiSafetyHardeningInputFromRequest",
+    "hardenAiSafetyReadinessInPostgres",
+    "worker_ai_safety_hardening_write_model_route_disabled",
+    "ai_safety_hardening_write_model_rollback_failed",
+    "ai_safety_hardening_unavailable",
     "ENABLE_WORKER_DATA_GOVERNANCE_HARDENING_WRITE_MODEL",
     "dataSubjectRequestsForHardeningForUpdateSql",
     "dataGovernanceHardeningInputFromRequest",
@@ -2490,6 +2501,16 @@ function checkApiWorkerTests(source) {
     "rolls back Worker data governance hardening when evidence hydration fails",
     "simulated data governance hardening operational update failure",
     "simulated data governance hardening evidence select failure",
+    "ENABLE_WORKER_AI_SAFETY_HARDENING_WRITE_MODEL",
+    "worker_ai_safety_hardening_write_model_route_disabled",
+    "ai_safety_hardening_unavailable",
+    "keeps Worker AI safety hardening disabled by default in production config",
+    "rejects invalid Worker AI safety hardening bodies before opening PostgreSQL",
+    "hardens Worker AI safety readiness through Hyperdrive with sealed audit and evidence",
+    "rolls back Worker AI safety hardening when job persistence fails",
+    "rolls back Worker AI safety hardening when evidence hydration fails",
+    "simulated AI safety hardening job update failure",
+    "simulated AI safety hardening evidence select failure",
     "keeps Worker data subject request status updates disabled by default in production config",
     "rejects invalid Worker data subject request path ids before opening PostgreSQL",
     "updates Worker data subject request statuses through Hyperdrive with sealed audit",
