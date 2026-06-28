@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 61,
-  movedRoutes: 80,
+  missingWriteRoutes: 60,
+  movedRoutes: 81,
   total: 141,
-  workerDeclarations: 84,
-  workerEffectiveRoutes: 87,
+  workerDeclarations: 85,
+  workerEffectiveRoutes: 88,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    PATCH: 15,
+    PATCH: 16,
     POST: 18,
     PUT: 2
   }
@@ -117,6 +117,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/billing/plan",
   "PATCH /api/enterprise/compliance/policies/:id",
   "PATCH /api/enterprise/customer-success/milestones/:id",
+  "PATCH /api/enterprise/export-policy",
   "PATCH /api/enterprise/security-policy",
   "PATCH /api/enterprise/implementation-checklist/:id",
   "PATCH /api/enterprise/data-governance/subject-requests/:id",
@@ -157,7 +158,6 @@ const expectedWorkerOnlyRoutes = [
 ];
 
 const expectedWorkerMissingWriteRoutes = [
-  "PATCH /api/enterprise/export-policy",
   "PATCH /api/enterprise/incidents/:incidentId",
   "PATCH /api/enterprise/organization-units/:id",
   "PATCH /api/enterprise/sso",
@@ -517,6 +517,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL",
     "ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL",
+    "ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL",
     "ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL",
     "ENABLE_WORKER_USER_ROLES_WRITE_MODEL",
     "ENABLE_WORKER_SNAPSHOT_READ_MODEL",
@@ -607,6 +608,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL !== "false"
@@ -715,6 +717,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL,
       securityPolicyWriteModelEnabled:
         productionVars.ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL,
+      tenantExportPolicyWriteModelEnabled:
+        productionVars.ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL,
       tenantPlanWriteModelEnabled:
         productionVars.ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL,
       snapshotReadModelEnabled: productionVars.ENABLE_WORKER_SNAPSHOT_READ_MODEL,
@@ -840,6 +844,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/accessibility",
     "/api/enterprise/legal-privacy",
     "/api/enterprise/branding",
+    "/api/enterprise/export-policy",
     "ENABLE_WORKER_BRANDING_WRITE_MODEL",
     "schoolBrandingInputFromRequest",
     "schoolBrandingUpdateSql",
@@ -848,6 +853,14 @@ function checkApiWorkerSource(source) {
     "branding.updated",
     "branding_unavailable",
     "branding.manage",
+    "ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL",
+    "tenantExportPolicyInputFromRequest",
+    "tenantExportPolicyUpdateSql",
+    "tenantExportPolicyFromRow",
+    "updateTenantExportPolicyInPostgres",
+    "worker_tenant_export_policy_write_model_route_disabled",
+    "export.policy.updated",
+    "tenant_export_policy_unavailable",
     "ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL",
     "tenantSecurityPolicyInputFromRequest",
     "tenantSecurityPolicyForUpdateSql",
@@ -1732,6 +1745,13 @@ function checkApiWorkerTests(source) {
     "requires branding.manage before branding writes can persist",
     "updates branding settings with sealed audit evidence",
     "rolls back branding writes when tenant settings persistence fails",
+    "worker_tenant_export_policy_write_model_route_disabled",
+    "keeps tenant export policy writes disabled by default",
+    "validates tenant export policy bodies before opening PostgreSQL",
+    "requires branding.manage before tenant export policy writes can persist",
+    "updates tenant export policies with sealed audit evidence",
+    "rolls back tenant export policy writes when tenant persistence fails",
+    "simulated tenant export policy update failure",
     "worker_tenant_security_policy_write_model_route_disabled",
     "keeps tenant security policy writes disabled by default",
     "validates tenant security policy bodies before opening PostgreSQL",

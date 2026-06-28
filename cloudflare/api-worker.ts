@@ -100,6 +100,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL?: string;
   ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL?: string;
+  ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL?: string;
   ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL?: string;
   ENABLE_WORKER_USER_ROLES_WRITE_MODEL?: string;
   ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL?: string;
@@ -216,6 +217,7 @@ type ApiWorkerConfig = {
   renewalEvidenceReadModelEnabled: boolean;
   rolePermissionsWriteModelEnabled: boolean;
   securityPolicyWriteModelEnabled: boolean;
+  tenantExportPolicyWriteModelEnabled: boolean;
   tenantPlanWriteModelEnabled: boolean;
   userRolesWriteModelEnabled: boolean;
   rosterImportIssueStatusWriteModelEnabled: boolean;
@@ -2686,6 +2688,30 @@ type SchoolBranding = {
   secondaryColor?: string;
 };
 
+type WorkerEnterprisePaperSize = "letter" | "a4";
+type WorkerEnterprisePdfTheme = "clean" | "kid_friendly" | "low_ink";
+
+type WorkerTenantExportPolicy = {
+  allowTeacherPdfThemeOverride: boolean;
+  defaultPaperSize: WorkerEnterprisePaperSize;
+  defaultPdfTheme: WorkerEnterprisePdfTheme;
+  forceSchoolBranding: boolean;
+  includeFooterNote: boolean;
+  includeTeacherReviewNote: boolean;
+  updatedAt?: string;
+  watermarkLabel?: string;
+};
+
+type WorkerTenantExportPolicyInput = {
+  allowTeacherPdfThemeOverride: boolean;
+  defaultPaperSize: WorkerEnterprisePaperSize;
+  defaultPdfTheme: WorkerEnterprisePdfTheme;
+  forceSchoolBranding: boolean;
+  includeFooterNote: boolean;
+  includeTeacherReviewNote: boolean;
+  watermarkLabel?: string;
+};
+
 type WorkerSchoolBrandingInput = {
   accentColor?: string;
   displayName: string;
@@ -4075,6 +4101,18 @@ const schoolBrandingUpdateSql = `
 UPDATE enterprise_tenants
 SET settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object(
     'branding',
+    $2::jsonb
+  ),
+  updated_at = now()
+WHERE id = $1
+  AND external_key = $3
+  AND deleted_at IS NULL
+RETURNING settings
+`;
+const tenantExportPolicyUpdateSql = `
+UPDATE enterprise_tenants
+SET settings = COALESCE(settings, '{}'::jsonb) || jsonb_build_object(
+    'exportPolicy',
     $2::jsonb
   ),
   updated_at = now()
@@ -6862,6 +6900,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL,
       false
     ),
+    tenantExportPolicyWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL,
+      false
+    ),
     tenantPlanWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL,
       false
@@ -8472,6 +8514,107 @@ async function schoolBrandingInputFromRequest(
       parsed.secondaryColor,
       defaultSchoolBranding.secondaryColor ?? primaryColor
     )
+  };
+}
+
+const workerPaperSizes = new Set<WorkerEnterprisePaperSize>(["letter", "a4"]);
+const workerPdfThemes = new Set<WorkerEnterprisePdfTheme>([
+  "clean",
+  "kid_friendly",
+  "low_ink"
+]);
+
+function tenantExportPolicyText(value: unknown, maxLength: number): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const text = value.trim();
+
+  if (text.length > maxLength || !brandingTextPattern.test(text)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return text || undefined;
+}
+
+async function tenantExportPolicyInputFromRequest(
+  request: Request
+): Promise<WorkerTenantExportPolicyInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = [
+    "allowTeacherPdfThemeOverride",
+    "defaultPaperSize",
+    "defaultPdfTheme",
+    "forceSchoolBranding",
+    "includeFooterNote",
+    "includeTeacherReviewNote",
+    "watermarkLabel"
+  ];
+  const requiredKeys = allowedKeys.filter((key) => key !== "watermarkLabel");
+  const keys = Object.keys(parsed);
+
+  if (
+    requiredKeys.some((key) => !keys.includes(key)) ||
+    keys.some((key) => !allowedKeys.includes(key))
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !workerPaperSizes.has(parsed.defaultPaperSize as WorkerEnterprisePaperSize) ||
+    !workerPdfThemes.has(parsed.defaultPdfTheme as WorkerEnterprisePdfTheme) ||
+    typeof parsed.forceSchoolBranding !== "boolean" ||
+    typeof parsed.allowTeacherPdfThemeOverride !== "boolean" ||
+    typeof parsed.includeTeacherReviewNote !== "boolean" ||
+    typeof parsed.includeFooterNote !== "boolean"
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const watermarkLabel = tenantExportPolicyText(parsed.watermarkLabel, 120);
+
+  return {
+    allowTeacherPdfThemeOverride: parsed.allowTeacherPdfThemeOverride,
+    defaultPaperSize: parsed.defaultPaperSize as WorkerEnterprisePaperSize,
+    defaultPdfTheme: parsed.defaultPdfTheme as WorkerEnterprisePdfTheme,
+    forceSchoolBranding: parsed.forceSchoolBranding,
+    includeFooterNote: parsed.includeFooterNote,
+    includeTeacherReviewNote: parsed.includeTeacherReviewNote,
+    ...(watermarkLabel ? { watermarkLabel } : {})
   };
 }
 
@@ -15228,6 +15371,99 @@ function schoolBrandingFromRow(row: QueryResultRow | undefined): SchoolBranding 
     ...(secondaryColor
       ? { secondaryColor }
       : { secondaryColor: defaultSchoolBranding.secondaryColor })
+  };
+}
+
+function requiredTenantExportPolicyEnum<T extends string>(
+  values: ReadonlySet<T>,
+  value: unknown,
+  context: string
+): T {
+  const text = nonEmptyString(value);
+
+  if (!text || !values.has(text as T)) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return text as T;
+}
+
+function requiredTenantExportPolicyBoolean(value: unknown, context: string): boolean {
+  if (typeof value !== "boolean") {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return value;
+}
+
+function tenantExportPolicyWatermarkFromRow(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new Error("invalid_tenant_export_policy_watermark_label");
+  }
+
+  const text = value.trim();
+
+  if (text.length > 120 || !brandingTextPattern.test(text)) {
+    throw new Error("invalid_tenant_export_policy_watermark_label");
+  }
+
+  return text || undefined;
+}
+
+function tenantExportPolicyFromRow(row: QueryResultRow | undefined): WorkerTenantExportPolicy {
+  if (!row) {
+    throw new Error("invalid_tenant_export_policy_row");
+  }
+
+  const rawSettings = (row as { settings?: unknown }).settings;
+  const settings: Record<string, unknown> = isRecord(rawSettings) ? rawSettings : {};
+  const rawPolicy = settings.exportPolicy;
+
+  if (!isRecord(rawPolicy)) {
+    throw new Error("invalid_tenant_export_policy_payload");
+  }
+
+  const updatedAt = isoTimestamp(rawPolicy.updatedAt);
+
+  if (!updatedAt) {
+    throw new Error("invalid_tenant_export_policy_updated_at");
+  }
+
+  const watermarkLabel = tenantExportPolicyWatermarkFromRow(rawPolicy.watermarkLabel);
+
+  return {
+    allowTeacherPdfThemeOverride: requiredTenantExportPolicyBoolean(
+      rawPolicy.allowTeacherPdfThemeOverride,
+      "tenant_export_policy_allow_teacher_pdf_theme_override"
+    ),
+    defaultPaperSize: requiredTenantExportPolicyEnum(
+      workerPaperSizes,
+      rawPolicy.defaultPaperSize,
+      "tenant_export_policy_default_paper_size"
+    ),
+    defaultPdfTheme: requiredTenantExportPolicyEnum(
+      workerPdfThemes,
+      rawPolicy.defaultPdfTheme,
+      "tenant_export_policy_default_pdf_theme"
+    ),
+    forceSchoolBranding: requiredTenantExportPolicyBoolean(
+      rawPolicy.forceSchoolBranding,
+      "tenant_export_policy_force_school_branding"
+    ),
+    includeFooterNote: requiredTenantExportPolicyBoolean(
+      rawPolicy.includeFooterNote,
+      "tenant_export_policy_include_footer_note"
+    ),
+    includeTeacherReviewNote: requiredTenantExportPolicyBoolean(
+      rawPolicy.includeTeacherReviewNote,
+      "tenant_export_policy_include_teacher_review_note"
+    ),
+    updatedAt,
+    ...(watermarkLabel ? { watermarkLabel } : {})
   };
 }
 
@@ -31784,6 +32020,20 @@ function schoolBrandingUpdatedAuditMetadata(
   };
 }
 
+function tenantExportPolicyUpdatedAuditMetadata(
+  policy: WorkerTenantExportPolicy
+): Record<string, string | number | boolean | null> {
+  return {
+    allowTeacherPdfThemeOverride: policy.allowTeacherPdfThemeOverride,
+    defaultPaperSize: policy.defaultPaperSize,
+    defaultPdfTheme: policy.defaultPdfTheme,
+    forceSchoolBranding: policy.forceSchoolBranding,
+    includeFooterNote: policy.includeFooterNote,
+    includeTeacherReviewNote: policy.includeTeacherReviewNote,
+    watermarkLabel: policy.watermarkLabel ?? null
+  };
+}
+
 function tenantSecurityPolicyLegalHoldChanged(input: {
   currentPolicy: TenantSecurityPolicy;
   requestBody: WorkerTenantSecurityPolicyInput;
@@ -32193,6 +32443,113 @@ async function updateSchoolBrandingInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "branding_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function updateTenantExportPolicyInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerTenantExportPolicyInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerTenantExportPolicy> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "branding.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const exportPolicy: WorkerTenantExportPolicy = {
+      ...input.requestBody,
+      updatedAt: input.now.toISOString()
+    };
+    const updateResult = await client.query(tenantExportPolicyUpdateSql, [
+      tenantUuid,
+      exportPolicy,
+      input.tenantExternalKey
+    ]);
+
+    if (updateResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "tenant_settings_not_found");
+    }
+
+    const persistedPolicy = tenantExportPolicyFromRow(updateResult.rows[0]);
+
+    await appendWorkerAuditLogEntry({
+      action: "export.policy.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: "tenant-export-policy",
+      entityType: "export_policy",
+      metadata: tenantExportPolicyUpdatedAuditMetadata(persistedPolicy),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return persistedPolicy;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "tenant_export_policy_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "tenant_export_policy_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -41322,6 +41679,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "branding_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/export-policy", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.tenantExportPolicyWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_tenant_export_policy_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await tenantExportPolicyInputFromRequest(c.req.raw);
+      const exportPolicy = await updateTenantExportPolicyInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          exportPolicy
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "tenant_export_policy_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "tenant_export_policy_unavailable",
           requestId,
           success: false
         },

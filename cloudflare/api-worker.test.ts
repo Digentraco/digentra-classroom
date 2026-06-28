@@ -77,6 +77,7 @@ const env = {
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL: "false",
   ENABLE_WORKER_USER_ROLES_WRITE_MODEL: "false",
+  ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL: "false",
   ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL: "false",
   ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL: "false",
@@ -1690,6 +1691,18 @@ function schoolBrandingPreviewEnv(
   };
 }
 
+function tenantExportPolicyPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function tenantSecurityPolicyPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -1814,6 +1827,21 @@ function schoolBrandingRequestBody(
     logoUrl: "https://cdn.digentra.example/northview/logo.png",
     primaryColor: "#167c7a",
     secondaryColor: "#0d5d5a",
+    ...overrides
+  };
+}
+
+function tenantExportPolicyRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    allowTeacherPdfThemeOverride: false,
+    defaultPaperSize: "a4",
+    defaultPdfTheme: "low_ink",
+    forceSchoolBranding: true,
+    includeFooterNote: true,
+    includeTeacherReviewNote: true,
+    watermarkLabel: " Internal review ",
     ...overrides
   };
 }
@@ -3810,6 +3838,7 @@ function fakePostgresClient(input: {
   failLaunchWorkOrderUpdateOperationalUpdate?: boolean;
   failLaunchOperationsPolicyUpdate?: boolean;
   failLaunchOperationsPolicySelect?: boolean;
+  failTenantExportPolicyUpdate?: boolean;
   failLaunchWorkOrderOrganizationUnitsSelect?: boolean;
   failLaunchWorkOrderQueueSelect?: boolean;
   failLegalPrivacySelect?: boolean;
@@ -3955,6 +3984,7 @@ function fakePostgresClient(input: {
   compliancePolicyOrganizationUnitCountRows?: QueryResultRow[];
   customerSuccessPlanRows?: QueryResultRow[];
   tenantPlanRows?: QueryResultRow[];
+  tenantExportPolicyUpdateRows?: QueryResultRow[];
   tenantPlanUsageRows?: QueryResultRow[];
   tenantPlanUpdateRows?: QueryResultRow[];
   tenantSecurityPolicyRows?: QueryResultRow[];
@@ -4594,6 +4624,14 @@ function fakePostgresClient(input: {
         text.includes("'branding'")
       ) {
         throw new Error("simulated branding update failure");
+      }
+
+      if (
+        input.failTenantExportPolicyUpdate &&
+        text.includes("UPDATE enterprise_tenants") &&
+        text.includes("exportPolicy")
+      ) {
+        throw new Error("simulated tenant export policy update failure");
       }
 
       if (
@@ -6927,6 +6965,21 @@ function fakePostgresClient(input: {
             {
               settings: {
                 branding: values?.[1]
+              }
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_tenants") &&
+        text.includes("exportPolicy")
+      ) {
+        return {
+          rows: input.tenantExportPolicyUpdateRows ?? [
+            {
+              settings: {
+                exportPolicy: values?.[1]
               }
             }
           ]
@@ -9447,6 +9500,295 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "branding_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps tenant export policy writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/export-policy", {
+        body: JSON.stringify(tenantExportPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_tenant_export_policy_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects tenant export policy writes when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/export-policy", {
+        body: JSON.stringify(tenantExportPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantExportPolicyPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires Hyperdrive before tenant export policy writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/export-policy", {
+        body: JSON.stringify(tenantExportPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantExportPolicyPreviewEnv({
+        HYPERDRIVE: undefined
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "hyperdrive_binding_required",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a tenant header before tenant export policy writes can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/export-policy", {
+        body: JSON.stringify(tenantExportPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json"
+        },
+        method: "PATCH"
+      }),
+      tenantExportPolicyPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates tenant export policy bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/export-policy", {
+        body: JSON.stringify(
+          tenantExportPolicyRequestBody({
+            defaultPaperSize: "legal",
+            includeFooterNote: "yes",
+            unexpected: true,
+            watermarkLabel: "bad\u0007label"
+          })
+        ),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantExportPolicyPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires branding.manage before tenant export policy writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/export-policy", {
+        body: JSON.stringify(tenantExportPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantExportPolicyPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "branding.manage"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("UPDATE enterprise_tenants") &&
+          call.text.includes("exportPolicy")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("updates tenant export policies with sealed audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:40:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/export-policy", {
+        body: JSON.stringify(
+          tenantExportPolicyRequestBody({
+            watermarkLabel: "  Internal review  "
+          })
+        ),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_export_policy_update",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantExportPolicyPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: { exportPolicy: Record<string, unknown> };
+      success: boolean;
+    };
+    const settingsUpdate = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("UPDATE enterprise_tenants") &&
+        call.text.includes("exportPolicy")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+    const expectedPolicy = {
+      allowTeacherPdfThemeOverride: false,
+      defaultPaperSize: "a4",
+      defaultPdfTheme: "low_ink",
+      forceSchoolBranding: true,
+      includeFooterNote: true,
+      includeTeacherReviewNote: true,
+      updatedAt: "2026-06-25T11:40:00.000Z",
+      watermarkLabel: "Internal review"
+    };
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        exportPolicy: expectedPolicy
+      },
+      success: true
+    });
+    expect(settingsUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      expectedPolicy,
+      "tenant_northview"
+    ]);
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]?.values?.[5]).toBe("export.policy.updated");
+    expect(auditWrites[0]?.values?.[6]).toBe("export_policy");
+    expect(auditWrites[0]?.values?.[7]).toBe("tenant-export-policy");
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      allowTeacherPdfThemeOverride: false,
+      defaultPaperSize: "a4",
+      defaultPdfTheme: "low_ink",
+      forceSchoolBranding: true,
+      includeFooterNote: true,
+      includeTeacherReviewNote: true,
+      watermarkLabel: "Internal review"
+    });
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back tenant export policy writes when tenant persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failTenantExportPolicyUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:40:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/export-policy", {
+        body: JSON.stringify(tenantExportPolicyRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      tenantExportPolicyPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "tenant_export_policy_unavailable",
       success: false
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
