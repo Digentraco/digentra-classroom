@@ -109,6 +109,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL?: string;
   ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL?: string;
   ENABLE_WORKER_USER_ROLES_WRITE_MODEL?: string;
+  ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL?: string;
   ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL?: string;
@@ -245,6 +246,7 @@ type ApiWorkerConfig = {
   tenantExportPolicyWriteModelEnabled: boolean;
   tenantPlanWriteModelEnabled: boolean;
   userRolesWriteModelEnabled: boolean;
+  workspaceModeWriteModelEnabled: boolean;
   rosterImportIssueStatusWriteModelEnabled: boolean;
   adminNotificationStatusWriteModelEnabled: boolean;
   approvalSubmissionWriteModelEnabled: boolean;
@@ -370,6 +372,7 @@ type EnterprisePermission =
   | "implementation.manage"
   | "branding.manage"
   | "student.access";
+type WorkerWorkspaceMode = "teacher" | "student" | "school" | "creator";
 type EnterpriseSessionStatus = "active" | "revoked" | "expired";
 type EnterpriseDeviceTrustLevel = "managed" | "trusted" | "untrusted";
 type ApprovalStatus = "pending" | "approved" | "changes_requested" | "rejected";
@@ -2901,6 +2904,17 @@ type WorkerSchoolBrandingInput = {
   secondaryColor?: string;
 };
 
+type WorkerWorkspaceModeInput = {
+  mode: WorkerWorkspaceMode;
+};
+
+type WorkerWorkspaceModeMutationResult = {
+  mode: WorkerWorkspaceMode;
+  previousMode?: WorkerWorkspaceMode;
+  tenantId: string;
+  userId: string;
+};
+
 type TenantSecurityPolicy = {
   allowStudentSelfAccess: boolean;
   allowedEmailDomains: string[];
@@ -4530,6 +4544,32 @@ WHERE id = $1
   AND external_key = $3
   AND deleted_at IS NULL
 RETURNING settings
+`;
+const workspaceModeUserForUpdateSql = `
+SELECT users.external_key AS user_external_key,
+  users.metadata,
+  tenants.external_key AS tenant_external_key,
+  tenants.name AS tenant_name
+FROM enterprise_users users
+JOIN enterprise_tenants tenants
+  ON tenants.id = users.tenant_id
+  AND tenants.deleted_at IS NULL
+WHERE users.tenant_id = $1
+  AND users.external_key = $2
+  AND users.deleted_at IS NULL
+FOR UPDATE OF users
+`;
+const workspaceModeUserUpdateSql = `
+UPDATE enterprise_users
+SET metadata = COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+    'mode', $3::text,
+    'source', 'api-worker.workspace-mode'
+  ),
+  updated_at = now()
+WHERE tenant_id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+RETURNING external_key, metadata, updated_at
 `;
 const tenantExportPolicyUpdateSql = `
 UPDATE enterprise_tenants
@@ -8268,6 +8308,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_USER_ROLES_WRITE_MODEL,
       false
     ),
+    workspaceModeWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL,
+      false
+    ),
     rosterImportIssueStatusWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL,
       false
@@ -11262,6 +11306,79 @@ async function schoolBrandingInputFromRequest(
       parsed.secondaryColor,
       defaultSchoolBranding.secondaryColor ?? primaryColor
     )
+  };
+}
+
+const workerWorkspaceModes = new Set<WorkerWorkspaceMode>([
+  "teacher",
+  "student",
+  "school",
+  "creator"
+]);
+
+function workerWorkspaceModeFromValue(value: unknown): WorkerWorkspaceMode {
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const mode = value.trim();
+
+  if (!workerWorkspaceModes.has(mode as WorkerWorkspaceMode)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return mode as WorkerWorkspaceMode;
+}
+
+function optionalWorkerWorkspaceModeFromValue(value: unknown): WorkerWorkspaceMode | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  return workerWorkspaceModeFromValue(value);
+}
+
+async function workspaceModeInputFromRequest(
+  request: Request
+): Promise<WorkerWorkspaceModeInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 1024) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 1024) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (keys.length !== 1 || !keys.includes("mode")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    mode: workerWorkspaceModeFromValue(parsed.mode)
   };
 }
 
@@ -42149,6 +42266,21 @@ function tenantPlanUpdatedAuditMetadata(
   };
 }
 
+function workspaceModeUpdatedAuditMetadata(input: {
+  mode: WorkerWorkspaceMode;
+  previousMode?: WorkerWorkspaceMode;
+  tenantId: string;
+  tenantName?: string;
+}): Record<string, string | null> {
+  return {
+    mode: input.mode,
+    previousMode: input.previousMode ?? null,
+    tenantId: input.tenantId,
+    tenantName: input.tenantName ?? null,
+    toMode: input.mode
+  };
+}
+
 async function updateTenantPlanInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -42967,6 +43099,140 @@ async function updateSchoolBrandingInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "branding_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function updateWorkspaceModeInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerWorkspaceModeInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerWorkspaceModeMutationResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "workspace.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const currentUserResult = await client.query(workspaceModeUserForUpdateSql, [
+      tenantUuid,
+      authority.userExternalKey
+    ]);
+    const currentUser = currentUserResult.rows[0];
+
+    if (!currentUser) {
+      throw new WorkerAuthorizationError(404, "workspace_user_not_found");
+    }
+
+    const currentMetadata = isRecord(currentUser.metadata) ? currentUser.metadata : {};
+    const previousMode = optionalWorkerWorkspaceModeFromValue(currentMetadata.mode);
+    const tenantExternalKey = nonEmptyString(currentUser.tenant_external_key);
+
+    if (tenantExternalKey !== input.tenantExternalKey) {
+      throw new WorkerAuthorizationError(403, "workspace_mode_tenant_mismatch");
+    }
+
+    const updateResult = await client.query(workspaceModeUserUpdateSql, [
+      tenantUuid,
+      authority.userExternalKey,
+      input.requestBody.mode
+    ]);
+
+    if (updateResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "workspace_user_not_found");
+    }
+
+    const persistedMetadata = isRecord(updateResult.rows[0]?.metadata)
+      ? updateResult.rows[0]!.metadata
+      : {};
+    const persistedMode = workerWorkspaceModeFromValue(persistedMetadata.mode);
+
+    await appendWorkerAuditLogEntry({
+      action: "workspace.mode.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: authority.userExternalKey,
+      entityType: "workspace",
+      metadata: workspaceModeUpdatedAuditMetadata({
+        mode: persistedMode,
+        previousMode,
+        tenantId: input.tenantExternalKey,
+        tenantName: nonEmptyString(currentUser.tenant_name)
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      mode: persistedMode,
+      ...(previousMode ? { previousMode } : {}),
+      tenantId: input.tenantExternalKey,
+      userId: authority.userExternalKey
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "workspace_mode_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "workspace_mode_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -53915,6 +54181,100 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "launch_operations_policy_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/workspace-mode", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.workspaceModeWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_workspace_mode_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await workspaceModeInputFromRequest(c.req.raw);
+      const workspaceMode = await updateWorkspaceModeInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: workspaceMode,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "workspace_mode_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "workspace_mode_unavailable",
           requestId,
           success: false
         },

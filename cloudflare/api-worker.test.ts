@@ -85,6 +85,7 @@ const env = {
   ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL: "false",
   ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL: "false",
+  ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL: "false",
   ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL: "false",
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL: "false",
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_STATUS_WRITE_MODEL: "false",
@@ -2019,6 +2020,18 @@ function tenantExportPolicyPreviewEnv(
   };
 }
 
+function workspaceModePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function tenantSecurityPolicyPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -2934,6 +2947,15 @@ function tenantExportPolicyRequestBody(
     includeFooterNote: true,
     includeTeacherReviewNote: true,
     watermarkLabel: " Internal review ",
+    ...overrides
+  };
+}
+
+function workspaceModeRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    mode: "creator",
     ...overrides
   };
 }
@@ -4898,6 +4920,7 @@ function fakePostgresClient(input: {
   failCompliancePolicyOperationalUpdate?: boolean;
   failCustomerSuccessMilestoneOperationalUpdate?: boolean;
   failTenantPlanUpdate?: boolean;
+  failWorkspaceModeUpdate?: boolean;
   failOrganizationUnitInsert?: boolean;
   failOrganizationUnitUpdate?: boolean;
   failSsoConfigurationUpdate?: boolean;
@@ -5129,6 +5152,8 @@ function fakePostgresClient(input: {
   organizationUnitUsageRows?: QueryResultRow[];
   tenantPlanUsageRows?: QueryResultRow[];
   tenantPlanUpdateRows?: QueryResultRow[];
+  workspaceModeUserRows?: QueryResultRow[];
+  workspaceModeUpdateRows?: QueryResultRow[];
   tenantSecurityPolicyRows?: QueryResultRow[];
   tenantSecurityPolicyUpdateRows?: QueryResultRow[];
   ssoConfigurationRows?: QueryResultRow[];
@@ -5891,6 +5916,14 @@ function fakePostgresClient(input: {
         text.includes("exportPolicy")
       ) {
         throw new Error("simulated tenant export policy update failure");
+      }
+
+      if (
+        input.failWorkspaceModeUpdate &&
+        text.includes("UPDATE enterprise_users") &&
+        text.includes("'api-worker.workspace-mode'")
+      ) {
+        throw new Error("simulated workspace mode update failure");
       }
 
       if (
@@ -6874,6 +6907,25 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.userDeprovisionTargetRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_users users") &&
+        text.includes("FOR UPDATE OF users") &&
+        text.includes("tenant_name")
+      ) {
+        return {
+          rows: input.workspaceModeUserRows ?? [
+            {
+              metadata: {
+                mode: "school"
+              },
+              tenant_external_key: "tenant_northview",
+              tenant_name: "Northview School District",
+              user_external_key: "user_admin"
+            }
+          ]
         };
       }
 
@@ -9003,6 +9055,24 @@ function fakePostgresClient(input: {
               settings: {
                 exportPolicy: values?.[1]
               }
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_users") &&
+        text.includes("'api-worker.workspace-mode'")
+      ) {
+        return {
+          rows: input.workspaceModeUpdateRows ?? [
+            {
+              external_key: values?.[1],
+              metadata: {
+                mode: values?.[2],
+                source: "api-worker.workspace-mode"
+              },
+              updated_at: new Date("2026-06-25T12:00:00.000Z")
             }
           ]
         };
@@ -11585,6 +11655,203 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "launch_operations_policy_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps workspace mode writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/workspace-mode", {
+        body: JSON.stringify(workspaceModeRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_workspace_mode_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates workspace mode bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/workspace-mode", {
+        body: JSON.stringify(workspaceModeRequestBody({
+          mode: "owner_console",
+          unsafe: true
+        })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      workspaceModePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires workspace.manage before workspace mode writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/workspace-mode", {
+        body: JSON.stringify(workspaceModeRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      workspaceModePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "workspace.manage"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("UPDATE enterprise_users") &&
+          call.text.includes("'api-worker.workspace-mode'")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("updates workspace mode metadata with sealed audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T12:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/workspace-mode", {
+        body: JSON.stringify(workspaceModeRequestBody({ mode: "creator" })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_workspace_mode_update",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      workspaceModePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: Record<string, unknown>;
+      success: boolean;
+    };
+    const userUpdate = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("UPDATE enterprise_users") &&
+        call.text.includes("'api-worker.workspace-mode'")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        mode: "creator",
+        previousMode: "school",
+        tenantId: "tenant_northview",
+        userId: "user_admin"
+      },
+      success: true
+    });
+    expect(userUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview"),
+      "user_admin",
+      "creator"
+    ]);
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]?.values?.[5]).toBe("workspace.mode.updated");
+    expect(auditWrites[0]?.values?.[6]).toBe("workspace");
+    expect(auditWrites[0]?.values?.[7]).toBe("user_admin");
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      mode: "creator",
+      previousMode: "school",
+      tenantId: "tenant_northview",
+      tenantName: "Northview School District",
+      toMode: "creator"
+    });
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back workspace mode writes when user metadata persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failWorkspaceModeUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T12:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/workspace-mode", {
+        body: JSON.stringify(workspaceModeRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      workspaceModePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "workspace_mode_unavailable",
       success: false
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);

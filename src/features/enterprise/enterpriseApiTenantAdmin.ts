@@ -30,6 +30,10 @@ import { buildUpdateUserRolesRequestBody } from "./enterpriseRbacRequest";
 import { buildDeprovisionEnterpriseUserRequestBody } from "./enterpriseUserDeprovisioningRequest";
 import { buildUpdateWorkspaceModeRequestBody } from "./enterpriseWorkspaceRequest";
 import type { EnterpriseOrganizationUnitMutationWireResult } from "./enterpriseOrganizationUnitMutationResult";
+import {
+  hydrateEnterpriseWorkspaceModeMutationResult,
+  type EnterpriseWorkspaceModeMutationWireResult
+} from "./enterpriseWorkspaceModeMutationResult";
 import type {
   CreateOrganizationUnitInput,
   DeprovisionEnterpriseUserInput,
@@ -68,7 +72,8 @@ export async function updateEnterpriseSchoolBranding(
 }
 
 export async function updateEnterpriseWorkspaceMode(
-  mode: WorkspaceMode
+  mode: WorkspaceMode,
+  previousSnapshot: EnterpriseSnapshot = localEnterpriseState.snapshot
 ): Promise<EnterpriseSnapshot> {
   if (!API_BASE_URL) {
     const result = runLocalWorkspaceModeUpdate({
@@ -87,8 +92,30 @@ export async function updateEnterpriseWorkspaceMode(
     headers: enterpriseHeaders(true),
     body: JSON.stringify(buildUpdateWorkspaceModeRequestBody(mode))
   });
+  const payload = await parseEnterpriseJsonPayload(response);
 
-  return parseEnterpriseSnapshotResponse(response);
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      `Enterprise workspace-mode update failed with status ${response.status}.`,
+      { status: response.status }
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  if (payload.result && typeof payload.result === "object" && !Array.isArray(payload.result)) {
+    return hydrateEnterpriseWorkspaceModeMutationResult(
+      previousSnapshot,
+      payload.result as EnterpriseWorkspaceModeMutationWireResult
+    ).snapshot;
+  }
+
+  throw new EnterpriseApiError(
+    "Enterprise workspace-mode update response did not include a valid result.",
+    { status: response.status }
+  );
 }
 
 export async function updateEnterpriseTenantPlan(

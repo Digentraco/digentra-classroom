@@ -1036,7 +1036,7 @@ export function createEnterpriseStoreTenantActions(
       }));
 
       try {
-        const snapshot = await updateEnterpriseWorkspaceMode(mode);
+        const snapshot = await updateEnterpriseWorkspaceMode(mode, previousSnapshot);
         set({
           snapshot,
           mode: snapshot.user.mode,

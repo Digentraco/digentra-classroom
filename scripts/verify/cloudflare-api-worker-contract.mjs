@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 40,
-  movedRoutes: 101,
+  missingWriteRoutes: 39,
+  movedRoutes: 102,
   total: 141,
-  workerDeclarations: 105,
-  workerEffectiveRoutes: 108,
+  workerDeclarations: 106,
+  workerEffectiveRoutes: 109,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 33,
+    POST: 34,
     PUT: 3
   }
 };
@@ -139,6 +139,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/templates/:id/use",
   "POST /api/enterprise/templates/:id/rollback",
   "POST /api/enterprise/templates/:id/versions",
+  "POST /api/enterprise/workspace-mode",
   "POST /api/enterprise/launch-work-orders/sla-monitor",
   "POST /api/enterprise/launch-work-orders/sla-review",
   "POST /api/enterprise/access-control/reviews/:id/complete",
@@ -216,7 +217,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/security/sso-claim-mappings",
   "POST /api/enterprise/security/sso-claims/evaluate",
   "POST /api/enterprise/security/sso-hardening",
-  "POST /api/enterprise/workspace-mode",
   "POST /api/generate-resource"
 ];
 
@@ -526,6 +526,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL",
     "ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL",
     "ENABLE_WORKER_USER_ROLES_WRITE_MODEL",
+    "ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL",
     "ENABLE_WORKER_SNAPSHOT_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
@@ -635,6 +636,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL !== "false"
@@ -761,6 +763,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL,
       tenantPlanWriteModelEnabled:
         productionVars.ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL,
+      workspaceModeWriteModelEnabled:
+        productionVars.ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL,
       organizationUnitCreateWriteModelEnabled:
         productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL,
       organizationUnitUpdateWriteModelEnabled:
@@ -923,6 +927,16 @@ function checkApiWorkerSource(source) {
     "worker_tenant_export_policy_write_model_route_disabled",
     "export.policy.updated",
     "tenant_export_policy_unavailable",
+    "/api/enterprise/workspace-mode",
+    "ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL",
+    "workspaceModeInputFromRequest",
+    "workspaceModeUserForUpdateSql",
+    "workspaceModeUserUpdateSql",
+    "updateWorkspaceModeInPostgres",
+    "worker_workspace_mode_write_model_route_disabled",
+    "workspace.mode.updated",
+    "workspace_mode_unavailable",
+    "workspace.manage",
     "ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL",
     "tenantSecurityPolicyInputFromRequest",
     "tenantSecurityPolicyForUpdateSql",
