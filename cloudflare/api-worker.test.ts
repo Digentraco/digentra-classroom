@@ -56,6 +56,7 @@ const env = {
   ENABLE_WORKER_CONTINUITY_READ_MODEL: "false",
   ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL: "false",
   ENABLE_WORKER_DATA_EXPORT_CREATE_WRITE_MODEL: "false",
+  ENABLE_WORKER_DATA_RETENTION_RUN_WRITE_MODEL: "false",
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL: "false",
   ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL: "false",
@@ -1848,6 +1849,20 @@ function dataExportCreatePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_DATA_EXPORT_CREATE_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function dataRetentionRunPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_DATA_RETENTION_RUN_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_DATA_RETENTION_RUN_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -4989,6 +5004,13 @@ function fakePostgresClient(input: {
   failCurriculumStandardOperationalUpdate?: boolean;
   failDataExportCreateAuditInsert?: boolean;
   failDataExportCreateOperationalInsert?: boolean;
+  failDataRetentionExpiredInvitationDelete?: boolean;
+  failDataRetentionExpiredSessionDelete?: boolean;
+  failDataRetentionPolicyViolationDelete?: boolean;
+  failDataRetentionRunAuditInsert?: boolean;
+  failDataRetentionRunOperationalInsert?: boolean;
+  failDataRetentionSummarySelect?: boolean;
+  failDataRetentionTenantPolicySelect?: boolean;
   failDataSubjectRequestCreateAuditInsert?: boolean;
   failDataSubjectRequestCreateOperationalInsert?: boolean;
   failDataSubjectRequestStatusOperationalUpdate?: boolean;
@@ -5155,6 +5177,11 @@ function fakePostgresClient(input: {
   dataExportRecordCountRows?: QueryResultRow[];
   dataExportOrganizationUnitRows?: QueryResultRow[];
   dataExportStudentRows?: QueryResultRow[];
+  dataRetentionExpiredInvitationDeleteRows?: QueryResultRow[];
+  dataRetentionExpiredSessionDeleteRows?: QueryResultRow[];
+  dataRetentionPolicyViolationDeleteRows?: QueryResultRow[];
+  dataRetentionSummaryRows?: QueryResultRow[];
+  dataRetentionTenantPolicyRows?: QueryResultRow[];
   dataSubjectRequestCreateStudentRows?: QueryResultRow[];
   dataSubjectRequestStatusRows?: QueryResultRow[];
   rolePermissionUpdateRows?: QueryResultRow[];
@@ -5928,6 +5955,22 @@ function fakePostgresClient(input: {
         values?.[5] === "data.export.completed"
       ) {
         throw new Error("simulated data export create audit insert failure");
+      }
+
+      if (
+        input.failDataRetentionRunOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "data_retention_run"
+      ) {
+        throw new Error("simulated data retention run operational insert failure");
+      }
+
+      if (
+        input.failDataRetentionRunAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "data.retention.run"
+      ) {
+        throw new Error("simulated data retention run audit insert failure");
       }
 
       if (
@@ -7030,6 +7073,88 @@ function fakePostgresClient(input: {
       if (text.includes("data_export_") && text.includes("record_count")) {
         return {
           rows: input.dataExportRecordCountRows ?? [{ record_count: 17 }]
+        };
+      }
+
+      if (
+        input.failDataRetentionTenantPolicySelect &&
+        text.includes("data_retention_tenant_policy_for_update")
+      ) {
+        throw new Error("simulated data retention tenant policy select failure");
+      }
+
+      if (text.includes("data_retention_tenant_policy_for_update")) {
+        return {
+          rows: input.dataRetentionTenantPolicyRows ?? [
+            {
+              settings: {
+                securityPolicy: {
+                  dataRetentionDays: 90,
+                  legalHoldEnabled: false
+                }
+              }
+            }
+          ]
+        };
+      }
+
+      if (
+        input.failDataRetentionSummarySelect &&
+        text.includes("data_retention_summary")
+      ) {
+        throw new Error("simulated data retention summary failure");
+      }
+
+      if (text.includes("data_retention_summary")) {
+        return {
+          rows: input.dataRetentionSummaryRows ?? [
+            {
+              audit_log: 120,
+              expired_invitations: 2,
+              expired_sessions: 14,
+              policy_decisions: 20,
+              policy_violations: 1
+            }
+          ]
+        };
+      }
+
+      if (
+        input.failDataRetentionPolicyViolationDelete &&
+        text.includes("data_retention_policy_violation_soft_delete")
+      ) {
+        throw new Error("simulated data retention policy violation cleanup failure");
+      }
+
+      if (text.includes("data_retention_policy_violation_soft_delete")) {
+        return {
+          rows: input.dataRetentionPolicyViolationDeleteRows ?? [{ removed_count: 1 }]
+        };
+      }
+
+      if (
+        input.failDataRetentionExpiredSessionDelete &&
+        text.includes("data_retention_expired_session_delete")
+      ) {
+        throw new Error("simulated data retention expired session cleanup failure");
+      }
+
+      if (text.includes("data_retention_expired_session_delete")) {
+        return {
+          rows: input.dataRetentionExpiredSessionDeleteRows ?? [{ removed_count: 14 }]
+        };
+      }
+
+      if (
+        input.failDataRetentionExpiredInvitationDelete &&
+        text.includes("data_retention_expired_invitation_soft_delete")
+      ) {
+        throw new Error("simulated data retention expired invitation cleanup failure");
+      }
+
+      if (text.includes("data_retention_expired_invitation_soft_delete")) {
+        return {
+          rows: input.dataRetentionExpiredInvitationDeleteRows ?? [{ removed_count: 2 }]
         };
       }
 
@@ -26324,6 +26449,522 @@ describe("Cloudflare API Worker", () => {
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(true);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker data retention runs disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/retention-runs", {
+        body: JSON.stringify({
+          mode: "dry_run"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_data_retention_run_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker data retention bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/retention-runs", {
+        body: JSON.stringify({
+          mode: "apply",
+          webhookSecret: "should_not_cross_boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataRetentionRunPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a runtime session before Worker data retention opens a transaction", async () => {
+    const fakeClient = fakePostgresClient();
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/retention-runs", {
+        body: JSON.stringify({
+          mode: "dry_run"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataRetentionRunPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(fakeClient.connect).not.toHaveBeenCalled();
+    expect(fakeClient.calls).toEqual([]);
+  });
+
+  it("rejects Worker data retention without data.manage permission", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/retention-runs", {
+        body: JSON.stringify({
+          mode: "apply"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataRetentionRunPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["teacher"],
+      "data.manage"
+    ]);
+    expect(sql.some((statement) => statement.includes("data_retention_summary"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("data_retention_policy_violation_soft_delete"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("creates Worker data retention apply runs through Hyperdrive with cleanup counts and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T18:30:00.000Z";
+    const cutoffDate = new Date(
+      new Date(now).getTime() - 90 * 24 * 60 * 60 * 1000
+    ).toISOString();
+    const fakeClient = fakePostgresClient({
+      dataRetentionExpiredInvitationDeleteRows: [{ removed_count: 2 }],
+      dataRetentionExpiredSessionDeleteRows: [{ removed_count: 14 }],
+      dataRetentionPolicyViolationDeleteRows: [{ removed_count: 1 }],
+      dataRetentionSummaryRows: [
+        {
+          audit_log: 120,
+          expired_invitations: 2,
+          expired_sessions: 14,
+          policy_decisions: 20,
+          policy_violations: 1
+        }
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_data_retention_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/retention-runs", {
+        body: JSON.stringify({
+          mode: "apply"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-data-retention-run",
+          "X-Digentra-Request-Id": "req_data_retention_run_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataRetentionRunPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        retentionRun: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const policyCall = calls.find((call) =>
+      call.text.includes("data_retention_tenant_policy_for_update")
+    );
+    const summaryCall = calls.find((call) =>
+      call.text.includes("data_retention_summary")
+    );
+    const violationCleanupCall = calls.find((call) =>
+      call.text.includes("data_retention_policy_violation_soft_delete")
+    );
+    const sessionCleanupCall = calls.find((call) =>
+      call.text.includes("data_retention_expired_session_delete")
+    );
+    const invitationCleanupCall = calls.find((call) =>
+      call.text.includes("data_retention_expired_invitation_soft_delete")
+    );
+    const retentionWrite = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "data_retention_run"
+    );
+    const retentionPayload = retentionWrite?.values?.[15] as Record<string, unknown>;
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log") &&
+      call.values?.[5] === "data.retention.run"
+    );
+
+    expect(response.status).toBe(201);
+    expect(body).toEqual({
+      result: {
+        retentionRun: {
+          completedAt: now,
+          createdAt: now,
+          cutoffDate,
+          id: expect.stringMatching(/^retention_1782412200000_[a-f0-9-]{8}$/),
+          legalHoldEnabled: false,
+          mode: "apply",
+          removed: {
+            auditLog: 0,
+            expiredInvitations: 2,
+            expiredSessions: 14,
+            policyDecisions: 0,
+            policyViolations: 1
+          },
+          retentionDays: 90,
+          startedById: "user_admin",
+          startedByName: "Northview Admin",
+          status: "completed",
+          summary: {
+            auditLog: 120,
+            expiredInvitations: 2,
+            expiredSessions: 14,
+            policyDecisions: 20,
+            policyViolations: 1
+          },
+          tenantId: "tenant_northview"
+        }
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "data.manage"
+    ]);
+    expect(policyCall?.values).toEqual([expectedTenantUuid]);
+    expect(policyCall?.text).toContain("FOR UPDATE");
+    expect(summaryCall?.values).toEqual([expectedTenantUuid, cutoffDate]);
+    expect(violationCleanupCall?.values).toEqual([expectedTenantUuid, now, cutoffDate]);
+    expect(sessionCleanupCall?.values).toEqual([expectedTenantUuid, cutoffDate]);
+    expect(invitationCleanupCall?.values).toEqual([expectedTenantUuid, now, cutoffDate]);
+    expect(retentionWrite?.values?.[2]).toBe(body.result.retentionRun.id);
+    expect(retentionWrite?.values?.[4]).toBe("completed");
+    expect(retentionWrite?.values?.[8]).toBe("data_retention");
+    expect(retentionWrite?.values?.[9]).toBe("apply");
+    expect(retentionWrite?.values?.[13]).toBe(now);
+    expect(retentionWrite?.values?.[14]).toBe(now);
+    expect(retentionPayload).toEqual(body.result.retentionRun);
+    expect(retentionWrite?.values?.[16]).toBe(operationalRecordPayloadDigest(retentionPayload));
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_data_retention_run_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_data_retention_run_001",
+      "data.retention.run",
+      "retention_run",
+      body.result.retentionRun.id,
+      null,
+      "unit-data-retention-run",
+      {
+        cutoffDate,
+        legalHoldEnabled: false,
+        legalHoldReason: null,
+        mode: "apply",
+        preservedAuditLog: 120,
+        preservedPolicyDecisions: 20,
+        removedAuditLog: 0,
+        removedExpiredInvitations: 2,
+        removedExpiredSessions: 14,
+        removedPolicyDecisions: 0,
+        removedPolicyViolations: 1,
+        retentionDays: 90
+      },
+      "previous_data_retention_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("records Worker data retention legal hold runs without cleanup mutations", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T18:35:00.000Z";
+    const fakeClient = fakePostgresClient({
+      dataRetentionTenantPolicyRows: [
+        {
+          settings: {
+            securityPolicy: {
+              dataRetentionDays: 365,
+              legalHoldEnabled: true,
+              legalHoldReason: "Open litigation hold"
+            }
+          }
+        }
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_legal_hold_retention_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/retention-runs", {
+        body: JSON.stringify({
+          mode: "apply"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_data_retention_legal_hold",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataRetentionRunPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        retentionRun: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(201);
+    expect(body.result.retentionRun).toMatchObject({
+      legalHoldEnabled: true,
+      legalHoldReason: "Open litigation hold",
+      mode: "apply",
+      removed: {
+        auditLog: 0,
+        expiredInvitations: 0,
+        expiredSessions: 0,
+        policyDecisions: 0,
+        policyViolations: 0
+      },
+      retentionDays: 365,
+      status: "completed"
+    });
+    expect(sql.some((statement) => statement.includes("data_retention_policy_violation_soft_delete"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("data_retention_expired_session_delete"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("data_retention_expired_invitation_soft_delete"))).toBe(false);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker data retention when cleanup fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failDataRetentionPolicyViolationDelete: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:40:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/retention-runs", {
+        body: JSON.stringify({
+          mode: "apply"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_data_retention_cleanup_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataRetentionRunPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "data_retention_run_unavailable",
+      requestId: "req_data_retention_cleanup_failure",
+      success: false
+    });
+    expect(sql.some((statement) => statement.includes("data_retention_summary"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker data retention when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failDataRetentionRunOperationalInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:45:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/retention-runs", {
+        body: JSON.stringify({
+          mode: "apply"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_data_retention_operational_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataRetentionRunPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "data_retention_run_unavailable",
+      requestId: "req_data_retention_operational_failure",
+      success: false
+    });
+    expect(sql.some((statement) => statement.includes("data_retention_policy_violation_soft_delete"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker data retention when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failDataRetentionRunAuditInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:50:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/retention-runs", {
+        body: JSON.stringify({
+          mode: "apply"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_data_retention_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataRetentionRunPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "data_retention_run_unavailable",
+      requestId: "req_data_retention_audit_failure",
+      success: false
+    });
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

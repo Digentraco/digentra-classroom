@@ -79,6 +79,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL?: string;
   ENABLE_WORKER_DATA_EXPORT_CREATE_WRITE_MODEL?: string;
+  ENABLE_WORKER_DATA_RETENTION_RUN_WRITE_MODEL?: string;
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL?: string;
@@ -220,6 +221,7 @@ type ApiWorkerConfig = {
   customerSuccessMilestoneWriteModelEnabled: boolean;
   curriculumStandardWriteModelEnabled: boolean;
   dataExportCreateWriteModelEnabled: boolean;
+  dataRetentionRunWriteModelEnabled: boolean;
   dataSubjectRequestCreateWriteModelEnabled: boolean;
   dataSubjectRequestStatusWriteModelEnabled: boolean;
   generatedResourcesReadModelEnabled: boolean;
@@ -793,6 +795,7 @@ type DataSubjectRequestStatus = "open" | "in_review" | "fulfilled" | "rejected";
 type DataExportScope = "tenant" | "resources" | "students" | "audit";
 type DataExportFormat = "json" | "csv";
 type DataExportStatus = "queued" | "completed" | "failed";
+type DataRetentionMode = "dry_run" | "apply";
 type PolicyAction =
   | "resource.generate"
   | "resource.share"
@@ -3523,6 +3526,35 @@ type WorkerDataExport = {
   tenantId: string;
 };
 
+type WorkerDataRetentionSummary = {
+  auditLog: number;
+  expiredInvitations: number;
+  expiredSessions: number;
+  policyDecisions: number;
+  policyViolations: number;
+};
+
+type WorkerDataRetentionRunInput = {
+  mode: DataRetentionMode;
+};
+
+type WorkerDataRetentionRun = {
+  completedAt: string;
+  createdAt: string;
+  cutoffDate: string;
+  id: string;
+  legalHoldEnabled?: boolean;
+  legalHoldReason?: string;
+  mode: DataRetentionMode;
+  removed: WorkerDataRetentionSummary;
+  retentionDays: number;
+  startedById: string;
+  startedByName: string;
+  status: "completed";
+  summary: WorkerDataRetentionSummary;
+  tenantId: string;
+};
+
 type WorkerTemplateGovernanceInput = {
   governanceNote?: string;
   governanceStatus?: TemplateGovernanceStatus;
@@ -4344,6 +4376,7 @@ const dataExportScopes = new Set<DataExportScope>([
   "audit"
 ]);
 const dataExportFormats = new Set<DataExportFormat>(["json", "csv"]);
+const dataRetentionModes = new Set<DataRetentionMode>(["dry_run", "apply"]);
 const policyViolationStatuses = new Set<PolicyViolationStatus>([
   "open",
   "acknowledged",
@@ -7417,6 +7450,101 @@ WHERE id = $1
   AND deleted_at IS NULL
 LIMIT 1
 `;
+const dataRetentionTenantPolicyForUpdateSql = `
+/* data_retention_tenant_policy_for_update */
+SELECT settings
+FROM enterprise_tenants
+WHERE id = $1
+  AND deleted_at IS NULL
+LIMIT 1
+FOR UPDATE
+`;
+const dataRetentionSummarySql = `
+/* data_retention_summary */
+WITH policy_violations AS (
+  SELECT records.id
+  FROM enterprise_operational_records records
+  WHERE records.tenant_id = $1
+    AND records.record_type = 'policy_violation'
+    AND records.deleted_at IS NULL
+    AND COALESCE(
+      CASE
+        WHEN records.payload->>'createdAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$'
+        THEN (records.payload->>'createdAt')::timestamptz
+        ELSE NULL
+      END,
+      records.created_at
+    ) < $2::timestamptz
+)
+SELECT
+  (SELECT COUNT(*)::int FROM enterprise_audit_log audit WHERE audit.tenant_id = $1 AND audit.created_at < $2::timestamptz) AS audit_log,
+  (SELECT COUNT(*)::int FROM enterprise_policy_decisions decisions WHERE decisions.tenant_id = $1 AND decisions.created_at < $2::timestamptz) AS policy_decisions,
+  (SELECT COUNT(*)::int FROM policy_violations) AS policy_violations,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_sessions sessions
+    WHERE sessions.tenant_id = $1
+      AND sessions.status <> 'active'
+      AND COALESCE(sessions.expires_at, sessions.revoked_at) < $2::timestamptz
+  ) AS expired_sessions,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_invitations invitations
+    WHERE invitations.tenant_id = $1
+      AND invitations.status <> 'pending'
+      AND invitations.deleted_at IS NULL
+      AND COALESCE(invitations.revoked_at, invitations.accepted_at, invitations.expires_at) < $2::timestamptz
+  ) AS expired_invitations
+`;
+const dataRetentionPolicyViolationSoftDeleteSql = `
+/* data_retention_policy_violation_soft_delete */
+WITH deleted AS (
+  UPDATE enterprise_operational_records records
+  SET deleted_at = $2::timestamptz,
+      updated_at = $2::timestamptz
+  WHERE records.tenant_id = $1
+    AND records.record_type = 'policy_violation'
+    AND records.deleted_at IS NULL
+    AND COALESCE(
+      CASE
+        WHEN records.payload->>'createdAt' ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(\\.[0-9]{1,6})?(Z|[+-][0-9]{2}:[0-9]{2})$'
+        THEN (records.payload->>'createdAt')::timestamptz
+        ELSE NULL
+      END,
+      records.created_at
+    ) < $3::timestamptz
+  RETURNING records.id
+)
+SELECT COUNT(*)::int AS removed_count
+FROM deleted
+`;
+const dataRetentionExpiredSessionDeleteSql = `
+/* data_retention_expired_session_delete */
+WITH deleted AS (
+  DELETE FROM enterprise_sessions sessions
+  WHERE sessions.tenant_id = $1
+    AND sessions.status <> 'active'
+    AND COALESCE(sessions.expires_at, sessions.revoked_at) < $2::timestamptz
+  RETURNING sessions.id
+)
+SELECT COUNT(*)::int AS removed_count
+FROM deleted
+`;
+const dataRetentionExpiredInvitationSoftDeleteSql = `
+/* data_retention_expired_invitation_soft_delete */
+WITH deleted AS (
+  UPDATE enterprise_invitations invitations
+  SET deleted_at = $2::timestamptz,
+      updated_at = $2::timestamptz
+  WHERE invitations.tenant_id = $1
+    AND invitations.status <> 'pending'
+    AND invitations.deleted_at IS NULL
+    AND COALESCE(invitations.revoked_at, invitations.accepted_at, invitations.expires_at) < $3::timestamptz
+  RETURNING invitations.id
+)
+SELECT COUNT(*)::int AS removed_count
+FROM deleted
+`;
 const workerPolicyDecisionInsertSql = `
 INSERT INTO enterprise_policy_decisions (
   id, tenant_id, external_key, actor_user_id, action, effect, severity,
@@ -8418,6 +8546,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     dataExportCreateWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_DATA_EXPORT_CREATE_WRITE_MODEL,
+      false
+    ),
+    dataRetentionRunWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_DATA_RETENTION_RUN_WRITE_MODEL,
       false
     ),
     dataSubjectRequestCreateWriteModelEnabled: boolEnabled(
@@ -9841,6 +9973,56 @@ async function dataExportCreateInputFromRequest(
     ...(organizationUnitId ? { organizationUnitId } : {}),
     scope: parsed.scope as DataExportScope,
     ...(studentId ? { studentId } : {})
+  };
+}
+
+async function dataRetentionRunInputFromRequest(
+  request: Request
+): Promise<WorkerDataRetentionRunInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) => key !== "mode")
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  assertNoOutboxSecretFields(
+    parsed,
+    () => new WorkerAuthorizationError(400, "invalid_request_body")
+  );
+
+  if (!dataRetentionModes.has(parsed.mode as DataRetentionMode)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    mode: parsed.mode as DataRetentionMode
   };
 }
 
@@ -18304,6 +18486,182 @@ function workerDataExportRecordCount(value: unknown): number {
   }
 
   throw new WorkerAuthorizationError(503, "data_export_record_count_unavailable");
+}
+
+function workerNonNegativeCount(value: unknown, errorCode: string): number {
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return Math.max(0, Math.trunc(value));
+  }
+
+  if (typeof value === "string" && /^[0-9]+$/.test(value)) {
+    return Math.max(0, Number.parseInt(value, 10));
+  }
+
+  throw new WorkerAuthorizationError(503, errorCode);
+}
+
+function emptyWorkerDataRetentionSummary(): WorkerDataRetentionSummary {
+  return {
+    auditLog: 0,
+    expiredInvitations: 0,
+    expiredSessions: 0,
+    policyDecisions: 0,
+    policyViolations: 0
+  };
+}
+
+function generatedWorkerDataRetentionRunExternalKey(now: Date): string {
+  return `retention_${now.getTime()}_${crypto.randomUUID().slice(0, 8)}`;
+}
+
+function workerDataRetentionSummaryFromRow(row: QueryResultRow | undefined): WorkerDataRetentionSummary {
+  if (!row) {
+    throw new WorkerAuthorizationError(503, "data_retention_summary_unavailable");
+  }
+
+  return {
+    auditLog: workerNonNegativeCount(row.audit_log, "data_retention_summary_unavailable"),
+    expiredInvitations: workerNonNegativeCount(
+      row.expired_invitations,
+      "data_retention_summary_unavailable"
+    ),
+    expiredSessions: workerNonNegativeCount(
+      row.expired_sessions,
+      "data_retention_summary_unavailable"
+    ),
+    policyDecisions: workerNonNegativeCount(
+      row.policy_decisions,
+      "data_retention_summary_unavailable"
+    ),
+    policyViolations: workerNonNegativeCount(
+      row.policy_violations,
+      "data_retention_summary_unavailable"
+    )
+  };
+}
+
+async function readWorkerDataRetentionSummary(input: {
+  client: PostgresClientLike;
+  cutoffDate: string;
+  tenantUuid: string;
+}): Promise<WorkerDataRetentionSummary> {
+  const result = await input.client.query(dataRetentionSummarySql, [
+    input.tenantUuid,
+    input.cutoffDate
+  ]);
+
+  return workerDataRetentionSummaryFromRow(result.rows[0]);
+}
+
+async function workerDataRetentionRemovedCount(input: {
+  client: PostgresClientLike;
+  query: string;
+  values: readonly unknown[];
+}): Promise<number> {
+  const result = await input.client.query(input.query, input.values);
+
+  return workerNonNegativeCount(
+    result.rows[0]?.removed_count,
+    "data_retention_cleanup_count_unavailable"
+  );
+}
+
+async function applyWorkerDataRetentionCleanup(input: {
+  client: PostgresClientLike;
+  cutoffDate: string;
+  now: Date;
+  tenantUuid: string;
+}): Promise<WorkerDataRetentionSummary> {
+  const occurredAt = input.now.toISOString();
+  const policyViolations = await workerDataRetentionRemovedCount({
+    client: input.client,
+    query: dataRetentionPolicyViolationSoftDeleteSql,
+    values: [input.tenantUuid, occurredAt, input.cutoffDate]
+  });
+  const expiredSessions = await workerDataRetentionRemovedCount({
+    client: input.client,
+    query: dataRetentionExpiredSessionDeleteSql,
+    values: [input.tenantUuid, input.cutoffDate]
+  });
+  const expiredInvitations = await workerDataRetentionRemovedCount({
+    client: input.client,
+    query: dataRetentionExpiredInvitationSoftDeleteSql,
+    values: [input.tenantUuid, occurredAt, input.cutoffDate]
+  });
+
+  return {
+    auditLog: 0,
+    expiredInvitations,
+    expiredSessions,
+    policyDecisions: 0,
+    policyViolations
+  };
+}
+
+function buildWorkerDataRetentionRun(input: {
+  authority: WorkerSessionAuthority;
+  cutoffDate: string;
+  id: string;
+  now: string;
+  policy: ReturnType<typeof tenantSecurityPolicyFromRow>;
+  removed: WorkerDataRetentionSummary;
+  requestBody: WorkerDataRetentionRunInput;
+  summary: WorkerDataRetentionSummary;
+  tenantExternalKey: string;
+}): WorkerDataRetentionRun {
+  return {
+    completedAt: input.now,
+    createdAt: input.now,
+    cutoffDate: input.cutoffDate,
+    id: input.id,
+    legalHoldEnabled: input.policy.legalHoldEnabled,
+    ...(input.policy.legalHoldReason ? { legalHoldReason: input.policy.legalHoldReason } : {}),
+    mode: input.requestBody.mode,
+    removed: input.removed,
+    retentionDays: input.policy.dataRetentionDays,
+    startedById: input.authority.userExternalKey,
+    startedByName: input.authority.userName,
+    status: "completed",
+    summary: input.summary,
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function workerDataRetentionRunRecordWrite(input: {
+  occurredAt: string;
+  run: WorkerDataRetentionRun;
+}): WorkerOperationalRecordWrite {
+  return {
+    completedAt: input.run.completedAt,
+    externalKey: input.run.id,
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: { ...input.run },
+    recordType: "data_retention_run",
+    relatedEntityId: input.run.mode,
+    relatedEntityType: "data_retention",
+    status: input.run.status,
+    title: "Retention run"
+  };
+}
+
+function dataRetentionRunAuditMetadata(
+  run: WorkerDataRetentionRun
+): Record<string, string | number | boolean | null> {
+  return {
+    cutoffDate: run.cutoffDate,
+    legalHoldEnabled: run.legalHoldEnabled ?? false,
+    legalHoldReason: run.legalHoldReason ?? null,
+    mode: run.mode,
+    preservedAuditLog: run.summary.auditLog - run.removed.auditLog,
+    preservedPolicyDecisions: run.summary.policyDecisions - run.removed.policyDecisions,
+    removedAuditLog: run.removed.auditLog,
+    removedExpiredInvitations: run.removed.expiredInvitations,
+    removedExpiredSessions: run.removed.expiredSessions,
+    removedPolicyDecisions: run.removed.policyDecisions,
+    removedPolicyViolations: run.removed.policyViolations,
+    retentionDays: run.retentionDays
+  };
 }
 
 async function assertWorkerDataExportScopeReferences(input: {
@@ -30292,6 +30650,144 @@ async function updateImplementationChecklistItemInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "implementation_checklist_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function createDataRetentionRunInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerDataRetentionRunInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerDataRetentionRun> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "data.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantPolicyResult = await client.query(dataRetentionTenantPolicyForUpdateSql, [
+      tenantUuid
+    ]);
+
+    if (!tenantPolicyResult.rows[0]) {
+      throw new WorkerAuthorizationError(404, "tenant_settings_not_found");
+    }
+
+    const policy = tenantSecurityPolicyFromRow(tenantPolicyResult.rows[0]);
+    const cutoffDate = new Date(
+      input.now.getTime() - policy.dataRetentionDays * 24 * 60 * 60 * 1000
+    ).toISOString();
+    const summary = await readWorkerDataRetentionSummary({
+      client,
+      cutoffDate,
+      tenantUuid
+    });
+    const shouldApplyRemoval = input.requestBody.mode === "apply" && !policy.legalHoldEnabled;
+    const removed = shouldApplyRemoval
+      ? await applyWorkerDataRetentionCleanup({
+          client,
+          cutoffDate,
+          now: input.now,
+          tenantUuid
+        })
+      : emptyWorkerDataRetentionSummary();
+    const occurredAt = input.now.toISOString();
+    const run = buildWorkerDataRetentionRun({
+      authority,
+      cutoffDate,
+      id: generatedWorkerDataRetentionRunExternalKey(input.now),
+      now: occurredAt,
+      policy,
+      removed,
+      requestBody: input.requestBody,
+      summary,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerDataRetentionRunRecordWrite({
+        occurredAt,
+        run
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "data.retention.run",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: run.id,
+      entityType: "retention_run",
+      metadata: dataRetentionRunAuditMetadata(run),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return run;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "data_retention_run_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "data_retention_run_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -52588,6 +53084,105 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "data_export_create_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/data-governance/retention-runs", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.dataRetentionRunWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_data_retention_run_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await dataRetentionRunInputFromRequest(c.req.raw);
+      const retentionRun = await createDataRetentionRunInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result: {
+            retentionRun
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "data_retention_run_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "data_retention_run_unavailable",
           requestId,
           success: false
         },

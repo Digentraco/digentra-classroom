@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 35,
-  movedRoutes: 106,
+  missingWriteRoutes: 34,
+  movedRoutes: 107,
   total: 141,
-  workerDeclarations: 110,
-  workerEffectiveRoutes: 113,
+  workerDeclarations: 111,
+  workerEffectiveRoutes: 114,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 38,
+    POST: 39,
     PUT: 3
   }
 };
@@ -130,6 +130,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/launch-operations-policy",
   "PATCH /api/enterprise/launch-work-orders/:id",
   "POST /api/enterprise/data-governance/exports",
+  "POST /api/enterprise/data-governance/retention-runs",
   "POST /api/enterprise/data-governance/subject-requests",
   "POST /api/enterprise/classrooms",
   "POST /api/enterprise/curriculum/standards",
@@ -190,7 +191,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/compliance/violations/:id/acknowledge",
   "POST /api/enterprise/compliance/violations/work-orders",
   "POST /api/enterprise/customer-success/health-review",
-  "POST /api/enterprise/data-governance/retention-runs",
   "POST /api/enterprise/district-launch-console/actions",
   "POST /api/enterprise/implementation/activate",
   "POST /api/enterprise/implementation/launch-approval-hardening",
