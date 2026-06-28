@@ -57,6 +57,7 @@ const env = {
   ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL: "false",
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL: "false",
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL: "false",
+  ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL: "false",
   ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL: "false",
   ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL: "false",
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL: "false",
@@ -1615,6 +1616,16 @@ function incidentQueuePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): Ap
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function incidentUpdatePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -3828,6 +3839,7 @@ function fakePostgresClient(input: {
   failGeneratedResourcesSelect?: boolean;
   failIdpDirectoryReadinessSelect?: boolean;
   failIncidentQueueSelect?: boolean;
+  failIncidentUpdateOperationalUpdate?: boolean;
   failImplementationReadinessSelect?: boolean;
   failDistrictLaunchClassroomsSelect?: boolean;
   failDistrictLaunchOrganizationUnitsSelect?: boolean;
@@ -3946,6 +3958,7 @@ function fakePostgresClient(input: {
   adminNotificationStatusRows?: QueryResultRow[];
   legalPrivacyRows?: QueryResultRow[];
   idpDirectoryReadinessRows?: QueryResultRow[];
+  incidentOwnerRows?: QueryResultRow[];
   incidentRows?: QueryResultRow[];
   implementationReadinessRows?: QueryResultRow[];
   districtLaunchClassroomRows?: QueryResultRow[];
@@ -4818,6 +4831,13 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failIncidentUpdateOperationalUpdate &&
+        text.includes("INSERT INTO enterprise_operational_records")
+      ) {
+        throw new Error("simulated incident update operational update failure");
+      }
+
+      if (
         input.failLaunchWorkOrderOrganizationUnitsSelect &&
         text.includes("FROM enterprise_organization_units unit")
       ) {
@@ -5247,6 +5267,17 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.userRoleAccountRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_users") &&
+        text.includes("external_key = $2") &&
+        text.includes("FOR UPDATE") &&
+        text.includes("user_external_key")
+      ) {
+        return {
+          rows: input.incidentOwnerRows ?? []
         };
       }
 
@@ -8182,6 +8213,329 @@ describe("Cloudflare API Worker", () => {
       error: "launch_work_order_update_unavailable",
       success: false
     });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("rejects incident updates when Hyperdrive tenant-data cache is enabled", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents/incident_identity_triage", {
+        body: JSON.stringify({ status: "mitigating" }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      incidentUpdatePreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a tenant header before incident updates can mutate PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents/incident_identity_triage", {
+        body: JSON.stringify({ status: "mitigating" }),
+        headers: {
+          "Content-Type": "application/json"
+        },
+        method: "PATCH"
+      }),
+      incidentUpdatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("validates incident update bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents/incident_identity_triage", {
+        body: JSON.stringify({ id: "incident_other", note: "Note alone is not an update." }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      incidentUpdatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects blank incident body ids before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents/incident_identity_triage", {
+        body: JSON.stringify({ id: "", status: "mitigating" }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      incidentUpdatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before incident updates can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents/incident_identity_triage", {
+        body: JSON.stringify({ status: "mitigating" }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      incidentUpdatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires implementation.manage before incident updates can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents/incident_identity_triage", {
+        body: JSON.stringify({ status: "mitigating" }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      incidentUpdatePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "implementation.manage"
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("updates incidents in a tenant-scoped transaction with digest and audit evidence", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const workOrderRow = {
+      ...snapshotLaunchWorkOrderOperationalRow(),
+      organization_unit_external_key: "org_northview_high",
+      organization_unit_name: "Northview High",
+      organization_unit_uuid: legacyIdToUuid(
+        "enterprise_organization_unit",
+        "org_northview_high"
+      )
+    };
+    const fakeClient = fakePostgresClient({
+      incidentOwnerRows: [
+        {
+          user_external_key: "teacher_northview_001",
+          user_name: "Ava Teacher",
+          user_status: "active"
+        }
+      ],
+      incidentRows: [snapshotEnterpriseIncidentOperationalRow()],
+      latestAuditHashRows: [{ hash: "previous_audit_hash" }],
+      launchWorkOrderRows: [workOrderRow],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents/incident_identity_triage", {
+        body: JSON.stringify({
+          evidence: "Postmortem evidence linked.",
+          id: "incident_identity_triage",
+          note: "Resolved after session review.",
+          ownerUserId: "teacher_northview_001",
+          runbookStepId: "step_review_session",
+          runbookStepStatus: "blocked",
+          status: "resolved"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_incident_update",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      incidentUpdatePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        incident: {
+          ownerName?: string;
+          runbookSteps: { evidence?: string; id: string; status: string }[];
+          status: string;
+          timeline: { type: string }[];
+          updatedAt: string;
+        };
+        queue: { active: number; resolved: number; tenantId: string };
+        workOrder?: { completedAt?: string; status: string };
+      };
+      success: boolean;
+    };
+    const operationalWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.result.incident).toMatchObject({
+      ownerName: "Ava Teacher",
+      status: "resolved",
+      updatedAt: "2026-06-25T11:00:00.000Z"
+    });
+    expect(body.result.incident.runbookSteps[0]).toMatchObject({
+      evidence: "Postmortem evidence linked.",
+      id: "step_review_session",
+      status: "blocked"
+    });
+    expect(body.result.incident.timeline.map((event) => event.type).slice(0, 3)).toEqual([
+      "status_changed",
+      "owner_changed",
+      "runbook_updated"
+    ]);
+    expect(body.result.workOrder).toMatchObject({
+      completedAt: "2026-06-25T11:00:00.000Z",
+      status: "completed"
+    });
+    expect(body.result.queue).toMatchObject({
+      active: 0,
+      resolved: 1,
+      tenantId: "tenant_northview"
+    });
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[4]?.text).toContain("record_type = 'enterprise_incident'");
+    expect(fakeClient.calls[4]?.text).toContain("FOR UPDATE");
+    expect(fakeClient.calls[4]?.text).toContain("payload_sha256");
+    expect(fakeClient.calls[4]?.values).toEqual([
+      expectedTenantUuid,
+      "incident_identity_triage"
+    ]);
+    expect(fakeClient.calls[5]?.text).toContain("FROM enterprise_users");
+    expect(fakeClient.calls[5]?.values).toEqual([
+      expectedTenantUuid,
+      "teacher_northview_001"
+    ]);
+    expect(operationalWrites.map((call) => call.values?.[3])).toEqual([
+      "enterprise_incident",
+      "launch_work_order"
+    ]);
+    expect(auditWrites.map((call) => call.values?.[5])).toEqual([
+      "incident.runbook_step.updated",
+      "incident.updated"
+    ]);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back incident updates when persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failIncidentUpdateOperationalUpdate: true,
+      incidentRows: [snapshotEnterpriseIncidentOperationalRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents/incident_identity_triage", {
+        body: JSON.stringify({ status: "mitigating" }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      incidentUpdatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "incident_update_unavailable",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
   });
@@ -11959,6 +12313,30 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(response.status).toBe(503);
+  });
+
+  it("keeps the incident update write model disabled in production by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents/incident_001", {
+        body: JSON.stringify({ status: "triaging" }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_incident_update_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
   it("keeps the launch work-order queue read model disabled in production by default", async () => {

@@ -24,6 +24,7 @@ import {
   updateEnterpriseOrganizationUnit,
   updateEnterprisePolicyViolationStatus
 } from "./enterpriseApi";
+import { hydrateEnterpriseIncidentMutationResult } from "./enterpriseIncidentMutationResult";
 import type { EnterpriseState } from "./enterpriseStore";
 import { errorMessage } from "./enterpriseStoreActionUtils";
 
@@ -385,7 +386,10 @@ export function createEnterpriseStoreOperationsActions(
       set({ isSaving: true, error: undefined });
 
       try {
-        const result = await createEnterpriseIncident(input);
+        const result = hydrateEnterpriseIncidentMutationResult(
+          previousSnapshot,
+          await createEnterpriseIncident(input)
+        );
         set({
           snapshot: result.snapshot,
           incidentQueue: result.queue,
@@ -413,7 +417,10 @@ export function createEnterpriseStoreOperationsActions(
       set({ isSaving: true, error: undefined });
 
       try {
-        const result = await updateEnterpriseIncident(input);
+        const result = hydrateEnterpriseIncidentMutationResult(
+          previousSnapshot,
+          await updateEnterpriseIncident(input)
+        );
         set({
           snapshot: result.snapshot,
           incidentQueue: result.queue,

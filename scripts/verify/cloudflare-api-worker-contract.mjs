@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 60,
-  movedRoutes: 81,
+  missingWriteRoutes: 59,
+  movedRoutes: 82,
   total: 141,
-  workerDeclarations: 85,
-  workerEffectiveRoutes: 88,
+  workerDeclarations: 86,
+  workerEffectiveRoutes: 89,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    PATCH: 16,
+    PATCH: 17,
     POST: 18,
     PUT: 2
   }
@@ -118,6 +118,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/compliance/policies/:id",
   "PATCH /api/enterprise/customer-success/milestones/:id",
   "PATCH /api/enterprise/export-policy",
+  "PATCH /api/enterprise/incidents/:incidentId",
   "PATCH /api/enterprise/security-policy",
   "PATCH /api/enterprise/implementation-checklist/:id",
   "PATCH /api/enterprise/data-governance/subject-requests/:id",
@@ -158,7 +159,6 @@ const expectedWorkerOnlyRoutes = [
 ];
 
 const expectedWorkerMissingWriteRoutes = [
-  "PATCH /api/enterprise/incidents/:incidentId",
   "PATCH /api/enterprise/organization-units/:id",
   "PATCH /api/enterprise/sso",
   "PATCH /api/enterprise/templates/:id/governance",
@@ -501,6 +501,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL",
     "ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL",
     "ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL",
+    "ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL",
     "ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL",
     "ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL",
     "ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL",
@@ -592,6 +593,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL !== "false"
@@ -689,6 +691,8 @@ function checkWranglerApiConfig(config) {
       generatedResourcesReadModelEnabled:
         productionVars.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL,
       incidentQueueReadModelEnabled: productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL,
+      incidentUpdateWriteModelEnabled:
+        productionVars.ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL,
       implementationReadinessReadModelEnabled:
         productionVars.ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL,
       districtLaunchConsoleReadModelEnabled:
@@ -1179,6 +1183,12 @@ function checkApiWorkerSource(source) {
     "worker_ai_safety_evaluations_read_model_route_disabled",
     "worker_continuity_read_model_route_disabled",
     "worker_incident_queue_read_model_route_disabled",
+    "ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL",
+    "worker_incident_update_write_model_route_disabled",
+    "incidentForUpdateSql",
+    "updateEnterpriseIncidentInPostgres",
+    "incident.runbook_step.updated",
+    "incident.updated",
     "worker_launch_work_order_queue_read_model_route_disabled",
     "worker_launch_work_order_sla_monitor_write_model_route_disabled",
     "runLaunchSlaMonitorInPostgres",
@@ -1974,6 +1984,12 @@ function checkApiWorkerTests(source) {
     "COUNT(*)::int AS open_policy_violations",
     "invalid_query_parameter",
     "record_type = 'enterprise_incident'",
+    "keeps the incident update write model disabled in production by default",
+    "validates incident update bodies before opening PostgreSQL",
+    "requires implementation.manage before incident updates can persist",
+    "updates incidents in a tenant-scoped transaction with digest and audit evidence",
+    "rolls back incident updates when persistence fails",
+    "simulated incident update operational update failure",
     "record_type = 'launch_work_order'",
     "record_type = 'review_task'",
     "FROM enterprise_organization_units unit",

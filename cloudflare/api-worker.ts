@@ -81,6 +81,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL?: string;
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL?: string;
+  ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL?: string;
   ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL?: string;
   ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL?: string;
@@ -198,6 +199,7 @@ type ApiWorkerConfig = {
   dataSubjectRequestStatusWriteModelEnabled: boolean;
   generatedResourcesReadModelEnabled: boolean;
   incidentQueueReadModelEnabled: boolean;
+  incidentUpdateWriteModelEnabled: boolean;
   implementationChecklistWriteModelEnabled: boolean;
   implementationReadinessReadModelEnabled: boolean;
   districtLaunchConsoleReadModelEnabled: boolean;
@@ -2330,6 +2332,9 @@ type LmsSyncRunRow = QueryResultRow & {
 type EnterpriseIncidentRow = QueryResultRow & {
   external_key: string;
   payload: unknown;
+  payload_integrity_version: string | null;
+  payload_sha256: string | null;
+  record_type: string | null;
   status: string | null;
   title: string | null;
   updated_at: Date | string | null;
@@ -2549,6 +2554,23 @@ type EnterpriseIncident = {
   title: string;
   updatedAt?: string;
   workOrderId?: string;
+};
+
+type WorkerEnterpriseIncidentUpdateInput = {
+  evidence?: string;
+  note?: string;
+  ownerName?: string;
+  ownerUserId?: string;
+  runbookStepId?: string;
+  runbookStepStatus?: EnterpriseIncidentRunbookStepStatus;
+  severity?: EnterpriseIncidentSeverity;
+  status?: EnterpriseIncidentStatus;
+};
+
+type WorkerEnterpriseIncidentTargetOwner = {
+  id: string;
+  name: string;
+  status: string;
 };
 
 type WorkerOrganizationUnit = {
@@ -4306,6 +4328,26 @@ WHERE tenant_id = $1
   AND record_type = 'enterprise_incident'
   AND deleted_at IS NULL
 ORDER BY updated_at DESC, external_key ASC
+`;
+const incidentForUpdateSql = `
+SELECT external_key, record_type, status, title, payload, payload_sha256,
+  payload_integrity_version, updated_at
+FROM enterprise_operational_records
+WHERE tenant_id = $1
+  AND record_type = 'enterprise_incident'
+  AND external_key = $2
+  AND deleted_at IS NULL
+FOR UPDATE
+`;
+const incidentTargetOwnerForUpdateSql = `
+SELECT external_key AS user_external_key,
+  name AS user_name,
+  status AS user_status
+FROM enterprise_users
+WHERE tenant_id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+FOR UPDATE
 `;
 const reviewTaskQueueReadModelSql = `
 SELECT external_key, status, title, payload, updated_at
@@ -6830,6 +6872,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL,
       false
     ),
+    incidentUpdateWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL,
+      false
+    ),
     implementationChecklistWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL,
       false
@@ -8221,6 +8267,151 @@ async function launchWorkOrderUpdateInputFromRequest(
     ...(ownerUserId ? { ownerUserId } : {}),
     ...(parsed.priority ? { priority: parsed.priority as LaunchWorkOrderPriority } : {}),
     ...(parsed.status ? { status: parsed.status as LaunchWorkOrderStatus } : {})
+  };
+}
+
+function incidentUpdateSafeText(
+  value: unknown,
+  maxLength: number
+): string | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const trimmed = value.trim();
+
+  if (trimmed.length > maxLength || /[\u0000-\u001F\u007F]/.test(trimmed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return trimmed || undefined;
+}
+
+async function enterpriseIncidentUpdateInputFromRequest(input: {
+  incidentId: string;
+  request: Request;
+}): Promise<WorkerEnterpriseIncidentUpdateInput> {
+  const contentLength = input.request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = input.request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await input.request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const keys = Object.keys(parsed);
+
+  if (
+    keys.some((key) =>
+      key !== "id" &&
+      key !== "status" &&
+      key !== "severity" &&
+      key !== "ownerUserId" &&
+      key !== "ownerName" &&
+      key !== "runbookStepId" &&
+      key !== "runbookStepStatus" &&
+      key !== "evidence" &&
+      key !== "note"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const bodyId = incidentUpdateSafeText(parsed.id, 160);
+
+  if (parsed.id !== undefined && (!bodyId || bodyId !== input.incidentId)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    parsed.status !== undefined &&
+    !enterpriseIncidentStatuses.has(parsed.status as EnterpriseIncidentStatus)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    parsed.severity !== undefined &&
+    !enterpriseIncidentSeverities.has(parsed.severity as EnterpriseIncidentSeverity)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    parsed.runbookStepStatus !== undefined &&
+    !enterpriseIncidentRunbookStepStatuses.has(
+      parsed.runbookStepStatus as EnterpriseIncidentRunbookStepStatus
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const ownerUserId = incidentUpdateSafeText(parsed.ownerUserId, 120);
+  const ownerName = incidentUpdateSafeText(parsed.ownerName, 120);
+  const runbookStepId = incidentUpdateSafeText(parsed.runbookStepId, 160);
+  const evidence = incidentUpdateSafeText(parsed.evidence, 800);
+  const note = incidentUpdateSafeText(parsed.note, 500);
+  const hasRunbookStepId = Boolean(runbookStepId);
+  const hasRunbookStepStatus = Boolean(parsed.runbookStepStatus);
+
+  if (
+    (parsed.ownerUserId !== undefined &&
+      (!ownerUserId || !workerPathParamPattern.test(ownerUserId))) ||
+    (parsed.ownerName !== undefined && !ownerName) ||
+    (parsed.runbookStepId !== undefined &&
+      (!runbookStepId || !workerPathParamPattern.test(runbookStepId))) ||
+    hasRunbookStepId !== hasRunbookStepStatus
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    parsed.status === undefined &&
+    parsed.severity === undefined &&
+    parsed.ownerUserId === undefined &&
+    parsed.ownerName === undefined &&
+    !(hasRunbookStepId && hasRunbookStepStatus)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    ...(evidence ? { evidence } : {}),
+    ...(note ? { note } : {}),
+    ...(ownerName ? { ownerName } : {}),
+    ...(ownerUserId ? { ownerUserId } : {}),
+    ...(runbookStepId ? { runbookStepId } : {}),
+    ...(parsed.runbookStepStatus
+      ? { runbookStepStatus: parsed.runbookStepStatus as EnterpriseIncidentRunbookStepStatus }
+      : {}),
+    ...(parsed.severity ? { severity: parsed.severity as EnterpriseIncidentSeverity } : {}),
+    ...(parsed.status ? { status: parsed.status as EnterpriseIncidentStatus } : {})
   };
 }
 
@@ -16712,6 +16903,9 @@ function enterpriseIncidentRowFromQueryRow(row: QueryResultRow): EnterpriseIncid
   return {
     external_key: nonEmptyString(row.external_key) ?? "unknown_enterprise_incident",
     payload: row.payload,
+    payload_integrity_version: nonEmptyString(row.payload_integrity_version) ?? null,
+    payload_sha256: nonEmptyString(row.payload_sha256) ?? null,
+    record_type: nonEmptyString(row.record_type) ?? "enterprise_incident",
     status: nonEmptyString(row.status) ?? null,
     title: nonEmptyString(row.title) ?? null,
     updated_at: row.updated_at instanceof Date || typeof row.updated_at === "string"
@@ -16795,6 +16989,246 @@ function buildEnterpriseIncidentQueueSummary(
     total: sortedIncidents.length,
     triaging: activeIncidents.filter((incident) => incident.status === "triaging").length
   };
+}
+
+function enterpriseIncidentResolutionHours(severity: EnterpriseIncidentSeverity): number {
+  if (severity === "sev1") {
+    return 4;
+  }
+
+  if (severity === "sev2") {
+    return 24;
+  }
+
+  if (severity === "sev3") {
+    return 72;
+  }
+
+  return 168;
+}
+
+function enterpriseIncidentDueAt(createdAt: string, severity: EnterpriseIncidentSeverity): string {
+  const createdTime = Date.parse(createdAt);
+  const baseTime = Number.isFinite(createdTime) ? createdTime : Date.now();
+
+  return new Date(baseTime + enterpriseIncidentResolutionHours(severity) * 60 * 60 * 1000)
+    .toISOString();
+}
+
+function workerEnterpriseIncidentRecordWrite(input: {
+  incident: EnterpriseIncident;
+  occurredAt: string;
+}): WorkerOperationalRecordWrite {
+  return {
+    dueAt: input.incident.dueAt,
+    externalKey: input.incident.id,
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: { ...input.incident },
+    recordType: "enterprise_incident",
+    relatedEntityId:
+      input.incident.workOrderId ??
+      input.incident.sourceEntityId ??
+      input.incident.notificationId ??
+      null,
+    relatedEntityType: input.incident.workOrderId
+      ? "launch_work_order"
+      : input.incident.sourceEntityType ?? (
+          input.incident.notificationId ? "admin_notification" : null
+        ),
+    severity: input.incident.severity,
+    status: input.incident.status,
+    title: input.incident.title
+  };
+}
+
+function applyWorkerEnterpriseIncidentUpdate(input: {
+  authority: WorkerSessionAuthority;
+  incident: EnterpriseIncident;
+  now: string;
+  requestBody: WorkerEnterpriseIncidentUpdateInput;
+  targetOwner?: WorkerEnterpriseIncidentTargetOwner;
+}): {
+  incident: EnterpriseIncident;
+  ownerChanged: boolean;
+  runbookStepUpdated: boolean;
+} {
+  const nextStatus = input.requestBody.status ?? input.incident.status;
+  const nextSeverity = input.requestBody.severity ?? input.incident.severity;
+  const ownerChanged = Boolean(
+    input.targetOwner &&
+      input.targetOwner.id !== input.incident.ownerUserId
+  );
+  const runbookStepUpdated = Boolean(
+    input.requestBody.runbookStepId &&
+      input.requestBody.runbookStepStatus
+  );
+  const timeline: EnterpriseIncidentTimelineEvent[] = [
+    ...(input.requestBody.status && input.requestBody.status !== input.incident.status
+      ? [
+          {
+            actorId: input.authority.userExternalKey,
+            actorName: input.authority.userName,
+            createdAt: input.now,
+            id: `incident_timeline_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
+            message:
+              input.requestBody.note?.trim() ||
+              `Status changed to ${input.requestBody.status.replace(/_/g, " ")}.`,
+            type: "status_changed" as const
+          }
+        ]
+      : []),
+    ...(ownerChanged && input.targetOwner
+      ? [
+          {
+            actorId: input.authority.userExternalKey,
+            actorName: input.authority.userName,
+            createdAt: input.now,
+            id: `incident_timeline_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
+            message:
+              input.requestBody.note?.trim() ||
+              `Owner changed to ${input.targetOwner.name}.`,
+            type: "owner_changed" as const
+          }
+        ]
+      : []),
+    ...(runbookStepUpdated
+      ? [
+          {
+            actorId: input.authority.userExternalKey,
+            actorName: input.authority.userName,
+            createdAt: input.now,
+            id: `incident_timeline_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
+            message:
+              input.requestBody.note?.trim() ||
+              "Incident runbook step was updated.",
+            type: "runbook_updated" as const
+          }
+        ]
+      : []),
+    ...input.incident.timeline
+  ];
+  const nextIncident: EnterpriseIncident = {
+    ...input.incident,
+    acknowledgedAt:
+      nextStatus === "triaging" && !input.incident.acknowledgedAt
+        ? input.now
+        : input.incident.acknowledgedAt,
+    dueAt: input.requestBody.severity
+      ? enterpriseIncidentDueAt(input.incident.createdAt, nextSeverity)
+      : input.incident.dueAt,
+    mitigatedAt:
+      nextStatus === "mitigating" && !input.incident.mitigatedAt
+        ? input.now
+        : input.incident.mitigatedAt,
+    ownerName:
+      input.requestBody.ownerName?.trim() ||
+      input.targetOwner?.name ||
+      input.incident.ownerName,
+    ownerUserId: input.targetOwner?.id ?? input.incident.ownerUserId,
+    resolvedAt:
+      nextStatus === "resolved" && !input.incident.resolvedAt
+        ? input.now
+        : input.incident.resolvedAt,
+    runbookSteps: input.incident.runbookSteps.map((step) =>
+      step.id === input.requestBody.runbookStepId &&
+      input.requestBody.runbookStepStatus
+        ? {
+            ...step,
+            completedAt:
+              input.requestBody.runbookStepStatus === "completed"
+                ? input.now
+                : step.completedAt,
+            evidence: input.requestBody.evidence?.trim() || step.evidence,
+            status: input.requestBody.runbookStepStatus
+          }
+        : step
+    ),
+    severity: nextSeverity,
+    status: nextStatus,
+    timeline,
+    updatedAt: input.now
+  };
+  const nextSlaStatus = enterpriseIncidentSlaStatus(nextIncident);
+
+  return {
+    incident: {
+      ...nextIncident,
+      slaBreachedAt:
+        nextSlaStatus === "breached"
+          ? nextIncident.slaBreachedAt ?? input.now
+          : nextIncident.slaBreachedAt,
+      slaStatus: nextSlaStatus
+    },
+    ownerChanged,
+    runbookStepUpdated
+  };
+}
+
+function incidentRunbookUpdatedAuditMetadata(
+  requestBody: WorkerEnterpriseIncidentUpdateInput
+): Record<string, boolean | null | string> {
+  return {
+    evidenceAttached: Boolean(requestBody.evidence?.trim()),
+    runbookStepId: requestBody.runbookStepId ?? null,
+    runbookStepStatus: requestBody.runbookStepStatus ?? null
+  };
+}
+
+function incidentUpdatedAuditMetadata(
+  incident: EnterpriseIncident
+): Record<string, null | string> {
+  return {
+    ownerUserId: incident.ownerUserId ?? null,
+    severity: incident.severity,
+    slaStatus: incident.slaStatus ?? null,
+    status: incident.status
+  };
+}
+
+function incidentTargetOwnerFromRow(row: QueryResultRow): WorkerEnterpriseIncidentTargetOwner {
+  const id = nonEmptyString(row.user_external_key);
+  const name = nonEmptyString(row.user_name);
+  const status = nonEmptyString(row.user_status);
+
+  if (!id || !name || !status) {
+    throw new WorkerAuthorizationError(404, "incident_owner_not_found");
+  }
+
+  return { id, name, status };
+}
+
+async function resolveWorkerEnterpriseIncidentTargetOwner(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  requestBody: WorkerEnterpriseIncidentUpdateInput;
+  tenantUuid: string;
+}): Promise<WorkerEnterpriseIncidentTargetOwner | undefined> {
+  if (!input.requestBody.ownerUserId) {
+    return undefined;
+  }
+
+  if (input.requestBody.ownerUserId === input.authority.userExternalKey) {
+    return {
+      id: input.authority.userExternalKey,
+      name: input.authority.userName,
+      status: "active"
+    };
+  }
+
+  const ownerResult = await input.client.query(incidentTargetOwnerForUpdateSql, [
+    input.tenantUuid,
+    input.requestBody.ownerUserId
+  ]);
+  const owner = ownerResult.rows[0]
+    ? incidentTargetOwnerFromRow(ownerResult.rows[0])
+    : undefined;
+
+  if (!owner || owner.status !== "active") {
+    throw new WorkerAuthorizationError(404, "incident_owner_not_found");
+  }
+
+  return owner;
 }
 
 function reviewTaskPayloadError(): Error {
@@ -31154,7 +31588,9 @@ async function readProcurementReadinessFromPostgres(input: {
     const incidentQueue = buildEnterpriseIncidentQueueSummary(
       operationalRows
         .filter((row) => row.record_type === "enterprise_incident")
-        .map((row) => enterpriseIncidentFromRow(row, input.tenantExternalKey)),
+        .map((row) =>
+          enterpriseIncidentFromRow(enterpriseIncidentRowFromQueryRow(row), input.tenantExternalKey)
+        ),
       input.tenantExternalKey
     );
     const auditIntegrity = await buildAuditIntegrityReportFromRows(
@@ -31530,7 +31966,9 @@ async function readTrustEvidenceFromPostgres(input: {
     const incidentQueue = buildEnterpriseIncidentQueueSummary(
       operationalRows
         .filter((row) => row.record_type === "enterprise_incident")
-        .map((row) => enterpriseIncidentFromRow(row, input.tenantExternalKey)),
+        .map((row) =>
+          enterpriseIncidentFromRow(enterpriseIncidentRowFromQueryRow(row), input.tenantExternalKey)
+        ),
       input.tenantExternalKey
     );
     const auditIntegrity = await buildAuditIntegrityReportFromRows(
@@ -33179,6 +33617,217 @@ async function readEnterpriseIncidentQueueFromPostgres(input: {
       console.error(
         JSON.stringify({
           error: "incident_queue_read_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function updateEnterpriseIncidentInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  incidentId: string;
+  now: Date;
+  request: Request;
+  requestBody: WorkerEnterpriseIncidentUpdateInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  incident: EnterpriseIncident;
+  queue: EnterpriseIncidentQueueSummary;
+  workOrder?: LaunchWorkOrder;
+}> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const incidentResult = await client.query(incidentForUpdateSql, [
+      tenantUuid,
+      input.incidentId
+    ]);
+    const incidentRow = incidentResult.rows[0]
+      ? enterpriseIncidentRowFromQueryRow(incidentResult.rows[0])
+      : undefined;
+
+    if (!incidentRow) {
+      throw new WorkerAuthorizationError(404, "enterprise_incident_not_found");
+    }
+
+    await assertOperationalRecordPayloadDigest(incidentRow);
+    const incident = enterpriseIncidentFromRow(incidentRow, input.tenantExternalKey);
+
+    if (
+      incident.id !== input.incidentId ||
+      incident.tenantId !== input.tenantExternalKey
+    ) {
+      throw new WorkerAuthorizationError(403, "enterprise_incident_scope_denied");
+    }
+
+    const targetOwner = await resolveWorkerEnterpriseIncidentTargetOwner({
+      authority,
+      client,
+      requestBody: input.requestBody,
+      tenantUuid
+    });
+    const nowIso = input.now.toISOString();
+    const {
+      incident: updatedIncident,
+      runbookStepUpdated
+    } = applyWorkerEnterpriseIncidentUpdate({
+      authority,
+      incident,
+      now: nowIso,
+      requestBody: input.requestBody,
+      targetOwner
+    });
+    let updatedWorkOrder: LaunchWorkOrder | undefined;
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerEnterpriseIncidentRecordWrite({
+        incident: updatedIncident,
+        occurredAt: nowIso
+      }),
+      tenantUuid
+    });
+
+    if (updatedIncident.status === "resolved" && incident.workOrderId) {
+      const workOrderResult = await client.query(launchWorkOrderForUpdateSql, [
+        tenantUuid,
+        incident.workOrderId
+      ]);
+      const workOrderRow = workOrderResult.rows[0] as
+        | (LaunchWorkOrderRow & { organization_unit_uuid?: string | null })
+        | undefined;
+      const workOrder = workOrderRow
+        ? launchWorkOrderFromRow(workOrderRow, input.tenantExternalKey)
+        : undefined;
+
+      if (workOrder) {
+        updatedWorkOrder = {
+          ...workOrder,
+          completedAt: workOrder.completedAt ?? nowIso,
+          status: "completed",
+          updatedAt: nowIso
+        };
+        await upsertWorkerOperationalRecord({
+          client,
+          organizationUnitUuid: workOrderRow?.organization_unit_uuid ?? null,
+          record: workerLaunchWorkOrderRecordWrite({
+            occurredAt: nowIso,
+            workOrder: updatedWorkOrder
+          }),
+          tenantUuid
+        });
+      }
+    }
+
+    if (runbookStepUpdated) {
+      await appendWorkerAuditLogEntry({
+        action: "incident.runbook_step.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: updatedIncident.id,
+        entityType: "enterprise_incident",
+        metadata: incidentRunbookUpdatedAuditMetadata(input.requestBody),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "incident.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: updatedIncident.id,
+      entityType: "enterprise_incident",
+      metadata: incidentUpdatedAuditMetadata(updatedIncident),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    const queueResult = await client.query(incidentQueueReadModelSql, [tenantUuid]);
+    const queueIncidents = queueResult.rows
+      .map((row) =>
+        enterpriseIncidentFromRow(
+          enterpriseIncidentRowFromQueryRow(row),
+          input.tenantExternalKey
+        )
+      )
+      .filter((item) => item.id !== updatedIncident.id);
+    const queue = buildEnterpriseIncidentQueueSummary(
+      [updatedIncident, ...queueIncidents],
+      input.tenantExternalKey
+    );
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      incident: updatedIncident,
+      queue,
+      ...(updatedWorkOrder ? { workOrder: updatedWorkOrder } : {})
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "incident_update_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "incident_update_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -42565,6 +43214,105 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "incident_queue_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/incidents/:incidentId", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.incidentUpdateWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_incident_update_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const incidentId = workerPathParam(c.req.param("incidentId"));
+      const requestBody = await enterpriseIncidentUpdateInputFromRequest({
+        incidentId,
+        request: c.req.raw
+      });
+      const result = await updateEnterpriseIncidentInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        incidentId,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "incident_update_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "incident_update_unavailable",
           requestId,
           success: false
         },
