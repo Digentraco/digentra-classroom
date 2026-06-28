@@ -410,6 +410,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_AI_OUTBOX_EVENTS_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, and
+`ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL=false`, and
 `ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL=false`, and
 `ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL=false`, and
@@ -770,3 +771,17 @@ path, appends sealed `tenant.launch.signed_off` audit evidence, and rolls back
 the whole transaction on audit or persistence failure. The success response is
 hydrated from the PostgreSQL launch-evidence read model. The current local
 contract reports 22 remaining write routes after this migration.
+
+## Demo Session Worker Closure
+
+`POST /api/enterprise/auth/demo-session` is claimed by the API Worker behind
+`ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL=false`. Keep the flag disabled in
+production. Even when enabled for verification, the route validates a bounded
+`{ userId, deviceName }` JSON body and then returns
+`demo_session_creation_disabled`; it does not open a PostgreSQL client, write
+`enterprise_sessions`, set a session cookie, or return snapshot fallback data.
+
+This route is a production closure for the legacy demo-session mint surface, not
+a user-login implementation. Real login must flow through signed SSO or
+invitation acceptance paths backed by PostgreSQL `enterprise_sessions` authority.
+The current local contract reports 21 remaining write routes after this closure.

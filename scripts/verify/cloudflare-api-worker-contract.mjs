@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 22,
-  movedRoutes: 119,
+  missingWriteRoutes: 21,
+  movedRoutes: 120,
   total: 141,
-  workerDeclarations: 123,
-  workerEffectiveRoutes: 126,
+  workerDeclarations: 124,
+  workerEffectiveRoutes: 127,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 51,
+    POST: 52,
     PUT: 3
   }
 };
@@ -156,6 +156,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/launch-work-orders/sla-review",
   "POST /api/enterprise/access-control/reviews/:id/complete",
   "POST /api/enterprise/access-control/reviews",
+  "POST /api/enterprise/auth/demo-session",
   "POST /api/enterprise/users/:userId/deprovision",
   "POST /api/enterprise/invitations",
   "POST /api/enterprise/invitations/:id/revoke",
@@ -198,7 +199,6 @@ const expectedWorkerOnlyRoutes = [
 const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/adoption/readiness-hardening",
   "POST /api/enterprise/auth/accept-invitation",
-  "POST /api/enterprise/auth/demo-session",
   "POST /api/enterprise/auth/sso-session",
   "POST /api/enterprise/implementation/launch-approval-hardening",
   "POST /api/enterprise/implementation/launch-readiness-hardening",
@@ -471,6 +471,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL",
     "ENABLE_WORKER_ACCESS_REVIEW_COMPLETION_WRITE_MODEL",
     "ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL",
+    "ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL",
     "ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL",
     "ENABLE_WORKER_ACCESSIBILITY_READ_MODEL",
@@ -595,6 +596,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA !== "true"
     || productionVars.ENABLE_WORKER_AUDIT_LOG_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_BRANDING_WRITE_MODEL !== "false"
@@ -703,6 +705,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_AUDIT_LOG_READ_MODEL,
       auditLogIntegrityReadModelEnabled:
         productionVars.ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL,
+      demoSessionWriteModelEnabled:
+        productionVars.ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL,
       accessibilityReadModelEnabled: productionVars.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL,
       analyticsReadModelEnabled: productionVars.ENABLE_WORKER_ANALYTICS_READ_MODEL,
       brandingWriteModelEnabled: productionVars.ENABLE_WORKER_BRANDING_WRITE_MODEL,

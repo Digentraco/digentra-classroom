@@ -12773,3 +12773,26 @@ context compaction.
   771/771; `npm run verify:cloudflare-api-worker -- --json` passed 7/7 and
   reported `missingWrites: 22`; `npm run typecheck` passed; and `git diff
   --check` passed.
+
+- 2026-06-28: Closed the Cloudflare API Worker production demo-session mint
+  surface with `POST /api/enterprise/auth/demo-session`. The route is
+  production disabled by `ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL=false` in
+  Worker config and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive
+  cache mode, invalid content types, invalid JSON, oversized bodies, unexpected
+  fields, unsafe `userId` values, and unsafe `deviceName` values before any
+  PostgreSQL client can open. The route intentionally never creates an
+  enterprise session from the Worker path: valid enabled requests return
+  `demo_session_creation_disabled`, matching the PostgreSQL-authoritative
+  backend posture that self-service demo sessions are not a production auth
+  authority. Responses are narrow (`{ success, error }`), return no session
+  token, no snapshot fallback data, and do not touch Hyperdrive. Route inventory
+  after this slice: Express API 141 total (`GET` 44, write 97); Worker/Hono
+  declarations 124 total; Worker effective routes 127 total;
+  Express-equivalent routes moved 120 total (`GET` 44, write 76); Express
+  remaining 21 write routes. Verification before docs logging: focused
+  `npx vitest run cloudflare/api-worker.test.ts -t "demo session"` passed 3/3
+  with 771 unrelated tests skipped; full `npx vitest run cloudflare/api-worker.test.ts`
+  passed 774/774; `npm run verify:cloudflare-api-worker -- --json` passed 7/7
+  and reported `missingWrites: 21`; `npm run typecheck` passed; `npm run lint`
+  passed with no warnings; `npm audit --audit-level=moderate` reported 0
+  vulnerabilities; and `git diff --check` passed.

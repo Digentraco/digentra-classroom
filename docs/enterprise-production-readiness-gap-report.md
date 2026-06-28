@@ -656,3 +656,21 @@ Local evidence now reports 141 canonical routes, 119 moved routes, and 22
 remaining write routes. Remaining closure is unchanged: no production flag
 enablement, external Worker deploy, live Hyperdrive probe, or protected live
 edge/session authority evidence has been captured for this route yet.
+
+## 2026-06-28 Cloudflare Worker Demo Session Closure Slice
+
+Moved `POST /api/enterprise/auth/demo-session` to a Cloudflare/Hono API Worker
+fail-closed route. The route remains production disabled by
+`ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL=false`, refuses enabled tenant-data
+Hyperdrive query caching, validates the bounded JSON body before any PostgreSQL
+client can be opened, and returns `demo_session_creation_disabled` for otherwise
+valid requests instead of minting a session.
+
+This slice is intentionally a closure, not a live mutation path: in the
+PostgreSQL-authoritative backend, self-service demo session creation is disabled
+and must not become a Worker auth bypass. Local evidence now reports 141
+canonical routes, 120 moved routes, and 21 remaining write routes after
+verification. Remaining closure is unchanged: no production flag
+enablement, external Worker deploy, live Hyperdrive probe, or protected live
+edge/session authority evidence has been captured for the broader Worker target
+yet.

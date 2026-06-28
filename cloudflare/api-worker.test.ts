@@ -24,6 +24,7 @@ const env = {
   ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL: "false",
   ENABLE_WORKER_ACCESS_REVIEW_COMPLETION_WRITE_MODEL: "false",
   ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL: "false",
+  ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL: "false",
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL: "false",
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL: "false",
@@ -3309,6 +3310,16 @@ function aiFalWebhookPreviewEnv(
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_AI_FAL_WEBHOOK_WRITE_MODEL: "true",
     FAL_WEBHOOK_SECRET: "unit-fal-webhook-secret-2026",
+    ...overrides
+  };
+}
+
+function demoSessionPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -26160,6 +26171,100 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("keeps Worker demo session creation disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/demo-session", {
+        body: JSON.stringify({
+          deviceName: "Managed MacBook",
+          userId: "user_teacher"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_demo_session_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker demo session bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/demo-session", {
+        body: JSON.stringify({
+          deviceName: "Managed MacBook",
+          token: "should_not_cross_boundary",
+          userId: "bad,user"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      demoSessionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("keeps Worker demo session minting hard-blocked even when the flag is enabled in production", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/demo-session", {
+        body: JSON.stringify({
+          deviceName: "Managed MacBook",
+          userId: "user_teacher"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      {
+        ...env,
+        ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL: "true"
+      },
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "demo_session_creation_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("keeps Worker session revoke disabled by default in production config", async () => {
     const createPostgresClient = vi.fn();
     const worker = createApiWorkerApp({
@@ -34640,7 +34745,7 @@ describe("Cloudflare API Worker", () => {
         queue: Record<string, unknown>;
         skippedViolationIds: string[];
         snapshot: Record<string, unknown>;
-        workOrders: Array<Record<string, unknown>>;
+        workOrders: Record<string, unknown>[];
       };
       success: boolean;
     };
@@ -35012,7 +35117,7 @@ describe("Cloudflare API Worker", () => {
         queue: Record<string, unknown>;
         skippedRequirementIds: string[];
         snapshot: { tenant: { id: string } };
-        workOrders: Array<Record<string, unknown>>;
+        workOrders: Record<string, unknown>[];
       };
       success: boolean;
     };

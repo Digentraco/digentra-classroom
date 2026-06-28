@@ -1149,3 +1149,19 @@ evidence, and rolls back the transaction on audit or persistence failure. This
 reduces the remaining Worker write surface to 22 routes while preserving the
 requirement for protected live Cloudflare, Hyperdrive, and session-authority
 evidence before production enablement.
+
+## 2026-06-28 Demo Session Worker Security Update
+
+`POST /api/enterprise/auth/demo-session` is now claimed at the Cloudflare API
+Worker boundary and remains production-disabled behind
+`ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL=false`. The route refuses unsafe
+tenant-data Hyperdrive query caching, rejects oversized, non-JSON, malformed, or
+extra-field demo-session bodies before any PostgreSQL client can be opened, and
+never mints a session token from the Worker path.
+
+This intentionally mirrors the PostgreSQL-authoritative backend posture where
+self-service demo session creation is disabled. Even when the Worker flag is
+enabled for verification, valid requests return `demo_session_creation_disabled`
+without touching Hyperdrive or returning snapshot fallback data. This reduces the
+remaining Worker write surface to 21 routes while keeping the demo-session mint
+surface fail-closed for production.

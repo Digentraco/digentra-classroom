@@ -46,6 +46,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_AUDIT_LOG_INTEGRITY_READ_MODEL?: string;
   ENABLE_WORKER_ACCESS_REVIEW_COMPLETION_WRITE_MODEL?: string;
   ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL?: string;
+  ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL?: string;
   ENABLE_WORKER_ACCESSIBILITY_READ_MODEL?: string;
   ENABLE_WORKER_ANALYTICS_READ_MODEL?: string;
   ENABLE_WORKER_BRANDING_WRITE_MODEL?: string;
@@ -198,6 +199,7 @@ type ApiWorkerConfig = {
   auditLogIntegrityReadModelEnabled: boolean;
   accessReviewCompletionWriteModelEnabled: boolean;
   accessReviewCreationWriteModelEnabled: boolean;
+  demoSessionWriteModelEnabled: boolean;
   accessibilityReadModelEnabled: boolean;
   analyticsReadModelEnabled: boolean;
   brandingWriteModelEnabled: boolean;
@@ -3906,6 +3908,11 @@ type WorkerTemplateAssignmentResult = {
 
 type ApprovalStatusInput = {
   status: ApprovalStatus;
+};
+
+type WorkerDemoSessionInput = {
+  deviceName: string;
+  userId: string;
 };
 
 type WorkerOperationalRecordWrite = {
@@ -8747,6 +8754,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_ACCESS_REVIEW_CREATION_WRITE_MODEL,
       false
     ),
+    demoSessionWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_DEMO_SESSION_WRITE_MODEL,
+      false
+    ),
     accessibilityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ACCESSIBILITY_READ_MODEL, false),
     analyticsReadModelEnabled: boolEnabled(env.ENABLE_WORKER_ANALYTICS_READ_MODEL, false),
     brandingWriteModelEnabled: boolEnabled(env.ENABLE_WORKER_BRANDING_WRITE_MODEL, false),
@@ -9536,6 +9547,65 @@ async function sessionPolicyExceptionApprovalInputFromRequest(
   }
 
   return reviewerNote ? { reviewerNote } : {};
+}
+
+const workerDemoSessionSafeTextPattern =
+  /^[^\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+$/;
+
+async function createDemoSessionInputFromRequest(
+  request: Request
+): Promise<WorkerDemoSessionInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) => key !== "deviceName" && key !== "userId")
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const userId = nonEmptyString(parsed.userId);
+  const deviceName = nonEmptyString(parsed.deviceName);
+
+  if (
+    !userId ||
+    userId.length > 160 ||
+    !workerPathParamPattern.test(userId) ||
+    !deviceName ||
+    deviceName.length > 120 ||
+    !workerDemoSessionSafeTextPattern.test(deviceName)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    deviceName,
+    userId
+  };
 }
 
 async function sessionPolicyExceptionStatusInputFromRequest(
@@ -58392,6 +58462,71 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "audit_log_integrity_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/auth/demo-session", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.demoSessionWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_demo_session_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    try {
+      await createDemoSessionInputFromRequest(c.req.raw);
+
+      return c.json(
+        {
+          error: "demo_session_creation_disabled",
+          success: false
+        },
+        403
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "demo_session_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "demo_session_unavailable",
           requestId,
           success: false
         },
