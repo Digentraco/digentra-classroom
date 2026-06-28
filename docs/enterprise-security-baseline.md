@@ -1129,3 +1129,23 @@ transaction on audit or persistence failure. This reduces the remaining Worker
 write surface to 27 routes while preserving the requirement for protected live
 Cloudflare, Hyperdrive, and session-authority evidence before production
 enablement.
+
+## 2026-06-28 Tenant Launch Sign-Off Worker Security Update
+
+Tenant launch owner sign-off now has a Cloudflare API Worker PostgreSQL write
+path behind `ENABLE_WORKER_TENANT_LAUNCH_SIGN_OFF_WRITE_MODEL=false`. The route
+fails closed before PostgreSQL on malformed JSON, unexpected fields,
+non-boolean acknowledgements, oversized bodies, unsafe control characters in
+notes, missing tenant headers, missing Hyperdrive binding, or enabled
+tenant-data Hyperdrive query caching.
+
+The write path validates the presented session token hash against PostgreSQL
+`enterprise_sessions`, requires `implementation.manage`, locks the tenant launch
+profile, evaluates the live launch evidence gate, rejects blocked launch gates
+or missing warning/critical-risk acknowledgement, locks the
+`customer_success_plan`, persists the adoption lifecycle transition through the
+sealed operational-record path, appends sealed `tenant.launch.signed_off` audit
+evidence, and rolls back the transaction on audit or persistence failure. This
+reduces the remaining Worker write surface to 22 routes while preserving the
+requirement for protected live Cloudflare, Hyperdrive, and session-authority
+evidence before production enablement.

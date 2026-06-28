@@ -12744,3 +12744,32 @@ context compaction.
   passed 749/749; `npm run typecheck -- --pretty false` passed; `npm run lint`
   passed; `npm audit --audit-level=moderate` reported 0 vulnerabilities; and
   `git diff --check` passed.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/implementation/sign-off`. The route is production
+  disabled by `ENABLE_WORKER_TENANT_LAUNCH_SIGN_OFF_WRITE_MODEL=false` in Worker
+  config and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache
+  mode, missing Hyperdrive binding, missing tenant header, invalid content
+  types, invalid JSON, oversized bodies, unexpected fields, non-boolean
+  acknowledgement flags, and unsafe sign-off notes before opening PostgreSQL.
+  The Worker transaction sets `app.tenant_id`, validates the presented session
+  token hash against PostgreSQL `enterprise_sessions` authority, requires
+  `implementation.manage`, locks the tenant launch profile with `FOR UPDATE`,
+  evaluates the PostgreSQL launch evidence gate, rejects blocked gates or
+  missing warning/critical-risk acknowledgement, locks the
+  `customer_success_plan`, moves it to the `adoption` lifecycle stage through
+  the canonical `payload_sha256` operational-record path, and appends sealed
+  `tenant.launch.signed_off` audit evidence before commit. Audit or customer
+  success persistence failure rolls back without leaking Hyperdrive connection
+  strings or session material. The success response rehydrates from the
+  PostgreSQL launch evidence read model, so sign-off does not mask stale JSON
+  state after mutation. Route inventory after this slice: Express API 141 total
+  (`GET` 44, write 97); Worker/Hono declarations 123 total; Worker effective
+  routes 126 total; Express-equivalent routes moved 119 total (`GET` 44, write
+  75); Express remaining 22 write routes. Verification before docs logging:
+  focused `npx vitest run cloudflare/api-worker.test.ts -t "Worker tenant launch sign-off"`
+  passed 4/4; focused `npx vitest run cloudflare/api-worker.test.ts -t "signs off Worker tenant launch"`
+  passed 1/1; full `npx vitest run cloudflare/api-worker.test.ts` passed
+  771/771; `npm run verify:cloudflare-api-worker -- --json` passed 7/7 and
+  reported `missingWrites: 22`; `npm run typecheck` passed; and `git diff
+  --check` passed.

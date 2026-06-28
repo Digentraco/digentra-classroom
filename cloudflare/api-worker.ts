@@ -90,6 +90,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL?: string;
   ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL?: string;
   ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL?: string;
+  ENABLE_WORKER_TENANT_LAUNCH_SIGN_OFF_WRITE_MODEL?: string;
   ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL?: string;
   ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL?: string;
@@ -242,6 +243,7 @@ type ApiWorkerConfig = {
   incidentUpdateWriteModelEnabled: boolean;
   implementationChecklistWriteModelEnabled: boolean;
   tenantLaunchActivationWriteModelEnabled: boolean;
+  tenantLaunchSignOffWriteModelEnabled: boolean;
   implementationReadinessReadModelEnabled: boolean;
   districtLaunchConsoleReadModelEnabled: boolean;
   districtLaunchUnitActionWriteModelEnabled: boolean;
@@ -1939,6 +1941,12 @@ type WorkerLaunchApprovalWorkOrdersInput = {
 
 type WorkerTenantLaunchActivationInput = {
   acknowledgeWarnings?: boolean;
+};
+
+type WorkerTenantLaunchSignOffInput = {
+  acknowledgeCriticalRisks?: boolean;
+  acknowledgeWarnings: boolean;
+  note?: string;
 };
 
 type WorkerCompliancePolicyRuleVersion = {
@@ -8907,6 +8915,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL,
       false
     ),
+    tenantLaunchSignOffWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_TENANT_LAUNCH_SIGN_OFF_WRITE_MODEL,
+      false
+    ),
     implementationReadinessReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL,
       false
@@ -12101,6 +12113,68 @@ async function tenantLaunchActivationInputFromRequest(
     ...(typeof parsed.acknowledgeWarnings === "boolean"
       ? { acknowledgeWarnings: parsed.acknowledgeWarnings }
       : {})
+  };
+}
+
+async function tenantLaunchSignOffInputFromRequest(
+  request: Request
+): Promise<WorkerTenantLaunchSignOffInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) =>
+      key !== "acknowledgeWarnings" &&
+      key !== "acknowledgeCriticalRisks" &&
+      key !== "note"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (typeof parsed.acknowledgeWarnings !== "boolean") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    parsed.acknowledgeCriticalRisks !== undefined &&
+    typeof parsed.acknowledgeCriticalRisks !== "boolean"
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const note = launchWorkOrderUpdateSafeText(parsed.note, 800);
+
+  return {
+    ...(typeof parsed.acknowledgeCriticalRisks === "boolean"
+      ? { acknowledgeCriticalRisks: parsed.acknowledgeCriticalRisks }
+      : {}),
+    acknowledgeWarnings: parsed.acknowledgeWarnings,
+    ...(note ? { note } : {})
   };
 }
 
@@ -36790,6 +36864,23 @@ function tenantLaunchActivatedAuditMetadata(input: {
   };
 }
 
+function tenantLaunchSignOffAuditMetadata(input: {
+  packet: WorkerLaunchEvidencePacket;
+  requestBody: WorkerTenantLaunchSignOffInput;
+}): Record<string, string | number | boolean | null> {
+  return {
+    approvalGateStatus: input.packet.approvalGate.status,
+    blockers: input.packet.launchReadiness.blockers,
+    criticalRisks: input.packet.approvalGate.criticalRisks,
+    criticalRisksAcknowledged: Boolean(input.requestBody.acknowledgeCriticalRisks),
+    lifecycleStage: "adoption",
+    note: input.requestBody.note ?? null,
+    remediationActions: input.packet.approvalGate.remediationActions,
+    warnings: input.packet.approvalGate.warnings,
+    warningsAcknowledged: input.requestBody.acknowledgeWarnings
+  };
+}
+
 async function commitTenantLaunchGateAuditAndReject(input: {
   action: "tenant.launch.blocked" | "tenant.launch.warning_acknowledgement_required";
   authority: WorkerSessionAuthority;
@@ -38503,6 +38594,214 @@ async function activateTenantLaunchInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "tenant_launch_activation_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function signOffTenantLaunchInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerTenantLaunchSignOffInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<void> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantProfileResult = await client.query(
+      tenantLaunchActivationTenantProfileForUpdateSql,
+      [tenantUuid, input.tenantExternalKey]
+    );
+    const tenantProfile = launchEvidenceTenantProfileFromRow(
+      tenantProfileResult.rows[0],
+      input.tenantExternalKey
+    );
+    const launchPolicyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
+    const readinessResult = await client.query(implementationReadinessReadModelSql, [tenantUuid]);
+    const operationalResult = await client.query(riskRegisterOperationalReadModelSql, [
+      tenantUuid,
+      [...launchEvidenceOperationalRecordTypes]
+    ]);
+    const launchWorkOrderResult = await client.query(launchWorkOrderQueueReadModelSql, [
+      tenantUuid
+    ]);
+    const auditResult = await client.query(auditLogIntegrityReadModelSql, [tenantUuid]);
+    const aiSafetyResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
+    const nowIso = input.now.toISOString();
+    const readiness = await implementationReadinessFromRow(
+      readinessResult.rows[0]
+        ? implementationReadinessRowFromQueryRow(readinessResult.rows[0])
+        : undefined
+    );
+    const operationalRows = await riskRegisterVerifiedOperationalRows(
+      operationalResult.rows,
+      input.tenantExternalKey
+    );
+    const launchWorkOrders = launchWorkOrderResult.rows.map((row) =>
+      launchWorkOrderFromRow(launchWorkOrderRowFromQueryRow(row), input.tenantExternalKey)
+    );
+    const auditIntegrity = await buildAuditIntegrityReportFromRows(
+      auditResult.rows,
+      input.tenantExternalKey
+    );
+    const auditLog = auditLogEntriesFromRows(auditResult.rows, input.tenantExternalKey);
+    const aiSafetyEvaluations = aiSafetyResult.rows.map((row) =>
+      aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
+    );
+    const riskRegister = await buildWorkerRiskRegister({
+      aiSafetyEvaluations,
+      generatedAt: nowIso,
+      operationalRows,
+      policy: launchOperationsPolicyFromRow(launchPolicyResult.rows[0]),
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile
+    });
+    const packet = await buildWorkerLaunchEvidencePacket({
+      aiSafetyEvaluations,
+      auditIntegrity,
+      auditLog,
+      generatedAt: nowIso,
+      launchWorkOrders,
+      operationalRows,
+      readiness,
+      riskRegister,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile
+    });
+
+    if (packet.ownerSignOff.status === "signed_off") {
+      await client.query("COMMIT");
+      inTransaction = false;
+      return;
+    }
+
+    if (packet.approvalGate.status === "blocked") {
+      throw new WorkerAuthorizationError(409, "tenant_launch_sign_off_gate_blocked");
+    }
+
+    if (packet.approvalGate.warnings > 0 && !input.requestBody.acknowledgeWarnings) {
+      throw new WorkerAuthorizationError(
+        409,
+        "tenant_launch_sign_off_warning_acknowledgement_required"
+      );
+    }
+
+    if (
+      packet.approvalGate.criticalRisks > 0 &&
+      !input.requestBody.acknowledgeCriticalRisks
+    ) {
+      throw new WorkerAuthorizationError(
+        409,
+        "tenant_launch_sign_off_critical_risk_acknowledgement_required"
+      );
+    }
+
+    const planResult = await client.query(customerSuccessPlanForUpdateSql, [tenantUuid]);
+    const existingRow = planResult.rows[0] as UsageOperationalRecordRow | undefined;
+
+    if (!existingRow) {
+      throw new WorkerAuthorizationError(404, "customer_success_plan_not_found");
+    }
+
+    const existingPlan = await customerSuccessPlanFromRowForUpdate(
+      existingRow,
+      input.tenantExternalKey
+    );
+    const updatedPlan: WorkerCustomerSuccessPlan = {
+      ...existingPlan,
+      lifecycleStage: "adoption",
+      updatedAt: nowIso
+    };
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: customerSuccessMilestoneRecordWrite({
+        externalKey: existingRow.external_key,
+        occurredAt: nowIso,
+        plan: updatedPlan,
+        status: existingRow.status,
+        title: existingRow.title
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "tenant.launch.signed_off",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.tenantExternalKey,
+      entityType: "enterprise",
+      metadata: tenantLaunchSignOffAuditMetadata({
+        packet,
+        requestBody: input.requestBody
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "tenant_launch_sign_off_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "tenant_launch_sign_off_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -55930,6 +56229,111 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "tenant_launch_activation_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/implementation/sign-off", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.tenantLaunchSignOffWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_tenant_launch_sign_off_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await tenantLaunchSignOffInputFromRequest(c.req.raw);
+      const generatedAt = dependencies.now?.() ?? new Date();
+
+      await signOffTenantLaunchInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: generatedAt,
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      const packet = await readLaunchEvidenceFromPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        generatedAt,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        packet,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "tenant_launch_sign_off_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "tenant_launch_sign_off_unavailable",
           requestId,
           success: false
         },

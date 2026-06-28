@@ -634,3 +634,25 @@ Local evidence now reports 141 canonical routes, 114 moved routes, and 27
 remaining write routes. Remaining closure is unchanged: no production flag
 enablement, external Worker deploy, live Hyperdrive probe, or protected live
 edge/session authority evidence has been captured for this route yet.
+
+## 2026-06-28 Cloudflare Worker Tenant Launch Sign-Off Slice
+
+Moved `POST /api/enterprise/implementation/sign-off` into the Cloudflare/Hono
+API Worker PostgreSQL write path. The route remains production disabled until
+live cutover evidence exists, is guarded by
+`ENABLE_WORKER_TENANT_LAUNCH_SIGN_OFF_WRITE_MODEL=false`, refuses tenant-data
+Hyperdrive caching, validates the presented session token against PostgreSQL
+`enterprise_sessions`, requires `implementation.manage`, and rejects malformed
+acknowledgement/note payloads before opening PostgreSQL.
+
+The Worker transaction locks the tenant launch profile, evaluates the live
+launch evidence gate, locks and updates the `customer_success_plan` to adoption
+through the digest-sealed operational-record path, appends sealed
+`tenant.launch.signed_off` audit evidence, and rolls back on audit or
+persistence failure. The response is read back from the PostgreSQL launch
+evidence model instead of stale JSON state.
+
+Local evidence now reports 141 canonical routes, 119 moved routes, and 22
+remaining write routes. Remaining closure is unchanged: no production flag
+enablement, external Worker deploy, live Hyperdrive probe, or protected live
+edge/session authority evidence has been captured for this route yet.

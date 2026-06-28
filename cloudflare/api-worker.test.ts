@@ -71,6 +71,7 @@ const env = {
   ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL: "false",
   ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL: "false",
+  ENABLE_WORKER_TENANT_LAUNCH_SIGN_OFF_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL: "false",
@@ -1969,6 +1970,21 @@ function tenantLaunchActivationPreviewEnv(
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
     ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function tenantLaunchSignOffPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_TENANT_LAUNCH_SIGN_OFF_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL: "true",
+    ENABLE_WORKER_TENANT_LAUNCH_SIGN_OFF_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -5097,6 +5113,34 @@ function customerSuccessPlanOperationalRow(input: {
   });
 }
 
+function completedLaunchRemediationWorkOrderRow(): QueryResultRow {
+  return {
+    external_key: "launch_work_order_policy_remediation_completed",
+    organization_unit_external_key: "org_district_northview",
+    organization_unit_name: "Northview District",
+    payload: {
+      category: "policy_remediation",
+      completedAt: "2026-06-25T13:45:00.000Z",
+      createdAt: "2026-06-25T12:45:00.000Z",
+      description: "Attach owner-approved remediation evidence before launch sign-off.",
+      dueAt: "2026-06-26T12:45:00.000Z",
+      id: "launch_work_order_policy_remediation_completed",
+      organizationUnitId: "org_district_northview",
+      organizationUnitName: "Northview District",
+      ownerName: "Northview Admin",
+      ownerUserId: "user_admin",
+      priority: "high",
+      status: "completed",
+      tenantId: "tenant_northview",
+      title: "Complete critical risk remediation evidence",
+      updatedAt: "2026-06-25T13:45:00.000Z"
+    },
+    status: "completed",
+    title: "Complete critical risk remediation evidence",
+    updated_at: new Date("2026-06-25T13:45:00.000Z")
+  };
+}
+
 function tenantHealthOperationalRow(input: {
   externalKey?: string;
   payload?: Record<string, unknown>;
@@ -5267,6 +5311,8 @@ function fakePostgresClient(input: {
   failPolicyViolationWorkOrderOperationalInsert?: boolean;
   failLaunchApprovalWorkOrderOperationalInsert?: boolean;
   failTenantLaunchActivationUpdate?: boolean;
+  failTenantLaunchSignOffAuditInsert?: boolean;
+  failTenantLaunchSignOffCustomerSuccessPlanUpsert?: boolean;
   failDistrictLaunchUnitActionOperationalInsert?: boolean;
   failPolicyViolationStatusOperationalUpdate?: boolean;
   failImplementationChecklistOperationalUpdate?: boolean;
@@ -6428,6 +6474,22 @@ function fakePostgresClient(input: {
         text.includes("SET status = 'active'")
       ) {
         throw new Error("simulated tenant launch activation update failure");
+      }
+
+      if (
+        input.failTenantLaunchSignOffCustomerSuccessPlanUpsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "customer_success_plan"
+      ) {
+        throw new Error("simulated tenant launch sign-off customer-success persistence failure");
+      }
+
+      if (
+        input.failTenantLaunchSignOffAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "tenant.launch.signed_off"
+      ) {
+        throw new Error("simulated tenant launch sign-off audit insert failure");
       }
 
       if (
@@ -42648,6 +42710,492 @@ describe("Cloudflare API Worker", () => {
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(writerSql).toContain("ROLLBACK");
+    expect(writerSql).not.toContain("COMMIT");
+    expect(writerClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker tenant launch sign-off disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/sign-off", {
+        body: JSON.stringify({
+          acknowledgeCriticalRisks: true,
+          acknowledgeWarnings: true,
+          note: "Approved for launch."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_tenant_launch_sign_off_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker tenant launch sign-off bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/sign-off", {
+        body: JSON.stringify({
+          acknowledgeWarnings: "yes",
+          webhookSecret: "raw-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantLaunchSignOffPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("signs off Worker tenant launch through Hyperdrive with sealed audit and launch evidence response", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = new Date("2026-06-25T14:20:00.000Z");
+    const readinessPayload = {
+      blockers: 0,
+      checks: [
+        {
+          blocking: true,
+          category: "tenant_setup",
+          evidence: "All required steps complete",
+          id: "required_checklist",
+          message: "Required implementation steps are complete.",
+          status: "passed",
+          title: "Required rollout checklist"
+        },
+        {
+          blocking: false,
+          category: "lms",
+          id: "lms_handoff",
+          message: "LMS integration will be attached after launch.",
+          status: "warning",
+          title: "LMS handoff"
+        }
+      ],
+      completedRequiredSteps: 8,
+      generatedAt: "2026-06-25T13:30:00.000Z",
+      ready: true,
+      requiredSteps: 8,
+      warnings: 1
+    };
+    const activationAudit = sealedAuditRow({
+      action: "tenant.launch.activated",
+      createdAt: "2026-06-25T14:00:00.000Z",
+      entityId: "tenant_northview",
+      entityType: "enterprise",
+      externalKey: "audit_launch_activated_for_sign_off",
+      metadata: {
+        warningsAcknowledged: true
+      },
+      previousHash: "GENESIS"
+    });
+    const signOffAudit = sealedAuditRow({
+      action: "tenant.launch.signed_off",
+      actorExternalKey: "user_admin",
+      actorName: "Admin User",
+      createdAt: "2026-06-25T14:20:00.000Z",
+      entityId: "tenant_northview",
+      entityType: "enterprise",
+      externalKey: "audit_launch_signed_off_worker",
+      metadata: {
+        approvalGateStatus: "clear",
+        criticalRisksAcknowledged: true,
+        lifecycleStage: "adoption",
+        note: "Approved for launch.",
+        warningsAcknowledged: true
+      },
+      previousHash: String(activationAudit.hash)
+    });
+    const activeTenantRow = {
+      billing_status: "active",
+      external_key: "tenant_northview",
+      name: "Northview District",
+      settings: {
+        securityPolicy: {
+          allowedEmailDomains: ["northview.example"],
+          dataRetentionDays: 365
+        },
+        sso: {
+          enforcedForStaff: true,
+          provider: "google",
+          status: "connected"
+        }
+      },
+      status: "active"
+    };
+    const writerClient = fakePostgresClient({
+      auditLogRows: [activationAudit],
+      customerSuccessPlanRows: [customerSuccessPlanOperationalRow()],
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      latestAuditHashRows: [
+        {
+          hash: String(activationAudit.hash)
+        }
+      ],
+      launchEvidenceOperationalRows: [],
+      launchEvidenceTenantProfileRows: [activeTenantRow],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      launchWorkOrderRows: [completedLaunchRemediationWorkOrderRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const readerClient = fakePostgresClient({
+      auditLogRows: [signOffAudit, activationAudit],
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      launchEvidenceOperationalRows: [],
+      launchEvidenceTenantProfileRows: [activeTenantRow],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      launchWorkOrderRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi
+      .fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(readerClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => now
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/sign-off", {
+        body: JSON.stringify({
+          acknowledgeCriticalRisks: true,
+          acknowledgeWarnings: true,
+          note: "Approved for launch."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_tenant_launch_sign_off",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantLaunchSignOffPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      packet: {
+        customerSuccessHandoff: { lifecycleStage: string };
+        launchStatus: string;
+        ownerSignOff: { note?: string; status: string };
+      };
+      success: boolean;
+    };
+    const writerSql = writerClient.calls.map((call) => call.text);
+    const upsertPayloads = writerClient.calls
+      .filter((call) =>
+        call.text.includes("INSERT INTO enterprise_operational_records") &&
+        call.values?.[3] === "customer_success_plan"
+      )
+      .map((call) => call.values?.[15]) as Record<string, unknown>[];
+    const auditActions = writerClient.calls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
+      .map((call) => call.values?.[5]);
+    const signOffAuditMetadata = writerClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log") &&
+      call.values?.[5] === "tenant.launch.signed_off"
+    )?.values?.[10] as Record<string, unknown> | undefined;
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      packet: expect.objectContaining({
+        customerSuccessHandoff: expect.objectContaining({
+          lifecycleStage: "adoption"
+        }),
+        launchStatus: "signed_off",
+        ownerSignOff: expect.objectContaining({
+          note: "Approved for launch.",
+          status: "signed_off"
+        })
+      }),
+      success: true
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledTimes(2);
+    expect(writerClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(writerClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(writerClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(writerSql.some((sql) =>
+      sql.includes("SELECT external_key, name, status, billing_status, settings") &&
+      sql.includes("FOR UPDATE")
+    )).toBe(true);
+    expect(writerSql.some((sql) =>
+      sql.includes("record_type = 'customer_success_plan'") &&
+      sql.includes("FOR UPDATE")
+    )).toBe(true);
+    expect(upsertPayloads).toEqual([
+      expect.objectContaining({
+        lifecycleStage: "adoption",
+        tenantId: "tenant_northview",
+        updatedAt: "2026-06-25T14:20:00.000Z"
+      })
+    ]);
+    expect(auditActions).toEqual(["tenant.launch.signed_off"]);
+    expect(signOffAuditMetadata).toEqual(expect.objectContaining({
+      criticalRisksAcknowledged: true,
+      lifecycleStage: "adoption",
+      note: "Approved for launch.",
+      warningsAcknowledged: true
+    }));
+    expect(writerSql).toContain("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(readerClient.calls.map((call) => call.text)).toContain("COMMIT");
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(readerClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects Worker tenant launch sign-off warning acknowledgement before persistence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const readinessPayload = {
+      blockers: 0,
+      checks: [
+        {
+          blocking: true,
+          category: "tenant_setup",
+          evidence: "All required steps complete",
+          id: "required_checklist",
+          message: "Required implementation steps are complete.",
+          status: "passed",
+          title: "Required rollout checklist"
+        },
+        {
+          blocking: false,
+          category: "lms",
+          id: "lms_handoff",
+          message: "LMS integration will be attached after launch.",
+          status: "warning",
+          title: "LMS handoff"
+        }
+      ],
+      completedRequiredSteps: 8,
+      generatedAt: "2026-06-25T13:30:00.000Z",
+      ready: true,
+      requiredSteps: 8,
+      warnings: 1
+    };
+    const activationAudit = sealedAuditRow({
+      action: "tenant.launch.activated",
+      createdAt: "2026-06-25T14:00:00.000Z",
+      entityId: "tenant_northview",
+      entityType: "enterprise",
+      externalKey: "audit_launch_activated_warning_reject",
+      metadata: {
+        warningsAcknowledged: true
+      },
+      previousHash: "GENESIS"
+    });
+    const writerClient = fakePostgresClient({
+      auditLogRows: [activationAudit],
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      launchEvidenceOperationalRows: [],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {},
+          status: "active"
+        }
+      ],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      launchWorkOrderRows: [completedLaunchRemediationWorkOrderRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => writerClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T14:25:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/sign-off", {
+        body: JSON.stringify({
+          acknowledgeCriticalRisks: true,
+          acknowledgeWarnings: false
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantLaunchSignOffPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const writerSql = writerClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "tenant_launch_sign_off_warning_acknowledgement_required",
+      success: false
+    });
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(writerSql).toContain("ROLLBACK");
+    expect(writerSql).not.toContain("COMMIT");
+    expect(writerSql.some((sql) => sql.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(writerSql.some((sql) => sql.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker tenant launch sign-off when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const now = new Date("2026-06-25T14:30:00.000Z");
+    const readinessPayload = {
+      blockers: 0,
+      checks: [
+        {
+          blocking: true,
+          category: "tenant_setup",
+          evidence: "All required steps complete",
+          id: "required_checklist",
+          message: "Required implementation steps are complete.",
+          status: "passed",
+          title: "Required rollout checklist"
+        }
+      ],
+      completedRequiredSteps: 8,
+      generatedAt: "2026-06-25T13:30:00.000Z",
+      ready: true,
+      requiredSteps: 8,
+      warnings: 0
+    };
+    const activationAudit = sealedAuditRow({
+      action: "tenant.launch.activated",
+      createdAt: "2026-06-25T14:00:00.000Z",
+      entityId: "tenant_northview",
+      entityType: "enterprise",
+      externalKey: "audit_launch_activated_audit_failure",
+      metadata: {
+        warningsAcknowledged: true
+      },
+      previousHash: "GENESIS"
+    });
+    const writerClient = fakePostgresClient({
+      auditLogRows: [activationAudit],
+      customerSuccessPlanRows: [customerSuccessPlanOperationalRow()],
+      failTenantLaunchSignOffAuditInsert: true,
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      latestAuditHashRows: [
+        {
+          hash: String(activationAudit.hash)
+        }
+      ],
+      launchEvidenceOperationalRows: [],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {},
+          status: "active"
+        }
+      ],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      launchWorkOrderRows: [completedLaunchRemediationWorkOrderRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => writerClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => now
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/sign-off", {
+        body: JSON.stringify({
+          acknowledgeCriticalRisks: true,
+          acknowledgeWarnings: true,
+          note: "Approved for launch."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_tenant_launch_sign_off_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantLaunchSignOffPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const writerSql = writerClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "tenant_launch_sign_off_unavailable",
+      requestId: "req_tenant_launch_sign_off_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(writerSql.some((sql) =>
+      sql.includes("INSERT INTO enterprise_operational_records") &&
+      sql.includes("payload_sha256")
+    )).toBe(true);
     expect(writerSql).toContain("ROLLBACK");
     expect(writerSql).not.toContain("COMMIT");
     expect(writerClient.end).toHaveBeenCalledOnce();

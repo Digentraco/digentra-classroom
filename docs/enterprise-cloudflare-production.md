@@ -751,3 +751,22 @@ and rolls back the whole transaction on audit or persistence failure. The
 success response is hydrated from PostgreSQL snapshot and district launch
 console read models. The current local contract reports 25 remaining write
 routes after this migration.
+
+## Tenant Launch Sign-Off Worker Write Model
+
+`POST /api/enterprise/implementation/sign-off` is implemented in the API Worker
+behind `ENABLE_WORKER_TENANT_LAUNCH_SIGN_OFF_WRITE_MODEL=false`. Keep the flag
+disabled in production until protected deployment evidence, live Hyperdrive
+evidence, and live edge/session authority evidence are captured for the API
+Worker target.
+
+The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data
+Hyperdrive query caching, validates PostgreSQL session authority, requires
+`implementation.manage`, validates acknowledgement booleans and bounded notes
+before PostgreSQL, locks the tenant launch profile with `FOR UPDATE`, checks the
+live launch evidence gate, locks the `customer_success_plan`, moves it to the
+`adoption` lifecycle stage through the digest-sealed operational-record upsert
+path, appends sealed `tenant.launch.signed_off` audit evidence, and rolls back
+the whole transaction on audit or persistence failure. The success response is
+hydrated from the PostgreSQL launch-evidence read model. The current local
+contract reports 22 remaining write routes after this migration.
