@@ -909,3 +909,27 @@ mutating operational rows. Signature failures, persistence failures, malformed
 authority rows, and rollback failures do not leak Hyperdrive connection strings
 or raw webhook secrets. The current local contract reports 11 remaining write
 routes after this migration.
+
+## Launch Readiness Hardening Worker Write Model
+
+`POST /api/enterprise/implementation/launch-readiness-hardening` is implemented
+in the API Worker behind
+`ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL=false`. Keep the flag
+disabled in production until protected deployment evidence, live Hyperdrive
+evidence, and live edge/session authority evidence are captured for the API
+Worker target.
+
+The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data Hyperdrive
+query caching, validates PostgreSQL session authority, requires
+`implementation.manage`, validates a bounded JSON body before opening
+PostgreSQL, rejects secret-looking notes, sets tenant RLS context, and locks the
+launch readiness checklist, approval requests, review tasks, and tenant plan
+with `FOR UPDATE` inside one serializable transaction. It completes required
+checklist items, approves pending approvals, resolves linked review tasks and
+notifications, optionally activates billing, appends sealed implementation,
+review, approval, billing, and launch-readiness audit evidence, builds
+procurement/trust evidence from PostgreSQL before commit, and returns the
+existing snapshot-bearing response only after commit. Persistence, malformed
+authority, evidence-read, or rollback failures do not fall back to JSON or leak
+Hyperdrive connection strings/session material. The current local contract
+reports 10 remaining write routes after this migration.

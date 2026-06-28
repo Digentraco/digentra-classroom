@@ -1,6 +1,6 @@
 # Digentra Enterprise Hardening Ledger
 
-Updated: 2026-06-28
+Updated: 2026-06-29
 
 This file is the durable work ledger for moving Digentra Classroom from pilot/demo
 state toward enterprise production readiness. Keep it current after every material
@@ -31,6 +31,26 @@ context compaction.
 - Current production status: not approved beyond pilot until C1-C4 are closed.
 
 ## Latest Material Update
+
+- 2026-06-29: Migrated the launch readiness hardening route into the
+  Cloudflare/Hono API Worker. `POST
+  /api/enterprise/implementation/launch-readiness-hardening` is
+  production-disabled by
+  `ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL=false`, refuses
+  tenant-data Hyperdrive cache, rejects oversized, non-JSON, unknown-field,
+  unsafe-note, or malformed billing-activation payloads before PostgreSQL,
+  validates the presented session token hash against PostgreSQL
+  `enterprise_sessions`, requires `implementation.manage`, sets tenant RLS
+  context, locks launch checklist, pending approval, review task, and tenant
+  plan authority rows with `FOR UPDATE`, completes required checklist items,
+  approves pending approvals, completes linked review tasks, resolves review
+  notifications, optionally activates billing, appends sealed implementation,
+  review, approval, billing, and `launch.readiness.hardened` audit evidence, and
+  rolls back on persistence or evidence-read failure. Focused launch-readiness
+  tests passed 4/4, full `cloudflare/api-worker.test.ts` passed 840/840, and
+  `verify:cloudflare-api-worker -- --json` passed 7/7 with 141 canonical routes,
+  135 Worker declarations, 138 effective Worker routes, 131 Express-equivalent
+  routes moved, 63 moved POST routes, and 10 missing write routes.
 
 - 2026-06-29: Migrated the IdP directory event retry route into the
   Cloudflare/Hono API Worker. `POST
@@ -12923,5 +12943,40 @@ context compaction.
   full `npx vitest run cloudflare/api-worker.test.ts` passed 836/836;
   `npm run verify:cloudflare-api-worker -- --json` passed 7/7 and reported
   `missingWrites: 11`; `npm run typecheck` passed; `npm run lint --
+  --max-warnings=0` passed; `npm audit --audit-level=moderate` reported 0
+  vulnerabilities; and `git diff --check` passed.
+
+- 2026-06-29: Migrated `POST
+  /api/enterprise/implementation/launch-readiness-hardening` into the
+  Cloudflare/Hono API Worker behind
+  `ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL=false`. The route is
+  still disabled in production pending live Worker/Hyperdrive/session-authority
+  evidence. The Worker path refuses tenant-data Hyperdrive query caching,
+  requires a tenant header, validates the session token against PostgreSQL
+  `enterprise_sessions`, requires `implementation.manage`, rejects oversized,
+  non-JSON, unknown-field, secret-looking note, control-character note, or
+  malformed `activateBilling` bodies before PostgreSQL, and writes only through
+  `env.HYPERDRIVE.connectionString`.
+
+  The serializable transaction sets `app.tenant_id`, locks implementation
+  checklist items, pending approval requests, linked review tasks, and the tenant
+  plan with `FOR UPDATE`, completes required checklist items, approves pending
+  approvals, completes linked review tasks, resolves pending review
+  notifications, optionally activates billing while preserving existing plan
+  limits, appends sealed `implementation.step.updated`, `review.task.completed`,
+  `approval.status.updated`, `billing.plan.updated`, and
+  `launch.readiness.hardened` audit evidence, reads procurement/trust evidence
+  before commit, rolls back on persistence, evidence-read, or malformed
+  authority failure, and returns the existing snapshot-bearing response only
+  after commit. Error and rollback paths are covered without leaking Hyperdrive
+  connection strings, session material, or note content. Route inventory after
+  this slice: Express API 141 total (`GET` 44, write 97); Worker/Hono
+  declarations 135 total; Worker effective routes 138 total;
+  Express-equivalent routes moved 131 total (`GET` 44, write 87); Express
+  remaining 10 write routes. Verification before docs logging: focused
+  `npx vitest run cloudflare/api-worker.test.ts -t "Worker launch readiness"`
+  passed 4/4; full `npx vitest run cloudflare/api-worker.test.ts` passed
+  840/840; `npm run verify:cloudflare-api-worker -- --json` passed 7/7 and
+  reported `missingWrites: 10`; `npm run typecheck` passed; `npm run lint --
   --max-warnings=0` passed; `npm audit --audit-level=moderate` reported 0
   vulnerabilities; and `git diff --check` passed.

@@ -71,6 +71,7 @@ const env = {
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL: "false",
+  ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL: "false",
   ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL: "false",
@@ -2061,6 +2062,21 @@ function launchApprovalWorkOrderPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL: "true",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function launchReadinessHardeningPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL: "true",
     ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
@@ -5518,6 +5534,8 @@ function fakePostgresClient(input: {
   failTeacherSeatCreateInsert?: boolean;
   failPolicyViolationWorkOrderOperationalInsert?: boolean;
   failLaunchApprovalWorkOrderOperationalInsert?: boolean;
+  failLaunchReadinessChecklistSelect?: boolean;
+  failLaunchReadinessOperationalInsert?: boolean;
   failTenantLaunchActivationUpdate?: boolean;
   failTenantLaunchSignOffAuditInsert?: boolean;
   failTenantLaunchSignOffCustomerSuccessPlanUpsert?: boolean;
@@ -5711,6 +5729,9 @@ function fakePostgresClient(input: {
   invitationRevokeUpdateRows?: QueryResultRow[];
   policyViolationStatusRows?: QueryResultRow[];
   policyViolationWorkOrderRows?: QueryResultRow[];
+  launchReadinessApprovalRows?: QueryResultRow[];
+  launchReadinessChecklistRows?: QueryResultRow[];
+  launchReadinessReviewTaskRows?: QueryResultRow[];
   implementationChecklistStatusRows?: QueryResultRow[];
   rosterImportIssueStatusRows?: QueryResultRow[];
   adminNotificationStatusRows?: QueryResultRow[];
@@ -6725,6 +6746,14 @@ function fakePostgresClient(input: {
         values?.[3] === "launch_work_order"
       ) {
         throw new Error("simulated launch approval work-order operational insert failure");
+      }
+
+      if (
+        input.failLaunchReadinessOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "implementation_checklist_item"
+      ) {
+        throw new Error("simulated launch readiness operational insert failure");
       }
 
       if (
@@ -8815,6 +8844,17 @@ function fakePostgresClient(input: {
       if (
         text.includes("FROM enterprise_operational_records records") &&
         text.includes("record_type = 'approval_request'") &&
+        text.includes("records.status = 'pending'") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.launchReadinessApprovalRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records records") &&
+        text.includes("record_type = 'approval_request'") &&
         text.includes("records.external_key = $2") &&
         text.includes("FOR UPDATE")
       ) {
@@ -8847,6 +8887,17 @@ function fakePostgresClient(input: {
               open_violation_count: 0
             }
           ]
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_operational_records records") &&
+        text.includes("record_type = 'review_task'") &&
+        text.includes("payload->>'approvalId' = ANY($2::text[])") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.launchReadinessReviewTaskRows ?? []
         };
       }
 
@@ -9367,6 +9418,25 @@ function fakePostgresClient(input: {
               matching_count: requestedIds.length
             }
           ]
+        };
+      }
+
+      if (
+        input.failLaunchReadinessChecklistSelect &&
+        text.includes("record_type = 'implementation_checklist_item'") &&
+        !text.includes("records.external_key = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        throw new Error("simulated launch readiness checklist select failure");
+      }
+
+      if (
+        text.includes("record_type = 'implementation_checklist_item'") &&
+        !text.includes("records.external_key = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.launchReadinessChecklistRows ?? []
         };
       }
 
@@ -39452,6 +39522,401 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "policy_readiness_hardening_unavailable",
       requestId: "req_policy_readiness_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker launch readiness hardening disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-readiness-hardening", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_launch_readiness_hardening_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker launch readiness hardening bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-readiness-hardening", {
+        body: JSON.stringify({
+          activateBilling: "yes",
+          webhookSecret: "raw-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("hardens Worker launch readiness through one PostgreSQL transaction", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T18:45:00.000Z";
+    const approvalId = "approval_launch_readiness_resource";
+    const reviewTaskId = "review_task_launch_readiness_resource";
+    const blockedChecklistRow = snapshotImplementationChecklistOperationalRow({
+      externalKey: "impl_lms",
+      payload: {
+        blockerNote: "LMS production handoff is still waiting on district admin approval.",
+        category: "lms",
+        description: "Production LMS handoff must be completed before full launch.",
+        dueAt: "2026-06-30T00:00:00.000Z",
+        id: "impl_lms",
+        ownerRole: "school_admin",
+        required: true,
+        status: "blocked",
+        tenantId: "tenant_northview",
+        title: "LMS handoff",
+        updatedAt: "2026-06-25T09:50:00.000Z"
+      },
+      status: "blocked"
+    });
+    const approvalRow = snapshotApprovalOperationalRow({
+      externalKey: approvalId,
+      payload: {
+        id: approvalId,
+        organizationUnitId: "org_school_northview_elementary",
+        organizationUnitName: "Northview Elementary",
+        requestType: "resource",
+        requesterId: "teacher_northview_001",
+        requesterName: "Ava Teacher",
+        resourceType: "worksheet",
+        riskFlags: ["Launch readiness approval"],
+        status: "pending",
+        subject: "english_language_arts",
+        submittedAt: "2026-06-22T09:00:00.000Z",
+        tenantId: "tenant_northview",
+        title: "Launch readiness resource"
+      },
+      status: "pending",
+      title: "Launch readiness resource"
+    });
+    const reviewTaskRow = snapshotReviewTaskOperationalRow({
+      externalKey: reviewTaskId,
+      payload: {
+        approvalId,
+        approvalRequestType: "resource",
+        assignedRole: "curriculum_lead",
+        createdAt: "2026-06-22T09:00:00.000Z",
+        dueAt: "2026-06-24T09:00:00.000Z",
+        id: reviewTaskId,
+        notificationId: "notification_launch_readiness_resource",
+        organizationUnitId: "org_school_northview_elementary",
+        organizationUnitName: "Northview Elementary",
+        priority: "high",
+        slaHours: 48,
+        status: "in_progress",
+        taskType: "resource_approval",
+        tenantId: "tenant_northview",
+        title: "Review launch readiness resource"
+      },
+      status: "in_progress"
+    });
+    const writerClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_launch_readiness_hash" }],
+      launchReadinessApprovalRows: [approvalRow],
+      launchReadinessChecklistRows: [
+        snapshotImplementationChecklistOperationalRow(),
+        blockedChecklistRow
+      ],
+      launchReadinessReviewTaskRows: [reviewTaskRow],
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              autoReviewEnabled: true,
+              dueSoonHours: 24,
+              escalateOverdueHours: 24,
+              notifyOnDueSoon: true,
+              notifyOnOverdue: true
+            }
+          }
+        }
+      ],
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      launchWorkOrderRows: [],
+      procurementAuditRows: [],
+      procurementIdentityCountRows: [
+        {
+          active_sessions: 3,
+          active_students: 420,
+          active_teachers: 20,
+          completed_access_reviews: 1,
+          deprovisioned_teachers: 0,
+          revoked_sessions: 1
+        }
+      ],
+      procurementOperationalRows: [],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })],
+      tenantPlanRows: [
+        {
+          billing_status: "trialing",
+          external_key: "tenant_northview",
+          id: expectedTenantUuid,
+          plan: "school",
+          settings: {
+            billingEmail: "billing@northview.edu",
+            renewalAt: "2026-12-31T00:00:00.000Z",
+            seatLimit: 25,
+            studentLimit: 500
+          },
+          updated_at: new Date("2026-06-25T09:00:00.000Z")
+        }
+      ],
+      tenantPlanUsageRows: [
+        {
+          students_used: 420,
+          teacher_seats_used: 20
+        }
+      ]
+    });
+    const snapshotClient = fakePostgresClient(
+      snapshotResponseRows(sessionProof, {
+        snapshotApprovalRows: [
+          snapshotApprovalOperationalRow({
+            externalKey: approvalId,
+            payload: {
+              ...(approvalRow.payload as Record<string, unknown>),
+              status: "approved"
+            },
+            status: "approved",
+            title: "Launch readiness resource"
+          })
+        ]
+      })
+    );
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-readiness-hardening", {
+        body: JSON.stringify({
+          note: "Finalize launch readiness evidence."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-launch-readiness-hardening",
+          "X-Digentra-Request-Id": "req_launch_readiness_hardening_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        approvedApprovalIds: string[];
+        billingActivated: boolean;
+        completedChecklistItemIds: string[];
+        completedReviewTaskIds: string[];
+        procurementReadiness: Record<string, unknown>;
+        snapshot: Record<string, unknown>;
+        trustEvidence: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const operationalWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.result.completedChecklistItemIds).toEqual(["impl_lms"]);
+    expect(body.result.approvedApprovalIds).toEqual([approvalId]);
+    expect(body.result.completedReviewTaskIds).toEqual([reviewTaskId]);
+    expect(body.result.billingActivated).toBe(true);
+    expect(body.result.procurementReadiness).toMatchObject({
+      tenantId: "tenant_northview"
+    });
+    expect(body.result.trustEvidence).toMatchObject({
+      tenantId: "tenant_northview"
+    });
+    expect(body.result.snapshot).toMatchObject({
+      tenant: {
+        id: "tenant_northview"
+      }
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      1,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      2,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(writerCalls[0]).toEqual({
+      text: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+      values: undefined
+    });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerSql).toContain("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(writerSql.some((statement) =>
+      statement.includes("launchReadinessChecklistItemsForUpdateSql")
+    )).toBe(false);
+    expect(writerSql.some((statement) =>
+      statement.includes("record_type = 'implementation_checklist_item'") &&
+      statement.includes("ORDER BY records.order_index")
+    )).toBe(true);
+    expect(writerSql.some((statement) =>
+      statement.includes("records.status = 'pending'")
+    )).toBe(true);
+    expect(writerSql.some((statement) =>
+      statement.includes("payload->>'approvalId' = ANY($2::text[])")
+    )).toBe(true);
+    expect(writerSql.some((statement) =>
+      statement.includes("UPDATE enterprise_tenants") &&
+      statement.includes("billing_status = $3")
+    )).toBe(true);
+    expect(operationalWrites.map((call) => call.values?.[3])).toEqual([
+      "implementation_checklist_item",
+      "approval_request",
+      "review_task",
+      "admin_notification"
+    ]);
+    expect(operationalWrites[0]?.values?.[15]).toMatchObject({
+      completedAt: now,
+      id: "impl_lms",
+      status: "completed",
+      updatedAt: now
+    });
+    expect(operationalWrites[1]?.values?.[15]).toMatchObject({
+      id: approvalId,
+      status: "approved"
+    });
+    expect(operationalWrites[2]?.values?.[15]).toMatchObject({
+      completedAt: now,
+      completedByName: "Northview Admin",
+      id: reviewTaskId,
+      status: "completed"
+    });
+    expect(auditWrites.map((call) => call.values?.[5])).toEqual([
+      "implementation.step.updated",
+      "review.task.completed",
+      "approval.status.updated",
+      "billing.plan.updated",
+      "launch.readiness.hardened"
+    ]);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker launch readiness hardening when persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failLaunchReadinessOperationalInsert: true,
+      launchReadinessChecklistRows: [
+        snapshotImplementationChecklistOperationalRow({
+          externalKey: "impl_lms",
+          payload: {
+            category: "lms",
+            description: "Production LMS handoff must be completed before full launch.",
+            dueAt: "2026-06-30T00:00:00.000Z",
+            id: "impl_lms",
+            ownerRole: "school_admin",
+            required: true,
+            status: "blocked",
+            tenantId: "tenant_northview",
+            title: "LMS handoff",
+            updatedAt: "2026-06-25T09:50:00.000Z"
+          },
+          status: "blocked"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T18:50:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-readiness-hardening", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_launch_readiness_hardening_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "launch_readiness_hardening_unavailable",
+      requestId: "req_launch_readiness_hardening_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");

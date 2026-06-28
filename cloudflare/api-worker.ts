@@ -99,6 +99,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL?: string;
   ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL?: string;
@@ -260,6 +261,7 @@ type ApiWorkerConfig = {
   implementationChecklistWriteModelEnabled: boolean;
   tenantLaunchActivationWriteModelEnabled: boolean;
   tenantLaunchSignOffWriteModelEnabled: boolean;
+  launchReadinessHardeningWriteModelEnabled: boolean;
   implementationReadinessReadModelEnabled: boolean;
   districtLaunchConsoleReadModelEnabled: boolean;
   districtLaunchUnitActionWriteModelEnabled: boolean;
@@ -2094,6 +2096,20 @@ type WorkerPolicyViolationWorkOrdersInput = {
 };
 type WorkerPolicyReadinessHardeningInput = {
   note?: string;
+};
+
+type WorkerLaunchReadinessHardeningInput = {
+  activateBilling?: boolean;
+  note?: string;
+};
+
+type WorkerLaunchReadinessHardeningResult = {
+  approvedApprovalIds: string[];
+  billingActivated: boolean;
+  completedChecklistItemIds: string[];
+  completedReviewTaskIds: string[];
+  procurementReadiness: Awaited<ReturnType<typeof readPolicyReadinessEvidencePacketsInTransaction>>["procurementReadiness"];
+  trustEvidence: Awaited<ReturnType<typeof readPolicyReadinessEvidencePacketsInTransaction>>["trustEvidence"];
 };
 
 type WorkerLaunchApprovalWorkOrdersInput = {
@@ -7989,6 +8005,38 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const launchReadinessChecklistItemsForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'implementation_checklist_item'
+  AND records.deleted_at IS NULL
+ORDER BY records.order_index ASC, records.external_key ASC
+FOR UPDATE
+`;
+const launchReadinessPendingApprovalsForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'approval_request'
+  AND records.status = 'pending'
+  AND records.deleted_at IS NULL
+ORDER BY records.created_at ASC, records.external_key ASC
+FOR UPDATE
+`;
+const launchReadinessReviewTasksForPendingApprovalsForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'review_task'
+  AND records.payload->>'approvalId' = ANY($2::text[])
+  AND records.deleted_at IS NULL
+ORDER BY records.created_at ASC, records.external_key ASC
+FOR UPDATE
+`;
 const dataSubjectRequestForStatusForUpdateSql = `
 SELECT records.external_key, records.record_type, records.status, records.title,
   records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
@@ -9398,6 +9446,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     tenantLaunchSignOffWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_TENANT_LAUNCH_SIGN_OFF_WRITE_MODEL,
+      false
+    ),
+    launchReadinessHardeningWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL,
       false
     ),
     implementationReadinessReadModelEnabled: boolEnabled(
@@ -12677,6 +12729,64 @@ async function policyReadinessHardeningInputFromRequest(
   const note = launchWorkOrderUpdateSafeText(parsed.note, 500);
 
   return note ? { note } : {};
+}
+
+async function launchReadinessHardeningInputFromRequest(
+  request: Request
+): Promise<WorkerLaunchReadinessHardeningInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) => key !== "note" && key !== "activateBilling")
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  assertNoOutboxSecretFields(
+    parsed,
+    () => new WorkerAuthorizationError(400, "invalid_request_body")
+  );
+
+  if (
+    parsed.activateBilling !== undefined &&
+    typeof parsed.activateBilling !== "boolean"
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const note = launchWorkOrderUpdateSafeText(parsed.note, 800);
+
+  return {
+    ...(parsed.activateBilling === undefined
+      ? {}
+      : { activateBilling: parsed.activateBilling }),
+    ...(note ? { note } : {})
+  };
 }
 
 async function launchApprovalWorkOrdersInputFromRequest(
@@ -42691,6 +42801,391 @@ async function readPolicyReadinessEvidencePacketsInTransaction(input: {
   };
 }
 
+function defaultWorkerLaunchReadinessNote(authority: WorkerSessionAuthority): string {
+  return `Launch readiness hardened by ${authority.userName}; required checklist, review queue, and billing readiness were verified.`;
+}
+
+function launchReadinessHardeningAuditMetadata(input: {
+  approvedApprovalIds: string[];
+  billingActivated: boolean;
+  completedChecklistItemIds: string[];
+  completedReviewTaskIds: string[];
+  note: string;
+}): Record<string, string | number | boolean | null> {
+  return {
+    approvedApprovals: input.approvedApprovalIds.length,
+    billingActivated: input.billingActivated,
+    completedChecklistItems: input.completedChecklistItemIds.length,
+    completedReviewTasks: input.completedReviewTaskIds.length,
+    note: input.note
+  };
+}
+
+async function hardenLaunchReadinessInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerLaunchReadinessHardeningInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerLaunchReadinessHardeningResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    if (!canManageAllLaunchWorkOrdersForAuthority(authority)) {
+      throw new WorkerAuthorizationError(403, "launch_readiness_hardening_scope_denied");
+    }
+
+    const nowIso = input.now.toISOString();
+    const note = input.requestBody.note?.trim() || defaultWorkerLaunchReadinessNote(authority);
+    const checklistResult = await client.query(launchReadinessChecklistItemsForUpdateSql, [
+      tenantUuid
+    ]);
+    const checklistItems = await Promise.all(
+      checklistResult.rows.map((row) =>
+        implementationChecklistItemFromOperationalRow({
+          row: row as ImplementationChecklistOperationalRow,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      )
+    );
+    const requiredChecklistItems = checklistItems.filter(
+      (item) => item.required && item.status !== "completed"
+    );
+    const completedChecklistItemIds: string[] = [];
+
+    for (const existingItem of requiredChecklistItems) {
+      const item = applyWorkerImplementationChecklistStatusUpdate({
+        item: existingItem,
+        now: nowIso,
+        request: {
+          status: "completed"
+        }
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerImplementationChecklistRecordWrite({
+          item,
+          occurredAt: nowIso
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "implementation.step.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: item.id,
+        entityType: "implementation_step",
+        metadata: {
+          ...implementationChecklistAuditMetadata(existingItem, { status: "completed" }),
+          hardening: true
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      completedChecklistItemIds.push(item.id);
+    }
+
+    const approvalResult = await client.query(launchReadinessPendingApprovalsForUpdateSql, [
+      tenantUuid
+    ]);
+    const approvals = await Promise.all(
+      approvalResult.rows.map((row) =>
+        approvalRequestFromOperationalRow({
+          approvalId: String(row.external_key),
+          row: row as OperationalRecordDigestRow,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      )
+    );
+    const approvalIds = approvals.map((approval) => approval.id);
+    const taskResult = approvalIds.length
+      ? await client.query(launchReadinessReviewTasksForPendingApprovalsForUpdateSql, [
+          tenantUuid,
+          approvalIds
+        ])
+      : { rows: [] as QueryResultRow[] };
+    const reviewTasks = await Promise.all(
+      taskResult.rows.map((row) =>
+        reviewTaskFromOperationalRecordRow(
+          row as OperationalRecordDigestRow,
+          input.tenantExternalKey
+        )
+      )
+    );
+    const reviewTasksByApprovalId = new Map<string, ReviewTask[]>();
+
+    for (const task of reviewTasks) {
+      const tasks = reviewTasksByApprovalId.get(task.approvalId) ?? [];
+      tasks.push(task);
+      reviewTasksByApprovalId.set(task.approvalId, tasks);
+    }
+
+    const approvedApprovalIds: string[] = [];
+    const completedReviewTaskIds: string[] = [];
+
+    for (const approval of approvals) {
+      const artifacts = buildWorkerApprovalStatusArtifacts({
+        approval,
+        authority,
+        now: input.now,
+        reviewTasks: reviewTasksByApprovalId.get(approval.id) ?? [],
+        status: "approved"
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: {
+          completedAt: nowIso,
+          externalKey: artifacts.approval.id,
+          occurredAt: artifacts.approval.submittedAt,
+          orderIndex: 0,
+          payload: { ...artifacts.approval },
+          recordType: "approval_request",
+          status: artifacts.approval.status,
+          title: artifacts.approval.title
+        },
+        tenantUuid
+      });
+
+      for (const task of artifacts.tasks) {
+        await upsertWorkerOperationalRecord({
+          client,
+          record: task,
+          tenantUuid
+        });
+        completedReviewTaskIds.push(task.externalKey);
+      }
+
+      for (const notification of artifacts.notifications) {
+        await upsertWorkerOperationalRecord({
+          client,
+          record: notification,
+          tenantUuid
+        });
+      }
+
+      await syncWorkerTemplateApprovalStatus({
+        approval: artifacts.approval,
+        client,
+        now: input.now,
+        status: "approved",
+        tenantUuid
+      });
+
+      for (const task of artifacts.tasks) {
+        await appendWorkerAuditLogEntry({
+          action: "review.task.completed",
+          authority,
+          client,
+          createdAt: input.now,
+          entityId: task.externalKey,
+          entityType: "review_task",
+          metadata: {
+            approvalId: artifacts.approval.id,
+            approvalStatus: "approved",
+            completedAt: nowIso,
+            hardening: true
+          },
+          request: input.request,
+          requestId: input.requestId,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        });
+      }
+
+      await appendWorkerAuditLogEntry({
+        action: "approval.status.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: artifacts.approval.id,
+        entityType: "approval_request",
+        metadata: {
+          ...approvalStatusAuditMetadata(approval, "approved"),
+          hardening: true
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      approvedApprovalIds.push(artifacts.approval.id);
+    }
+
+    let billingActivated = false;
+
+    if (input.requestBody.activateBilling !== false) {
+      const tenantResult = await client.query(tenantPlanForUpdateSql, [
+        tenantUuid,
+        input.tenantExternalKey
+      ]);
+
+      if (tenantResult.rows.length === 0) {
+        throw new WorkerAuthorizationError(404, "tenant_plan_not_found");
+      }
+
+      const currentPlan = tenantPlanFromRow(tenantResult.rows[0]);
+
+      if (currentPlan.billingStatus !== "active") {
+        await assertWorkerPermission({
+          client,
+          permission: "billing.manage",
+          roles: authority.roles,
+          tenantUuid
+        });
+        const requestBody: WorkerTenantPlanUpdateInput = {
+          ...currentPlan,
+          billingStatus: "active",
+          billingEmail: currentPlan.billingEmail ?? "billing@northview.edu"
+        };
+        const usageResult = await client.query(tenantPlanUsageSql, [tenantUuid]);
+
+        assertTenantPlanCapacity({
+          requestBody,
+          usage: tenantPlanUsageFromRow(usageResult.rows[0])
+        });
+
+        const updateResult = await client.query(tenantPlanUpdateSql, [
+          tenantUuid,
+          requestBody.plan,
+          requestBody.billingStatus,
+          requestBody.billingEmail ?? null,
+          requestBody.seatLimit,
+          requestBody.studentLimit,
+          requestBody.renewalAt,
+          input.tenantExternalKey
+        ]);
+
+        if (updateResult.rows.length === 0) {
+          throw new WorkerAuthorizationError(404, "tenant_plan_not_found");
+        }
+
+        const persistedPlan = tenantPlanFromRow(updateResult.rows[0]);
+
+        await appendWorkerAuditLogEntry({
+          action: "billing.plan.updated",
+          authority,
+          client,
+          createdAt: input.now,
+          entityId: "tenant-plan",
+          entityType: "billing",
+          metadata: {
+            ...tenantPlanUpdatedAuditMetadata(persistedPlan),
+            hardening: true
+          },
+          request: input.request,
+          requestId: input.requestId,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        });
+        billingActivated = true;
+      }
+    }
+
+    const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+      authority,
+      client,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "launch.readiness.hardened",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.tenantExternalKey,
+      entityType: "enterprise",
+      metadata: launchReadinessHardeningAuditMetadata({
+        approvedApprovalIds,
+        billingActivated,
+        completedChecklistItemIds,
+        completedReviewTaskIds,
+        note
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      approvedApprovalIds,
+      billingActivated,
+      completedChecklistItemIds,
+      completedReviewTaskIds,
+      ...evidencePackets
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "launch_readiness_hardening_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "launch_readiness_hardening_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function hardenPolicyReadinessInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -61358,6 +61853,110 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "launch_evidence_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/implementation/launch-readiness-hardening", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.launchReadinessHardeningWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_launch_readiness_hardening_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await launchReadinessHardeningInputFromRequest(c.req.raw);
+      const result = await hardenLaunchReadinessInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          ...result,
+          snapshot
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "launch_readiness_hardening_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "launch_readiness_hardening_unavailable",
           requestId,
           success: false
         },
