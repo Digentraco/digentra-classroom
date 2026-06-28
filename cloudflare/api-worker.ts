@@ -83,6 +83,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_CONTINUITY_READ_MODEL?: string;
   ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL?: string;
   ENABLE_WORKER_DATA_EXPORT_CREATE_WRITE_MODEL?: string;
+  ENABLE_WORKER_DATA_GOVERNANCE_HARDENING_WRITE_MODEL?: string;
   ENABLE_WORKER_DATA_RETENTION_RUN_WRITE_MODEL?: string;
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL?: string;
@@ -239,6 +240,7 @@ type ApiWorkerConfig = {
   tenantHealthReviewWriteModelEnabled: boolean;
   curriculumStandardWriteModelEnabled: boolean;
   dataExportCreateWriteModelEnabled: boolean;
+  dataGovernanceHardeningWriteModelEnabled: boolean;
   dataRetentionRunWriteModelEnabled: boolean;
   dataSubjectRequestCreateWriteModelEnabled: boolean;
   dataSubjectRequestStatusWriteModelEnabled: boolean;
@@ -3631,6 +3633,10 @@ type WorkerDataSubjectRequestStudent = {
 
 type WorkerDataSubjectRequestStatusInput = {
   status: DataSubjectRequestStatus;
+};
+
+type WorkerDataGovernanceHardeningInput = {
+  subjectRequestStatus: Extract<DataSubjectRequestStatus, "fulfilled" | "rejected">;
 };
 
 type WorkerDataExportCreateInput = {
@@ -7597,6 +7603,18 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const dataSubjectRequestsForHardeningForUpdateSql = `
+/* data_subject_requests_for_hardening_for_update */
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'data_subject_request'
+  AND records.status IN ('open', 'in_review')
+  AND records.deleted_at IS NULL
+ORDER BY records.updated_at ASC NULLS LAST, records.external_key ASC
+FOR UPDATE
+`;
 const dataSubjectRequestCreateStudentForUpdateSql = `
 /* data_subject_request_create_student_for_update */
 SELECT users.id::text AS student_uuid,
@@ -8936,6 +8954,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     dataExportCreateWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_DATA_EXPORT_CREATE_WRITE_MODEL,
+      false
+    ),
+    dataGovernanceHardeningWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_DATA_GOVERNANCE_HARDENING_WRITE_MODEL,
       false
     ),
     dataRetentionRunWriteModelEnabled: boolEnabled(
@@ -10772,6 +10794,53 @@ async function dataSubjectRequestStatusInputFromRequest(
 
   return {
     status: parsed.status as DataSubjectRequestStatus
+  };
+}
+
+async function dataGovernanceHardeningInputFromRequest(
+  request: Request
+): Promise<WorkerDataGovernanceHardeningInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed) || Object.keys(parsed).some((key) => key !== "subjectRequestStatus")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  assertNoOutboxSecretFields(
+    parsed,
+    () => new WorkerAuthorizationError(400, "invalid_request_body")
+  );
+
+  if (parsed.subjectRequestStatus !== "fulfilled" && parsed.subjectRequestStatus !== "rejected") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    subjectRequestStatus: parsed.subjectRequestStatus
   };
 }
 
@@ -33093,6 +33162,150 @@ async function updateDataSubjectRequestStatusInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "data_subject_request_status_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function hardenDataGovernanceReadinessInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerDataGovernanceHardeningInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  openDataSubjectRequests: number;
+  procurementReadiness: Awaited<ReturnType<typeof readPolicyReadinessEvidencePacketsInTransaction>>["procurementReadiness"];
+  trustEvidence: Awaited<ReturnType<typeof readPolicyReadinessEvidencePacketsInTransaction>>["trustEvidence"];
+  updatedRequestIds: string[];
+}> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "data.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const openRequestResult = await client.query(dataSubjectRequestsForHardeningForUpdateSql, [
+      tenantUuid
+    ]);
+    const nowIso = input.now.toISOString();
+    const openRequests = await Promise.all(
+      openRequestResult.rows.map((row) =>
+        dataSubjectRequestFromOperationalRow({
+          row: row as DataSubjectRequestOperationalRow,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      )
+    );
+    const updatedRequests = openRequests.map((request) =>
+      applyWorkerDataSubjectRequestStatusUpdate({
+        actorName: authority.userName,
+        now: nowIso,
+        request,
+        status: input.requestBody.subjectRequestStatus
+      })
+    );
+
+    for (const updatedRequest of updatedRequests) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerDataSubjectRequestRecordWrite({
+          occurredAt: nowIso,
+          request: updatedRequest
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "data.subject_request.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: updatedRequest.id,
+        entityType: "data_subject_request",
+        metadata: {
+          ...dataSubjectRequestAuditMetadata({
+            now: nowIso,
+            status: input.requestBody.subjectRequestStatus
+          }),
+          hardening: true
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+      authority,
+      client,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      openDataSubjectRequests: 0,
+      updatedRequestIds: updatedRequests.map((request) => request.id),
+      ...evidencePackets
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "data_governance_hardening_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "data_governance_hardening_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -60198,6 +60411,110 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "data_subject_request_status_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/security/data-governance-hardening", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.dataGovernanceHardeningWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_data_governance_hardening_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await dataGovernanceHardeningInputFromRequest(c.req.raw);
+      const result = await hardenDataGovernanceReadinessInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          ...result,
+          snapshot
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "data_governance_hardening_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "data_governance_hardening_unavailable",
           requestId,
           success: false
         },
