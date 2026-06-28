@@ -122,6 +122,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL?: string;
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL?: string;
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
+  ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL?: string;
@@ -249,6 +250,7 @@ type ApiWorkerConfig = {
   userDeprovisionWriteModelEnabled: boolean;
   studentAssignmentsReadModelEnabled: boolean;
   supportSlaReadModelEnabled: boolean;
+  templateAssignmentWriteModelEnabled: boolean;
   templateGovernanceWriteModelEnabled: boolean;
   templateLineageReadModelEnabled: boolean;
   templateRollbackWriteModelEnabled: boolean;
@@ -564,8 +566,16 @@ type AiProviderCredentialWriteInput = {
   status?: EnterpriseAiProviderCredentialStatus;
 };
 type PolicyRuleEffect = "allow" | "block" | "require_approval";
+type WorkerPolicyAction =
+  | "assignment.create"
+  | "assignment.deliver"
+  | "resource.generate"
+  | "resource.share"
+  | "source.import"
+  | "student.access"
+  | "template.publish";
 type PolicyDecision = {
-  action: "resource.generate";
+  action: WorkerPolicyAction;
   actorId: string;
   actorName: string;
   allowed: boolean;
@@ -3189,21 +3199,11 @@ type WorkerApprovalSubmissionInput = {
   title: string;
 };
 
-type WorkerApprovalPolicyDecision = {
+type WorkerApprovalPolicyDecision = PolicyDecision & {
   action: "resource.share";
-  actorId: string;
-  actorName: string;
-  allowed: boolean;
-  createdAt: string;
-  effect: PolicyRuleEffect;
   entityId: string;
   entityType: "resource";
-  id: string;
-  reasons: string[];
   requestId: string;
-  requiresApproval: boolean;
-  ruleIds: string[];
-  tenantId: string;
 };
 
 type WorkerRosterImportIssue = {
@@ -3343,6 +3343,92 @@ type WorkerTemplateVersionCreationInput = {
 type WorkerTemplateRollbackInput = {
   rollbackNote?: string;
   versionId: string;
+};
+
+type WorkerTemplateAssignmentInput = {
+  attachRubric: boolean;
+  classroomId: string;
+  dueAt: string;
+  lmsIntegrationId?: string;
+  publishImmediately?: boolean;
+  syncToLms?: boolean;
+  title?: string;
+};
+
+type WorkerTemplateAssignmentClassroom = {
+  gradeLevel?: string;
+  id: string;
+  name?: string;
+  organizationUnitId?: string;
+  organizationUnitName?: string;
+  organizationUnitStatus?: string;
+  organizationUnitUuid?: string;
+  status?: string;
+  subjectFocus?: string[];
+  teacherExternalKey?: string;
+  teacherName?: string;
+};
+
+type WorkerLmsIntegration = {
+  id: string;
+  name: string;
+  providerKey: string;
+  status: string;
+};
+
+type WorkerTemplateAssignmentSecurityPolicy = {
+  allowStudentSelfAccess: boolean;
+  requireApprovalBeforeSharing: boolean;
+};
+
+type WorkerAssignmentDeliveryReadiness = {
+  approvalReady: boolean;
+  blockers: string[];
+  dueDateReady: boolean;
+  lmsReady: boolean;
+  recommendedActions: string[];
+  resourceReady: boolean;
+  status: AssignmentDeliveryStatus;
+  studentVisible: boolean;
+  warnings: string[];
+};
+
+type WorkerTemplateAssignment = Record<string, unknown> & {
+  approvalId?: string;
+  approvalStatus?: ApprovalStatus;
+  classroomId: string;
+  deliveryReadiness: WorkerAssignmentDeliveryReadiness;
+  deliveryStatus: AssignmentDeliveryStatus;
+  dueAt: string;
+  id: string;
+  lmsExternalUrl?: string;
+  lmsIntegrationId?: string;
+  lmsName?: string;
+  lmsSyncStatus?: AssignmentLmsSyncStatus;
+  lmsSyncedAt?: string;
+  organizationUnitId?: string;
+  policyDecisionId: string;
+  resource: GeneratedResource;
+  resourceType: string;
+  rubric?: Record<string, unknown>;
+  sourceTemplateId: string;
+  sourceTemplateTitle: string;
+  sourceTemplateVersion: number;
+  sourceTemplateVersionId: string;
+  standardIds: string[];
+  status: AssignmentStatus;
+  studentCompletionRate: number;
+  studentVisible: boolean;
+  tenantId: string;
+  title: string;
+};
+
+type WorkerTemplateAssignmentResult = {
+  assignment: WorkerTemplateAssignment;
+  blockers: string[];
+  status: "created" | "needs_review";
+  template: WorkerTemplateLibraryItem;
+  warnings: string[];
 };
 
 type ApprovalStatusInput = {
@@ -6807,6 +6893,150 @@ WHERE templates.tenant_id = $1
   AND templates.deleted_at IS NULL
 RETURNING templates.external_key
 `;
+const templateAssignmentClassroomForUpdateSql = `
+SELECT classrooms.id::text AS classroom_uuid,
+  classrooms.external_key,
+  classrooms.name,
+  classrooms.grade_level,
+  classrooms.student_count,
+  classrooms.subject_focus,
+  classrooms.status,
+  org.id::text AS organization_unit_uuid,
+  org.external_key AS organization_unit_external_key,
+  org.name AS organization_unit_name,
+  org.status AS organization_unit_status,
+  teachers.id::text AS teacher_user_uuid,
+  teachers.external_key AS teacher_external_key,
+  teachers.name AS teacher_name
+FROM enterprise_classrooms classrooms
+LEFT JOIN enterprise_organization_units org
+  ON org.id = classrooms.organization_unit_id
+  AND org.tenant_id = classrooms.tenant_id
+  AND org.deleted_at IS NULL
+LEFT JOIN enterprise_users teachers
+  ON teachers.id = classrooms.teacher_user_id
+  AND teachers.tenant_id = classrooms.tenant_id
+  AND teachers.deleted_at IS NULL
+WHERE classrooms.tenant_id = $1
+  AND classrooms.external_key = $2
+  AND classrooms.deleted_at IS NULL
+FOR UPDATE OF classrooms
+`;
+const templateAssignmentCurriculumStandardsSql = `
+SELECT records.external_key
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'curriculum_standard'
+  AND records.external_key = ANY($2::text[])
+  AND records.deleted_at IS NULL
+`;
+const templateAssignmentRequestedLmsIntegrationSql = `
+SELECT integrations.id::text AS integration_uuid,
+  integrations.external_key,
+  integrations.provider_key,
+  integrations.status,
+  integrations.config
+FROM enterprise_integrations integrations
+WHERE integrations.tenant_id = $1
+  AND integrations.integration_type = 'lms'
+  AND integrations.external_key = $2
+  AND integrations.deleted_at IS NULL
+LIMIT 1
+`;
+const templateAssignmentConnectedLmsIntegrationSql = `
+SELECT integrations.id::text AS integration_uuid,
+  integrations.external_key,
+  integrations.provider_key,
+  integrations.status,
+  integrations.config
+FROM enterprise_integrations integrations
+WHERE integrations.tenant_id = $1
+  AND integrations.integration_type = 'lms'
+  AND integrations.status = 'connected'
+  AND integrations.deleted_at IS NULL
+ORDER BY integrations.provider_key ASC, integrations.external_key ASC
+LIMIT 1
+`;
+const templateAssignmentResourceInsertSql = `
+INSERT INTO enterprise_resources (
+  id, tenant_id, external_key, created_by_user_id, template_id, title,
+  resource_type, subject, grade_level, status, input, content, governance,
+  created_at, updated_at, deleted_at
+)
+VALUES (
+  $1,
+  $2,
+  $3,
+  $4::uuid,
+  (
+    SELECT id
+    FROM enterprise_resource_templates
+    WHERE tenant_id = $2
+      AND external_key = $5
+      AND deleted_at IS NULL
+    LIMIT 1
+  ),
+  $6,
+  $7,
+  $8,
+  $9,
+  'ready',
+  $10::jsonb,
+  $11::jsonb,
+  $12::jsonb,
+  $13::timestamptz,
+  $13::timestamptz,
+  NULL
+)
+ON CONFLICT (id) DO UPDATE SET
+  external_key = EXCLUDED.external_key,
+  title = EXCLUDED.title,
+  resource_type = EXCLUDED.resource_type,
+  subject = EXCLUDED.subject,
+  grade_level = EXCLUDED.grade_level,
+  status = EXCLUDED.status,
+  input = EXCLUDED.input,
+  content = EXCLUDED.content,
+  governance = EXCLUDED.governance,
+  updated_at = EXCLUDED.updated_at,
+  deleted_at = NULL
+RETURNING id::text AS id
+`;
+const templateAssignmentInsertSql = `
+INSERT INTO enterprise_assignments (
+  id, tenant_id, external_key, resource_id, created_by_user_id,
+  organization_unit_id, title, status, delivery_status, due_at, settings,
+  created_at, updated_at, deleted_at
+)
+VALUES (
+  $1,
+  $2,
+  $3,
+  $4::uuid,
+  $5::uuid,
+  $6::uuid,
+  $7,
+  $8,
+  $9,
+  $10::timestamptz,
+  $11::jsonb,
+  $12::timestamptz,
+  $12::timestamptz,
+  NULL
+)
+ON CONFLICT (id) DO UPDATE SET
+  external_key = EXCLUDED.external_key,
+  resource_id = EXCLUDED.resource_id,
+  organization_unit_id = EXCLUDED.organization_unit_id,
+  title = EXCLUDED.title,
+  status = EXCLUDED.status,
+  delivery_status = EXCLUDED.delivery_status,
+  due_at = EXCLUDED.due_at,
+  settings = EXCLUDED.settings,
+  updated_at = EXCLUDED.updated_at,
+  deleted_at = NULL
+RETURNING external_key
+`;
 const templateLineageTemplateReadModelSql = `
 SELECT templates.id::text, templates.external_key,
   owners.external_key AS owner_external_key,
@@ -7345,6 +7575,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       false
     ),
     supportSlaReadModelEnabled: boolEnabled(env.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL, false),
+    templateAssignmentWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL,
+      false
+    ),
     templateGovernanceWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL,
       false
@@ -8791,6 +9025,161 @@ async function templateRollbackInputFromRequest(
       ? { rollbackNote: optionalTemplateVersionText(parsed.rollbackNote, 500) }
       : {}),
     versionId: requiredTemplateVersionText(parsed.versionId, 180)
+  };
+}
+
+function templateAssignmentPayloadError(
+  status: 400 | 401 | 403 | 404 | 409 | 503,
+  code: string
+): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(status, code);
+}
+
+function requiredTemplateAssignmentText(
+  value: unknown,
+  maxLength: number
+): string {
+  if (
+    typeof value !== "string" ||
+    !value.trim() ||
+    value.trim().length > maxLength ||
+    !approvalSubmissionSafeTextPattern.test(value)
+  ) {
+    throw templateAssignmentPayloadError(400, "invalid_request_body");
+  }
+
+  return value.trim();
+}
+
+function optionalTemplateAssignmentText(
+  value: unknown,
+  maxLength: number
+): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  return requiredTemplateAssignmentText(value, maxLength);
+}
+
+function optionalTemplateAssignmentBoolean(value: unknown): boolean | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value !== "boolean") {
+    throw templateAssignmentPayloadError(400, "invalid_request_body");
+  }
+
+  return value;
+}
+
+function requiredTemplateAssignmentBoolean(value: unknown): boolean {
+  if (typeof value !== "boolean") {
+    throw templateAssignmentPayloadError(400, "invalid_request_body");
+  }
+
+  return value;
+}
+
+function templateAssignmentIdentifier(value: unknown): string {
+  const candidate = requiredTemplateAssignmentText(value, 160);
+
+  if (!workerPathParamPattern.test(candidate)) {
+    throw templateAssignmentPayloadError(400, "invalid_request_body");
+  }
+
+  return candidate;
+}
+
+function optionalTemplateAssignmentIdentifier(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  return templateAssignmentIdentifier(value);
+}
+
+function templateAssignmentDueAt(value: unknown): string {
+  if (typeof value !== "string") {
+    throw templateAssignmentPayloadError(400, "invalid_request_body");
+  }
+
+  const parsed = isoTimestamp(value.trim());
+
+  if (!parsed) {
+    throw templateAssignmentPayloadError(400, "invalid_request_body");
+  }
+
+  return parsed;
+}
+
+async function templateAssignmentInputFromRequest(
+  request: Request
+): Promise<WorkerTemplateAssignmentInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw templateAssignmentPayloadError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw templateAssignmentPayloadError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw templateAssignmentPayloadError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw templateAssignmentPayloadError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw templateAssignmentPayloadError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = [
+    "attachRubric",
+    "classroomId",
+    "dueAt",
+    "lmsIntegrationId",
+    "publishImmediately",
+    "syncToLms",
+    "title"
+  ];
+
+  if (Object.keys(parsed).some((key) => !allowedKeys.includes(key))) {
+    throw templateAssignmentPayloadError(400, "invalid_request_body");
+  }
+
+  const syncToLms = optionalTemplateAssignmentBoolean(parsed.syncToLms);
+  const lmsIntegrationId = optionalTemplateAssignmentIdentifier(parsed.lmsIntegrationId);
+
+  if (lmsIntegrationId && syncToLms !== true) {
+    throw templateAssignmentPayloadError(400, "invalid_request_body");
+  }
+
+  return {
+    attachRubric: requiredTemplateAssignmentBoolean(parsed.attachRubric),
+    classroomId: templateAssignmentIdentifier(parsed.classroomId),
+    dueAt: templateAssignmentDueAt(parsed.dueAt),
+    ...(lmsIntegrationId ? { lmsIntegrationId } : {}),
+    ...(optionalTemplateAssignmentBoolean(parsed.publishImmediately) !== undefined
+      ? { publishImmediately: optionalTemplateAssignmentBoolean(parsed.publishImmediately) }
+      : {}),
+    ...(syncToLms !== undefined ? { syncToLms } : {}),
+    ...(optionalTemplateAssignmentText(parsed.title, 120)
+      ? { title: optionalTemplateAssignmentText(parsed.title, 120) }
+      : {})
   };
 }
 
@@ -13455,6 +13844,417 @@ async function recordTemplateUseInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "template_use_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function createTemplateAssignmentInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerTemplateAssignmentInput;
+  requestId: string;
+  templateId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerTemplateAssignmentResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "assignment.create",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantPolicyResult = await client.query(approvalSubmissionTenantPolicySql, [
+      tenantUuid
+    ]);
+    const securityPolicy = templateAssignmentSecurityPolicy(
+      tenantPolicyResult.rows[0]?.settings
+    );
+    const templateResult = await client.query(templateGovernanceTemplateForUpdateSql, [
+      tenantUuid,
+      input.templateId
+    ]);
+    const templateRow = templateResult.rows[0];
+
+    if (!templateRow) {
+      throw templateAssignmentPayloadError(404, "template_not_found");
+    }
+
+    const currentTemplate = templateLineageTemplateFromRow(
+      templateRow,
+      input.tenantExternalKey
+    );
+
+    assertTemplateAssignableByAuthority({
+      authority,
+      template: currentTemplate
+    });
+
+    const classroomResult = await client.query(templateAssignmentClassroomForUpdateSql, [
+      tenantUuid,
+      input.requestBody.classroomId
+    ]);
+    const classroomRow = classroomResult.rows[0];
+
+    if (!classroomRow) {
+      throw templateAssignmentPayloadError(404, "classroom_not_found");
+    }
+
+    const classroom = templateAssignmentClassroomFromRow(classroomRow);
+
+    assertTemplateAssignmentClassroomScope({
+      authority,
+      classroom
+    });
+
+    const standardIds = templateAssignmentStandardIds(currentTemplate);
+
+    if (standardIds.length) {
+      const standardsResult = await client.query(templateAssignmentCurriculumStandardsSql, [
+        tenantUuid,
+        standardIds
+      ]);
+      const knownStandardIds = new Set(
+        standardsResult.rows
+          .map((row) => nonEmptyString(row.external_key))
+          .filter((id): id is string => Boolean(id))
+      );
+      const unknownStandardIds = standardIds.filter((id) => !knownStandardIds.has(id));
+
+      if (unknownStandardIds.length) {
+        throw templateAssignmentPayloadError(409, "template_assignment_unknown_standards");
+      }
+    }
+
+    let connectedLmsIntegration: WorkerLmsIntegration | undefined;
+    let lmsIntegration: WorkerLmsIntegration | undefined;
+
+    if (input.requestBody.lmsIntegrationId) {
+      const requestedLmsResult = await client.query(templateAssignmentRequestedLmsIntegrationSql, [
+        tenantUuid,
+        input.requestBody.lmsIntegrationId
+      ]);
+      const requestedLmsRow = requestedLmsResult.rows[0];
+
+      if (!requestedLmsRow) {
+        throw templateAssignmentPayloadError(404, "lms_integration_not_found");
+      }
+
+      const requestedLmsIntegration = templateAssignmentLmsIntegrationFromRow(requestedLmsRow);
+
+      if (requestedLmsIntegration.status !== "connected") {
+        throw templateAssignmentPayloadError(409, "lms_integration_not_connected");
+      }
+
+      connectedLmsIntegration = requestedLmsIntegration;
+      lmsIntegration = requestedLmsIntegration;
+    } else {
+      const connectedLmsResult = await client.query(templateAssignmentConnectedLmsIntegrationSql, [
+        tenantUuid
+      ]);
+      const connectedLmsRow = connectedLmsResult.rows[0];
+
+      if (connectedLmsRow) {
+        connectedLmsIntegration = templateAssignmentLmsIntegrationFromRow(connectedLmsRow);
+      }
+
+      if (input.requestBody.syncToLms && connectedLmsIntegration) {
+        lmsIntegration = connectedLmsIntegration;
+      }
+    }
+
+    const nowIso = input.now.toISOString();
+    const assignmentId = `assign_${input.now.getTime()}_${crypto.randomUUID().slice(0, 8)}`;
+    const approvalStatus = templateAssignmentApprovalStatus(currentTemplate);
+    const sourceResource = currentTemplate.resource;
+
+    if (!sourceResource) {
+      throw templateAssignmentPayloadError(409, "template_resource_required");
+    }
+
+    const resource = copyWorkerTemplateResourceToAssignment({
+      assignmentId,
+      now: nowIso,
+      template: currentTemplate
+    });
+    const templateVersionIdValue =
+      currentTemplate.currentVersionId ??
+      templateVersionId(currentTemplate.id, currentTemplate.version);
+    const policyDecision = buildWorkerTemplateAssignmentPolicyDecision({
+      approvalStatus,
+      authority,
+      classroom,
+      now: input.now,
+      resource,
+      securityPolicy,
+      template: currentTemplate,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await insertWorkerPolicyDecision({
+      authority,
+      client,
+      decision: policyDecision,
+      tenantUuid
+    });
+
+    if (!policyDecision.allowed) {
+      throw templateAssignmentPayloadError(
+        409,
+        policyDecision.requiresApproval
+          ? "template_assignment_requires_approval"
+          : "template_assignment_policy_denied"
+      );
+    }
+
+    const pipelineWarnings = templateAssignmentPipelineWarnings({
+      attachRubric: input.requestBody.attachRubric,
+      lmsIntegration,
+      standardIds,
+      syncToLms: Boolean(input.requestBody.syncToLms),
+      template: currentTemplate
+    });
+    const rubric = input.requestBody.attachRubric
+      ? copyWorkerTemplateRubricToAssignment({
+          assignmentId,
+          now: nowIso,
+          standardIds,
+          template: currentTemplate,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+    const assignmentBuild = buildWorkerTemplateAssignment({
+      approvalStatus,
+      assignmentId,
+      classroom,
+      connectedLmsIntegration,
+      lmsIntegration,
+      now: nowIso,
+      pipelineWarnings,
+      policyDecisionId: policyDecision.id,
+      requestBody: input.requestBody,
+      resource,
+      rubric,
+      securityPolicy,
+      standardIds,
+      template: currentTemplate,
+      templateVersionId: templateVersionIdValue,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const assignment = assignmentBuild.assignment;
+    const resourceInput = templateAssignmentResourceInput(resource);
+    const resourceContent = templateAssignmentResourceContent({
+      assignmentId,
+      resource
+    });
+    const resourceGovernance = isRecord(resource.governance) ? resource.governance : {};
+    const resourceDatabaseId = await workerLegacyIdToUuid("enterprise_resource", resource.id);
+    const resourceInsertResult = await client.query(templateAssignmentResourceInsertSql, [
+      resourceDatabaseId,
+      tenantUuid,
+      resource.id,
+      authority.userUuid,
+      currentTemplate.id,
+      resource.title,
+      resourceInput.resourceType,
+      resourceInput.subject,
+      resource.gradeLevel,
+      resourceInput,
+      resourceContent,
+      resourceGovernance,
+      nowIso
+    ]);
+
+    if (!resourceInsertResult.rows[0]) {
+      throw new Error("template_assignment_resource_insert_failed");
+    }
+
+    const assignmentSettings = {
+      approvalId: assignment.approvalId,
+      approvalStatus: assignment.approvalStatus,
+      classroomId: assignment.classroomId,
+      deliveryReadiness: assignment.deliveryReadiness,
+      legacyAssignment: assignment,
+      lms: {
+        externalUrl: assignment.lmsExternalUrl,
+        integrationId: assignment.lmsIntegrationId,
+        name: assignment.lmsName,
+        status: assignment.lmsSyncStatus,
+        syncedAt: assignment.lmsSyncedAt
+      },
+      policyDecisionId: assignment.policyDecisionId,
+      rubric: assignment.rubric,
+      standardIds: assignment.standardIds,
+      studentCompletionRate: assignment.studentCompletionRate,
+      studentVisible: assignment.studentVisible
+    };
+    const assignmentInsertResult = await client.query(templateAssignmentInsertSql, [
+      await workerLegacyIdToUuid("enterprise_assignment", assignment.id),
+      tenantUuid,
+      assignment.id,
+      resourceDatabaseId,
+      authority.userUuid,
+      classroom.organizationUnitUuid ?? null,
+      assignment.title,
+      assignment.status,
+      assignment.deliveryStatus,
+      assignment.dueAt,
+      assignmentSettings,
+      nowIso
+    ]);
+
+    if (!assignmentInsertResult.rows[0]) {
+      throw new Error("template_assignment_insert_failed");
+    }
+
+    const storedTemplate = workerTemplateAssignmentStoredTemplate({
+      authority,
+      classroomId: classroom.id,
+      currentTemplate,
+      now: nowIso
+    });
+    const templateUpdateResult = await client.query(templateUseTemplateUpdateSql, [
+      tenantUuid,
+      currentTemplate.id,
+      storedTemplate,
+      nowIso
+    ]);
+
+    if (!templateUpdateResult.rows[0]) {
+      throw templateAssignmentPayloadError(404, "template_not_found");
+    }
+
+    const updatedTemplate = templateLineageTemplateFromRow(
+      {
+        ...templateRow,
+        template: storedTemplate,
+        updated_at: nowIso
+      },
+      input.tenantExternalKey
+    );
+    const auditPayloads = templateAssignmentAuditPayloads({
+      assignment,
+      lmsExternalUrl: assignment.lmsExternalUrl,
+      lmsIntegration,
+      policyDecisionId: policyDecision.id,
+      publishImmediately: input.requestBody.publishImmediately,
+      resource,
+      rubric,
+      standardIds,
+      template: currentTemplate,
+      templateVersionId: templateVersionIdValue
+    });
+
+    if (auditPayloads.lmsSyncedMetadata) {
+      await appendWorkerAuditLogEntry({
+        action: "assignment.lms_synced",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: assignment.id,
+        entityType: "assignment",
+        metadata: auditPayloads.lmsSyncedMetadata,
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "template.assignment.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: currentTemplate.id,
+      entityType: "template",
+      metadata: auditPayloads.templateAssignmentCreatedMetadata,
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "assignment.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: assignment.id,
+      entityType: "assignment",
+      metadata: auditPayloads.assignmentCreatedMetadata,
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      assignment,
+      blockers: assignment.deliveryReadiness.blockers,
+      status: assignment.deliveryReadiness.blockers.length ? "needs_review" : "created",
+      template: updatedTemplate,
+      warnings: Array.from(new Set([
+        ...assignment.deliveryReadiness.warnings,
+        ...assignmentBuild.resultWarnings
+      ]))
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "template_assignment_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "template_assignment_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -21491,6 +22291,647 @@ function templateUseAuditMetadata(input: {
   };
 }
 
+function templateAssignmentApprovalStatus(
+  template: WorkerTemplateLibraryItem
+): ApprovalStatus {
+  const sourceStatus = nonEmptyString(template.sourceApprovalStatus);
+
+  if (sourceStatus && approvalStatuses.has(sourceStatus as ApprovalStatus)) {
+    return sourceStatus as ApprovalStatus;
+  }
+
+  return template.approved && template.governanceStatus === "school_safe" ? "approved" : "pending";
+}
+
+function templateAssignmentStandardIds(template: WorkerTemplateLibraryItem): string[] {
+  return Array.from(new Set([
+    ...(template.standardIds ?? []),
+    ...stringArray(template.rubric?.standardIds)
+  ]));
+}
+
+function templateAssignmentResourceType(resource: GeneratedResource): string {
+  const resourceType = String(resource.input?.resourceType ?? resource.resourceType).toLowerCase();
+
+  if (!approvalSubmissionResourceTypes.has(resourceType)) {
+    throw templateAssignmentPayloadError(409, "template_assignment_resource_type_invalid");
+  }
+
+  return resourceType;
+}
+
+function templateAssignmentSubject(resource: GeneratedResource): string {
+  const subject = String(resource.input?.subject ?? resource.subject).toLowerCase();
+
+  if (!approvalSubmissionSubjects.has(subject)) {
+    throw templateAssignmentPayloadError(409, "template_assignment_subject_invalid");
+  }
+
+  return subject;
+}
+
+function templateAssignmentResourceStatus(resource: GeneratedResource): "blocked" | "needs_review" | "ready" {
+  const status = nonEmptyString(resource.governance?.status);
+
+  if (status === "blocked") {
+    return "blocked";
+  }
+
+  return status === "needs_review" ? "needs_review" : "ready";
+}
+
+function templateAssignmentResourceSafetyStatus(
+  resource: GeneratedResource | undefined
+): "approved" | "blocked" | "needs_review" {
+  const status = nonEmptyString(resource?.governance?.status);
+
+  if (status === "approved" || status === "blocked" || status === "needs_review") {
+    return status;
+  }
+
+  return "needs_review";
+}
+
+function templateAssignmentResourceSafetyRiskLevel(resource: GeneratedResource | undefined): string {
+  return nonEmptyString(resource?.governance?.riskLevel) ?? "medium";
+}
+
+function templateAssignmentSecurityPolicy(value: unknown): WorkerTemplateAssignmentSecurityPolicy {
+  const settings = isRecord(value) ? value : {};
+  const securityPolicy = isRecord(settings.securityPolicy) ? settings.securityPolicy : settings;
+
+  return {
+    allowStudentSelfAccess: booleanValue(securityPolicy.allowStudentSelfAccess, false),
+    requireApprovalBeforeSharing: booleanValue(securityPolicy.requireApprovalBeforeSharing, true)
+  };
+}
+
+function templateAssignmentClassroomFromRow(row: QueryResultRow): WorkerTemplateAssignmentClassroom {
+  return {
+    gradeLevel: nonEmptyString(row.grade_level),
+    id: requiredGeneratedResourceText(row.external_key, "template_assignment_classroom"),
+    name: nonEmptyString(row.name),
+    organizationUnitId: nonEmptyString(row.organization_unit_external_key),
+    organizationUnitName: nonEmptyString(row.organization_unit_name),
+    organizationUnitStatus: nonEmptyString(row.organization_unit_status),
+    organizationUnitUuid: nonEmptyString(row.organization_unit_uuid),
+    status: nonEmptyString(row.status),
+    subjectFocus: stringArray(row.subject_focus),
+    teacherExternalKey: nonEmptyString(row.teacher_external_key),
+    teacherName: nonEmptyString(row.teacher_name)
+  };
+}
+
+function templateAssignmentLmsIntegrationFromRow(row: QueryResultRow): WorkerLmsIntegration {
+  const config = isRecord(row.config) ? row.config : {};
+
+  return {
+    id: requiredGeneratedResourceText(row.external_key, "template_assignment_lms_integration"),
+    name:
+      nonEmptyString(config.name) ??
+      nonEmptyString(row.provider_key) ??
+      "Learning management system",
+    providerKey: requiredGeneratedResourceText(
+      row.provider_key,
+      "template_assignment_lms_provider"
+    ),
+    status: requiredGeneratedResourceText(row.status, "template_assignment_lms_status")
+  };
+}
+
+function assertTemplateAssignableByAuthority(input: {
+  authority: WorkerSessionAuthority;
+  template: WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+}): void {
+  if (
+    !workerTemplateVisibleToAuthority({
+      authority: input.authority,
+      template: input.template
+    })
+  ) {
+    throw templateAssignmentPayloadError(403, "template_not_visible");
+  }
+
+  if (
+    input.template.lifecycleStatus !== "published" ||
+    input.template.governanceStatus !== "school_safe"
+  ) {
+    throw templateAssignmentPayloadError(409, "template_not_assignable");
+  }
+
+  if (!input.template.resource) {
+    throw templateAssignmentPayloadError(409, "template_resource_required");
+  }
+}
+
+function assertTemplateAssignmentClassroomScope(input: {
+  authority: WorkerSessionAuthority;
+  classroom: WorkerTemplateAssignmentClassroom;
+}): void {
+  if (input.classroom.status && input.classroom.status !== "active") {
+    throw templateAssignmentPayloadError(409, "classroom_not_active");
+  }
+
+  if (workerHasTenantWideTemplateRole(input.authority)) {
+    return;
+  }
+
+  if (input.classroom.teacherExternalKey !== input.authority.userExternalKey) {
+    throw templateAssignmentPayloadError(403, "teacher_classroom_scope_denied");
+  }
+}
+
+function templateAssignmentPipelineWarnings(input: {
+  attachRubric: boolean;
+  lmsIntegration?: WorkerLmsIntegration;
+  standardIds: string[];
+  syncToLms: boolean;
+  template: WorkerTemplateLibraryItem;
+}): string[] {
+  const warnings: string[] = [];
+
+  if (input.syncToLms && !input.lmsIntegration) {
+    warnings.push("LMS sync was requested, but no connected LMS integration is available.");
+  }
+
+  if (input.attachRubric && !input.template.rubric) {
+    warnings.push("Template assignment was created without a rubric because none is attached.");
+  }
+
+  if (!input.standardIds.length) {
+    warnings.push("Template has no curriculum standards linked.");
+  }
+
+  return Array.from(new Set(warnings));
+}
+
+function copyWorkerTemplateResourceToAssignment(input: {
+  assignmentId: string;
+  now: string;
+  template: WorkerTemplateLibraryItem;
+}): GeneratedResource {
+  if (!input.template.resource) {
+    throw templateAssignmentPayloadError(409, "template_resource_required");
+  }
+
+  return {
+    ...structuredClone(input.template.resource),
+    id: `${input.template.resource.id}_assignment_${input.assignmentId}`,
+    createdAt: input.now
+  };
+}
+
+function copyWorkerTemplateRubricToAssignment(input: {
+  assignmentId: string;
+  now: string;
+  standardIds: string[];
+  template: WorkerTemplateLibraryItem;
+  tenantExternalKey: string;
+}): Record<string, unknown> | undefined {
+  if (!input.template.rubric) {
+    return undefined;
+  }
+
+  return {
+    ...structuredClone(input.template.rubric),
+    assignmentId: input.assignmentId,
+    createdAt: input.now,
+    id: `rubric_${input.assignmentId}`,
+    standardIds: input.standardIds,
+    tenantId: input.tenantExternalKey,
+    updatedAt: input.now
+  };
+}
+
+function templateAssignmentResourceInput(resource: GeneratedResource): Record<string, unknown> {
+  const resourceType = templateAssignmentResourceType(resource);
+  const subject = templateAssignmentSubject(resource);
+
+  return {
+    ...(isRecord(resource.input) ? resource.input : {}),
+    gradeLevel: resource.gradeLevel,
+    resourceType,
+    subject,
+    topic: nonEmptyString(resource.input?.topic) ?? resource.title
+  };
+}
+
+function templateAssignmentResourceContent(input: {
+  assignmentId: string;
+  resource: GeneratedResource;
+}): Record<string, unknown> {
+  return {
+    ...input.resource,
+    id: input.resource.id,
+    source: `assignment:${input.assignmentId}`,
+    createdAt: input.resource.createdAt
+  };
+}
+
+function templateAssignmentLmsExternalUrl(
+  assignmentId: string,
+  lmsIntegration?: WorkerLmsIntegration
+): string | undefined {
+  return lmsIntegration
+    ? `https://classroom.example.digentra.local/assignments/${assignmentId}`
+    : undefined;
+}
+
+function templateAssignmentResourceSafetyGate(input: {
+  approvalStatus: ApprovalStatus;
+  resource?: GeneratedResource;
+}): {
+  blockers: string[];
+  recommendedActions: string[];
+  warnings: string[];
+} {
+  const resource = input.resource;
+
+  const governance = isRecord(resource?.governance) ? resource.governance : undefined;
+
+  if (!resource || !governance) {
+    return {
+      blockers:
+        input.approvalStatus === "approved"
+          ? []
+          : ["AI safety evaluation is missing; curriculum review is required before delivery."],
+      recommendedActions: ["Submit the resource for curriculum review before student delivery."],
+      warnings: ["Resource has no AI safety provenance metadata."]
+    };
+  }
+
+  const resourceStatus = templateAssignmentResourceStatus(resource);
+  const riskLevel = templateAssignmentResourceSafetyRiskLevel(resource);
+  const flags = (Array.isArray(governance.flags) ? governance.flags : [])
+    .filter(isRecord)
+    .map((flag) => nonEmptyString(flag.message))
+    .filter((flag): flag is string => Boolean(flag));
+
+  if (resourceStatus === "blocked") {
+    return {
+      blockers: [
+        `AI safety blocked this resource: ${flags[0] ?? "administrator review is required."}`
+      ],
+      recommendedActions: ["Revise the source prompt or create a safer replacement resource."],
+      warnings: []
+    };
+  }
+
+  if ((resourceStatus === "needs_review" || riskLevel === "high") && input.approvalStatus !== "approved") {
+    return {
+      blockers: [
+        riskLevel === "high"
+          ? "High-risk AI safety review is required before this resource can be delivered."
+          : "AI safety review is required before this resource can be delivered."
+      ],
+      recommendedActions: ["Submit the resource for approval and wait for curriculum review."],
+      warnings: flags
+    };
+  }
+
+  return {
+    blockers: [],
+    recommendedActions: [],
+    warnings: [
+      ...(resourceStatus === "needs_review"
+        ? ["AI safety flags were reviewed through the approval workflow."]
+        : []),
+      ...(riskLevel === "high"
+        ? ["High-risk AI safety flags were approved and should be monitored."]
+        : [])
+    ]
+  };
+}
+
+function computeWorkerTemplateAssignmentDeliveryReadiness(input: {
+  assignmentDeliveryStatus: AssignmentDeliveryStatus;
+  assignmentStatus: AssignmentStatus;
+  approvalStatus: ApprovalStatus;
+  classroom: WorkerTemplateAssignmentClassroom;
+  dueAt: string;
+  lmsIntegration?: WorkerLmsIntegration;
+  lmsSyncStatus: AssignmentLmsSyncStatus;
+  publishImmediately: boolean;
+  resource?: GeneratedResource;
+  securityPolicy: WorkerTemplateAssignmentSecurityPolicy;
+}): WorkerAssignmentDeliveryReadiness {
+  const blockers: string[] = [];
+  const warnings: string[] = [];
+  const recommendedActions: string[] = [];
+  const resourceReady = Boolean(input.resource);
+  const safetyGate = templateAssignmentResourceSafetyGate({
+    approvalStatus: input.approvalStatus,
+    resource: input.resource
+  });
+  const approvalReady =
+    !input.securityPolicy.requireApprovalBeforeSharing ||
+    input.approvalStatus === "approved";
+  const lmsReady = input.lmsSyncStatus === "synced" || Boolean(input.lmsIntegration);
+  const dueTime = Date.parse(input.dueAt);
+  const dueDateReady = Number.isFinite(dueTime) && dueTime >= Date.now();
+
+  if (!input.classroom.id) {
+    blockers.push("Classroom is missing.");
+  }
+
+  if (input.classroom.organizationUnitStatus === "archived") {
+    blockers.push("Classroom organization unit is archived.");
+    recommendedActions.push("Move the classroom to an active organization unit before assigning.");
+  }
+
+  if (!resourceReady) {
+    blockers.push("Attach a generated resource before delivery.");
+    recommendedActions.push("Open the assignment draft and attach a classroom-ready resource.");
+  }
+
+  blockers.push(...safetyGate.blockers);
+  warnings.push(...safetyGate.warnings);
+  recommendedActions.push(...safetyGate.recommendedActions);
+
+  if (!approvalReady) {
+    blockers.push("Approved curriculum review is required before students can see this assignment.");
+    recommendedActions.push("Submit or approve the resource before publishing.");
+  }
+
+  if (!input.securityPolicy.allowStudentSelfAccess) {
+    blockers.push("Student self-access is disabled for this tenant.");
+    recommendedActions.push("Enable student access in tenant security policy or deliver through LMS only.");
+  }
+
+  if (!dueDateReady) {
+    blockers.push("Due date must be in the future before publishing.");
+    recommendedActions.push("Set a future due date.");
+  }
+
+  if (!lmsReady) {
+    warnings.push("LMS is not connected or synced.");
+    recommendedActions.push("Connect or sync an LMS integration before classroom handoff.");
+  }
+
+  const studentDeliveryRequested = input.publishImmediately;
+  const studentVisible = Boolean(!blockers.length && studentDeliveryRequested);
+  const status =
+    input.assignmentStatus === "closed" || input.assignmentDeliveryStatus === "closed"
+      ? "closed"
+      : blockers.length
+        ? input.assignmentDeliveryStatus === "delivered"
+          ? "blocked"
+          : "not_ready"
+        : studentVisible
+          ? "delivered"
+          : "ready";
+
+  return {
+    approvalReady,
+    blockers,
+    dueDateReady,
+    lmsReady,
+    recommendedActions: Array.from(new Set(recommendedActions)).slice(0, 5),
+    resourceReady,
+    status,
+    studentVisible,
+    warnings: Array.from(new Set(warnings))
+  };
+}
+
+function buildWorkerTemplateAssignmentPolicyDecision(input: {
+  approvalStatus: ApprovalStatus;
+  authority: WorkerSessionAuthority;
+  classroom: WorkerTemplateAssignmentClassroom;
+  now: Date;
+  resource: GeneratedResource;
+  securityPolicy: WorkerTemplateAssignmentSecurityPolicy;
+  template: WorkerTemplateLibraryItem;
+  tenantExternalKey: string;
+}): PolicyDecision {
+  const candidates: { effect: PolicyRuleEffect; reason: string }[] = [];
+  const resourceSafetyStatus = templateAssignmentResourceSafetyStatus(input.resource);
+
+  if (input.classroom.organizationUnitStatus === "archived") {
+    candidates.push({
+      effect: "block",
+      reason: `Assignments are blocked for archived organization unit ${input.classroom.organizationUnitName ?? input.classroom.organizationUnitId ?? "unknown"}.`
+    });
+  }
+
+  if (
+    input.securityPolicy.requireApprovalBeforeSharing &&
+    input.approvalStatus !== "approved"
+  ) {
+    candidates.push({
+      effect: "require_approval",
+      reason: "Tenant policy requires approved curriculum review before assigning resources to a classroom."
+    });
+  }
+
+  if (resourceSafetyStatus === "blocked") {
+    candidates.push({
+      effect: "block",
+      reason: "AI safety evaluation blocked this resource for classroom assignment."
+    });
+  }
+
+  if (resourceSafetyStatus === "needs_review" && input.approvalStatus !== "approved") {
+    candidates.push({
+      effect: "require_approval",
+      reason: "AI safety evaluation requires curriculum review before assigning this resource."
+    });
+  }
+
+  const effect = candidates.some((candidate) => candidate.effect === "block")
+    ? "block"
+    : candidates.some((candidate) => candidate.effect === "require_approval")
+      ? "require_approval"
+      : "allow";
+
+  return {
+    action: "assignment.create",
+    actorId: input.authority.userExternalKey,
+    actorName: input.authority.userName,
+    allowed: effect === "allow",
+    createdAt: input.now.toISOString(),
+    effect,
+    entityId: input.template.id,
+    entityType: "template",
+    id: `policy_decision_${input.now.getTime()}_${crypto.randomUUID().slice(0, 8)}`,
+    reasons: candidates.length
+      ? candidates.map((candidate) => candidate.reason)
+      : ["Policy check passed."],
+    requiresApproval: effect === "require_approval",
+    ruleIds: [],
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function buildWorkerTemplateAssignment(input: {
+  approvalStatus: ApprovalStatus;
+  assignmentId: string;
+  classroom: WorkerTemplateAssignmentClassroom;
+  connectedLmsIntegration?: WorkerLmsIntegration;
+  lmsIntegration?: WorkerLmsIntegration;
+  now: string;
+  pipelineWarnings: string[];
+  policyDecisionId: string;
+  requestBody: WorkerTemplateAssignmentInput;
+  resource: GeneratedResource;
+  rubric?: Record<string, unknown>;
+  securityPolicy: WorkerTemplateAssignmentSecurityPolicy;
+  standardIds: string[];
+  template: WorkerTemplateLibraryItem;
+  templateVersionId: string;
+  tenantExternalKey: string;
+}): {
+  assignment: WorkerTemplateAssignment;
+  resultWarnings: string[];
+} {
+  const publishImmediately = Boolean(input.requestBody.publishImmediately);
+  const syncedAt = input.lmsIntegration ? input.now : undefined;
+  const lmsSyncStatus: AssignmentLmsSyncStatus = input.lmsIntegration ? "synced" : "not_synced";
+  const lmsExternalUrl = templateAssignmentLmsExternalUrl(
+    input.assignmentId,
+    input.lmsIntegration
+  );
+  const initialDeliveryStatus: AssignmentDeliveryStatus = publishImmediately ? "delivered" : "ready";
+  const readiness = computeWorkerTemplateAssignmentDeliveryReadiness({
+    approvalStatus: input.approvalStatus,
+    assignmentDeliveryStatus: initialDeliveryStatus,
+    assignmentStatus: "assigned",
+    classroom: input.classroom,
+    dueAt: input.requestBody.dueAt,
+    lmsIntegration: input.lmsIntegration ?? input.connectedLmsIntegration,
+    lmsSyncStatus,
+    publishImmediately,
+    resource: input.resource,
+    securityPolicy: input.securityPolicy
+  });
+  const canPublishNow = Boolean(publishImmediately && !readiness.blockers.length);
+  const resultWarnings = publishImmediately && !canPublishNow
+    ? [
+        ...input.pipelineWarnings,
+        "Publish was requested, but delivery blockers kept this assignment in draft readiness."
+      ]
+    : input.pipelineWarnings;
+  const deliveryStatus = canPublishNow
+    ? "delivered"
+    : readiness.status === "delivered"
+      ? "ready"
+      : readiness.status;
+
+  return {
+    assignment: {
+      approvalId: input.template.sourceApprovalId,
+      approvalStatus: input.approvalStatus,
+      classroomId: input.classroom.id,
+      deliveredAt: canPublishNow ? input.now : undefined,
+      deliveryReadiness: {
+        ...readiness,
+        warnings: Array.from(new Set([
+          ...readiness.warnings,
+          ...input.pipelineWarnings
+        ]))
+      },
+      deliveryStatus,
+      dueAt: input.requestBody.dueAt,
+      id: input.assignmentId,
+      lmsExternalUrl,
+      lmsIntegrationId: input.lmsIntegration?.id,
+      lmsName: input.lmsIntegration?.name,
+      lmsSyncStatus,
+      lmsSyncedAt: syncedAt,
+      organizationUnitId: input.classroom.organizationUnitId,
+      policyDecisionId: input.policyDecisionId,
+      resource: input.resource,
+      resourceType: input.template.resourceType,
+      rubric: input.rubric,
+      sourceTemplateId: input.template.id,
+      sourceTemplateTitle: input.template.title,
+      sourceTemplateVersion: input.template.version,
+      sourceTemplateVersionId: input.templateVersionId,
+      standardIds: input.standardIds,
+      status: "assigned",
+      studentCompletionRate: 0,
+      studentVisible: canPublishNow,
+      tenantId: input.tenantExternalKey,
+      title:
+        input.requestBody.title?.trim() ||
+        input.template.sourceResourceTitle ||
+        input.template.title
+    },
+    resultWarnings
+  };
+}
+
+function workerTemplateAssignmentStoredTemplate(input: {
+  authority: WorkerSessionAuthority;
+  classroomId: string;
+  currentTemplate: WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+  now: string;
+}): Record<string, unknown> {
+  const {
+    organizationUnitParentId: _organizationUnitParentId,
+    ...currentTemplate
+  } = input.currentTemplate;
+
+  return {
+    ...currentTemplate,
+    lastAssignedAt: input.now,
+    lastAssignedByName: input.authority.userName,
+    lastAssignedClassroomId: input.classroomId,
+    lastUsedAt: input.now,
+    lastUsedByName: input.authority.userName,
+    updatedAt: input.now,
+    usageCount: currentTemplate.usageCount + 1
+  };
+}
+
+function templateAssignmentAuditPayloads(input: {
+  assignment: WorkerTemplateAssignment;
+  lmsExternalUrl?: string;
+  lmsIntegration?: WorkerLmsIntegration;
+  policyDecisionId: string;
+  publishImmediately?: boolean;
+  resource: GeneratedResource;
+  rubric?: Record<string, unknown>;
+  standardIds: string[];
+  template: WorkerTemplateLibraryItem;
+  templateVersionId: string;
+}): {
+  assignmentCreatedMetadata: Record<string, boolean | null | number | string>;
+  lmsSyncedMetadata?: Record<string, null | string>;
+  templateAssignmentCreatedMetadata: Record<string, boolean | number | string>;
+} {
+  return {
+    assignmentCreatedMetadata: {
+      approvalId: input.template.sourceApprovalId || null,
+      classroomId: input.assignment.classroomId,
+      deliveryStatus: input.assignment.deliveryStatus,
+      policyDecisionId: input.policyDecisionId,
+      resourceId: input.resource.id,
+      resourceType: input.template.resourceType,
+      templateId: input.template.id
+    },
+    lmsSyncedMetadata: input.lmsIntegration
+      ? {
+          integrationId: input.lmsIntegration.id,
+          integrationName: input.lmsIntegration.name,
+          lmsExternalUrl: input.lmsExternalUrl ?? null
+        }
+      : undefined,
+    templateAssignmentCreatedMetadata: {
+      assignmentId: input.assignment.id,
+      classroomId: input.assignment.classroomId,
+      policyDecisionId: input.policyDecisionId,
+      publishImmediately: Boolean(input.publishImmediately),
+      resourceId: input.resource.id,
+      rubricAttached: Boolean(input.rubric),
+      standardCount: input.standardIds.length,
+      syncToLms: Boolean(input.lmsIntegration),
+      templateVersion: input.template.version,
+      templateVersionId: input.templateVersionId
+    }
+  };
+}
+
 function templateVersionId(templateId: string, version: number): string {
   return `${templateId}_v${version}`;
 }
@@ -26813,7 +28254,7 @@ function buildWorkerApprovalSubmissionPolicyDecision(input: {
 async function insertWorkerPolicyDecision(input: {
   authority: WorkerSessionAuthority;
   client: PostgresClientLike;
-  decision: WorkerApprovalPolicyDecision;
+  decision: PolicyDecision;
   tenantUuid: string;
 }): Promise<void> {
   const context = {
@@ -41349,6 +42790,113 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "generated_resources_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/templates/:id/assign", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.templateAssignmentWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_template_assignment_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const result = await createTemplateAssignmentInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody: await templateAssignmentInputFromRequest(c.req.raw),
+        requestId,
+        templateId: workerPathParam(c.req.param("id")),
+        tenantExternalKey
+      });
+      const {
+        organizationUnitParentId: _organizationUnitParentId,
+        ...publicTemplate
+      } = result.template as WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+
+      return c.json(
+        {
+          result: {
+            assignment: result.assignment,
+            blockers: result.blockers,
+            status: result.status,
+            template: publicTemplate,
+            warnings: result.warnings
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "template_assignment_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "template_assignment_unavailable",
           requestId,
           success: false
         },

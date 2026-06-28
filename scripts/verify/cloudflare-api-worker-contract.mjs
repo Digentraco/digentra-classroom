@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 53,
-  movedRoutes: 88,
+  missingWriteRoutes: 52,
+  movedRoutes: 89,
   total: 141,
-  workerDeclarations: 92,
-  workerEffectiveRoutes: 95,
+  workerDeclarations: 93,
+  workerEffectiveRoutes: 96,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 21,
+    POST: 22,
     PUT: 2
   }
 };
@@ -129,6 +129,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/compliance/violations/:id/status",
   "PATCH /api/enterprise/launch-operations-policy",
   "PATCH /api/enterprise/launch-work-orders/:id",
+  "POST /api/enterprise/templates/:id/assign",
   "POST /api/enterprise/templates/:id/use",
   "POST /api/enterprise/templates/:id/rollback",
   "POST /api/enterprise/templates/:id/versions",
@@ -214,7 +215,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/submissions/:id/review",
   "POST /api/enterprise/teacher-seats",
   "POST /api/enterprise/templates",
-  "POST /api/enterprise/templates/:id/assign",
   "POST /api/enterprise/workspace-mode",
   "POST /api/generate-resource",
   "PUT /api/enterprise/assignments/:id/rubric"
@@ -530,6 +530,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
+    "ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL",
     "ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL",
@@ -627,6 +628,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL !== "false"
@@ -754,6 +756,8 @@ function checkWranglerApiConfig(config) {
       studentAssignmentsReadModelEnabled:
         productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL,
       supportSlaReadModelEnabled: productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL,
+      templateAssignmentWriteModelEnabled:
+        productionVars.ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL,
       templateGovernanceWriteModelEnabled:
         productionVars.ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL,
       templateLineageReadModelEnabled: productionVars.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL,
@@ -970,6 +974,7 @@ function checkApiWorkerSource(source) {
     "implementation.manage",
     "resource.generate",
     "security.manage",
+    "worker_template_assignment_write_model_route_disabled",
     "worker_template_rollback_write_model_route_disabled",
     "template_rollback_unavailable",
     "template.version.rollback",
@@ -1273,6 +1278,15 @@ function checkApiWorkerSource(source) {
     "recordTemplateUseInPostgres",
     "permission: \"resource.generate\"",
     "template.used",
+    "ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL",
+    "worker_template_assignment_write_model_route_disabled",
+    "createTemplateAssignmentInPostgres",
+    "templateAssignmentResourceInsertSql",
+    "templateAssignmentInsertSql",
+    "permission: \"assignment.create\"",
+    "template.assignment.created",
+    "assignment.created",
+    "enterprise_assignments",
     "ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL",
     "worker_template_rollback_write_model_route_disabled",
     "rollbackTemplateVersionInPostgres",
@@ -1292,6 +1306,7 @@ function checkApiWorkerSource(source) {
     "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
     "ENABLE_WORKER_SSO_READINESS_READ_MODEL",
     "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
+    "ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL",
     "ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL",
@@ -1908,6 +1923,14 @@ function checkApiWorkerTests(source) {
     "implementation.manage",
     "resource.generate",
     "security.manage",
+    "worker_template_assignment_write_model_route_disabled",
+    "keeps Worker template assignment writes disabled by default",
+    "rejects secret-shaped Worker template assignment bodies before PostgreSQL",
+    "requires assignment.create before Worker template assignment writes can persist",
+    "rejects Worker template assignment for teachers outside their classroom",
+    "creates Worker template assignments through Hyperdrive with resource, assignment, template, policy, and sealed audit",
+    "rolls back Worker template assignment writes when assignment persistence fails",
+    "simulated template assignment insert failure",
     "worker_template_rollback_write_model_route_disabled",
     "template_rollback_unavailable",
     "template.version.rollback",

@@ -1,12 +1,13 @@
 import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "./mockEnterpriseData";
 import {
+  hydrateEnterpriseTemplateAssignmentMutationResult,
   hydrateEnterpriseTemplateGovernanceMutationResult,
   hydrateEnterpriseTemplateMutationResult,
   hydrateEnterpriseTemplateRollbackMutationResult,
   hydrateEnterpriseTemplateVersionMutationResult
 } from "./enterpriseTemplateGovernanceMutationResult";
-import type { EnterpriseSnapshot } from "./types";
+import type { Assignment, EnterpriseSnapshot } from "./types";
 
 function cloneSnapshot(): EnterpriseSnapshot {
   return structuredClone(enterpriseSnapshot);
@@ -356,5 +357,146 @@ describe("hydrate enterprise template governance mutation result", () => {
         } as never
       })
     ).toThrow("Invalid enterprise template rollback mutation result.");
+  });
+
+  it("keeps full template assignment mutation snapshots authoritative when the API returns one", () => {
+    const previousSnapshot = cloneSnapshot();
+    const assignment = {
+      ...previousSnapshot.assignments[0],
+      id: "assign_worker_snapshot_authority",
+      title: "Worker snapshot authoritative assignment"
+    };
+    const template = {
+      ...previousSnapshot.templates[0],
+      lastAssignedAt: "2026-06-28T06:00:00.000Z",
+      usageCount: previousSnapshot.templates[0].usageCount + 1
+    };
+    const snapshot = {
+      ...cloneSnapshot(),
+      assignments: [assignment],
+      templates: [template]
+    };
+
+    const hydrated = hydrateEnterpriseTemplateAssignmentMutationResult(previousSnapshot, {
+      assignment,
+      blockers: [],
+      snapshot,
+      status: "created",
+      template,
+      warnings: []
+    });
+
+    expect(hydrated.snapshot).toBe(snapshot);
+    expect(hydrated.assignment).toBe(assignment);
+    expect(hydrated.template).toBe(template);
+  });
+
+  it("hydrates snapshot-less Worker template assignment mutation results", () => {
+    const previousSnapshot = cloneSnapshot();
+    const existingAssignment = previousSnapshot.assignments[0];
+    const existingTemplate = previousSnapshot.templates[0];
+    const assignedAt = "2026-06-28T06:15:00.000Z";
+    const assignment: Assignment = {
+      ...existingAssignment,
+      id: "assign_worker_template_assignment",
+      classroomId: previousSnapshot.classrooms[0].id,
+      deliveryReadiness: {
+        approvalReady: true,
+        blockers: [],
+        dueDateReady: true,
+        lmsReady: true,
+        recommendedActions: [],
+        resourceReady: true,
+        status: "delivered",
+        studentVisible: true,
+        warnings: []
+      },
+      deliveryStatus: "delivered",
+      dueAt: "2026-07-20T09:00:00.000Z",
+      lmsSyncStatus: "synced",
+      sourceTemplateId: existingTemplate.id,
+      sourceTemplateVersion: existingTemplate.version,
+      sourceTemplateVersionId: existingTemplate.currentVersionId,
+      status: "assigned",
+      studentVisible: true,
+      title: "Worker assignment hydration"
+    };
+    const template = {
+      ...existingTemplate,
+      lastAssignedAt: assignedAt,
+      lastAssignedByName: previousSnapshot.user.name,
+      lastAssignedClassroomId: assignment.classroomId,
+      usageCount: existingTemplate.usageCount + 1
+    };
+
+    const hydrated = hydrateEnterpriseTemplateAssignmentMutationResult(previousSnapshot, {
+      assignment,
+      blockers: [],
+      status: "created",
+      template,
+      warnings: ["LMS sync was queued for background confirmation."]
+    });
+
+    expect(hydrated.assignment).toEqual(assignment);
+    expect(hydrated.template).toEqual(template);
+    expect(hydrated.status).toBe("created");
+    expect(hydrated.blockers).toEqual([]);
+    expect(hydrated.warnings).toEqual(["LMS sync was queued for background confirmation."]);
+    expect(hydrated.snapshot.assignments[0]).toEqual(assignment);
+    expect(hydrated.snapshot.assignments.filter((item) => item.id === assignment.id)).toHaveLength(1);
+    expect(hydrated.snapshot.templates.find((candidate) => candidate.id === template.id)).toEqual(template);
+    expect(hydrated.snapshot.tenant).toBe(previousSnapshot.tenant);
+    expect(hydrated.snapshot.user).toBe(previousSnapshot.user);
+  });
+
+  it("rejects malformed or secret-bearing Worker template assignment payloads", () => {
+    const previousSnapshot = cloneSnapshot();
+    const assignment = {
+      ...previousSnapshot.assignments[0],
+      id: "assign_worker_template_assignment"
+    };
+    const template = previousSnapshot.templates[0];
+
+    expect(() =>
+      hydrateEnterpriseTemplateAssignmentMutationResult(previousSnapshot, {
+        assignment: {
+          ...assignment,
+          connectionString: "postgres://secret"
+        } as never,
+        blockers: [],
+        status: "created",
+        template,
+        warnings: []
+      })
+    ).toThrow("Invalid enterprise template assignment mutation result.");
+
+    expect(() =>
+      hydrateEnterpriseTemplateAssignmentMutationResult(previousSnapshot, {
+        assignment: {
+          ...assignment,
+          deliveryReadiness: {
+            ...assignment.deliveryReadiness,
+            sessionToken: "dst1.secret"
+          }
+        } as never,
+        blockers: [],
+        status: "created",
+        template,
+        warnings: []
+      })
+    ).toThrow("Invalid enterprise template assignment mutation result.");
+
+    expect(() =>
+      hydrateEnterpriseTemplateAssignmentMutationResult(previousSnapshot, {
+        assignment,
+        blockers: [],
+        status: "created",
+        template: {
+          ...template,
+          webhookSecret: "should-not-render"
+        } as never,
+        warnings: []
+      })
+    ).toThrow("Invalid enterprise template assignment mutation result.");
   });
 });

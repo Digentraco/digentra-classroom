@@ -11620,3 +11620,47 @@ context compaction.
   cloudflare/api-worker.test.ts` passed 510/510; `npm run
   verify:cloudflare-api-worker` passed 7/7; `npm run typecheck` passed; `npm run
   lint` passed; and scoped `git diff --check` passed.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/templates/:id/assign`. The route is production
+  disabled by `ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL=false` in Worker
+  config and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache
+  mode, missing Hyperdrive binding, missing tenant header, invalid template or
+  classroom ids, invalid/extra body fields, secret-shaped request payloads,
+  invalid due dates, malformed LMS integration ids, and unsupported visibility
+  boundaries before durable mutation. The Worker transaction sets
+  `app.tenant_id`, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions` authority, requires `assignment.create`,
+  locks the source template and target classroom with PostgreSQL authority,
+  rejects templates outside the actor's organization-unit visibility, rejects
+  inactive classrooms and teachers outside their classroom scope, verifies
+  referenced curriculum standards, verifies requested LMS integrations are
+  connected for the same tenant, derives delivery readiness and safety status
+  from the locked template resource, refuses high-risk AI safety resources
+  until curriculum approval, inserts the generated resource and assignment
+  through PostgreSQL in the same transaction only after policy allow, updates
+  template usage counters, and appends sealed `template.assignment.created` plus
+  `assignment.created` audit entries before commit. Permission failures,
+  classroom-scope failures, high-risk approval requirements, malformed
+  persisted rows, LMS/curriculum authority failures, and assignment persistence
+  failures roll back without leaking the Hyperdrive connection string or token
+  material. The response is intentionally
+  narrow (`{ success, result: { assignment, blockers, status, template,
+  warnings } }`), strips internal `organizationUnitParentId`, and does not
+  return snapshot fallback data. Frontend/mobile hydration now accepts this
+  snapshot-less Worker response only through a fail-closed assignment wire
+  validator that rejects malformed or secret-bearing payloads, while full
+  legacy snapshots remain authoritative when returned. Route inventory after
+  this slice: Express API 141 total (`GET` 44, write 97); Worker/Hono
+  declarations 93 total; Express-equivalent routes moved 89 total (`GET` 44,
+  write 45); Express remaining 52 total (`GET` 0, write 52). Verification
+  before docs logging: `npm run typecheck -- --pretty false` passed; `npm run
+  lint` passed with 0 warnings; focused
+  `npx vitest run cloudflare/api-worker.test.ts -t "template assignment"
+  --reporter=verbose` passed 7/7; frontend/mobile hydration tests
+  `npx vitest run
+  src/features/enterprise/enterpriseTemplateGovernanceMutationResult.test.ts
+  src/features/enterprise/enterpriseApiTemplates.test.ts --reporter=verbose`
+  passed 12/12; full `npx vitest run cloudflare/api-worker.test.ts
+  --reporter=json --outputFile=work/cloudflare-api-worker-vitest.json --silent`
+  passed 572/572; and `npm run verify:cloudflare-api-worker` passed 7/7.

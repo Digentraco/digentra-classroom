@@ -30,10 +30,12 @@ import {
   buildUseTemplateRequestBody
 } from "./enterpriseTemplateGovernanceRequest";
 import {
+  hydrateEnterpriseTemplateAssignmentMutationResult,
   hydrateEnterpriseTemplateMutationResult,
   hydrateEnterpriseTemplateGovernanceMutationResult,
   hydrateEnterpriseTemplateRollbackMutationResult,
   hydrateEnterpriseTemplateVersionMutationResult,
+  type EnterpriseTemplateAssignmentMutationWireResult,
   type EnterpriseTemplateMutationWireResult,
   type EnterpriseTemplateGovernanceMutationWireResult,
   type EnterpriseTemplateRollbackMutationWireResult,
@@ -241,9 +243,33 @@ export async function createEnterpriseAssignmentFromTemplate(
     }
   );
 
-  return parseEnterpriseResultWithSnapshot<TemplateAssignmentPipelineResult>(response, {
-    normalizeSnapshot: withEnterpriseSnapshotDefaults
-  });
+  const payload = await response.clone().json().catch(() => undefined) as
+    | {
+        result?: EnterpriseTemplateAssignmentMutationWireResult;
+        success?: boolean;
+      }
+    | undefined;
+
+  if (payload?.success !== true || !payload.result) {
+    return parseEnterpriseResultWithSnapshot<TemplateAssignmentPipelineResult>(response, {
+      normalizeSnapshot: withEnterpriseSnapshotDefaults
+    });
+  }
+
+  if (payload.result.snapshot) {
+    return hydrateEnterpriseTemplateAssignmentMutationResult(
+      localEnterpriseState.snapshot,
+      {
+        ...payload.result,
+        snapshot: withEnterpriseSnapshotDefaults(payload.result.snapshot)
+      }
+    );
+  }
+
+  return hydrateEnterpriseTemplateAssignmentMutationResult(
+    localEnterpriseState.snapshot,
+    payload.result
+  );
 }
 
 export async function publishEnterpriseTemplate(

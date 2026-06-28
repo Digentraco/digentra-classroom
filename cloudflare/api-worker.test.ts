@@ -97,8 +97,10 @@ const env = {
   ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL: "false",
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL: "false",
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL: "false",
+  ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL: "false",
   ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL: "false",
   ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL: "false",
+  ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL: "false",
   ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL: "false",
   ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL: "false",
   ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL: "false",
@@ -1240,6 +1242,18 @@ function templateGovernancePreviewEnv(
   };
 }
 
+function templateAssignmentPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function templateUsePreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -1992,6 +2006,20 @@ function templateRollbackRequestBody(
   };
 }
 
+function templateAssignmentRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    attachRubric: true,
+    classroomId: "classroom_5a",
+    dueAt: "2026-07-20T09:00:00.000Z",
+    publishImmediately: false,
+    syncToLms: false,
+    title: "Ecosystem Field Assignment",
+    ...overrides
+  };
+}
+
 function templateGovernanceTemplateRow(overrides: QueryResultRow = {}): QueryResultRow {
   return {
     created_at: new Date("2026-06-20T09:00:00.000Z"),
@@ -2048,6 +2076,111 @@ function templateUseTemplateRow(overrides: QueryResultRow = {}): QueryResultRow 
     visibility: "school",
     ...overrides
   });
+}
+
+function templateAssignmentTemplateRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return templateUseTemplateRow({
+    template: {
+      changeSummary: "Approved district assignment template.",
+      currentVersionId: "template_001_v2",
+      gradeBand: "Grade 5",
+      governanceStatus: "school_safe",
+      id: "template_001",
+      organizationUnitId: "org_school_northview_elementary",
+      organizationUnitName: "Northview Elementary",
+      resource: {
+        createdAt: "2026-06-20T09:00:00.000Z",
+        governance: {
+          flags: [],
+          riskLevel: "low",
+          status: "approved"
+        },
+        gradeLevel: "Grade 5",
+        id: "resource_template_001",
+        input: {
+          gradeLevel: "Grade 5",
+          resourceType: "worksheet",
+          subject: "science",
+          topic: "Ecosystem investigation"
+        },
+        resourceType: "worksheet",
+        sections: [
+          {
+            body: "Map the ecosystem and identify relationships.",
+            heading: "Field Investigation"
+          }
+        ],
+        subject: "science",
+        title: "Ecosystem Investigation"
+      },
+      resourceType: "worksheet",
+      rubric: {
+        criteria: [
+          {
+            description: "Explains ecosystem relationships clearly.",
+            id: "criterion_claims",
+            maxScore: 4
+          }
+        ],
+        id: "rubric_template_001",
+        standardIds: ["standard_eco_001"]
+      },
+      sourceApprovalId: "approval_template_001",
+      sourceApprovalStatus: "approved",
+      sourceResourceId: "resource_template_001",
+      sourceResourceTitle: "Ecosystem Investigation",
+      standardIds: ["standard_eco_001"],
+      subject: "science",
+      usageCount: 2,
+      version: 2
+    },
+    ...overrides
+  });
+}
+
+function templateAssignmentClassroomRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    classroom_uuid: legacyIdToUuid("enterprise_classroom", "classroom_5a"),
+    external_key: "classroom_5a",
+    grade_level: "Grade 5",
+    name: "Grade 5A",
+    organization_unit_external_key: "org_school_northview_elementary",
+    organization_unit_name: "Northview Elementary",
+    organization_unit_status: "active",
+    organization_unit_uuid: legacyIdToUuid(
+      "enterprise_organization_unit",
+      "org_school_northview_elementary"
+    ),
+    status: "active",
+    student_count: 24,
+    subject_focus: ["science"],
+    teacher_external_key: "user_admin",
+    teacher_name: "Northview Admin",
+    teacher_user_uuid: legacyIdToUuid("enterprise_user", "user_admin"),
+    ...overrides
+  };
+}
+
+function templateAssignmentCurriculumStandardRow(
+  overrides: QueryResultRow = {}
+): QueryResultRow {
+  return {
+    external_key: "standard_eco_001",
+    ...overrides
+  };
+}
+
+function templateAssignmentLmsIntegrationRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    config: {
+      name: "Canvas Northview"
+    },
+    external_key: "lms_canvas_northview",
+    integration_uuid: legacyIdToUuid("enterprise_integration", "lms_canvas_northview"),
+    provider_key: "canvas",
+    status: "connected",
+    ...overrides
+  };
 }
 
 function templateGovernanceOrganizationUnitRow(overrides: QueryResultRow = {}): QueryResultRow {
@@ -4181,6 +4314,10 @@ function fakePostgresClient(input: {
   failStudentAssignmentsSelect?: boolean;
   failStudentAssignmentsStudentSelect?: boolean;
   failSupportSlaSelect?: boolean;
+  failTemplateAssignmentInsert?: boolean;
+  failTemplateAssignmentPolicyDecisionInsert?: boolean;
+  failTemplateAssignmentResourceInsert?: boolean;
+  failTemplateAssignmentTemplateUpdate?: boolean;
   failTemplateGovernanceUpdate?: boolean;
   failTemplateRollbackUpdate?: boolean;
   failTemplateUseUpdate?: boolean;
@@ -4315,6 +4452,14 @@ function fakePostgresClient(input: {
   studentAssignmentRows?: QueryResultRow[];
   studentAssignmentStudentRows?: QueryResultRow[];
   supportRows?: QueryResultRow[];
+  templateAssignmentClassroomRows?: QueryResultRow[];
+  templateAssignmentConnectedLmsIntegrationRows?: QueryResultRow[];
+  templateAssignmentCurriculumStandardRows?: QueryResultRow[];
+  templateAssignmentInsertRows?: QueryResultRow[];
+  templateAssignmentRequestedLmsIntegrationRows?: QueryResultRow[];
+  templateAssignmentResourceInsertRows?: QueryResultRow[];
+  templateAssignmentRows?: QueryResultRow[];
+  templateAssignmentTemplateUpdateRows?: QueryResultRow[];
   templateGovernanceOrganizationUnitRows?: QueryResultRow[];
   templateGovernanceRows?: QueryResultRow[];
   templateGovernanceUpdateRows?: QueryResultRow[];
@@ -4634,7 +4779,8 @@ function fakePostgresClient(input: {
 
       if (
         input.failGeneratedResourcesSelect &&
-        text.includes("FROM enterprise_resources resources")
+        text.includes("FROM enterprise_resources resources") &&
+        !text.includes("INSERT INTO enterprise_resources")
       ) {
         throw new Error("simulated generated resources read-model failure");
       }
@@ -4811,6 +4957,27 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failTemplateAssignmentPolicyDecisionInsert &&
+        text.includes("INSERT INTO enterprise_policy_decisions")
+      ) {
+        throw new Error("simulated template assignment policy decision insert failure");
+      }
+
+      if (
+        input.failTemplateAssignmentResourceInsert &&
+        text.includes("INSERT INTO enterprise_resources")
+      ) {
+        throw new Error("simulated template assignment resource insert failure");
+      }
+
+      if (
+        input.failTemplateAssignmentInsert &&
+        text.includes("INSERT INTO enterprise_assignments")
+      ) {
+        throw new Error("simulated template assignment insert failure");
+      }
+
+      if (
         input.failApprovalSubmissionPolicyDecisionInsert &&
         text.includes("INSERT INTO enterprise_policy_decisions")
       ) {
@@ -4967,6 +5134,15 @@ function fakePostgresClient(input: {
         text.includes("current_version = $5")
       ) {
         throw new Error("simulated template governance update failure");
+      }
+
+      if (
+        input.failTemplateAssignmentTemplateUpdate &&
+        text.includes("UPDATE enterprise_resource_templates templates") &&
+        text.includes("template = $3::jsonb") &&
+        text.includes("updated_at = $4::timestamptz")
+      ) {
+        throw new Error("simulated template assignment template update failure");
       }
 
       if (
@@ -5334,7 +5510,9 @@ function fakePostgresClient(input: {
       if (
         input.failSnapshotIntegrationsCoreSelect &&
         text.includes("FROM enterprise_integrations") &&
-        text.includes("integration_type = 'lms'")
+        text.includes("integration_type = 'lms'") &&
+        !text.includes("integrations.external_key = $2") &&
+        !text.includes("integrations.status = 'connected'")
       ) {
         throw new Error("simulated snapshot integrations core failure");
       }
@@ -6189,7 +6367,9 @@ function fakePostgresClient(input: {
 
       if (
         text.includes("FROM enterprise_integrations") &&
-        text.includes("integration_type = 'lms'")
+        text.includes("integration_type = 'lms'") &&
+        !text.includes("integrations.external_key = $2") &&
+        !text.includes("integrations.status = 'connected'")
       ) {
         return {
           rows: input.snapshotIntegrationRows ?? []
@@ -6430,11 +6610,89 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows:
+            input.templateAssignmentRows ??
             input.templateRollbackRows ??
             input.templateVersionRows ??
             input.templateUseRows ??
             input.templateGovernanceRows ??
             []
+        };
+      }
+
+      if (
+        text.includes("SELECT settings") &&
+        text.includes("FROM enterprise_tenants") &&
+        !text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.launchOperationsPolicyRows ?? [
+            {
+              settings: {
+                securityPolicy: {
+                  allowStudentSelfAccess: true,
+                  requireApprovalBeforeSharing: true
+                }
+              }
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_classrooms classrooms") &&
+        text.includes("FOR UPDATE OF classrooms")
+      ) {
+        return {
+          rows: input.templateAssignmentClassroomRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'curriculum_standard'") &&
+        text.includes("external_key = ANY($2::text[])")
+      ) {
+        return {
+          rows: input.templateAssignmentCurriculumStandardRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_integrations integrations") &&
+        text.includes("integration_type = 'lms'") &&
+        text.includes("external_key = $2")
+      ) {
+        return {
+          rows: input.templateAssignmentRequestedLmsIntegrationRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_integrations integrations") &&
+        text.includes("integration_type = 'lms'") &&
+        text.includes("status = 'connected'")
+      ) {
+        return {
+          rows: input.templateAssignmentConnectedLmsIntegrationRows ?? []
+        };
+      }
+
+      if (text.includes("INSERT INTO enterprise_resources")) {
+        return {
+          rows: input.templateAssignmentResourceInsertRows ?? [
+            {
+              id: values?.[0]
+            }
+          ]
+        };
+      }
+
+      if (text.includes("INSERT INTO enterprise_assignments")) {
+        return {
+          rows: input.templateAssignmentInsertRows ?? [
+            {
+              external_key: values?.[2]
+            }
+          ]
         };
       }
 
@@ -6474,7 +6732,10 @@ function fakePostgresClient(input: {
         text.includes("updated_at = $4::timestamptz")
       ) {
         return {
-          rows: input.templateUseUpdateRows ?? [{ external_key: values?.[1] }]
+          rows:
+            input.templateAssignmentTemplateUpdateRows ??
+            input.templateUseUpdateRows ??
+            [{ external_key: values?.[1] }]
         };
       }
 
@@ -36206,6 +36467,530 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker template assignment writes disabled by default", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/assign", {
+        body: JSON.stringify(templateAssignmentRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_template_assignment_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects secret-shaped Worker template assignment bodies before PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/assign", {
+        body: JSON.stringify(templateAssignmentRequestBody({
+          webhookSecret: "should-not-cross-boundary"
+        })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templateAssignmentPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires assignment.create before Worker template assignment writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/assign", {
+        body: JSON.stringify(templateAssignmentRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templateAssignmentPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "assignment.create"
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_assignments"))).toBe(false);
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+  });
+
+  it("rejects Worker template assignment for teachers outside their classroom", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "teacher_northview_001"
+    });
+    const fakeClient = fakePostgresClient({
+      sessionRows: [
+        {
+          ...sessionAuthorityRow({
+            organizationUnitId: "org_school_northview_elementary",
+            proof: sessionProof,
+            roles: ["teacher"]
+          }),
+          user_name: "Northview Teacher"
+        }
+      ],
+      templateAssignmentClassroomRows: [
+        templateAssignmentClassroomRow({
+          teacher_external_key: "teacher_other_classroom"
+        })
+      ],
+      templateAssignmentRows: [
+        templateAssignmentTemplateRow()
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/assign", {
+        body: JSON.stringify(templateAssignmentRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templateAssignmentPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "teacher_classroom_scope_denied",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_resources"))).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_assignments"))).toBe(false);
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+  });
+
+  it("creates Worker template assignments through Hyperdrive with resource, assignment, template, policy, and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T19:00:00.000Z";
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_template_assignment_audit_hash"
+        }
+      ],
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "org_school_northview_elementary",
+          proof: sessionProof,
+          roles: ["school_admin"]
+        })
+      ],
+      templateAssignmentClassroomRows: [
+        templateAssignmentClassroomRow()
+      ],
+      templateAssignmentCurriculumStandardRows: [
+        templateAssignmentCurriculumStandardRow()
+      ],
+      templateAssignmentRequestedLmsIntegrationRows: [
+        templateAssignmentLmsIntegrationRow()
+      ],
+      templateAssignmentRows: [
+        templateAssignmentTemplateRow()
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/assign", {
+        body: JSON.stringify(templateAssignmentRequestBody({
+          lmsIntegrationId: "lms_canvas_northview",
+          publishImmediately: true,
+          syncToLms: true
+        })),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-template-assignment",
+          "X-Digentra-Request-Id": "req_template_assignment_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templateAssignmentPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        assignment: Record<string, unknown>;
+        blockers: string[];
+        status: string;
+        template: Record<string, unknown>;
+        warnings: string[];
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const policyDecisionInsert = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_policy_decisions")
+    );
+    const resourceInsert = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_resources")
+    );
+    const assignmentInsert = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_assignments")
+    );
+    const templateUpdate = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_resource_templates templates") &&
+      call.text.includes("template = $3::jsonb") &&
+      call.text.includes("updated_at = $4::timestamptz")
+    );
+    const auditActions = calls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
+      .map((call) => call.values?.[5]);
+    const assignmentId = String(body.result.assignment.id);
+    const resourceInput = resourceInsert?.values?.[9] as Record<string, unknown>;
+    const resourceContent = resourceInsert?.values?.[10] as Record<string, unknown>;
+    const assignmentSettings = assignmentInsert?.values?.[10] as Record<string, unknown>;
+    const assignmentLegacy = assignmentSettings.legacyAssignment as Record<string, unknown>;
+    const templatePayload = templateUpdate?.values?.[2] as Record<string, unknown>;
+
+    expect(response.status).toBe(201);
+    expect(body.success).toBe(true);
+    expect(body.result.status).toBe("created");
+    expect(body.result.blockers).toEqual([]);
+    expect(body.result.assignment).toMatchObject({
+      classroomId: "classroom_5a",
+      deliveryStatus: "delivered",
+      lmsIntegrationId: "lms_canvas_northview",
+      lmsName: "Canvas Northview",
+      lmsSyncStatus: "synced",
+      policyDecisionId: expect.stringMatching(/^policy_decision_/),
+      sourceTemplateId: "template_001",
+      sourceTemplateVersionId: "template_001_v2",
+      status: "assigned",
+      studentVisible: true,
+      tenantId: "tenant_northview",
+      title: "Ecosystem Field Assignment"
+    });
+    expect(assignmentId).toMatch(/^assign_1782414000000_[a-f0-9]{8}$/);
+    expect(body.result.template).toMatchObject({
+      id: "template_001",
+      lastAssignedAt: now,
+      lastAssignedByName: "Northview Admin",
+      lastAssignedClassroomId: "classroom_5a",
+      usageCount: 3
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain("organizationUnitParentId");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "assignment.create"
+    ]);
+    expect(calls.some((call) =>
+      call.text.includes("FROM enterprise_resource_templates templates") &&
+      call.text.includes("FOR UPDATE OF templates") &&
+      call.values?.[1] === "template_001"
+    )).toBe(true);
+    expect(calls.some((call) =>
+      call.text.includes("FROM enterprise_classrooms classrooms") &&
+      call.text.includes("FOR UPDATE OF classrooms") &&
+      call.values?.[1] === "classroom_5a"
+    )).toBe(true);
+    expect(policyDecisionInsert?.values?.[5]).toBe("assignment.create");
+    expect(policyDecisionInsert?.values?.[6]).toBe("allow");
+    expect(policyDecisionInsert?.values?.[9]).toMatchObject({
+      allowed: true,
+      entityId: "template_001",
+      entityType: "template",
+      requiresApproval: false
+    });
+    expect(resourceInsert?.values?.slice(1, 9)).toEqual([
+      expectedTenantUuid,
+      expect.stringContaining(`${assignmentId}`),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "template_001",
+      "Ecosystem Investigation",
+      "worksheet",
+      "science",
+      "Grade 5"
+    ]);
+    expect(resourceInput).toMatchObject({
+      gradeLevel: "Grade 5",
+      resourceType: "worksheet",
+      subject: "science",
+      topic: "Ecosystem investigation"
+    });
+    expect(resourceContent).toMatchObject({
+      createdAt: now,
+      id: expect.stringContaining(`${assignmentId}`),
+      source: `assignment:${assignmentId}`,
+      title: "Ecosystem Investigation"
+    });
+    expect(assignmentInsert?.values?.slice(1, 10)).toEqual([
+      expectedTenantUuid,
+      assignmentId,
+      resourceInsert?.values?.[0],
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      legacyIdToUuid("enterprise_organization_unit", "org_school_northview_elementary"),
+      "Ecosystem Field Assignment",
+      "assigned",
+      "delivered",
+      "2026-07-20T09:00:00.000Z"
+    ]);
+    expect(assignmentSettings).toMatchObject({
+      approvalId: "approval_template_001",
+      approvalStatus: "approved",
+      classroomId: "classroom_5a",
+      policyDecisionId: body.result.assignment.policyDecisionId,
+      standardIds: ["standard_eco_001"],
+      studentCompletionRate: 0,
+      studentVisible: true
+    });
+    expect(assignmentSettings.lms).toMatchObject({
+      externalUrl: `https://classroom.example.digentra.local/assignments/${assignmentId}`,
+      integrationId: "lms_canvas_northview",
+      name: "Canvas Northview",
+      status: "synced",
+      syncedAt: now
+    });
+    expect(assignmentLegacy).toMatchObject({
+      id: assignmentId,
+      sourceTemplateId: "template_001",
+      sourceTemplateVersion: 2,
+      sourceTemplateVersionId: "template_001_v2"
+    });
+    expect(templatePayload).toMatchObject({
+      id: "template_001",
+      lastAssignedAt: now,
+      lastAssignedByName: "Northview Admin",
+      lastAssignedClassroomId: "classroom_5a",
+      lastUsedAt: now,
+      usageCount: 3
+    });
+    expect(auditActions).toEqual([
+      "assignment.lms_synced",
+      "template.assignment.created",
+      "assignment.created"
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("denies high-risk Worker template assignments until curriculum approval", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T19:05:00.000Z";
+    const highRiskTemplateRow = templateAssignmentTemplateRow();
+    const template = highRiskTemplateRow.template as Record<string, unknown>;
+    const resource = template.resource as Record<string, unknown>;
+    highRiskTemplateRow.template = {
+      ...template,
+      sourceApprovalStatus: "pending",
+      resource: {
+        ...resource,
+        governance: {
+          flags: [
+            {
+              message: "Sensitive classroom scenario requires curriculum approval."
+            }
+          ],
+          riskLevel: "high",
+          status: "approved"
+        }
+      }
+    };
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_template_assignment_audit_hash"
+        }
+      ],
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "org_school_northview_elementary",
+          proof: sessionProof,
+          roles: ["school_admin"]
+        })
+      ],
+      templateAssignmentClassroomRows: [
+        templateAssignmentClassroomRow()
+      ],
+      templateAssignmentCurriculumStandardRows: [
+        templateAssignmentCurriculumStandardRow()
+      ],
+      templateAssignmentRows: [
+        highRiskTemplateRow
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/assign", {
+        body: JSON.stringify(templateAssignmentRequestBody({
+          publishImmediately: true
+        })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templateAssignmentPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      error: string;
+      success: boolean;
+    };
+    const policyDecisionInsert = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_policy_decisions")
+    );
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "template_assignment_requires_approval",
+      success: false
+    });
+    expect(policyDecisionInsert?.values?.[6]).toBe("require_approval");
+    expect(policyDecisionInsert?.values?.[9]).toMatchObject({
+      allowed: false,
+      requiresApproval: true
+    });
+    expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_resources"))).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_assignments"))).toBe(false);
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+  });
+
+  it("rolls back Worker template assignment writes when assignment persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failTemplateAssignmentInsert: true,
+      latestAuditHashRows: [
+        {
+          hash: "previous_template_assignment_audit_hash"
+        }
+      ],
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "org_school_northview_elementary",
+          proof: sessionProof,
+          roles: ["school_admin"]
+        })
+      ],
+      templateAssignmentClassroomRows: [
+        templateAssignmentClassroomRow()
+      ],
+      templateAssignmentCurriculumStandardRows: [
+        templateAssignmentCurriculumStandardRow()
+      ],
+      templateAssignmentRows: [
+        templateAssignmentTemplateRow()
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:10:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/assign", {
+        body: JSON.stringify(templateAssignmentRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templateAssignmentPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "template_assignment_unavailable",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_resources"))).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_assignments"))).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text.includes("UPDATE enterprise_resource_templates"))).toBe(false);
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();

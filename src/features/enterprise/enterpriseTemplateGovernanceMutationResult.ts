@@ -1,8 +1,12 @@
 import type {
   AdminNotification,
   ApprovalRequest,
+  Assignment,
+  AssignmentDeliveryReadiness,
   EnterpriseSnapshot,
   ReviewTask,
+  TemplateAssignmentPipelineResult,
+  TemplateAssignmentPipelineStatus,
   TemplateLineageReport,
   TemplateLibraryItem,
   TemplateVersionMutationResult
@@ -29,6 +33,15 @@ export type EnterpriseTemplateRollbackMutationWireResult = {
   lineage?: TemplateLineageReport;
   snapshot?: EnterpriseSnapshot;
   template?: TemplateLibraryItem;
+};
+
+export type EnterpriseTemplateAssignmentMutationWireResult = {
+  assignment?: Assignment;
+  blockers?: string[];
+  snapshot?: EnterpriseSnapshot;
+  status?: TemplateAssignmentPipelineStatus;
+  template?: TemplateLibraryItem;
+  warnings?: string[];
 };
 
 const templateGovernanceAllowedKeys = new Set([
@@ -76,6 +89,43 @@ const templateGovernanceAllowedKeys = new Set([
   "versionCreatedByName",
   "versionHistory",
   "visibility"
+]);
+
+const assignmentAllowedKeys = new Set([
+  "approvalId",
+  "approvalStatus",
+  "averageScore",
+  "classroomId",
+  "closedAt",
+  "deliveredAt",
+  "deliveryNote",
+  "deliveryReadiness",
+  "deliveryStatus",
+  "dueAt",
+  "id",
+  "lastReminderAt",
+  "lmsExternalUrl",
+  "lmsIntegrationId",
+  "lmsName",
+  "lmsSyncStatus",
+  "lmsSyncedAt",
+  "organizationUnitId",
+  "policyDecisionId",
+  "resource",
+  "resourceType",
+  "reviewedCount",
+  "rubric",
+  "sourceTemplateId",
+  "sourceTemplateTitle",
+  "sourceTemplateVersion",
+  "sourceTemplateVersionId",
+  "standardIds",
+  "status",
+  "studentCompletionRate",
+  "studentVisible",
+  "submittedCount",
+  "tenantId",
+  "title"
 ]);
 
 const sensitiveTemplateResultKeyPattern =
@@ -182,6 +232,77 @@ function isTemplateLineageReport(value: unknown): value is TemplateLineageReport
   );
 }
 
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === "string");
+}
+
+function isTemplateAssignmentPipelineStatus(
+  value: unknown
+): value is TemplateAssignmentPipelineStatus {
+  return value === "created" || value === "needs_review" || value === "blocked";
+}
+
+function isAssignmentDeliveryStatus(value: unknown): value is Assignment["deliveryStatus"] {
+  return (
+    value === "not_ready" ||
+    value === "ready" ||
+    value === "delivered" ||
+    value === "closed" ||
+    value === "blocked"
+  );
+}
+
+function isAssignmentStatus(value: unknown): value is Assignment["status"] {
+  return (
+    value === "draft" ||
+    value === "assigned" ||
+    value === "in_progress" ||
+    value === "submitted" ||
+    value === "reviewed" ||
+    value === "closed"
+  );
+}
+
+function isAssignmentDeliveryReadiness(
+  value: unknown
+): value is AssignmentDeliveryReadiness {
+  return (
+    isRecord(value) &&
+    !hasSensitiveKey(value) &&
+    isAssignmentDeliveryStatus(value.status) &&
+    typeof value.studentVisible === "boolean" &&
+    typeof value.resourceReady === "boolean" &&
+    typeof value.approvalReady === "boolean" &&
+    typeof value.lmsReady === "boolean" &&
+    typeof value.dueDateReady === "boolean" &&
+    isStringArray(value.blockers) &&
+    isStringArray(value.warnings) &&
+    isStringArray(value.recommendedActions)
+  );
+}
+
+function isAssignment(value: unknown): value is Assignment {
+  if (!isRecord(value) || hasSensitiveKey(value)) {
+    return false;
+  }
+
+  return (
+    Object.keys(value).every((key) => assignmentAllowedKeys.has(key)) &&
+    typeof value.id === "string" &&
+    typeof value.title === "string" &&
+    typeof value.classroomId === "string" &&
+    typeof value.resourceType === "string" &&
+    typeof value.dueAt === "string" &&
+    isAssignmentStatus(value.status) &&
+    isAssignmentDeliveryStatus(value.deliveryStatus) &&
+    typeof value.studentVisible === "boolean" &&
+    isAssignmentDeliveryReadiness(value.deliveryReadiness) &&
+    typeof value.studentCompletionRate === "number" &&
+    Number.isFinite(value.studentCompletionRate) &&
+    (value.standardIds === undefined || isStringArray(value.standardIds))
+  );
+}
+
 export function hydrateEnterpriseTemplateMutationResult(
   previousSnapshot: EnterpriseSnapshot,
   result: EnterpriseTemplateMutationWireResult
@@ -199,6 +320,61 @@ export function hydrateEnterpriseTemplateMutationResult(
     templates: previousSnapshot.templates.map((template) =>
       template.id === result.template?.id ? result.template : template
     )
+  };
+}
+
+export function hydrateEnterpriseTemplateAssignmentMutationResult(
+  previousSnapshot: EnterpriseSnapshot,
+  result: EnterpriseTemplateAssignmentMutationWireResult
+): TemplateAssignmentPipelineResult {
+  if (
+    isEnterpriseSnapshot(result.snapshot) &&
+    isAssignment(result.assignment) &&
+    isTemplateLibraryItem(result.template) &&
+    isTemplateAssignmentPipelineStatus(result.status) &&
+    isStringArray(result.blockers) &&
+    isStringArray(result.warnings)
+  ) {
+    return {
+      snapshot: result.snapshot,
+      assignment: result.assignment,
+      template: result.template,
+      status: result.status,
+      blockers: result.blockers,
+      warnings: result.warnings
+    };
+  }
+
+  if (
+    !isAssignment(result.assignment) ||
+    !isTemplateLibraryItem(result.template) ||
+    !isTemplateAssignmentPipelineStatus(result.status) ||
+    !isStringArray(result.blockers) ||
+    !isStringArray(result.warnings)
+  ) {
+    throw new Error("Invalid enterprise template assignment mutation result.");
+  }
+
+  const snapshotWithTemplate = hydrateEnterpriseTemplateMutationResult(previousSnapshot, {
+    template: result.template
+  });
+  const snapshot = {
+    ...snapshotWithTemplate,
+    assignments: [
+      result.assignment,
+      ...snapshotWithTemplate.assignments.filter(
+        (assignment) => assignment.id !== result.assignment?.id
+      )
+    ]
+  };
+
+  return {
+    snapshot,
+    assignment: result.assignment,
+    template: result.template,
+    status: result.status,
+    blockers: result.blockers,
+    warnings: result.warnings
   };
 }
 
