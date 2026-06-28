@@ -139,6 +139,25 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `919dbd5` moved
+  `POST /api/enterprise/submissions/:id/review` into the Cloudflare/Hono API
+  Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_ASSIGNMENT_SUBMISSION_REVIEW_WRITE_MODEL=false` in production
+  config, refuses tenant-data Hyperdrive query caching, validates session
+  authority against PostgreSQL `enterprise_sessions`, requires
+  `assignment.review`, locks the submission and assignment authority with
+  `FOR UPDATE`, enforces tenant-wide reviewer or classroom-teacher scope,
+  validates rubric criterion ids and max-score bounds from PostgreSQL
+  assignment settings, persists reviewed/returned feedback into
+  `enterprise_student_submissions`, refreshes assignment submission summary
+  fields in `enterprise_assignments.settings`, appends sealed
+  `assignment.submission.reviewed` audit evidence in the same transaction, and
+  returns a narrow snapshot-less review response for frontend/mobile hydration.
+  The local contract now reports 141 canonical routes, 100 moved routes, and
+  41 missing write routes. Remaining closure is unchanged: no production flag
+  enablement, external Worker deploy, live Hyperdrive probe, or protected live
+  edge/session authority evidence has been captured for this route yet.
+
 - 2026-06-28: Commit `bb8f201` moved
   `POST /api/enterprise/assignments/:id/submissions` into the
   Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by

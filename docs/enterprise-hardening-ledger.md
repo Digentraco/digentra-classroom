@@ -12038,3 +12038,50 @@ context compaction.
   boundary, assignment/student locking and scope guards, snapshot-less
   frontend/mobile hydration, verification evidence, route-count delta, and
   remaining live-edge evidence boundary after context compaction.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/submissions/:id/review` in commit `919dbd5`.
+  The route is production disabled by
+  `ENABLE_WORKER_ASSIGNMENT_SUBMISSION_REVIEW_WRITE_MODEL=false` in Worker
+  config and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache
+  mode, missing Hyperdrive binding, missing tenant header, invalid submission
+  ids, invalid content types, invalid JSON, oversized bodies, invalid/extra body
+  fields, unsafe or oversized feedback text, invalid score/max-score bounds,
+  invalid rubric score arrays, missing session authority, missing
+  `assignment.review`, missing submissions, non-authorized classroom teachers,
+  unknown rubric criteria, and rubric scores above criterion max-score before
+  durable success. The Worker transaction sets `app.tenant_id`, validates the
+  presented session token hash against PostgreSQL `enterprise_sessions`
+  authority, requires `assignment.review`, locks the target submission and
+  assignment with `FOR UPDATE OF submissions, assignments`, derives student,
+  classroom, teacher, and existing reviewer authority from PostgreSQL rows,
+  allows tenant-wide reviewers while limiting teacher actors to their classroom,
+  computes score/max-score/mastery band from PostgreSQL assignment rubric
+  criteria, updates `enterprise_student_submissions` as `reviewed` or
+  `returned`, recomputes submitted/reviewed/average summary metrics from
+  PostgreSQL, writes the refreshed assignment summary back to
+  `enterprise_assignments.settings`, and appends sealed
+  `assignment.submission.reviewed` audit evidence before commit. Permission,
+  scope, submission authority, rubric validation, submission update, assignment
+  summary update, malformed persisted row, and audit failures roll back without
+  leaking the Hyperdrive connection string or token material. The response is
+  intentionally narrow
+  (`{ success, result: { assignmentSummary, submission } }`) and does not return
+  snapshot fallback data. Frontend/mobile hydration now accepts this
+  snapshot-less Worker review response only through the fail-closed
+  student-submission wire hydrator, while full legacy snapshots remain
+  authoritative when returned. Route inventory after this slice: Express API
+  141 total (`GET` 44, write 97); Worker/Hono declarations 104 total;
+  Express-equivalent routes moved 100 total (`GET` 44, write 56); Express
+  remaining 41 total (`GET` 0, write 41). Verification before docs logging:
+  focused `npx vitest run cloudflare/api-worker.test.ts -t "assignment
+  submission review"` passed 6/6 with 655 unrelated tests skipped; focused
+  `npx vitest run cloudflare/api-worker.test.ts -t "assignment submission
+  reviews"` passed 4/4 with 657 unrelated tests skipped; focused `npx vitest
+  run src/features/enterprise/enterpriseStudentSubmissionMutationResult.test.ts`
+  passed 5/5; full `npx vitest run cloudflare/api-worker.test.ts` passed
+  661/661; full `npm run test:unit -- --reporter=dot` passed 393/393 test
+  files and 3092/3092 tests; `npm run typecheck -- --pretty false` passed;
+  `npm run lint -- --max-warnings=0` passed; `npm audit --audit-level=high`
+  reported 0 vulnerabilities; `npm run verify:cloudflare-api-worker` passed
+  7/7; and `git diff --check` passed.

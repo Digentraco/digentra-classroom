@@ -270,7 +270,12 @@ self-access or tenant/classroom scope, insert the matching
 `assignment.submit` policy decision, upsert `enterprise_student_submissions`,
 refresh assignment submission summary fields, and append sealed
 `assignment.submission.created` audit evidence inside one PostgreSQL
-transaction; incident queue reads
+transaction; assignment submission review writes require `assignment.review`,
+lock the submission and assignment rows, enforce tenant-wide reviewer or
+classroom-teacher scope from PostgreSQL authority, validate rubric criteria from
+the assignment settings, update reviewed/returned submission feedback and
+summary fields, and append sealed `assignment.submission.reviewed` audit
+evidence inside one PostgreSQL transaction; incident queue reads
 `record_type = 'enterprise_incident'`, validates tenant/status/severity/category
 and runbook/timeline payload authority before commit, summarizes active,
 resolved, severity, and SLA counts, and requires `implementation.manage`;
