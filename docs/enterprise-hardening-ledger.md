@@ -12131,6 +12131,41 @@ context compaction.
   compaction.
 
 - 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/incidents` in commit `5c50d50`. The route is
+  production disabled by `ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL=false` in
+  Worker config and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive
+  cache mode, missing Hyperdrive binding, missing tenant header, invalid content
+  types, invalid JSON, oversized bodies, invalid/extra body fields,
+  secret-shaped fields, unsupported incident categories/severities/roles, unsafe
+  owner ids, missing session authority, and missing `implementation.manage`
+  before durable success. The Worker transaction sets `app.tenant_id`, validates
+  the presented session token hash against PostgreSQL `enterprise_sessions`
+  authority, resolves an active owner row when supplied, builds enterprise
+  incident notification, runbook, optional launch work-order, and incident
+  payloads, writes `admin_notification`, optional `launch_work_order`, and
+  `enterprise_incident` through the canonical `payload_sha256` operational-record
+  upsert path, appends sealed `incident.work_order.created` and
+  `incident.created` audit evidence, rebuilds the incident queue from
+  PostgreSQL rows plus the committed incident, and returns only the narrow
+  snapshot-less incident/queue/work-order result after commit. Operational
+  insert or audit failure rolls back without leaking the Hyperdrive connection
+  string or token material. Frontend/mobile incident hydration now rejects
+  malformed, cross-tenant, unsupported-status/category/severity, malformed
+  queue, or malformed work-order snapshot-less results before mutating local
+  state, while full legacy snapshots remain authoritative when returned. Route
+  inventory after this slice: Express API 141 total (`GET` 44, write 97);
+  Worker/Hono declarations 107 total; Express-equivalent routes moved 103 total
+  (`GET` 44, write 59); Express remaining 38 total (`GET` 0, write 38).
+  Verification before docs logging: focused `npx vitest run
+  cloudflare/api-worker.test.ts -t "incident creates|incident create"` passed
+  6/6 with 674 unrelated tests skipped; focused `npx vitest run
+  src/features/enterprise/enterpriseIncidentMutationResult.test.ts` passed 3/3;
+  full `npx vitest run cloudflare/api-worker.test.ts` passed 680/680; `npm run
+  typecheck -- --pretty false` passed; `npm run lint` passed; `npm audit
+  --audit-level=moderate` reported 0 vulnerabilities; `npm run
+  verify:cloudflare-api-worker` passed 7/7; and `git diff --check` passed.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
   with `POST /api/enterprise/assignments` in commit `b4010bb`. The route is
   production disabled by `ENABLE_WORKER_ASSIGNMENT_CREATE_WRITE_MODEL=false` in
   Worker config and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive

@@ -131,6 +131,7 @@ The first database-backed Worker migration slices are
 `POST /api/enterprise/classrooms`, and
 `POST /api/enterprise/curriculum/standards`,
 `POST /api/enterprise/workspace-mode`,
+`POST /api/enterprise/incidents`,
 `POST /api/enterprise/assignments`,
 `PUT /api/enterprise/assignments/:id/rubric`, and
 `POST /api/enterprise/assignments/:id/delivery`, and
@@ -337,6 +338,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_AI_OPERATIONS_EVIDENCE_READ_MODEL=false`, and
 `ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL=false`, and
 `ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL=false`, and
+`ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL=false`, and
 `ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL=false`, and
@@ -403,6 +405,24 @@ snapshot-less and narrow
 hydrate it only through a fail-closed frontend/mobile validator that rejects
 malformed, cross-tenant, cross-user, unsupported, or stale-previous-mode results
 instead of trusting stale JSON fallback state.
+
+The `POST /api/enterprise/incidents` Worker write slice follows the same
+disabled-by-default production posture with
+`ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL=false`. When enabled for reviewed
+preview traffic, it rejects unsafe tenant-data Hyperdrive caching, missing
+tenant headers, invalid content types, invalid JSON, oversized or unknown body
+fields, secret-shaped fields, unsupported incident categories/severities/roles,
+unsafe owner identifiers, missing session authority, and missing
+`implementation.manage` before durable success. The PostgreSQL transaction sets
+tenant RLS context, validates session-token authority against
+`enterprise_sessions`, resolves the active owner when supplied, writes the
+`admin_notification`, optional `launch_work_order`, and `enterprise_incident`
+operational records through the canonical payload digest upsert path, appends
+sealed `incident.work_order.created` and `incident.created` audit evidence, and
+returns a narrow snapshot-less incident/queue/work-order result after commit.
+Frontend and mobile hydrate this result only through a fail-closed validator
+that rejects malformed, cross-tenant, unsupported-status, or malformed queue and
+work-order payloads before mutating local state.
 
 The `POST /api/enterprise/assignments` Worker write slice follows the same
 disabled-by-default production posture with
