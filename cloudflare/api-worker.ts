@@ -145,6 +145,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL?: string;
   ENABLE_WORKER_SNAPSHOT_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
+  ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL?: string;
   ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL?: string;
@@ -305,6 +306,7 @@ type ApiWorkerConfig = {
   sessionRevokeWriteModelEnabled: boolean;
   snapshotReadModelEnabled: boolean;
   serviceHealthReadModelEnabled: boolean;
+  idpDirectoryHardeningWriteModelEnabled: boolean;
   sessionTokenAudience: string;
   idpDirectoryReadinessReadModelEnabled: boolean;
   invitationRevokeWriteModelEnabled: boolean;
@@ -844,6 +846,54 @@ type WorkerHardenSsoReadinessInput = {
   organizationUnitId?: string;
   provider?: WorkerSsoProvider;
   staffEmailDomain?: string;
+};
+type WorkerIdpDirectoryAdapter =
+  | "generic_scim"
+  | "google_workspace"
+  | "microsoft_entra"
+  | "okta_scim";
+type WorkerHardenIdpDirectoryReadinessInput = {
+  adminGroup?: string;
+  adapter?: WorkerIdpDirectoryAdapter;
+  organizationUnitId?: string;
+  providerName?: string;
+  staffEmailDomain?: string;
+};
+type WorkerIdpDirectoryUserRow = {
+  email: string;
+  groups: string[];
+  name: string;
+  organizationUnitId?: string;
+  status: "active" | "suspended" | "deprovisioned";
+};
+type WorkerIdentityProviderDirectorySyncRun = {
+  appliedAt?: string;
+  createdAt: string;
+  id: string;
+  issues: Record<string, unknown>[];
+  mode: IdpDirectorySyncMode;
+  providerName: string;
+  requestedById: string;
+  requestedByName: string;
+  status: IdpDirectorySyncRunStatus;
+  summary: {
+    errors: number;
+    sessionsToRevoke: number;
+    skipped: number;
+    staffToCreate: number;
+    staffToDeprovision: number;
+    staffToUpdate: number;
+    usersSeen: number;
+    warnings: number;
+  };
+  tenantId: string;
+  trigger: "manual";
+};
+type WorkerHardenIdpDirectoryReadinessResult = {
+  applyRun?: WorkerIdentityProviderDirectorySyncRun;
+  dryRun: WorkerIdentityProviderDirectorySyncRun;
+  idpDirectoryReadiness: EnterpriseIdpDirectoryReadinessSummary;
+  procurementReadiness: Awaited<ReturnType<typeof readPolicyReadinessEvidencePacketsInTransaction>>["procurementReadiness"];
 };
 type WorkerHardenSsoReadinessResult = {
   mappings: WorkerSsoClaimMapping[];
@@ -4702,6 +4752,12 @@ const idpDirectoryEventStatuses = new Set<IdpDirectoryEventStatus>([
   "dead_letter"
 ]);
 const idpDirectorySyncModes = new Set<IdpDirectorySyncMode>(["dry_run", "apply"]);
+const workerIdpDirectoryAdapters = new Set<WorkerIdpDirectoryAdapter>([
+  "generic_scim",
+  "google_workspace",
+  "microsoft_entra",
+  "okta_scim"
+]);
 const serviceHealthReadModelSql = `
 SELECT external_key, status, title, payload, updated_at
 FROM enterprise_operational_records
@@ -5258,6 +5314,31 @@ ORDER BY
   END,
   updated_at DESC,
   external_key ASC
+`;
+const idpDirectoryHardeningStaffForUpdateSql = `
+SELECT users.id::text AS user_uuid,
+  users.external_key,
+  users.email::text AS email,
+  users.name,
+  users.status,
+  organization_units.external_key AS organization_unit_external_key
+FROM enterprise_users users
+LEFT JOIN enterprise_user_roles roles
+  ON roles.user_id = users.id
+  AND roles.tenant_id = users.tenant_id
+  AND roles.role = 'teacher'
+LEFT JOIN enterprise_organization_units organization_units
+  ON organization_units.id = users.organization_unit_id
+  AND organization_units.tenant_id = users.tenant_id
+  AND organization_units.deleted_at IS NULL
+WHERE users.tenant_id = $1
+  AND users.user_type = 'staff'
+  AND users.deleted_at IS NULL
+  AND users.status IN ('active', 'invited')
+  AND roles.role IS NOT NULL
+ORDER BY users.created_at ASC, users.external_key ASC
+LIMIT 25
+FOR UPDATE OF users
 `;
 const procurementOperationalReadModelSql = `
 SELECT external_key, record_type, status, title, payload, updated_at
@@ -9244,6 +9325,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       false
     ),
     sessionTokenAudience: sessionTokenAudienceFor(env, isProduction),
+    idpDirectoryHardeningWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL,
+      false
+    ),
     idpDirectoryReadinessReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL,
       false
@@ -13980,6 +14065,258 @@ async function hardenSsoReadinessInputFromRequest(
     ...(organizationUnitId ? { organizationUnitId } : {}),
     ...(provider ? { provider } : {}),
     ...(staffEmailDomain ? { staffEmailDomain } : {})
+  };
+}
+
+function workerIdpDirectoryAdapterFromProviderName(
+  providerName: string
+): WorkerIdpDirectoryAdapter {
+  const normalized = providerName.toLowerCase();
+
+  if (normalized.includes("google")) {
+    return "google_workspace";
+  }
+
+  if (
+    normalized.includes("entra") ||
+    normalized.includes("azure") ||
+    normalized.includes("microsoft")
+  ) {
+    return "microsoft_entra";
+  }
+
+  if (normalized.includes("okta")) {
+    return "okta_scim";
+  }
+
+  return "generic_scim";
+}
+
+function workerIdpDirectoryAdapter(value: unknown): WorkerIdpDirectoryAdapter | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (typeof value === "string" && workerIdpDirectoryAdapters.has(value as WorkerIdpDirectoryAdapter)) {
+    return value as WorkerIdpDirectoryAdapter;
+  }
+
+  throw new WorkerAuthorizationError(400, "invalid_request_body");
+}
+
+function workerIdpDirectoryProviderName(value: unknown): string | undefined {
+  const providerName = workerSsoOptionalSafeText(value, 160);
+
+  if (!providerName) {
+    return undefined;
+  }
+
+  if (providerName.length < 3) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return providerName;
+}
+
+async function hardenIdpDirectoryReadinessInputFromRequest(
+  request: Request
+): Promise<WorkerHardenIdpDirectoryReadinessInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = new Set([
+    "adminGroup",
+    "adapter",
+    "organizationUnitId",
+    "providerName",
+    "staffEmailDomain"
+  ]);
+
+  if (Object.keys(parsed).some((key) => !allowedKeys.has(key))) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  assertNoOutboxSecretFields(
+    parsed,
+    () => new WorkerAuthorizationError(400, "invalid_request_body")
+  );
+
+  const adminGroup = workerSsoHardeningAdminGroup(parsed.adminGroup);
+  const adapter = workerIdpDirectoryAdapter(parsed.adapter);
+  const organizationUnitId = workerSsoClaimMappingId(parsed.organizationUnitId);
+  const providerName = workerIdpDirectoryProviderName(parsed.providerName);
+  const staffEmailDomain = workerOptionalSsoDomain(parsed.staffEmailDomain);
+
+  return {
+    ...(adminGroup ? { adminGroup } : {}),
+    ...(adapter ? { adapter } : {}),
+    ...(organizationUnitId ? { organizationUnitId } : {}),
+    ...(providerName ? { providerName } : {}),
+    ...(staffEmailDomain ? { staffEmailDomain } : {})
+  };
+}
+
+function workerIdpDirectoryStaffRowEmail(row: QueryResultRow): string | undefined {
+  const email = nonEmptyString(row.email)?.toLowerCase();
+
+  return email && email.includes("@") ? email : undefined;
+}
+
+function workerIdpDirectoryHardeningUsers(input: {
+  adminGroup: string;
+  organizationUnit?: WorkerSsoClaimMappingOrganizationUnit;
+  staffEmailDomain: string;
+  staffRows: QueryResultRow[];
+}): WorkerIdpDirectoryUserRow[] {
+  const existingStaff = input.staffRows.find((row) =>
+    workerIdpDirectoryStaffRowEmail(row)?.endsWith(`@${input.staffEmailDomain}`)
+  ) ?? input.staffRows[0];
+  const existingStaffEmail = existingStaff ? workerIdpDirectoryStaffRowEmail(existingStaff) : undefined;
+  const existingStaffName = nonEmptyString(existingStaff?.name);
+  const existingStaffOrganizationUnitId =
+    nonEmptyString(existingStaff?.organization_unit_external_key) ??
+    input.organizationUnit?.id;
+  const users: WorkerIdpDirectoryUserRow[] = [
+    {
+      email: `directory.admin@${input.staffEmailDomain}`,
+      groups: [input.adminGroup],
+      name: "Directory Admin",
+      ...(input.organizationUnit?.id ? { organizationUnitId: input.organizationUnit.id } : {}),
+      status: "active"
+    }
+  ];
+
+  if (existingStaffEmail) {
+    users.push({
+      email: existingStaffEmail,
+      groups: ["northview-staff"],
+      name: existingStaffName ?? "Existing staff",
+      ...(existingStaffOrganizationUnitId
+        ? { organizationUnitId: existingStaffOrganizationUnitId }
+        : {}),
+      status: "active"
+    });
+  }
+
+  return users;
+}
+
+function workerIdpDirectorySyncRunId(mode: IdpDirectorySyncMode): string {
+  return `idp_sync_${mode}_${crypto.randomUUID().replace(/-/g, "").slice(0, 24)}`;
+}
+
+function buildWorkerIdpDirectorySyncRun(input: {
+  authority: WorkerSessionAuthority;
+  existingEmails: Set<string>;
+  mode: IdpDirectorySyncMode;
+  nowIso: string;
+  providerName: string;
+  tenantExternalKey: string;
+  users: WorkerIdpDirectoryUserRow[];
+}): WorkerIdentityProviderDirectorySyncRun {
+  const uniqueEmails = new Set(input.users.map((user) => user.email.toLowerCase()));
+  const staffToUpdate = [...uniqueEmails].filter((email) => input.existingEmails.has(email)).length;
+  const staffToCreate = uniqueEmails.size - staffToUpdate;
+  const summary = {
+    errors: 0,
+    sessionsToRevoke: 0,
+    skipped: input.users.length - uniqueEmails.size,
+    staffToCreate,
+    staffToDeprovision: 0,
+    staffToUpdate,
+    usersSeen: input.users.length,
+    warnings: 0
+  };
+
+  return {
+    ...(input.mode === "apply" ? { appliedAt: input.nowIso } : {}),
+    createdAt: input.nowIso,
+    id: workerIdpDirectorySyncRunId(input.mode),
+    issues: [],
+    mode: input.mode,
+    providerName: input.providerName,
+    requestedById: input.authority.userExternalKey,
+    requestedByName: input.authority.userName,
+    status: "completed",
+    summary,
+    tenantId: input.tenantExternalKey,
+    trigger: "manual"
+  };
+}
+
+function workerIdpDirectorySyncRunRecordWrite(input: {
+  occurredAt: string;
+  run: WorkerIdentityProviderDirectorySyncRun;
+}): WorkerOperationalRecordWrite {
+  return {
+    completedAt: input.run.appliedAt ?? input.run.createdAt,
+    externalKey: input.run.id,
+    occurredAt: input.occurredAt,
+    orderIndex: input.run.mode === "apply" ? 0 : 1,
+    payload: {
+      appliedAt: input.run.appliedAt,
+      createdAt: input.run.createdAt,
+      id: input.run.id,
+      issues: input.run.issues,
+      mode: input.run.mode,
+      providerName: input.run.providerName,
+      requestedById: input.run.requestedById,
+      requestedByName: input.run.requestedByName,
+      status: input.run.status,
+      summary: input.run.summary,
+      tenantId: input.run.tenantId,
+      trigger: input.run.trigger
+    },
+    recordType: "idp_directory_sync_run",
+    status: input.run.status,
+    title: `${input.run.providerName} ${input.run.mode} run`
+  };
+}
+
+function workerIdpDirectorySyncRunAuditMetadata(
+  run: WorkerIdentityProviderDirectorySyncRun
+): Record<string, string | number | boolean | null> {
+  return {
+    errors: run.summary.errors,
+    hardening: true,
+    jobId: null,
+    mode: run.mode,
+    providerName: run.providerName,
+    sessionsToRevoke: run.summary.sessionsToRevoke,
+    staffToCreate: run.summary.staffToCreate,
+    staffToDeprovision: run.summary.staffToDeprovision,
+    staffToUpdate: run.summary.staffToUpdate,
+    status: run.status,
+    trigger: run.trigger,
+    usersSeen: run.summary.usersSeen,
+    warnings: run.summary.warnings
   };
 }
 
@@ -53254,6 +53591,192 @@ async function hardenAiSafetyReadinessInPostgres(input: {
   }
 }
 
+async function hardenIdpDirectoryReadinessInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerHardenIdpDirectoryReadinessInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerHardenIdpDirectoryReadinessResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantResult = await client.query(ssoConfigurationForUpdateSql, [
+      tenantUuid,
+      input.tenantExternalKey
+    ]);
+
+    if (!tenantResult.rows[0]) {
+      throw new WorkerAuthorizationError(503, "tenant_identity_configuration_missing");
+    }
+
+    const securityPolicy = tenantSecurityPolicyFromRow(tenantResult.rows[0]);
+    const sso = workerSsoConfigurationOrDefault(tenantResult.rows[0]);
+    const organizationUnit = await resolveWorkerSsoReadinessOrganizationUnit({
+      client,
+      organizationUnitId: input.requestBody.organizationUnitId,
+      tenantUuid
+    });
+    const staffResult = await client.query(idpDirectoryHardeningStaffForUpdateSql, [
+      tenantUuid
+    ]);
+    const providerName =
+      input.requestBody.providerName?.trim() ||
+      `${sso.provider} SCIM`;
+    const adapter =
+      input.requestBody.adapter ??
+      workerIdpDirectoryAdapterFromProviderName(providerName);
+    const staffEmailDomain =
+      input.requestBody.staffEmailDomain ??
+      securityPolicy.allowedEmailDomains[0] ??
+      "northview.edu";
+    const adminGroup = input.requestBody.adminGroup ?? "northview-admins";
+    const users = workerIdpDirectoryHardeningUsers({
+      adminGroup,
+      organizationUnit,
+      staffEmailDomain,
+      staffRows: staffResult.rows
+    });
+    const existingEmails = new Set(
+      staffResult.rows
+        .map(workerIdpDirectoryStaffRowEmail)
+        .filter((email): email is string => Boolean(email))
+    );
+    const nowIso = input.now.toISOString();
+    const dryRun = buildWorkerIdpDirectorySyncRun({
+      authority,
+      existingEmails,
+      mode: "dry_run",
+      nowIso,
+      providerName,
+      tenantExternalKey: input.tenantExternalKey,
+      users
+    });
+    const applyRun = buildWorkerIdpDirectorySyncRun({
+      authority,
+      existingEmails,
+      mode: "apply",
+      nowIso,
+      providerName,
+      tenantExternalKey: input.tenantExternalKey,
+      users
+    });
+
+    for (const run of [dryRun, applyRun]) {
+      await upsertWorkerOperationalRecord({
+        client,
+        organizationUnitUuid: organizationUnit?.uuid ?? null,
+        record: workerIdpDirectorySyncRunRecordWrite({
+          occurredAt: nowIso,
+          run
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "idp.directory_sync.run",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: run.id,
+        entityType: "idp_directory_sync",
+        metadata: {
+          ...workerIdpDirectorySyncRunAuditMetadata(run),
+          adapter
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    const idpDirectoryResult = await client.query(idpDirectoryReadinessSql, [
+      tenantUuid,
+      [...idpDirectoryReadinessRecordTypes]
+    ]);
+    const idpDirectoryReadiness = await buildIdpDirectoryReadinessSummaryFromPostgres({
+      rows: idpDirectoryResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+      authority,
+      client,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      applyRun,
+      dryRun,
+      idpDirectoryReadiness,
+      procurementReadiness: evidencePackets.procurementReadiness
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "idp_directory_hardening_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "idp_directory_hardening_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiEvaluationRegressionReportFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -59555,6 +60078,110 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "idp_directory_readiness_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/security/idp-directory-hardening", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.idpDirectoryHardeningWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_idp_directory_hardening_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await hardenIdpDirectoryReadinessInputFromRequest(c.req.raw);
+      const result = await hardenIdpDirectoryReadinessInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          ...result,
+          snapshot
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "idp_directory_hardening_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "idp_directory_hardening_unavailable",
           requestId,
           success: false
         },

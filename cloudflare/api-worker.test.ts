@@ -111,6 +111,7 @@ const env = {
   ENABLE_WORKER_SESSION_REVOKE_WRITE_MODEL: "false",
   ENABLE_WORKER_SNAPSHOT_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
+  ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL: "false",
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL: "false",
   ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL: "false",
@@ -2136,6 +2137,19 @@ function idpDirectoryReadinessPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function idpDirectoryHardeningPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL: "true",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
     ...overrides
   };
 }
@@ -5359,6 +5373,8 @@ function fakePostgresClient(input: {
   failDataRetentionTenantPolicySelect?: boolean;
   failDataGovernanceHardeningEvidenceSelect?: boolean;
   failDataGovernanceHardeningOperationalUpdate?: boolean;
+  failIdpDirectoryHardeningEvidenceSelect?: boolean;
+  failIdpDirectoryHardeningOperationalInsert?: boolean;
   failDataSubjectRequestCreateAuditInsert?: boolean;
   failDataSubjectRequestCreateOperationalInsert?: boolean;
   failDataSubjectRequestStatusOperationalUpdate?: boolean;
@@ -5582,6 +5598,7 @@ function fakePostgresClient(input: {
   adminNotificationStatusRows?: QueryResultRow[];
   legalPrivacyRows?: QueryResultRow[];
   idpDirectoryReadinessRows?: QueryResultRow[];
+  idpDirectoryHardeningStaffRows?: QueryResultRow[];
   incidentOwnerRows?: QueryResultRow[];
   incidentRows?: QueryResultRow[];
   implementationReadinessRows?: QueryResultRow[];
@@ -6499,6 +6516,14 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failIdpDirectoryHardeningOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "idp_directory_sync_run"
+      ) {
+        throw new Error("simulated IdP directory hardening operational insert failure");
+      }
+
+      if (
         input.failDataSubjectRequestStatusOperationalUpdate &&
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
@@ -7273,6 +7298,26 @@ function fakePostgresClient(input: {
               ),
               type: "district"
             })
+          ]
+        };
+      }
+
+      if (
+        text.includes("SELECT users.id::text AS user_uuid") &&
+        text.includes("users.user_type = 'staff'") &&
+        text.includes("roles.role = 'teacher'") &&
+        text.includes("FOR UPDATE OF users")
+      ) {
+        return {
+          rows: input.idpDirectoryHardeningStaffRows ?? [
+            {
+              email: "ava.teacher@northview.edu",
+              external_key: "user_ava_teacher",
+              name: "Ava Teacher",
+              organization_unit_external_key: "org_school_northview_elementary",
+              status: "active",
+              user_uuid: legacyIdToUuid("enterprise_user", "user_ava_teacher")
+            }
           ]
         };
       }
@@ -8964,6 +9009,14 @@ function fakePostgresClient(input: {
         text.includes("record_type = ANY($2::text[])")
       ) {
         throw new Error("simulated data governance hardening evidence select failure");
+      }
+
+      if (
+        input.failIdpDirectoryHardeningEvidenceSelect &&
+        text.includes("record_type = ANY($2::text[])") &&
+        recordTypes.includes("service_health_check")
+      ) {
+        throw new Error("simulated IdP directory hardening evidence select failure");
       }
 
       if (
@@ -22466,6 +22519,467 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker IdP directory hardening disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-hardening", {
+        body: JSON.stringify({ providerName: "Okta SCIM" }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_idp_directory_hardening_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker IdP directory hardening bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-hardening", {
+        body: JSON.stringify({
+          providerName: "Okta SCIM",
+          webhookSecret: "raw-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryHardeningPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a runtime session before Worker IdP directory hardening opens PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-hardening", {
+        body: JSON.stringify({ providerName: "Okta SCIM" }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryHardeningPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects Worker IdP directory hardening without security.manage permission", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-hardening", {
+        body: JSON.stringify({ providerName: "Okta SCIM" }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryHardeningPreviewEnv(),
+      context()
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(response.status).toBe(403);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["teacher"],
+      "security.manage"
+    ]);
+    expect(sql.some((statement) => statement.includes("FOR UPDATE OF users"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("hardens Worker IdP directory readiness through Hyperdrive with sealed audit and evidence", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T19:10:00.000Z";
+    const writerClient = fakePostgresClient({
+      idpDirectoryReadinessRows: [
+        snapshotIdpDirectorySyncJobOperationalRow({
+          payload: {
+            adapter: "okta_scim",
+            deprovisionMissingUsers: true,
+            enabled: true,
+            frequency: "daily",
+            id: "idp_job_okta_daily",
+            providerName: "Okta SCIM",
+            status: "scheduled",
+            tenantId: "tenant_northview",
+            webhookEnabled: true,
+            webhookSecretConfigured: true
+          }
+        }),
+        sealedIdpDirectoryOperationalRow({
+          externalKey: "idp_apply_from_hardening",
+          payload: {
+            appliedAt: now,
+            createdAt: now,
+            id: "idp_apply_from_hardening",
+            issues: [],
+            mode: "apply",
+            providerName: "Okta SCIM",
+            requestedById: "user_admin",
+            requestedByName: "Northview Admin",
+            status: "completed",
+            summary: {
+              errors: 0,
+              sessionsToRevoke: 0,
+              skipped: 0,
+              staffToCreate: 1,
+              staffToDeprovision: 0,
+              staffToUpdate: 1,
+              usersSeen: 2,
+              warnings: 0
+            },
+            tenantId: "tenant_northview",
+            trigger: "manual"
+          },
+          recordType: "idp_directory_sync_run",
+          status: "completed",
+          updatedAt: now
+        })
+      ],
+      latestAuditHashRows: [{ hash: "previous_idp_directory_hardening_hash" }],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      ssoConfigurationRows: [
+        {
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.edu"],
+              dataRetentionDays: 730,
+              legalHoldEnabled: false
+            },
+            sso: {
+              enforcedForStaff: true,
+              enforcedForStudents: false,
+              provider: "Microsoft Entra ID",
+              status: "connected"
+            }
+          }
+        }
+      ]
+    });
+    const snapshotClient = fakePostgresClient(
+      snapshotResponseRows(sessionProof, {
+        snapshotIdpDirectoryRows: [
+          snapshotIdpDirectorySyncJobOperationalRow(),
+          snapshotIdpDirectorySyncRunOperationalRow({
+            externalKey: "idp_apply_from_hardening",
+            payload: {
+              appliedAt: now,
+              createdAt: now,
+              id: "idp_apply_from_hardening",
+              issues: [],
+              mode: "apply",
+              providerName: "Okta SCIM",
+              requestedById: "user_admin",
+              requestedByName: "Northview Admin",
+              status: "completed",
+              summary: {
+                errors: 0,
+                sessionsToRevoke: 0,
+                skipped: 0,
+                staffToCreate: 1,
+                staffToDeprovision: 0,
+                staffToUpdate: 1,
+                usersSeen: 2,
+                warnings: 0
+              },
+              tenantId: "tenant_northview",
+              trigger: "manual"
+            },
+            status: "completed"
+          }),
+          snapshotIdpDirectoryEventOperationalRow()
+        ]
+      })
+    );
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-hardening", {
+        body: JSON.stringify({
+          adminGroup: "District Admins",
+          providerName: "Okta SCIM",
+          staffEmailDomain: "Northview.edu"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-idp-directory-hardening",
+          "X-Digentra-Request-Id": "req_idp_directory_hardening_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        applyRun?: Record<string, unknown>;
+        dryRun: Record<string, unknown>;
+        idpDirectoryReadiness: Record<string, unknown>;
+        procurementReadiness: Record<string, unknown>;
+        snapshot: { tenant?: Record<string, unknown> };
+      };
+      success: boolean;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const operationalWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "idp_directory_sync_run"
+    );
+    const auditWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log") &&
+      call.values?.[5] === "idp.directory_sync.run"
+    );
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.result.dryRun).toMatchObject({
+      mode: "dry_run",
+      providerName: "Okta SCIM",
+      requestedById: "user_admin",
+      requestedByName: "Northview Admin",
+      status: "completed",
+      summary: {
+        errors: 0,
+        sessionsToRevoke: 0,
+        staffToCreate: 1,
+        staffToDeprovision: 0,
+        staffToUpdate: 1,
+        usersSeen: 2,
+        warnings: 0
+      },
+      tenantId: "tenant_northview",
+      trigger: "manual"
+    });
+    expect(body.result.applyRun).toMatchObject({
+      appliedAt: now,
+      mode: "apply",
+      providerName: "Okta SCIM",
+      status: "completed"
+    });
+    expect(body.result.idpDirectoryReadiness).toMatchObject({
+      latestRunStatus: "completed",
+      status: "ready",
+      tenantId: "tenant_northview"
+    });
+    expect(body.result.procurementReadiness).toMatchObject({ tenantId: "tenant_northview" });
+    expect(body.result.snapshot).toMatchObject({ tenant: { id: "tenant_northview" } });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      1,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      2,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(writerCalls[0]).toEqual({
+      text: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+      values: undefined
+    });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerCalls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(writerCalls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(writerCalls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(writerCalls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(writerSql.some((statement) => statement.includes("SELECT settings"))).toBe(true);
+    expect(writerSql.some((statement) => statement.includes("FOR UPDATE OF users"))).toBe(true);
+    expect(operationalWrites).toHaveLength(2);
+    expect(operationalWrites.map((call) => (call.values?.[15] as Record<string, unknown>).mode)).toEqual([
+      "dry_run",
+      "apply"
+    ]);
+    for (const write of operationalWrites) {
+      const payload = write.values?.[15] as Record<string, unknown>;
+
+      expect(payload).toMatchObject({
+        providerName: "Okta SCIM",
+        requestedById: "user_admin",
+        requestedByName: "Northview Admin",
+        status: "completed",
+        tenantId: "tenant_northview",
+        trigger: "manual"
+      });
+      expect(write.values?.[16]).toBe(operationalRecordPayloadDigest(payload));
+      expect(write.values?.[17]).toBe("canonical-json-sha256-v1");
+    }
+    expect(auditWrites).toHaveLength(2);
+    expect(auditWrites.every((call) =>
+      (call.values?.[10] as Record<string, unknown>).hardening === true
+    )).toBe(true);
+    expect(auditWrites.every((call) =>
+      (call.values?.[10] as Record<string, unknown>).adapter === "okta_scim"
+    )).toBe(true);
+    expect(writerSql.filter((statement) => statement === "BEGIN ISOLATION LEVEL SERIALIZABLE")).toHaveLength(1);
+    expect(writerSql.filter((statement) => statement === "COMMIT")).toHaveLength(1);
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(snapshotClient.calls.some((call) =>
+      call.text.includes("SELECT id::text AS id, external_key, name, status, plan")
+    )).toBe(true);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker IdP directory hardening when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failIdpDirectoryHardeningOperationalInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T19:15:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-hardening", {
+        body: JSON.stringify({ providerName: "Okta SCIM" }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_idp_directory_hardening_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "idp_directory_hardening_unavailable",
+      requestId: "req_idp_directory_hardening_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker IdP directory hardening when evidence hydration fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failIdpDirectoryHardeningEvidenceSelect: true,
+      latestAuditHashRows: [{ hash: "previous_idp_directory_hardening_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T19:20:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-hardening", {
+        body: JSON.stringify({ providerName: "Okta SCIM" }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_idp_directory_hardening_evidence_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "idp_directory_hardening_unavailable",
+      requestId: "req_idp_directory_hardening_evidence_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

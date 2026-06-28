@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 17,
-  movedRoutes: 124,
+  missingWriteRoutes: 16,
+  movedRoutes: 125,
   total: 141,
-  workerDeclarations: 128,
-  workerEffectiveRoutes: 131,
+  workerDeclarations: 129,
+  workerEffectiveRoutes: 132,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 56,
+    POST: 57,
     PUT: 3
   }
 };
@@ -183,6 +183,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/security/access-review-hardening",
   "POST /api/enterprise/security/ai-safety-hardening",
   "POST /api/enterprise/security/data-governance-hardening",
+  "POST /api/enterprise/security/idp-directory-hardening",
   "POST /api/enterprise/security/policy-readiness-hardening",
   "POST /api/enterprise/security/sso-hardening",
   "POST /api/enterprise/security/sso-claim-mappings",
@@ -211,7 +212,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/roster/imports",
   "POST /api/enterprise/roster/sync-jobs",
   "POST /api/enterprise/roster/sync-jobs/:id/run",
-  "POST /api/enterprise/security/idp-directory-hardening",
   "POST /api/enterprise/security/idp-directory-sync",
   "POST /api/enterprise/security/idp-directory-sync/events/:eventId/retry",
   "POST /api/enterprise/security/idp-directory-sync/jobs",
@@ -540,6 +540,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL",
     "ENABLE_WORKER_SNAPSHOT_READ_MODEL",
     "ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL",
+    "ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL",
     "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
     "ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL",
     "ENABLE_WORKER_SSO_HARDENING_WRITE_MODEL",
@@ -665,6 +666,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL !== "false"
@@ -827,6 +829,8 @@ function checkWranglerApiConfig(config) {
       sessionTokenAudience: productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE,
       metricsTokenInPlainVars: productionVars.ENTERPRISE_METRICS_ACCESS_TOKEN !== undefined,
       serviceHealthReadModelEnabled: productionVars.ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL,
+      idpDirectoryHardeningWriteModelEnabled:
+        productionVars.ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL,
       idpDirectoryReadinessReadModelEnabled:
         productionVars.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL,
       invitationCreateWriteModelEnabled:
@@ -1245,6 +1249,13 @@ function checkApiWorkerSource(source) {
     "worker_data_governance_hardening_write_model_route_disabled",
     "data_governance_hardening_write_model_rollback_failed",
     "data_governance_hardening_unavailable",
+    "ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL",
+    "hardenIdpDirectoryReadinessInputFromRequest",
+    "hardenIdpDirectoryReadinessInPostgres",
+    "worker_idp_directory_hardening_write_model_route_disabled",
+    "idp_directory_hardening_write_model_rollback_failed",
+    "idp_directory_hardening_unavailable",
+    "idp.directory_sync.run",
     "ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL",
     "rolePermissionForUpdateSql",
     "rolePermissionsInputFromRequest",
@@ -1495,6 +1506,11 @@ function checkApiWorkerSource(source) {
     "approval_resource_governance_blocked",
     "approval.status.updated",
     "worker_idp_directory_readiness_read_model_route_disabled",
+    "ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL",
+    "hardenIdpDirectoryReadinessInputFromRequest",
+    "hardenIdpDirectoryReadinessInPostgres",
+    "worker_idp_directory_hardening_write_model_route_disabled",
+    "idp_directory_hardening_unavailable",
     "worker_sso_readiness_read_model_route_disabled",
     "ENABLE_WORKER_SSO_WRITE_MODEL",
     "worker_sso_write_model_route_disabled",
@@ -1612,6 +1628,7 @@ function checkApiWorkerSource(source) {
     "SELECT 1::int AS ok",
     "worker_database_readiness_unavailable",
     "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
+    "ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL",
     "ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL",
     "ENABLE_WORKER_SSO_HARDENING_WRITE_MODEL",
     "ENABLE_WORKER_SSO_READINESS_READ_MODEL",
@@ -2501,6 +2518,16 @@ function checkApiWorkerTests(source) {
     "rolls back Worker data governance hardening when evidence hydration fails",
     "simulated data governance hardening operational update failure",
     "simulated data governance hardening evidence select failure",
+    "ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL",
+    "worker_idp_directory_hardening_write_model_route_disabled",
+    "idp_directory_hardening_unavailable",
+    "keeps Worker IdP directory hardening disabled by default in production config",
+    "rejects invalid Worker IdP directory hardening bodies before opening PostgreSQL",
+    "hardens Worker IdP directory readiness through Hyperdrive with sealed audit and evidence",
+    "rolls back Worker IdP directory hardening when operational persistence fails",
+    "rolls back Worker IdP directory hardening when evidence hydration fails",
+    "simulated IdP directory hardening operational insert failure",
+    "simulated IdP directory hardening evidence select failure",
     "ENABLE_WORKER_AI_SAFETY_HARDENING_WRITE_MODEL",
     "worker_ai_safety_hardening_write_model_route_disabled",
     "ai_safety_hardening_unavailable",
