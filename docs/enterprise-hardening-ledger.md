@@ -32,6 +32,17 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Docs commit `ea3af42` records the `0d4f94f` data retention run
+  Worker write-model migration across the Cloudflare production runbook,
+  production readiness gap report, hardening ledger, and security baseline. The
+  ledger now preserves the route, production-disabled feature flag,
+  PostgreSQL/RLS/session-authority behavior, `data.manage` permission boundary,
+  tenant security policy locking, live cutoff summary computation, legal-hold
+  behavior, supported retention cleanup surfaces, append-only audit and policy
+  decision preservation, digest-sealed `data_retention_run` operational
+  persistence, sealed audit evidence, verification evidence, route-count delta,
+  and remaining live-edge evidence boundary after context compaction.
+
 - 2026-06-28: Migrated the data retention run write route into the
   Cloudflare/Hono API Worker in commit `0d4f94f`. `POST
   /api/enterprise/data-governance/retention-runs` is production-disabled by
