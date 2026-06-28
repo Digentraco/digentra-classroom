@@ -31,6 +31,7 @@ import { runLocalStudentSubmissionCreation } from "./enterpriseLocalStudentSubmi
 import { runLocalStudentSubmissionReview } from "./enterpriseLocalSubmissionReview";
 import { runLocalTeacherSeatCreation } from "./enterpriseLocalTeacherSeatCreation";
 import type { EnterpriseClassroomMutationWireResult } from "./enterpriseClassroomMutationResult";
+import type { EnterpriseAssignmentDeliveryMutationWireResult } from "./enterpriseAssignmentDeliveryMutationResult";
 import type { EnterpriseAssignmentRubricMutationWireResult } from "./enterpriseAssignmentRubricMutationResult";
 import type { EnterpriseCurriculumStandardMutationWireResult } from "./enterpriseCurriculumStandardMutationResult";
 import type { EnterpriseStudentMutationWireResult } from "./enterpriseStudentMutationResult";
@@ -174,7 +175,7 @@ export async function retryEnterpriseLmsSyncRun(
 
 export async function updateEnterpriseAssignmentDelivery(
   input: UpdateAssignmentDeliveryInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseAssignmentDeliveryMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalAssignmentDeliveryUpdate({
       input,
@@ -196,7 +197,37 @@ export async function updateEnterpriseAssignmentDelivery(
     }
   );
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await parseEnterpriseJsonPayload(response);
+
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      typeof payload.error === "string"
+        ? payload.error
+        : `Assignment delivery update failed with status ${response.status}.`
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  const result = payload.result;
+
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("assignment" in result) ||
+    !("blockers" in result) ||
+    !("deliveryStatus" in result) ||
+    !("studentVisible" in result) ||
+    !("warnings" in result)
+  ) {
+    throw new EnterpriseApiError(
+      `Assignment delivery update failed with status ${response.status}.`
+    );
+  }
+
+  return result as EnterpriseAssignmentDeliveryMutationWireResult;
 }
 
 export async function upsertEnterpriseAssignmentRubric(

@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 45,
-  movedRoutes: 96,
+  missingWriteRoutes: 44,
+  movedRoutes: 97,
   total: 141,
-  workerDeclarations: 100,
-  workerEffectiveRoutes: 103,
+  workerDeclarations: 101,
+  workerEffectiveRoutes: 104,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 28,
+    POST: 29,
     PUT: 3
   }
 };
@@ -156,6 +156,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/ai/media-assets/:id/quarantine",
   "POST /api/enterprise/ai/outbox-events/dispatch",
   "POST /api/enterprise/ai/outbox-events/:id/retry",
+  "POST /api/enterprise/assignments/:id/delivery",
   "POST /api/enterprise/session-policy-exceptions/:id/status",
   "POST /api/enterprise/sessions/:id/policy-exception-approvals",
   "POST /api/enterprise/sessions/:id/revoke",
@@ -175,7 +176,6 @@ const expectedWorkerOnlyRoutes = [
 const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/adoption/readiness-hardening",
   "POST /api/enterprise/assignments",
-  "POST /api/enterprise/assignments/:id/delivery",
   "POST /api/enterprise/assignments/:id/lms-sync",
   "POST /api/enterprise/assignments/:id/submissions",
   "POST /api/enterprise/auth/accept-invitation",
@@ -533,6 +533,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_SSO_WRITE_MODEL",
     "ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
+    "ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL",
     "ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL",
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
     "ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL",
@@ -637,6 +638,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_SSO_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL !== "false"
@@ -1349,6 +1351,13 @@ function checkApiWorkerSource(source) {
     "permission: \"assignment.create\"",
     "template.assignment.created",
     "assignment.created",
+    "ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL",
+    "worker_assignment_delivery_write_model_route_disabled",
+    "assignmentDeliveryAssignmentForUpdateSql",
+    "assignmentDeliveryUpdateSql",
+    "updateAssignmentDeliveryInPostgres",
+    "permission: \"assignment.create\"",
+    "assignment.delivery.updated",
     "ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL",
     "worker_assignment_rubric_write_model_route_disabled",
     "assignmentRubricAssignmentForUpdateSql",

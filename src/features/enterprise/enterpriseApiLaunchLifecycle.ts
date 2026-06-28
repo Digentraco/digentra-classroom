@@ -40,6 +40,7 @@ import {
   parseEnterpriseSnapshotResponse
 } from "./enterpriseApiResponse";
 import { createLocalAuditLogEntry } from "./enterpriseLocalAuditLogEntry";
+import { hydrateEnterpriseAssignmentDeliveryMutationResult } from "./enterpriseAssignmentDeliveryMutationResult";
 import { updateEnterpriseAssignmentDelivery } from "./enterpriseApiLearning";
 import { hardenEnterpriseLmsReadiness } from "./enterpriseApiLearningReadiness";
 import {
@@ -87,8 +88,20 @@ import type {
   HardenEnterpriseRenewalReadinessResult,
   LaunchApprovalWorkOrderResult,
   LaunchEvidencePacket,
-  SignOffTenantLaunchInput
+  SignOffTenantLaunchInput,
+  UpdateAssignmentDeliveryInput
 } from "./types";
+
+async function updateEnterpriseAssignmentDeliverySnapshot(
+  input: UpdateAssignmentDeliveryInput
+): Promise<EnterpriseSnapshot> {
+  const previousSnapshot = localEnterpriseState.snapshot;
+  const result = await updateEnterpriseAssignmentDelivery(input);
+
+  return "assignment" in result
+    ? hydrateEnterpriseAssignmentDeliveryMutationResult(previousSnapshot, result).snapshot
+    : result;
+}
 
 export async function hardenEnterpriseLaunchReadiness(
   input: HardenEnterpriseLaunchReadinessInput = {}
@@ -177,7 +190,7 @@ export async function hardenEnterpriseAdoptionReadiness(
 
         return result.snapshot;
       },
-      updateAssignmentDelivery: updateEnterpriseAssignmentDelivery,
+      updateAssignmentDelivery: updateEnterpriseAssignmentDeliverySnapshot,
       updateCustomerSuccessMilestone: updateEnterpriseCustomerSuccessMilestone,
       updateTenantSecurityPolicy: updateEnterpriseSecurityPolicy
     });
