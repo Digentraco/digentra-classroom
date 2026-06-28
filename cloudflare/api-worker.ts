@@ -125,6 +125,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL?: string;
+  ENABLE_WORKER_TEMPLATE_PUBLISH_WRITE_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL?: string;
@@ -253,6 +254,7 @@ type ApiWorkerConfig = {
   templateAssignmentWriteModelEnabled: boolean;
   templateGovernanceWriteModelEnabled: boolean;
   templateLineageReadModelEnabled: boolean;
+  templatePublishWriteModelEnabled: boolean;
   templateRollbackWriteModelEnabled: boolean;
   templateUseWriteModelEnabled: boolean;
   templateVersionWriteModelEnabled: boolean;
@@ -966,6 +968,8 @@ type GeneratedResourceRow = QueryResultRow & {
 
 type WorkerTemplateLibraryItem = {
   approved: boolean;
+  approvedVersion?: number;
+  approvedVersionId?: string;
   changeSummary?: string;
   createdAt?: string;
   createdById?: string;
@@ -3326,6 +3330,14 @@ type WorkerTemplateGovernanceInput = {
   reviewDueAt?: string;
   tags?: string[];
   visibility?: TemplateVisibility;
+};
+
+type WorkerTemplatePublishInput = {
+  approvalId: string;
+  gradeBand: string;
+  organizationUnitId?: string;
+  title: string;
+  visibility: TemplateVisibility;
 };
 
 type WorkerTemplateUseInput = {
@@ -6857,6 +6869,69 @@ ORDER BY
   unit.external_key ASC
 LIMIT 1
 `;
+const templatePublishApprovalForUpdateSql = approvalRequestForStatusForUpdateSql;
+const templatePublishDuplicateApprovalForUpdateSql = `
+SELECT templates.external_key
+FROM enterprise_resource_templates templates
+WHERE templates.tenant_id = $1
+  AND templates.deleted_at IS NULL
+  AND (
+    templates.governance->>'sourceApprovalId' = $2
+    OR templates.template->>'sourceApprovalId' = $2
+  )
+FOR UPDATE OF templates
+`;
+const templatePublishOrganizationUnitSql = `
+SELECT unit.external_key, unit.name, unit.status, unit.type,
+  parent.external_key AS parent_external_key
+FROM enterprise_organization_units unit
+LEFT JOIN enterprise_organization_units parent
+  ON parent.id = unit.parent_id
+  AND parent.tenant_id = unit.tenant_id
+  AND parent.deleted_at IS NULL
+WHERE unit.tenant_id = $1
+  AND unit.external_key = $2
+  AND unit.deleted_at IS NULL
+LIMIT 1
+`;
+const templatePublishDefaultDistrictOrganizationUnitSql = `
+SELECT unit.external_key, unit.name, unit.status, unit.type,
+  parent.external_key AS parent_external_key
+FROM enterprise_organization_units unit
+LEFT JOIN enterprise_organization_units parent
+  ON parent.id = unit.parent_id
+  AND parent.tenant_id = unit.tenant_id
+  AND parent.deleted_at IS NULL
+WHERE unit.tenant_id = $1
+  AND unit.type = 'district'
+  AND unit.status <> 'archived'
+  AND unit.deleted_at IS NULL
+ORDER BY unit.created_at ASC, unit.external_key ASC
+LIMIT 1
+`;
+const templatePublishOpenPolicyViolationsSql = `
+SELECT COUNT(*)::int AS open_violation_count
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'policy_violation'
+  AND records.status IN ('open', 'acknowledged')
+  AND records.deleted_at IS NULL
+  AND (
+    records.payload->>'action' = 'template.publish'
+    OR records.payload->>'entityId' = $2
+    OR records.payload->>'approvalId' = $2
+  )
+`;
+const templatePublishInsertSql = `
+INSERT INTO enterprise_resource_templates (
+  id, tenant_id, external_key, owner_user_id, name, visibility,
+  lifecycle_status, current_version, template, governance, created_at,
+  updated_at, deleted_at
+)
+VALUES ($1, $2, $3, $4, $5, $6, 'published', 1, $7::jsonb, $8::jsonb,
+  $9::timestamptz, $9::timestamptz, NULL)
+RETURNING external_key
+`;
 const templateGovernanceTemplateUpdateSql = `
 UPDATE enterprise_resource_templates templates
 SET visibility = $3,
@@ -7585,6 +7660,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     templateLineageReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL,
+      false
+    ),
+    templatePublishWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_TEMPLATE_PUBLISH_WRITE_MODEL,
       false
     ),
     templateRollbackWriteModelEnabled: boolEnabled(
@@ -8818,6 +8897,72 @@ async function templateGovernanceInputFromRequest(
   }
 
   return input;
+}
+
+const templatePublishBodyKeys = new Set([
+  "approvalId",
+  "gradeBand",
+  "organizationUnitId",
+  "title",
+  "visibility"
+]);
+
+async function templatePublishInputFromRequest(
+  request: Request
+): Promise<WorkerTemplatePublishInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  assertApprovalSubmissionKeys(parsed, templatePublishBodyKeys);
+
+  const visibility = nonEmptyString(parsed.visibility);
+
+  if (!visibility || !templateVisibilities.has(visibility as TemplateVisibility)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    approvalId: approvalSubmissionId(parsed.approvalId),
+    gradeBand: approvalSubmissionText({
+      maxLength: 120,
+      value: parsed.gradeBand
+    }),
+    ...(approvalSubmissionOptionalId(parsed.organizationUnitId)
+      ? { organizationUnitId: approvalSubmissionOptionalId(parsed.organizationUnitId) }
+      : {}),
+    title: approvalSubmissionText({
+      maxLength: 180,
+      value: parsed.title
+    }),
+    visibility: visibility as TemplateVisibility
+  };
 }
 
 async function templateUseInputFromRequest(request: Request): Promise<WorkerTemplateUseInput> {
@@ -13553,6 +13698,420 @@ async function syncWorkerTemplateApprovalStatus(input: {
 
   if (!updateResult.rows[0]) {
     throw approvalStatusError(404, "approval_template_not_found");
+  }
+}
+
+function templatePublishPayloadError(
+  status: 400 | 401 | 403 | 404 | 409 | 503,
+  code: string
+): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(status, code);
+}
+
+function approvedTemplatePublishResource(input: {
+  approval: WorkerApprovalRequest;
+  now: Date;
+  requestBody: WorkerTemplatePublishInput;
+  tenantExternalKey: string;
+}): GeneratedResource {
+  if (input.approval.tenantId !== input.tenantExternalKey) {
+    throw templatePublishPayloadError(403, "template_publish_cross_tenant_approval");
+  }
+
+  if (input.approval.status !== "approved") {
+    throw templatePublishPayloadError(409, "template_publish_approval_not_approved");
+  }
+
+  if (input.approval.requestType !== "resource") {
+    throw templatePublishPayloadError(409, "template_publish_approval_type_invalid");
+  }
+
+  let resource: GeneratedResource | undefined;
+
+  try {
+    resource = storedGeneratedResource(input.approval.resource);
+  } catch {
+    throw templatePublishPayloadError(409, "template_publish_approval_resource_invalid");
+  }
+
+  if (!resource) {
+    throw templatePublishPayloadError(409, "template_publish_approval_resource_required");
+  }
+
+  const resourceCreatedAtMs = timestampMs(resource.createdAt);
+
+  if (
+    resourceCreatedAtMs === undefined ||
+    resourceCreatedAtMs > input.now.getTime() + 300_000 ||
+    resource.resourceType !== input.approval.resourceType ||
+    resource.subject !== input.approval.subject
+  ) {
+    throw templatePublishPayloadError(409, "template_publish_approval_resource_invalid");
+  }
+
+  return {
+    ...resource,
+    gradeLevel: input.requestBody.gradeBand
+  };
+}
+
+async function readTemplatePublishOrganizationUnit(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  requestBody: WorkerTemplatePublishInput;
+  approval: WorkerApprovalRequest;
+  tenantUuid: string;
+}): Promise<{ externalKey?: string; name?: string; parentExternalKey?: string }> {
+  if (
+    input.requestBody.visibility === "district" &&
+    !workerHasTenantWideTemplateRole(input.authority)
+  ) {
+    throw templatePublishPayloadError(403, "template_publish_district_visibility_denied");
+  }
+
+  const requestedOrganizationUnitId = input.requestBody.visibility === "district"
+    ? input.requestBody.organizationUnitId
+    : input.requestBody.organizationUnitId ??
+      input.approval.organizationUnitId ??
+      input.authority.organizationUnitId;
+  const result = requestedOrganizationUnitId
+    ? await input.client.query(templatePublishOrganizationUnitSql, [
+        input.tenantUuid,
+        requestedOrganizationUnitId
+      ])
+    : await input.client.query(templatePublishDefaultDistrictOrganizationUnitSql, [
+        input.tenantUuid
+      ]);
+  const row = result.rows[0];
+
+  if (!row) {
+    throw templatePublishPayloadError(404, "template_publish_organization_unit_not_found");
+  }
+
+  const status = nonEmptyString(row.status);
+
+  if (status === "archived") {
+    throw templatePublishPayloadError(409, "template_publish_organization_unit_archived");
+  }
+
+  const organizationUnit = {
+    externalKey: nonEmptyString(row.external_key),
+    name: nonEmptyString(row.name),
+    parentExternalKey: nonEmptyString(row.parent_external_key),
+    type: nonEmptyString(row.type)
+  };
+
+  if (
+    input.requestBody.visibility === "district" &&
+    organizationUnit.type &&
+    organizationUnit.type !== "district"
+  ) {
+    throw templatePublishPayloadError(409, "template_publish_district_organization_unit_required");
+  }
+
+  if (
+    input.requestBody.visibility !== "district" &&
+    !workerHasTenantWideTemplateRole(input.authority) &&
+    organizationUnit.externalKey !== input.authority.organizationUnitId &&
+    organizationUnit.parentExternalKey !== input.authority.organizationUnitId
+  ) {
+    throw templatePublishPayloadError(403, "template_publish_scope_denied");
+  }
+
+  return organizationUnit;
+}
+
+function buildWorkerTemplatePublishPolicyDecision(input: {
+  approval: WorkerApprovalRequest;
+  authority: WorkerSessionAuthority;
+  now: Date;
+  requestId: string;
+  templateId: string;
+  tenantExternalKey: string;
+}): PolicyDecision {
+  return {
+    action: "template.publish",
+    actorId: input.authority.userExternalKey,
+    actorName: input.authority.userName,
+    allowed: true,
+    createdAt: input.now.toISOString(),
+    effect: "allow",
+    entityId: input.templateId,
+    entityType: "template",
+    id: `policy_decision_template_publish_${input.now.getTime()}_${crypto.randomUUID().slice(0, 8)}`,
+    reasons: ["Approved resource can be published as a template."],
+    requestId: input.requestId,
+    requiresApproval: false,
+    ruleIds: [],
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function workerPublishedTemplateFromApproval(input: {
+  approval: WorkerApprovalRequest;
+  authority: WorkerSessionAuthority;
+  now: Date;
+  organizationUnit: { externalKey?: string; name?: string };
+  requestBody: WorkerTemplatePublishInput;
+  resource: GeneratedResource;
+  tenantExternalKey: string;
+}): WorkerTemplateLibraryItem {
+  const nowIso = input.now.toISOString();
+  const templateId = `template_${input.now.getTime()}_${crypto.randomUUID().slice(0, 8)}`;
+  const currentVersionId = templateVersionId(templateId, 1);
+  const tags = Array.from(new Set([
+    input.resource.resourceType,
+    input.resource.subject,
+    input.requestBody.gradeBand
+  ].filter((tag): tag is string => Boolean(tag))));
+
+  return {
+    approved: true,
+    approvedVersion: 1,
+    approvedVersionId: currentVersionId,
+    changeSummary: "Initial approved template publication.",
+    createdAt: nowIso,
+    createdById: input.authority.userExternalKey,
+    createdByName: input.authority.userName,
+    currentVersionApprovalId: input.approval.id,
+    currentVersionApprovalStatus: "approved",
+    currentVersionId,
+    gradeBand: input.requestBody.gradeBand,
+    governanceNote: "Approved through curriculum review.",
+    governanceStatus: "school_safe",
+    id: templateId,
+    lifecycleStatus: "published",
+    organizationUnitId: input.organizationUnit.externalKey,
+    organizationUnitName: input.organizationUnit.name,
+    provenanceSummary: `Approved through review workflow and published by ${input.authority.userName}.`,
+    resource: input.resource,
+    resourceType: input.resource.resourceType,
+    reviewDueAt: new Date(input.now.getTime() + 180 * 24 * 60 * 60 * 1000).toISOString(),
+    sourceApprovalId: input.approval.id,
+    sourceApprovalStatus: "approved",
+    sourceResourceId: input.resource.id,
+    sourceResourceTitle: input.resource.title,
+    standardIds: [],
+    subject: input.resource.subject,
+    tags,
+    tenantId: input.tenantExternalKey,
+    title: input.requestBody.title,
+    usageCount: 0,
+    version: 1,
+    versionCreatedAt: nowIso,
+    versionCreatedById: input.authority.userExternalKey,
+    versionCreatedByName: input.authority.userName,
+    versionHistory: [],
+    visibility: input.requestBody.visibility
+  };
+}
+
+function templatePublishGovernance(template: WorkerTemplateLibraryItem): Record<string, unknown> {
+  return {
+    governanceStatus: "school_safe",
+    sourceApprovalId: template.sourceApprovalId,
+    tags: template.tags
+  };
+}
+
+function templatePublishAuditMetadata(input: {
+  approval: WorkerApprovalRequest;
+  organizationUnitId?: string;
+  policyDecisionId: string;
+  template: WorkerTemplateLibraryItem;
+}): Record<string, string | number | boolean | null> {
+  return {
+    approvalId: input.approval.id,
+    organizationUnitId: input.organizationUnitId ?? null,
+    policyDecisionId: input.policyDecisionId,
+    resourceId: input.template.sourceResourceId ?? null,
+    version: input.template.version,
+    visibility: input.template.visibility
+  };
+}
+
+async function publishTemplateFromApprovalInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerTemplatePublishInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerTemplateLibraryItem> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "template.publish",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const approvalResult = await client.query(templatePublishApprovalForUpdateSql, [
+      tenantUuid,
+      input.requestBody.approvalId
+    ]);
+    const approvalRow = approvalResult.rows[0] as OperationalRecordDigestRow | undefined;
+
+    if (!approvalRow) {
+      throw templatePublishPayloadError(404, "template_publish_approval_not_found");
+    }
+
+    const approval = await approvalRequestFromOperationalRow({
+      approvalId: input.requestBody.approvalId,
+      row: approvalRow,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const resource = approvedTemplatePublishResource({
+      approval,
+      now: input.now,
+      requestBody: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const duplicateResult = await client.query(templatePublishDuplicateApprovalForUpdateSql, [
+      tenantUuid,
+      approval.id
+    ]);
+
+    if (duplicateResult.rows[0]) {
+      throw templatePublishPayloadError(409, "template_publish_duplicate_approval");
+    }
+
+    const policyViolationResult = await client.query(templatePublishOpenPolicyViolationsSql, [
+      tenantUuid,
+      approval.id
+    ]);
+    const openViolationCount = Number(policyViolationResult.rows[0]?.open_violation_count ?? 0);
+
+    if (openViolationCount > 0) {
+      throw templatePublishPayloadError(409, "template_publish_policy_gate_blocked");
+    }
+
+    const organizationUnit = await readTemplatePublishOrganizationUnit({
+      approval,
+      authority,
+      client,
+      requestBody: input.requestBody,
+      tenantUuid
+    });
+    const template = workerPublishedTemplateFromApproval({
+      approval,
+      authority,
+      now: input.now,
+      organizationUnit,
+      requestBody: input.requestBody,
+      resource,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const policyDecision = buildWorkerTemplatePublishPolicyDecision({
+      approval,
+      authority,
+      now: input.now,
+      requestId: input.requestId,
+      templateId: template.id,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await insertWorkerPolicyDecision({
+      authority,
+      client,
+      decision: policyDecision,
+      tenantUuid
+    });
+
+    const governance = templatePublishGovernance(template);
+    const insertResult = await client.query(templatePublishInsertSql, [
+      await workerLegacyIdToUuid("enterprise_template", template.id),
+      tenantUuid,
+      template.id,
+      authority.userUuid,
+      template.title,
+      template.visibility,
+      template,
+      governance,
+      input.now.toISOString()
+    ]);
+
+    if (!insertResult.rows[0]) {
+      throw new Error("template_publish_insert_failed");
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "template.published",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: template.id,
+      entityType: "template",
+      metadata: templatePublishAuditMetadata({
+        approval,
+        organizationUnitId: organizationUnit.externalKey,
+        policyDecisionId: policyDecision.id,
+        template
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return template;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "template_publish_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "template_publish_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
   }
 }
 
@@ -21971,6 +22530,8 @@ function templateLineageTemplateFromRow(
     lifecycleStatus,
     governanceStatus,
     approved: lifecycleStatus === "published",
+    approvedVersion: positiveIntegerFromOptional(storedTemplate.approvedVersion),
+    approvedVersionId: nonEmptyString(storedTemplate.approvedVersionId),
     sourceApprovalId: nonEmptyString(governance.sourceApprovalId ?? storedTemplate.sourceApprovalId),
     sourceApprovalStatus: nonEmptyString(storedTemplate.sourceApprovalStatus),
     currentVersionApprovalId: nonEmptyString(storedTemplate.currentVersionApprovalId),
@@ -42790,6 +43351,108 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "generated_resources_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/templates", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.templatePublishWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_template_publish_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const template = await publishTemplateFromApprovalInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody: await templatePublishInputFromRequest(c.req.raw),
+        requestId,
+        tenantExternalKey
+      });
+      const {
+        organizationUnitParentId: _organizationUnitParentId,
+        ...publicTemplate
+      } = template as WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+
+      return c.json(
+        {
+          result: {
+            template: publicTemplate
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "template_publish_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "template_publish_unavailable",
           requestId,
           success: false
         },

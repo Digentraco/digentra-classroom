@@ -315,11 +315,17 @@ export function hydrateEnterpriseTemplateMutationResult(
     throw new Error("Invalid enterprise template governance mutation result.");
   }
 
+  const templateExists = previousSnapshot.templates.some((template) =>
+    template.id === result.template?.id
+  );
+
   return {
     ...previousSnapshot,
-    templates: previousSnapshot.templates.map((template) =>
-      template.id === result.template?.id ? result.template : template
-    )
+    templates: templateExists
+      ? previousSnapshot.templates.map((template) =>
+          template.id === result.template?.id ? result.template : template
+        )
+      : [result.template, ...previousSnapshot.templates]
   };
 }
 

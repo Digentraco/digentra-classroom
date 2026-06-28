@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 52,
-  movedRoutes: 89,
+  missingWriteRoutes: 51,
+  movedRoutes: 90,
   total: 141,
-  workerDeclarations: 93,
-  workerEffectiveRoutes: 96,
+  workerDeclarations: 94,
+  workerEffectiveRoutes: 97,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 22,
+    POST: 23,
     PUT: 2
   }
 };
@@ -129,6 +129,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/compliance/violations/:id/status",
   "PATCH /api/enterprise/launch-operations-policy",
   "PATCH /api/enterprise/launch-work-orders/:id",
+  "POST /api/enterprise/templates",
   "POST /api/enterprise/templates/:id/assign",
   "POST /api/enterprise/templates/:id/use",
   "POST /api/enterprise/templates/:id/rollback",
@@ -214,7 +215,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/students",
   "POST /api/enterprise/submissions/:id/review",
   "POST /api/enterprise/teacher-seats",
-  "POST /api/enterprise/templates",
   "POST /api/enterprise/workspace-mode",
   "POST /api/generate-resource",
   "PUT /api/enterprise/assignments/:id/rubric"
@@ -533,6 +533,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL",
+    "ENABLE_WORKER_TEMPLATE_PUBLISH_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL",
@@ -631,6 +632,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_TEMPLATE_PUBLISH_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL !== "false"
@@ -761,6 +763,8 @@ function checkWranglerApiConfig(config) {
       templateGovernanceWriteModelEnabled:
         productionVars.ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL,
       templateLineageReadModelEnabled: productionVars.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL,
+      templatePublishWriteModelEnabled:
+        productionVars.ENABLE_WORKER_TEMPLATE_PUBLISH_WRITE_MODEL,
       templateRollbackWriteModelEnabled:
         productionVars.ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL,
       templateUseWriteModelEnabled: productionVars.ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL,
@@ -1272,6 +1276,12 @@ function checkApiWorkerSource(source) {
     "updateTemplateGovernanceInPostgres",
     "permission: \"template.publish\"",
     "template.governance.updated",
+    "ENABLE_WORKER_TEMPLATE_PUBLISH_WRITE_MODEL",
+    "worker_template_publish_write_model_route_disabled",
+    "templatePublishApprovalForUpdateSql",
+    "templatePublishInsertSql",
+    "publishTemplateFromApprovalInPostgres",
+    "template.published",
     "ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL",
     "worker_template_use_write_model_route_disabled",
     "templateUseTemplateUpdateSql",
@@ -1309,6 +1319,7 @@ function checkApiWorkerSource(source) {
     "ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL",
+    "ENABLE_WORKER_TEMPLATE_PUBLISH_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL",

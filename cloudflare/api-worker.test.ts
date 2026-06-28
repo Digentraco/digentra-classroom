@@ -100,6 +100,7 @@ const env = {
   ENABLE_WORKER_TEMPLATE_ASSIGNMENT_WRITE_MODEL: "false",
   ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL: "false",
   ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL: "false",
+  ENABLE_WORKER_TEMPLATE_PUBLISH_WRITE_MODEL: "false",
   ENABLE_WORKER_TEMPLATE_ROLLBACK_WRITE_MODEL: "false",
   ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL: "false",
   ENABLE_WORKER_TEMPLATE_VERSION_WRITE_MODEL: "false",
@@ -1230,6 +1231,18 @@ function templateLineagePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): 
   };
 }
 
+function templatePublishPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_TEMPLATE_PUBLISH_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function templateGovernancePreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -2020,6 +2033,82 @@ function templateAssignmentRequestBody(
   };
 }
 
+function templatePublishRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    approvalId: "approval_template_publish_001",
+    gradeBand: "Grade 5",
+    organizationUnitId: "org_school_northview_elementary",
+    title: "Ecosystem Investigation Template",
+    visibility: "school",
+    ...overrides
+  };
+}
+
+function templatePublishResource(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    createdAt: "2026-06-25T17:30:00.000Z",
+    gradeLevel: "Grade 5",
+    governance: {
+      riskLevel: "low",
+      status: "approved"
+    },
+    id: "resource_ecosystem_review_001",
+    input: {
+      gradeLevel: "Grade 5",
+      resourceType: "worksheet",
+      subject: "science",
+      topic: "Ecosystem investigation"
+    },
+    resourceType: "worksheet",
+    sections: [
+      {
+        heading: "Observe",
+        prompts: ["Identify two energy transfers in the ecosystem."]
+      }
+    ],
+    subject: "science",
+    title: "Ecosystem Investigation",
+    ...overrides
+  };
+}
+
+function templatePublishApprovalRow(overrides: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = overrides.externalKey ?? "approval_template_publish_001";
+  const payload = overrides.payload ?? {
+    id: externalKey,
+    organizationUnitId: "org_school_northview_elementary",
+    organizationUnitName: "Northview Elementary",
+    requestType: "resource",
+    requesterId: "teacher_northview_001",
+    requesterName: "Ava Teacher",
+    resource: templatePublishResource(),
+    resourceType: "worksheet",
+    riskFlags: [],
+    status: overrides.status ?? "approved",
+    subject: "science",
+    submittedAt: "2026-06-25T17:35:00.000Z",
+    tenantId: "tenant_northview",
+    title: "Ecosystem Investigation"
+  };
+
+  return snapshotApprovalOperationalRow({
+    externalKey,
+    payload,
+    status: overrides.status ?? String(payload.status ?? "approved"),
+    tamperDigest: overrides.tamperDigest,
+    title: String(payload.title ?? externalKey)
+  });
+}
+
 function templateGovernanceTemplateRow(overrides: QueryResultRow = {}): QueryResultRow {
   return {
     created_at: new Date("2026-06-20T09:00:00.000Z"),
@@ -2189,6 +2278,7 @@ function templateGovernanceOrganizationUnitRow(overrides: QueryResultRow = {}): 
     name: "Northview Elementary",
     parent_external_key: "org_district_northview",
     status: "active",
+    type: "school",
     ...overrides
   };
 }
@@ -4319,6 +4409,8 @@ function fakePostgresClient(input: {
   failTemplateAssignmentResourceInsert?: boolean;
   failTemplateAssignmentTemplateUpdate?: boolean;
   failTemplateGovernanceUpdate?: boolean;
+  failTemplatePublishInsert?: boolean;
+  failTemplatePublishPolicyDecisionInsert?: boolean;
   failTemplateRollbackUpdate?: boolean;
   failTemplateUseUpdate?: boolean;
   failTemplateVersionOperationalInsert?: boolean;
@@ -4463,6 +4555,11 @@ function fakePostgresClient(input: {
   templateGovernanceOrganizationUnitRows?: QueryResultRow[];
   templateGovernanceRows?: QueryResultRow[];
   templateGovernanceUpdateRows?: QueryResultRow[];
+  templatePublishApprovalRows?: QueryResultRow[];
+  templatePublishDuplicateRows?: QueryResultRow[];
+  templatePublishInsertRows?: QueryResultRow[];
+  templatePublishOrganizationUnitRows?: QueryResultRow[];
+  templatePublishPolicyViolationRows?: QueryResultRow[];
   templateRollbackRows?: QueryResultRow[];
   templateRollbackUpdateRows?: QueryResultRow[];
   templateUseRows?: QueryResultRow[];
@@ -4957,6 +5054,14 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failTemplatePublishPolicyDecisionInsert &&
+        text.includes("INSERT INTO enterprise_policy_decisions") &&
+        values?.[5] === "template.publish"
+      ) {
+        throw new Error("simulated template publish policy decision insert failure");
+      }
+
+      if (
         input.failTemplateAssignmentPolicyDecisionInsert &&
         text.includes("INSERT INTO enterprise_policy_decisions")
       ) {
@@ -5126,6 +5231,13 @@ function fakePostgresClient(input: {
         text.includes("'adminUserIds'")
       ) {
         throw new Error("simulated organization unit update failure");
+      }
+
+      if (
+        input.failTemplatePublishInsert &&
+        text.includes("INSERT INTO enterprise_resource_templates")
+      ) {
+        throw new Error("simulated template publish insert failure");
       }
 
       if (
@@ -6589,7 +6701,30 @@ function fakePostgresClient(input: {
         text.includes("FOR UPDATE")
       ) {
         return {
-          rows: input.approvalStatusApprovalRows ?? []
+          rows: input.templatePublishApprovalRows ?? input.approvalStatusApprovalRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_resource_templates templates") &&
+        text.includes("templates.governance->>'sourceApprovalId' = $2") &&
+        text.includes("FOR UPDATE OF templates")
+      ) {
+        return {
+          rows: input.templatePublishDuplicateRows ?? []
+        };
+      }
+
+      if (
+        text.includes("COUNT(*)::int AS open_violation_count") &&
+        text.includes("record_type = 'policy_violation'")
+      ) {
+        return {
+          rows: input.templatePublishPolicyViolationRows ?? [
+            {
+              open_violation_count: 0
+            }
+          ]
         };
       }
 
@@ -6703,17 +6838,27 @@ function fakePostgresClient(input: {
         !text.includes("FOR UPDATE OF unit")
       ) {
         return {
-          rows: input.templateGovernanceOrganizationUnitRows ?? []
+          rows: input.templatePublishOrganizationUnitRows ?? input.templateGovernanceOrganizationUnitRows ?? []
         };
       }
 
       if (
         text.includes("FROM enterprise_organization_units unit") &&
         text.includes("ORDER BY") &&
-        text.includes("unit.type = 'school'")
+        (text.includes("unit.type = 'school'") || text.includes("unit.type = 'district'"))
       ) {
         return {
-          rows: input.templateGovernanceOrganizationUnitRows ?? []
+          rows: input.templatePublishOrganizationUnitRows ?? input.templateGovernanceOrganizationUnitRows ?? []
+        };
+      }
+
+      if (text.includes("INSERT INTO enterprise_resource_templates")) {
+        return {
+          rows: input.templatePublishInsertRows ?? [
+            {
+              external_key: values?.[2]
+            }
+          ]
         };
       }
 
@@ -36467,6 +36612,463 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker template publish writes disabled by default", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates", {
+        body: JSON.stringify(templatePublishRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_template_publish_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects secret-shaped Worker template publish bodies before PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates", {
+        body: JSON.stringify({
+          ...templatePublishRequestBody(),
+          webhookSecret: "should-not-cross-boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templatePublishPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires DB-backed session authority before Worker template publish writes persist", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates", {
+        body: JSON.stringify(templatePublishRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templatePublishPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires template.publish before Worker template publish writes persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates", {
+        body: JSON.stringify(templatePublishRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templatePublishPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "template.publish"
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_resource_templates"))).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rejects Worker template publish when the approved approval was already used", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["curriculum_lead"] })],
+      templatePublishApprovalRows: [templatePublishApprovalRow()],
+      templatePublishDuplicateRows: [
+        {
+          external_key: "template_existing_from_approval"
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates", {
+        body: JSON.stringify(templatePublishRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templatePublishPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "template_publish_duplicate_approval",
+      success: false
+    });
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("templates.governance->>'sourceApprovalId' = $2") &&
+          call.values?.[1] === "approval_template_publish_001"
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_resource_templates"))).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rejects district-wide Worker template publish for non tenant-wide actors", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "teacher_northview_001"
+    });
+    const fakeClient = fakePostgresClient({
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "org_school_northview_elementary",
+          proof: sessionProof,
+          roles: ["teacher"]
+        })
+      ],
+      templatePublishApprovalRows: [templatePublishApprovalRow()]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates", {
+        body: JSON.stringify(templatePublishRequestBody({
+          visibility: "district"
+        })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templatePublishPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "template_publish_district_visibility_denied",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_resource_templates"))).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("blocks Worker template publish when an open policy violation covers the approval", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["curriculum_lead"] })],
+      templatePublishApprovalRows: [templatePublishApprovalRow()],
+      templatePublishPolicyViolationRows: [
+        {
+          open_violation_count: 1
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates", {
+        body: JSON.stringify(templatePublishRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templatePublishPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "template_publish_policy_gate_blocked",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text.includes("COUNT(*)::int AS open_violation_count"))).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_resource_templates"))).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("publishes Worker templates through Hyperdrive with approval, policy, template, and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T18:00:00.000Z";
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_template_publish_audit_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["curriculum_lead"] })],
+      templatePublishApprovalRows: [templatePublishApprovalRow()],
+      templatePublishOrganizationUnitRows: [
+        templateGovernanceOrganizationUnitRow()
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates", {
+        body: JSON.stringify(templatePublishRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-template-publish",
+          "X-Digentra-Request-Id": "req_template_publish_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templatePublishPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: { template: Record<string, unknown> };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const approvalSelect = calls.find((call) =>
+      call.text.includes("record_type = 'approval_request'") &&
+      call.values?.[1] === "approval_template_publish_001"
+    );
+    const duplicateSelect = calls.find((call) =>
+      call.text.includes("templates.governance->>'sourceApprovalId' = $2")
+    );
+    const policyDecisionInsert = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_policy_decisions") &&
+      call.values?.[5] === "template.publish"
+    );
+    const templateInsert = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_resource_templates")
+    );
+    const insertedTemplate = templateInsert?.values?.[6] as Record<string, unknown>;
+    const insertedGovernance = templateInsert?.values?.[7] as Record<string, unknown>;
+    const auditCall = calls.find((call) => call.text.includes("INSERT INTO enterprise_audit_log"));
+
+    expect(response.status).toBe(201);
+    expect(body).toEqual({
+      result: {
+        template: expect.objectContaining({
+          approved: true,
+          approvedVersion: 1,
+          currentVersionApprovalId: "approval_template_publish_001",
+          currentVersionApprovalStatus: "approved",
+          gradeBand: "Grade 5",
+          governanceStatus: "school_safe",
+          lifecycleStatus: "published",
+          organizationUnitId: "org_school_northview_elementary",
+          organizationUnitName: "Northview Elementary",
+          sourceApprovalId: "approval_template_publish_001",
+          sourceResourceId: "resource_ecosystem_review_001",
+          tenantId: "tenant_northview",
+          title: "Ecosystem Investigation Template",
+          usageCount: 0,
+          version: 1,
+          visibility: "school"
+        })
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain("organizationUnitParentId");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["curriculum_lead"],
+      "template.publish"
+    ]);
+    expect(approvalSelect?.values).toEqual([expectedTenantUuid, "approval_template_publish_001"]);
+    expect(duplicateSelect?.values).toEqual([expectedTenantUuid, "approval_template_publish_001"]);
+    expect(policyDecisionInsert?.values?.[1]).toBe(expectedTenantUuid);
+    expect(policyDecisionInsert?.values?.[5]).toBe("template.publish");
+    expect(templateInsert?.values?.slice(1, 6)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^template_/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "Ecosystem Investigation Template",
+      "school"
+    ]);
+    expect(templateInsert?.values?.[8]).toBe(now);
+    expect(insertedTemplate).toMatchObject({
+      approved: true,
+      approvedVersion: 1,
+      gradeBand: "Grade 5",
+      id: expect.stringMatching(/^template_/),
+      organizationUnitId: "org_school_northview_elementary",
+      resource: expect.objectContaining({
+        id: "resource_ecosystem_review_001",
+        gradeLevel: "Grade 5"
+      }),
+      sourceApprovalId: "approval_template_publish_001",
+      tags: ["worksheet", "science", "Grade 5"],
+      version: 1
+    });
+    expect(insertedTemplate).not.toHaveProperty("organizationUnitParentId");
+    expect(insertedGovernance).toEqual({
+      governanceStatus: "school_safe",
+      sourceApprovalId: "approval_template_publish_001",
+      tags: ["worksheet", "science", "Grade 5"]
+    });
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_template_published_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_template_publish_001",
+      "template.published",
+      "template",
+      expect.stringMatching(/^template_/),
+      null,
+      "unit-template-publish",
+      {
+        approvalId: "approval_template_publish_001",
+        organizationUnitId: "org_school_northview_elementary",
+        policyDecisionId: expect.stringMatching(/^policy_decision_template_publish_/),
+        resourceId: "resource_ecosystem_review_001",
+        version: 1,
+        visibility: "school"
+      },
+      "previous_template_publish_audit_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker template publish when template persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failTemplatePublishInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["curriculum_lead"] })],
+      templatePublishApprovalRows: [templatePublishApprovalRow()],
+      templatePublishOrganizationUnitRows: [
+        templateGovernanceOrganizationUnitRow()
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates", {
+        body: JSON.stringify(templatePublishRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templatePublishPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "template_publish_unavailable",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_resource_templates"))).toBe(true);
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();

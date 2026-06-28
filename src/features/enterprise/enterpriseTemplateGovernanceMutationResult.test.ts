@@ -74,6 +74,33 @@ describe("hydrate enterprise template governance mutation result", () => {
     expect(hydrated.user).toBe(previousSnapshot.user);
   });
 
+  it("prepends snapshot-less Worker template publish mutation results", () => {
+    const previousSnapshot = cloneSnapshot();
+    const template = {
+      ...previousSnapshot.templates[0],
+      approved: true,
+      approvedVersion: 1,
+      approvedVersionId: "template_worker_publish_v1",
+      currentVersionApprovalId: "approval_template_publish_001",
+      currentVersionApprovalStatus: "approved" as const,
+      currentVersionId: "template_worker_publish_v1",
+      id: "template_worker_publish",
+      sourceApprovalId: "approval_template_publish_001",
+      title: "Worker published template",
+      usageCount: 0,
+      version: 1
+    };
+
+    const hydrated = hydrateEnterpriseTemplateMutationResult(previousSnapshot, {
+      template
+    });
+
+    expect(hydrated.templates[0]).toEqual(template);
+    expect(hydrated.templates.length).toBe(previousSnapshot.templates.length + 1);
+    expect(hydrated.tenant).toBe(previousSnapshot.tenant);
+    expect(hydrated.user).toBe(previousSnapshot.user);
+  });
+
   it("rejects malformed or secret-bearing Worker template governance payloads", () => {
     const previousSnapshot = cloneSnapshot();
     const existingTemplate = previousSnapshot.templates[0];
