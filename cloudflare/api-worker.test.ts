@@ -28,6 +28,7 @@ const env = {
   ENABLE_WORKER_ANALYTICS_READ_MODEL: "false",
   ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL: "false",
   ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL: "false",
+  ENABLE_WORKER_TENANT_HEALTH_REVIEW_WRITE_MODEL: "false",
   ENABLE_WORKER_AI_BUDGET_READ_MODEL: "false",
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL: "false",
   ENABLE_WORKER_AI_FAL_WEBHOOK_WRITE_MODEL: "false",
@@ -2193,6 +2194,18 @@ function customerSuccessMilestonePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
+function tenantHealthReviewPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_TENANT_HEALTH_REVIEW_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -4926,6 +4939,48 @@ function customerSuccessPlanOperationalRow(input: {
   });
 }
 
+function tenantHealthOperationalRow(input: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  return sealedUsageOperationalRow({
+    externalKey: input.externalKey ?? "tenant_health",
+    payload: input.payload ?? {
+      daysToRenewal: 37,
+      generatedAt: "2026-06-25T10:00:00.000Z",
+      recommendedActions: ["Complete LMS handoff before renewal evidence review."],
+      renewalAt: "2026-08-01T00:00:00.000Z",
+      score: 68,
+      signals: [
+        {
+          evidence: "2/3 required launch steps are complete.",
+          id: "launch_readiness",
+          label: "Launch readiness",
+          message: "One launch blocker remains.",
+          scoreImpact: -8,
+          status: "watch"
+        },
+        {
+          evidence: "One policy remediation item remains open.",
+          id: "policy_remediation",
+          label: "Policy remediation",
+          message: "Policy remediation evidence is still open.",
+          scoreImpact: -6,
+          status: "risk"
+        }
+      ],
+      status: input.status ?? "at_risk",
+      tenantId: "tenant_northview"
+    },
+    recordType: "tenant_health",
+    status: input.status ?? "at_risk",
+    tamperDigest: input.tamperDigest,
+    title: "Tenant health"
+  });
+}
+
 function fakePostgresClient(input: {
   accessibilityRows?: QueryResultRow[];
   aiBudgetCostPolicyRows?: QueryResultRow[];
@@ -5036,6 +5091,8 @@ function fakePostgresClient(input: {
   failUserRolesInsert?: boolean;
   failCompliancePolicyOperationalUpdate?: boolean;
   failCustomerSuccessMilestoneOperationalUpdate?: boolean;
+  failTenantHealthReviewOperationalUpdate?: boolean;
+  failTenantHealthReviewNotificationUpdate?: boolean;
   failTenantPlanUpdate?: boolean;
   failWorkspaceModeUpdate?: boolean;
   failOrganizationUnitInsert?: boolean;
@@ -5270,6 +5327,7 @@ function fakePostgresClient(input: {
   compliancePolicyRows?: QueryResultRow[];
   compliancePolicyOrganizationUnitCountRows?: QueryResultRow[];
   customerSuccessPlanRows?: QueryResultRow[];
+  tenantHealthRows?: QueryResultRow[];
   tenantPlanRows?: QueryResultRow[];
   tenantExportPolicyUpdateRows?: QueryResultRow[];
   organizationUnitAdminUserCountRows?: QueryResultRow[];
@@ -6044,6 +6102,22 @@ function fakePostgresClient(input: {
         text.includes("payload_sha256")
       ) {
         throw new Error("simulated customer success milestone operational update failure");
+      }
+
+      if (
+        input.failTenantHealthReviewOperationalUpdate &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "tenant_health"
+      ) {
+        throw new Error("simulated tenant health review operational update failure");
+      }
+
+      if (
+        input.failTenantHealthReviewNotificationUpdate &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "admin_notification"
+      ) {
+        throw new Error("simulated tenant health review notification update failure");
       }
 
       if (
@@ -8464,6 +8538,15 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.customerSuccessPlanRows ?? [customerSuccessPlanOperationalRow()]
+        };
+      }
+
+      if (
+        text.includes("record_type = 'tenant_health'") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.tenantHealthRows ?? [tenantHealthOperationalRow()]
         };
       }
 
@@ -15286,6 +15369,421 @@ describe("Cloudflare API Worker", () => {
       error: "compliance_policy_unavailable",
       success: false
     });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("keeps tenant health review writes disabled by default", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/health-review", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_tenant_health_review_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects unsafe tenant health review boundaries before PostgreSQL", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const cacheEnabled = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/health-review", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantHealthReviewPreviewEnv({
+        DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA: "false"
+      }),
+      context()
+    );
+    const missingHyperdrive = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/health-review", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantHealthReviewPreviewEnv({
+        HYPERDRIVE: undefined
+      }),
+      context()
+    );
+    const missingTenant = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/health-review", {
+        method: "POST"
+      }),
+      tenantHealthReviewPreviewEnv(),
+      context()
+    );
+    const invalidBody = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/health-review", {
+        body: JSON.stringify({ unexpected: true }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantHealthReviewPreviewEnv(),
+      context()
+    );
+
+    await expect(cacheEnabled.json()).resolves.toEqual({
+      error: "tenant_data_hyperdrive_cache_must_be_disabled",
+      success: false
+    });
+    await expect(missingHyperdrive.json()).resolves.toEqual({
+      error: "hyperdrive_binding_required",
+      success: false
+    });
+    await expect(missingTenant.json()).resolves.toEqual({
+      error: "tenant_header_required",
+      success: false
+    });
+    await expect(invalidBody.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(cacheEnabled.status).toBe(503);
+    expect(missingHyperdrive.status).toBe(503);
+    expect(missingTenant.status).toBe(400);
+    expect(invalidBody.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a validated session and implementation.manage before tenant health review persists", async () => {
+    const createPostgresClient = vi.fn(() => fakePostgresClient().client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const missingSession = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/health-review", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantHealthReviewPreviewEnv(),
+      context()
+    );
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const permissionWorker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const denied = await permissionWorker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/health-review", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantHealthReviewPreviewEnv(),
+      context()
+    );
+
+    await expect(missingSession.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(missingSession.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+    await expect(denied.json()).resolves.toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(denied.status).toBe(403);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "implementation.manage"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some((call) =>
+        call.text.includes("INSERT INTO enterprise_operational_records")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rejects missing tenant health records before tenant health review persistence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      tenantHealthRows: []
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/health-review", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantHealthReviewPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_health_not_found",
+      success: false
+    });
+    expect(response.status).toBe(404);
+    expect(
+      fakeClient.calls.some((call) =>
+        call.text.includes("INSERT INTO enterprise_operational_records")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rejects malformed tenant health payloads before tenant health review persistence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      tenantHealthRows: [
+        tenantHealthOperationalRow({
+          payload: {
+            daysToRenewal: 37,
+            generatedAt: "2026-06-25T10:00:00.000Z",
+            recommendedActions: [],
+            renewalAt: "2026-08-01T00:00:00.000Z",
+            score: 68,
+            signals: [
+              {
+                id: "launch_readiness",
+                label: "Launch readiness",
+                message: "One launch blocker remains.",
+                status: "watch"
+              }
+            ],
+            status: "at_risk",
+            tenantId: "tenant_northview"
+          }
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/health-review", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantHealthReviewPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toMatchObject({
+      error: "tenant_health_review_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some((call) =>
+        call.text.includes("INSERT INTO enterprise_operational_records")
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("reviews tenant health with operational, notification, and sealed audit evidence", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_tenant_health_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:35:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/health-review", {
+        headers: {
+          "X-Digentra-Request-Id": "req_tenant_health_review",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantHealthReviewPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        adminNotification: Record<string, unknown>;
+        tenantHealth: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const tenantHealthForUpdate = fakeClient.calls.find(
+      (call) =>
+        call.text.includes("record_type = 'tenant_health'") &&
+        call.text.includes("FOR UPDATE")
+    );
+    const operationalWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditWrites = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        adminNotification: {
+          category: "customer_success",
+          entityId: "tenant_northview",
+          entityType: "tenant_health",
+          severity: "warning",
+          status: "unread",
+          title: "Customer health needs attention"
+        },
+        tenantHealth: {
+          reviewedAt: "2026-06-25T11:35:00.000Z",
+          reviewedByName: "Northview Admin",
+          score: 68,
+          status: "at_risk",
+          tenantId: "tenant_northview"
+        }
+      },
+      success: true
+    });
+    expect(tenantHealthForUpdate?.values).toEqual([
+      legacyIdToUuid("enterprise_tenant", "tenant_northview")
+    ]);
+    expect(operationalWrites).toHaveLength(2);
+    expect(operationalWrites[0]?.values?.[3]).toBe("tenant_health");
+    expect(operationalWrites[0]?.values?.[4]).toBe("at_risk");
+    expect(operationalWrites[0]?.values?.[15]).toMatchObject({
+      reviewedAt: "2026-06-25T11:35:00.000Z",
+      reviewedByName: "Northview Admin",
+      signals: [
+        {
+          id: "launch_readiness",
+          scoreImpact: -8
+        },
+        {
+          id: "policy_remediation",
+          scoreImpact: -6
+        }
+      ],
+      status: "at_risk",
+      tenantId: "tenant_northview"
+    });
+    expect(operationalWrites[0]?.values?.[17]).toBe("canonical-json-sha256-v1");
+    expect(operationalWrites[1]?.values?.[3]).toBe("admin_notification");
+    expect(operationalWrites[1]?.values?.[15]).toMatchObject({
+      category: "customer_success",
+      entityId: "tenant_northview",
+      entityType: "tenant_health",
+      severity: "warning",
+      status: "unread"
+    });
+    expect(auditWrites).toHaveLength(1);
+    expect(auditWrites[0]?.values?.[4]).toBe("req_tenant_health_review");
+    expect(auditWrites[0]?.values?.[5]).toBe("tenant.health.reviewed");
+    expect(auditWrites[0]?.values?.[6]).toBe("tenant_health");
+    expect(auditWrites[0]?.values?.[7]).toBe("tenant_northview");
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      daysToRenewal: 37,
+      score: 68,
+      status: "at_risk"
+    });
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(false);
+  });
+
+  it("rolls back tenant health review writes when tenant health persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failTenantHealthReviewOperationalUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:35:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/health-review", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantHealthReviewPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toMatchObject({
+      error: "tenant_health_review_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("rolls back tenant health review writes when notification persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failTenantHealthReviewNotificationUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:35:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/health-review", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantHealthReviewPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toMatchObject({
+      error: "tenant_health_review_unavailable",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("INSERT INTO enterprise_operational_records") &&
+          call.values?.[3] === "tenant_health"
+      )
+    ).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
   });

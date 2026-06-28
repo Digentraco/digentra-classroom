@@ -408,7 +408,7 @@ export async function reviewEnterpriseTenantHealth(): Promise<EnterpriseSnapshot
     headers: enterpriseHeaders(true)
   });
 
-  return parseEnterpriseSnapshotResponse(response);
+  return parseMutationSnapshotOrRefresh(response);
 }
 
 export async function updateEnterpriseCustomerSuccessMilestone(

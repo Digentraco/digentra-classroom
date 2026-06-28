@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 32,
-  movedRoutes: 109,
+  missingWriteRoutes: 31,
+  movedRoutes: 110,
   total: 141,
-  workerDeclarations: 113,
-  workerEffectiveRoutes: 116,
+  workerDeclarations: 114,
+  workerEffectiveRoutes: 117,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 41,
+    POST: 42,
     PUT: 3
   }
 };
@@ -134,6 +134,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/data-governance/retention-runs",
   "POST /api/enterprise/data-governance/subject-requests",
   "POST /api/enterprise/reports/exports",
+  "POST /api/enterprise/customer-success/health-review",
   "POST /api/enterprise/classrooms",
   "POST /api/enterprise/curriculum/standards",
   "POST /api/enterprise/organization-units",
@@ -191,7 +192,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/auth/demo-session",
   "POST /api/enterprise/auth/sso-session",
   "POST /api/enterprise/compliance/violations/work-orders",
-  "POST /api/enterprise/customer-success/health-review",
   "POST /api/enterprise/district-launch-console/actions",
   "POST /api/enterprise/implementation/activate",
   "POST /api/enterprise/implementation/launch-approval-hardening",
@@ -478,6 +478,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_BRANDING_WRITE_MODEL",
     "ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL",
     "ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL",
+    "ENABLE_WORKER_TENANT_HEALTH_REVIEW_WRITE_MODEL",
     "ENABLE_WORKER_AI_BUDGET_READ_MODEL",
     "ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL",
     "ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL",
@@ -592,6 +593,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_BRANDING_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_TENANT_HEALTH_REVIEW_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_AI_JOB_SUBMISSION_WRITE_MODEL !== "false"
@@ -694,6 +696,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL,
       customerSuccessMilestoneWriteModelEnabled:
         productionVars.ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL,
+      tenantHealthReviewWriteModelEnabled:
+        productionVars.ENABLE_WORKER_TENANT_HEALTH_REVIEW_WRITE_MODEL,
       aiBudgetReadModelEnabled: productionVars.ENABLE_WORKER_AI_BUDGET_READ_MODEL,
       aiEvaluationRegressionsReadModelEnabled:
         productionVars.ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL,
@@ -1029,6 +1033,13 @@ function checkApiWorkerSource(source) {
     "worker_customer_success_milestone_write_model_route_disabled",
     "success.milestone.updated",
     "customer_success_milestone_unavailable",
+    "ENABLE_WORKER_TENANT_HEALTH_REVIEW_WRITE_MODEL",
+    "tenantHealthForUpdateSql",
+    "tenantHealthFromRowForUpdate",
+    "reviewTenantHealthInPostgres",
+    "worker_tenant_health_review_write_model_route_disabled",
+    "tenant.health.reviewed",
+    "tenant_health_review_unavailable",
     "/api/enterprise/sessions/:id/revoke",
     "/api/enterprise/sessions/:id/policy-exception-approvals",
     "/api/enterprise/session-policy-exceptions/:id/status",

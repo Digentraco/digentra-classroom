@@ -50,6 +50,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_BRANDING_WRITE_MODEL?: string;
   ENABLE_WORKER_COMPLIANCE_POLICY_WRITE_MODEL?: string;
   ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL?: string;
+  ENABLE_WORKER_TENANT_HEALTH_REVIEW_WRITE_MODEL?: string;
   ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL?: string;
   ENABLE_WORKER_AI_BUDGET_READ_MODEL?: string;
   ENABLE_WORKER_AI_EVALUATION_REGRESSIONS_READ_MODEL?: string;
@@ -220,6 +221,7 @@ type ApiWorkerConfig = {
   compliancePolicyWriteModelEnabled: boolean;
   continuityReadModelEnabled: boolean;
   customerSuccessMilestoneWriteModelEnabled: boolean;
+  tenantHealthReviewWriteModelEnabled: boolean;
   curriculumStandardWriteModelEnabled: boolean;
   dataExportCreateWriteModelEnabled: boolean;
   dataRetentionRunWriteModelEnabled: boolean;
@@ -2253,6 +2255,7 @@ type WorkerTenantHealthSignal = {
   id: string;
   label: string;
   message: string;
+  scoreImpact?: number;
   status: "positive" | "watch" | "risk";
 };
 
@@ -2261,9 +2264,12 @@ type WorkerTenantHealthScore = {
   generatedAt: string;
   recommendedActions: string[];
   renewalAt: string;
+  reviewedAt?: string;
+  reviewedByName?: string;
   score: number;
   signals: WorkerTenantHealthSignal[];
   status: "healthy" | "watch" | "at_risk" | "critical";
+  tenantId?: string;
 };
 
 type WorkerRenewalEvidencePacket = {
@@ -4384,6 +4390,11 @@ const tenantHealthStatuses = new Set<NonNullable<RiskRegisterTenantProfile["tena
   "at_risk",
   "critical"
 ]);
+const tenantHealthSignalStatuses = new Set<WorkerTenantHealthSignal["status"]>([
+  "positive",
+  "watch",
+  "risk"
+]);
 const workerPlanLimitMetrics = new Set<WorkerPlanLimitMetric>([
   "teacher_seats",
   "students",
@@ -5829,6 +5840,18 @@ WHERE records.tenant_id = $1
   AND records.record_type = 'customer_success_plan'
   AND records.deleted_at IS NULL
 ORDER BY records.order_index ASC, records.updated_at DESC, records.external_key ASC
+LIMIT 1
+FOR UPDATE
+`;
+const tenantHealthForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.severity, records.payload, records.payload_sha256,
+  records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'tenant_health'
+  AND records.external_key = 'tenant_health'
+  AND records.deleted_at IS NULL
 LIMIT 1
 FOR UPDATE
 `;
@@ -8646,6 +8669,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     continuityReadModelEnabled: boolEnabled(env.ENABLE_WORKER_CONTINUITY_READ_MODEL, false),
     customerSuccessMilestoneWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_CUSTOMER_SUCCESS_MILESTONE_WRITE_MODEL,
+      false
+    ),
+    tenantHealthReviewWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_TENANT_HEALTH_REVIEW_WRITE_MODEL,
       false
     ),
     curriculumStandardWriteModelEnabled: boolEnabled(
@@ -35455,6 +35482,33 @@ function customerSuccessMilestoneRecordWrite(input: {
   };
 }
 
+function tenantHealthRecordWrite(input: {
+  occurredAt: string;
+  tenantHealth: WorkerTenantHealthScore;
+  tenantExternalKey: string;
+}): WorkerOperationalRecordWrite {
+  return {
+    externalKey: "tenant_health",
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: {
+      ...input.tenantHealth,
+      tenantId: input.tenantExternalKey
+    },
+    recordType: "tenant_health",
+    relatedEntityId: input.tenantExternalKey,
+    relatedEntityType: "tenant",
+    severity:
+      input.tenantHealth.status === "critical"
+        ? "critical"
+        : input.tenantHealth.status === "at_risk"
+          ? "warning"
+          : null,
+    status: input.tenantHealth.status,
+    title: "Tenant health"
+  };
+}
+
 function applyWorkerCustomerSuccessMilestoneUpdate(input: {
   milestone: WorkerCustomerSuccessMilestone;
   now: string;
@@ -35472,6 +35526,61 @@ function applyWorkerCustomerSuccessMilestoneUpdate(input: {
   };
 }
 
+function applyWorkerTenantHealthReview(input: {
+  actorName: string;
+  now: string;
+  tenantHealth: WorkerTenantHealthScore;
+}): WorkerTenantHealthScore {
+  return {
+    ...input.tenantHealth,
+    reviewedAt: input.now,
+    reviewedByName: input.actorName
+  };
+}
+
+async function workerTenantHealthReviewNotification(input: {
+  now: string;
+  tenantExternalKey: string;
+  tenantHealth: WorkerTenantHealthScore;
+}): Promise<WorkerAdminNotification | undefined> {
+  if (
+    input.tenantHealth.status !== "critical" &&
+    input.tenantHealth.status !== "at_risk"
+  ) {
+    return undefined;
+  }
+
+  const idHash = await sha256Hex([
+    input.tenantExternalKey,
+    input.tenantHealth.status,
+    input.tenantHealth.score,
+    input.now
+  ].join(":"));
+
+  return {
+    category: "customer_success",
+    createdAt: input.now,
+    entityId: input.tenantExternalKey,
+    entityType: "tenant_health",
+    id: `notification_tenant_health_${idHash.slice(0, 32)}`,
+    message: `${input.tenantExternalKey} is ${input.tenantHealth.status.replaceAll("_", " ")} with a health score of ${input.tenantHealth.score}.`,
+    severity: input.tenantHealth.status === "critical" ? "critical" : "warning",
+    status: "unread",
+    tenantId: input.tenantExternalKey,
+    title: "Customer health needs attention"
+  };
+}
+
+function tenantHealthReviewAuditMetadata(
+  tenantHealth: WorkerTenantHealthScore
+): Record<string, string | number | boolean | null> {
+  return {
+    daysToRenewal: tenantHealth.daysToRenewal,
+    score: tenantHealth.score,
+    status: tenantHealth.status
+  };
+}
+
 function customerSuccessMilestoneUpdatedAuditMetadata(input: {
   previousMilestone: WorkerCustomerSuccessMilestone;
   request: WorkerCustomerSuccessMilestoneInput;
@@ -35484,6 +35593,146 @@ function customerSuccessMilestoneUpdatedAuditMetadata(input: {
     previousStatus: input.previousMilestone.status,
     status: input.updatedMilestone.status
   };
+}
+
+async function reviewTenantHealthInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  adminNotification?: WorkerAdminNotification;
+  tenantHealth: WorkerTenantHealthScore;
+}> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const tenantHealthResult = await client.query(tenantHealthForUpdateSql, [tenantUuid]);
+    const existingRow = tenantHealthResult.rows[0] as UsageOperationalRecordRow | undefined;
+
+    if (!existingRow) {
+      throw new WorkerAuthorizationError(404, "tenant_health_not_found");
+    }
+
+    const existingHealth = await tenantHealthFromRowForUpdate(
+      existingRow,
+      input.tenantExternalKey
+    );
+    const nowIso = input.now.toISOString();
+    const reviewedHealth = applyWorkerTenantHealthReview({
+      actorName: authority.userName,
+      now: nowIso,
+      tenantHealth: existingHealth
+    });
+    const adminNotification = await workerTenantHealthReviewNotification({
+      now: nowIso,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantHealth: reviewedHealth
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: tenantHealthRecordWrite({
+        occurredAt: nowIso,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantHealth: reviewedHealth
+      }),
+      tenantUuid
+    });
+
+    if (adminNotification) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerAdminNotificationRecordWrite({
+          notification: adminNotification,
+          occurredAt: nowIso
+        }),
+        tenantUuid
+      });
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "tenant.health.reviewed",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.tenantExternalKey,
+      entityType: "tenant_health",
+      metadata: tenantHealthReviewAuditMetadata(reviewedHealth),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      ...(adminNotification ? { adminNotification } : {}),
+      tenantHealth: reviewedHealth
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "tenant_health_review_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "tenant_health_review_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
 }
 
 async function updateCustomerSuccessMilestoneInPostgres(input: {
@@ -39107,6 +39356,93 @@ async function customerSuccessPlanFromRowForUpdate(
     ownerName,
     tenantId: tenantExternalKey,
     updatedAt
+  };
+}
+
+function tenantHealthScoreImpact(value: unknown, context: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < -100 || value > 100) {
+    throw new Error(`invalid_${context}`);
+  }
+
+  return Math.round(value);
+}
+
+function tenantHealthSignalFromPayload(
+  value: unknown,
+  index: number
+): WorkerTenantHealthSignal {
+  if (!isRecord(value)) {
+    throw new Error("invalid_tenant_health_signal");
+  }
+
+  const id = nonEmptyString(value.id);
+  const label = nonEmptyString(value.label);
+  const message = nonEmptyString(value.message);
+  const evidence = nonEmptyString(value.evidence);
+
+  if (!id || !label || !message) {
+    throw new Error("invalid_tenant_health_signal");
+  }
+
+  return {
+    ...(evidence ? { evidence } : {}),
+    id,
+    label,
+    message,
+    scoreImpact: tenantHealthScoreImpact(value.scoreImpact, `tenant_health_signal_${index}_score_impact`),
+    status: enumValue(
+      tenantHealthSignalStatuses,
+      value.status,
+      `tenant_health_signal_${index}_status`
+    )
+  };
+}
+
+async function tenantHealthFromRowForUpdate(
+  row: UsageOperationalRecordRow,
+  tenantExternalKey: string
+): Promise<WorkerTenantHealthScore> {
+  const payload = await verifiedOperationalPayload(row, {
+    recordType: "tenant_health",
+    tenantExternalKey
+  });
+  const status = enumValue(
+    tenantHealthStatuses,
+    payload.status ?? row.status,
+    "tenant_health_status"
+  ) as WorkerTenantHealthScore["status"];
+  const generatedAt = requiredIsoTimestamp(
+    payload.generatedAt ?? row.updated_at,
+    "tenant_health_generated_at"
+  );
+  const renewalAt = requiredIsoTimestamp(payload.renewalAt, "tenant_health_renewal_at");
+  const reviewedAt = isoTimestamp(payload.reviewedAt);
+  const reviewedByName = nonEmptyString(payload.reviewedByName);
+  const signals = Array.isArray(payload.signals)
+    ? payload.signals.map(tenantHealthSignalFromPayload)
+    : undefined;
+  const recommendedActions = stringArray(payload.recommendedActions);
+
+  if (
+    row.external_key !== "tenant_health" ||
+    !signals?.length ||
+    (Boolean(reviewedAt) !== Boolean(reviewedByName)) ||
+    (status !== "healthy" && recommendedActions.length === 0)
+  ) {
+    throw new Error("invalid_tenant_health_payload");
+  }
+
+  return {
+    daysToRenewal: requiredNonNegativeInteger(payload.daysToRenewal, "tenant_health_days_to_renewal"),
+    generatedAt,
+    recommendedActions,
+    renewalAt,
+    ...(reviewedAt ? { reviewedAt } : {}),
+    ...(reviewedByName ? { reviewedByName } : {}),
+    score: tenantHealthScoreImpact(payload.score, "tenant_health_score"),
+    signals,
+    status,
+    tenantId: tenantExternalKey
   };
 }
 
@@ -58643,6 +58979,99 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "compliance_policy_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/customer-success/health-review", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.tenantHealthReviewWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_tenant_health_review_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      await emptyJsonObjectInputFromRequest(c.req.raw);
+      const result = await reviewTenantHealthInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "tenant_health_review_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "tenant_health_review_unavailable",
           requestId,
           success: false
         },
