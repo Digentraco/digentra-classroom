@@ -32,6 +32,38 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the enterprise incident update write route into the
+  Cloudflare/Hono API Worker as IMPL-011 (`c22620b`). `PATCH
+  /api/enterprise/incidents/:incidentId` is now production-disabled by default
+  behind `ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL`, refuses enabled
+  tenant-data Hyperdrive cache, missing Hyperdrive bindings, missing tenant
+  headers, invalid path ids, invalid JSON/content types, unknown fields,
+  mismatched or blank body ids, note-only updates, unsafe owner/runbook ids,
+  unsupported incident status/severity/runbook status values, missing session
+  authority, and missing `implementation.manage` before durable mutation. The
+  Worker transaction sets tenant RLS context, validates the presented session
+  token hash against PostgreSQL `enterprise_sessions`, locks the target
+  `enterprise_incident` operational record with `FOR UPDATE`, verifies its
+  `canonical-json-sha256-v1` payload digest, resolves active owner authority
+  from `enterprise_users`, updates status/severity/owner/runbook/timeline/SLA
+  fields, completes the linked `launch_work_order` when an incident resolves,
+  writes digest-sealed operational records, and appends sealed
+  `incident.runbook_step.updated` plus `incident.updated` audit metadata before
+  commit. Permission failures, malformed bodies, missing incidents, malformed
+  digests, and persistence failures roll back without leaking the Hyperdrive
+  connection string or token material. The frontend incident store now hydrates
+  snapshot-less Worker mutation results from the previous snapshot so a
+  committed write is not turned into a false failure by a follow-up snapshot
+  read. Focused coverage now includes disabled/cache/tenant/body/blank-id/
+  session/permission/success/rollback cases for the route plus frontend
+  hydration coverage; `npm run test:unit -- cloudflare/api-worker.test.ts
+  src/features/enterprise/enterpriseIncidentMutationResult.test.ts` passed
+  521/521, full `npm run test:unit` passed 381 files / 2901 tests, `npm run
+  verify:cloudflare-api-worker` passed with 141 canonical routes, 82 moved
+  routes, and 59 missing write routes, and `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed. No Cloudflare deployment, production flag
+  enablement, live Hyperdrive probe, or external mutation was performed.
+
 - 2026-06-28: Migrated the tenant export policy write route into the
   Cloudflare/Hono API Worker as IMPL-010 (`d1ca380`). `PATCH
   /api/enterprise/export-policy` is now production-disabled by default behind
