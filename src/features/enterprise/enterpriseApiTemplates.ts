@@ -30,6 +30,10 @@ import {
   buildUseTemplateRequestBody
 } from "./enterpriseTemplateGovernanceRequest";
 import {
+  hydrateEnterpriseTemplateGovernanceMutationResult,
+  type EnterpriseTemplateGovernanceMutationWireResult
+} from "./enterpriseTemplateGovernanceMutationResult";
+import {
   buildCreateTemplateVersionRequestBody,
   buildRollbackTemplateVersionRequestBody
 } from "./enterpriseTemplateVersionRequest";
@@ -259,5 +263,24 @@ export async function updateEnterpriseTemplateGovernance(
     }
   );
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await response.clone().json().catch(() => undefined) as
+    | {
+        result?: EnterpriseTemplateGovernanceMutationWireResult;
+        snapshot?: EnterpriseSnapshot;
+        success?: boolean;
+      }
+    | undefined;
+
+  if (payload?.success === true && payload.snapshot) {
+    return parseEnterpriseSnapshotResponse(response);
+  }
+
+  if (payload?.success !== true || !payload.result) {
+    return parseEnterpriseSnapshotResponse(response);
+  }
+
+  return hydrateEnterpriseTemplateGovernanceMutationResult(
+    localEnterpriseState.snapshot,
+    payload.result
+  );
 }

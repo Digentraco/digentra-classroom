@@ -48,16 +48,16 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 57,
-  movedRoutes: 84,
+  missingWriteRoutes: 56,
+  movedRoutes: 85,
   total: 141,
-  workerDeclarations: 88,
-  workerEffectiveRoutes: 91,
+  workerDeclarations: 89,
+  workerEffectiveRoutes: 92,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
-    PATCH: 19,
+    PATCH: 20,
     POST: 18,
     PUT: 2
   }
@@ -122,6 +122,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/organization-units/:id",
   "PATCH /api/enterprise/security-policy",
   "PATCH /api/enterprise/sso",
+  "PATCH /api/enterprise/templates/:id/governance",
   "PATCH /api/enterprise/implementation-checklist/:id",
   "PATCH /api/enterprise/data-governance/subject-requests/:id",
   "PATCH /api/enterprise/curriculum/standards/:id",
@@ -161,7 +162,6 @@ const expectedWorkerOnlyRoutes = [
 ];
 
 const expectedWorkerMissingWriteRoutes = [
-  "PATCH /api/enterprise/templates/:id/governance",
   "POST /api/enterprise/adoption/readiness-hardening",
   "POST /api/enterprise/assignments",
   "POST /api/enterprise/assignments/:id/delivery",
@@ -530,6 +530,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
     "ENABLE_WORKER_SUPPORT_SLA_READ_MODEL",
+    "ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL",
     "ENABLE_WORKER_USAGE_REPORT_READ_MODEL",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
@@ -623,6 +624,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_USAGE_REPORT_READ_MODEL !== "false"
     || productionVars.ENTERPRISE_SESSION_TOKEN_AUDIENCE !== "digentra-classroom-api"
@@ -746,6 +748,8 @@ function checkWranglerApiConfig(config) {
       studentAssignmentsReadModelEnabled:
         productionVars.ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL,
       supportSlaReadModelEnabled: productionVars.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL,
+      templateGovernanceWriteModelEnabled:
+        productionVars.ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL,
       templateLineageReadModelEnabled: productionVars.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL,
       tenantDataCacheDisabled: productionVars.DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA,
       usageReportReadModelEnabled: productionVars.ENABLE_WORKER_USAGE_REPORT_READ_MODEL,
@@ -1241,6 +1245,13 @@ function checkApiWorkerSource(source) {
     "sso_configuration_write_model_failed",
     "sso_configuration_unavailable",
     "sso.updated",
+    "ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL",
+    "worker_template_governance_write_model_route_disabled",
+    "templateGovernanceTemplateForUpdateSql",
+    "templateGovernanceTemplateUpdateSql",
+    "updateTemplateGovernanceInPostgres",
+    "permission: \"template.publish\"",
+    "template.governance.updated",
     "worker_trust_evidence_read_model_route_disabled",
     "ENTERPRISE_METRICS_ACCESS_TOKEN",
     "metrics_access_token_not_configured",
@@ -1250,6 +1261,7 @@ function checkApiWorkerSource(source) {
     "ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL",
     "ENABLE_WORKER_SSO_READINESS_READ_MODEL",
     "ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL",
+    "ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL",
     "ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL",
     "ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL",
     "FROM enterprise_operational_records",

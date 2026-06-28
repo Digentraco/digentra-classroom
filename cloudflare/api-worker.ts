@@ -122,6 +122,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL?: string;
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL?: string;
   ENABLE_WORKER_SUPPORT_SLA_READ_MODEL?: string;
+  ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL?: string;
   ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL?: string;
   ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_USAGE_REPORT_READ_MODEL?: string;
@@ -245,6 +246,7 @@ type ApiWorkerConfig = {
   userDeprovisionWriteModelEnabled: boolean;
   studentAssignmentsReadModelEnabled: boolean;
   supportSlaReadModelEnabled: boolean;
+  templateGovernanceWriteModelEnabled: boolean;
   templateLineageReadModelEnabled: boolean;
   tenantDataHyperdriveCacheDisabled: boolean;
   trustEvidenceReadModelEnabled: boolean;
@@ -3306,6 +3308,16 @@ type WorkerDataSubjectRequest = {
 
 type WorkerDataSubjectRequestStatusInput = {
   status: DataSubjectRequestStatus;
+};
+
+type WorkerTemplateGovernanceInput = {
+  governanceNote?: string;
+  governanceStatus?: TemplateGovernanceStatus;
+  lifecycleStatus?: TemplateLifecycleStatus;
+  organizationUnitId?: string;
+  reviewDueAt?: string;
+  tags?: string[];
+  visibility?: TemplateVisibility;
 };
 
 type ApprovalStatusInput = {
@@ -6667,6 +6679,80 @@ INSERT INTO enterprise_audit_log (
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::inet, $10, $11, $12, $13, $14)
 ON CONFLICT (id) DO NOTHING
 `;
+const templateGovernanceTemplateForUpdateSql = `
+SELECT templates.id::text, templates.external_key,
+  owners.external_key AS owner_external_key,
+  owners.name AS owner_name,
+  owner_org.external_key AS owner_organization_unit_external_key,
+  template_org.name AS organization_unit_name,
+  template_org_parent.external_key AS organization_unit_parent_external_key,
+  templates.name, templates.visibility, templates.lifecycle_status,
+  templates.current_version, templates.template, templates.governance,
+  templates.created_at, templates.updated_at
+FROM enterprise_resource_templates templates
+LEFT JOIN enterprise_users owners
+  ON owners.id = templates.owner_user_id
+  AND owners.tenant_id = templates.tenant_id
+  AND owners.deleted_at IS NULL
+LEFT JOIN enterprise_organization_units owner_org
+  ON owner_org.id = owners.organization_unit_id
+  AND owner_org.tenant_id = owners.tenant_id
+  AND owner_org.deleted_at IS NULL
+LEFT JOIN enterprise_organization_units template_org
+  ON template_org.tenant_id = templates.tenant_id
+  AND template_org.external_key = templates.template->>'organizationUnitId'
+  AND template_org.deleted_at IS NULL
+LEFT JOIN enterprise_organization_units template_org_parent
+  ON template_org_parent.id = template_org.parent_id
+  AND template_org_parent.tenant_id = template_org.tenant_id
+  AND template_org_parent.deleted_at IS NULL
+WHERE templates.tenant_id = $1
+  AND templates.external_key = $2
+  AND templates.deleted_at IS NULL
+FOR UPDATE OF templates
+`;
+const templateGovernanceOrganizationUnitSql = `
+SELECT unit.external_key, unit.name, unit.status,
+  parent.external_key AS parent_external_key
+FROM enterprise_organization_units unit
+LEFT JOIN enterprise_organization_units parent
+  ON parent.id = unit.parent_id
+  AND parent.tenant_id = unit.tenant_id
+  AND parent.deleted_at IS NULL
+WHERE unit.tenant_id = $1
+  AND unit.external_key = $2
+  AND unit.deleted_at IS NULL
+LIMIT 1
+`;
+const templateGovernanceDefaultOrganizationUnitSql = `
+SELECT unit.external_key, unit.name, unit.status,
+  parent.external_key AS parent_external_key
+FROM enterprise_organization_units unit
+LEFT JOIN enterprise_organization_units parent
+  ON parent.id = unit.parent_id
+  AND parent.tenant_id = unit.tenant_id
+  AND parent.deleted_at IS NULL
+WHERE unit.tenant_id = $1
+  AND unit.deleted_at IS NULL
+ORDER BY
+  CASE WHEN unit.type = 'school' AND unit.status <> 'archived' THEN 0 ELSE 1 END,
+  unit.created_at ASC,
+  unit.external_key ASC
+LIMIT 1
+`;
+const templateGovernanceTemplateUpdateSql = `
+UPDATE enterprise_resource_templates templates
+SET visibility = $3,
+  lifecycle_status = $4,
+  current_version = $5,
+  template = $6::jsonb,
+  governance = $7::jsonb,
+  updated_at = $8::timestamptz
+WHERE templates.tenant_id = $1
+  AND templates.external_key = $2
+  AND templates.deleted_at IS NULL
+RETURNING templates.external_key
+`;
 const templateLineageTemplateReadModelSql = `
 SELECT templates.id::text, templates.external_key,
   owners.external_key AS owner_external_key,
@@ -7205,6 +7291,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       false
     ),
     supportSlaReadModelEnabled: boolEnabled(env.ENABLE_WORKER_SUPPORT_SLA_READ_MODEL, false),
+    templateGovernanceWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL,
+      false
+    ),
     templateLineageReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_TEMPLATE_LINEAGE_READ_MODEL,
       false
@@ -8263,6 +8353,171 @@ async function dataSubjectRequestStatusInputFromRequest(
   return {
     status: parsed.status as DataSubjectRequestStatus
   };
+}
+
+function optionalTemplateGovernanceText(value: unknown, maxLength: number): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (
+    typeof value !== "string" ||
+    value.trim().length > maxLength ||
+    !approvalSubmissionSafeTextPattern.test(value)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return value.trim();
+}
+
+function optionalTemplateGovernanceIdentifier(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (typeof value !== "string" || !workerPathParamPattern.test(value.trim())) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return value.trim();
+}
+
+function optionalTemplateGovernanceTags(value: unknown): string[] | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (!Array.isArray(value) || value.length > 12) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return value.map((tag) => {
+    if (
+      typeof tag !== "string" ||
+      !tag.trim() ||
+      tag.trim().length > 40 ||
+      !approvalSubmissionSafeTextPattern.test(tag)
+    ) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    return tag.trim();
+  });
+}
+
+function optionalTemplateGovernanceReviewDueAt(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const parsed = isoTimestamp(value.trim());
+
+  if (!parsed) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return parsed;
+}
+
+async function templateGovernanceInputFromRequest(
+  request: Request
+): Promise<WorkerTemplateGovernanceInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = [
+    "governanceNote",
+    "governanceStatus",
+    "lifecycleStatus",
+    "organizationUnitId",
+    "reviewDueAt",
+    "tags",
+    "visibility"
+  ];
+  const keys = Object.keys(parsed);
+
+  if (keys.some((key) => !allowedKeys.includes(key))) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const input: WorkerTemplateGovernanceInput = {
+    ...(templateGovernanceStatuses.has(parsed.governanceStatus as TemplateGovernanceStatus)
+      ? { governanceStatus: parsed.governanceStatus as TemplateGovernanceStatus }
+      : {}),
+    ...(templateLifecycleStatuses.has(parsed.lifecycleStatus as TemplateLifecycleStatus)
+      ? { lifecycleStatus: parsed.lifecycleStatus as TemplateLifecycleStatus }
+      : {}),
+    ...(templateVisibilities.has(parsed.visibility as TemplateVisibility)
+      ? { visibility: parsed.visibility as TemplateVisibility }
+      : {}),
+    ...(optionalTemplateGovernanceIdentifier(parsed.organizationUnitId)
+      ? { organizationUnitId: optionalTemplateGovernanceIdentifier(parsed.organizationUnitId) }
+      : {}),
+    ...(optionalTemplateGovernanceText(parsed.governanceNote, 500)
+      ? { governanceNote: optionalTemplateGovernanceText(parsed.governanceNote, 500) }
+      : {}),
+    ...(optionalTemplateGovernanceReviewDueAt(parsed.reviewDueAt)
+      ? { reviewDueAt: optionalTemplateGovernanceReviewDueAt(parsed.reviewDueAt) }
+      : {}),
+    ...(optionalTemplateGovernanceTags(parsed.tags)
+      ? { tags: optionalTemplateGovernanceTags(parsed.tags) }
+      : {})
+  };
+
+  if (
+    (parsed.governanceStatus !== undefined && !input.governanceStatus) ||
+    (parsed.lifecycleStatus !== undefined && !input.lifecycleStatus) ||
+    (parsed.visibility !== undefined && !input.visibility)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const hasGovernanceChange =
+    input.visibility !== undefined ||
+    input.lifecycleStatus !== undefined ||
+    input.governanceStatus !== undefined ||
+    input.organizationUnitId !== undefined ||
+    Boolean(input.governanceNote?.trim()) ||
+    Boolean(input.tags?.length) ||
+    input.reviewDueAt !== undefined;
+
+  if (!hasGovernanceChange) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return input;
 }
 
 async function policyViolationStatusInputFromRequest(
@@ -12635,6 +12890,161 @@ async function syncWorkerTemplateApprovalStatus(input: {
 
   if (!updateResult.rows[0]) {
     throw approvalStatusError(404, "approval_template_not_found");
+  }
+}
+
+async function updateTemplateGovernanceInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerTemplateGovernanceInput;
+  requestId: string;
+  templateId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerTemplateLibraryItem> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "template.publish",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const templateResult = await client.query(templateGovernanceTemplateForUpdateSql, [
+      tenantUuid,
+      input.templateId
+    ]);
+    const templateRow = templateResult.rows[0];
+
+    if (!templateRow) {
+      throw new WorkerAuthorizationError(404, "template_not_found");
+    }
+
+    const currentTemplate = templateLineageTemplateFromRow(
+      templateRow,
+      input.tenantExternalKey
+    );
+    const organizationUnit = await resolveTemplateGovernanceOrganizationUnit({
+      authority,
+      client,
+      requestBody: input.requestBody,
+      template: currentTemplate,
+      tenantUuid
+    });
+    const nowIso = input.now.toISOString();
+    const projection = templateGovernanceStoredTemplate({
+      authority,
+      currentTemplate,
+      now: nowIso,
+      organizationUnitId: organizationUnit.organizationUnitId,
+      organizationUnitName: organizationUnit.organizationUnitName,
+      requestBody: input.requestBody
+    });
+    const updateResult = await client.query(templateGovernanceTemplateUpdateSql, [
+      tenantUuid,
+      input.templateId,
+      projection.visibility,
+      projection.lifecycleStatus,
+      projection.version,
+      projection.template,
+      projection.governance,
+      nowIso
+    ]);
+
+    if (!updateResult.rows[0]) {
+      throw new WorkerAuthorizationError(404, "template_not_found");
+    }
+
+    const updatedTemplate = templateLineageTemplateFromRow(
+      {
+        ...templateRow,
+        current_version: projection.version,
+        governance: projection.governance,
+        lifecycle_status: projection.lifecycleStatus,
+        organization_unit_name: organizationUnit.organizationUnitName,
+        template: projection.template,
+        updated_at: nowIso,
+        visibility: projection.visibility
+      },
+      input.tenantExternalKey
+    );
+
+    await appendWorkerAuditLogEntry({
+      action: "template.governance.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: updatedTemplate.id,
+      entityType: "template",
+      metadata: templateGovernanceAuditMetadata({
+        now: nowIso,
+        organizationUnitId: updatedTemplate.organizationUnitId,
+        template: updatedTemplate
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return updatedTemplate;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "template_governance_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "template_governance_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
   }
 }
 
@@ -20052,6 +20462,184 @@ function workerTemplateVisibleToAuthority(input: {
     input.template.organizationUnitParentId &&
     input.template.organizationUnitParentId === input.authority.organizationUnitId
   );
+}
+
+function workerHasTenantWideTemplateRole(authority: WorkerSessionAuthority): boolean {
+  return authority.roles.some((role) => tenantWideTemplateRoles.has(role as EnterpriseRole));
+}
+
+function templateGovernancePayloadError(code: string): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(
+    code === "organization_unit_not_found" ? 404 : code === "organization_unit_archived" ? 409 : 403,
+    code
+  );
+}
+
+function templateGovernanceStoredTemplate(input: {
+  authority: WorkerSessionAuthority;
+  currentTemplate: WorkerTemplateLibraryItem;
+  now: string;
+  organizationUnitId?: string;
+  organizationUnitName?: string;
+  requestBody: WorkerTemplateGovernanceInput;
+}): {
+  governance: Record<string, unknown>;
+  lifecycleStatus: TemplateLifecycleStatus;
+  template: Record<string, unknown>;
+  visibility: TemplateVisibility;
+  version: number;
+} {
+  const {
+    organizationUnitParentId: _organizationUnitParentId,
+    ...currentTemplate
+  } = input.currentTemplate as WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+  const visibility = input.requestBody.visibility ?? currentTemplate.visibility;
+  const lifecycleStatus = input.requestBody.lifecycleStatus ?? currentTemplate.lifecycleStatus;
+  const governanceStatus = input.requestBody.governanceStatus ?? currentTemplate.governanceStatus;
+  const governanceNote =
+    input.requestBody.governanceNote?.trim() ||
+    currentTemplate.governanceNote;
+  const version =
+    input.requestBody.lifecycleStatus ||
+    input.requestBody.governanceStatus ||
+    input.requestBody.visibility
+      ? currentTemplate.version + 1
+      : currentTemplate.version;
+  const template = {
+    ...(isRecord(currentTemplate.resource) ? { resource: currentTemplate.resource } : {}),
+    ...currentTemplate,
+    approved: lifecycleStatus === "published",
+    governanceNote,
+    governanceStatus,
+    lifecycleStatus,
+    organizationUnitId: input.organizationUnitId,
+    organizationUnitName: input.organizationUnitName,
+    provenanceSummary:
+      input.requestBody.governanceNote?.trim() ||
+      currentTemplate.provenanceSummary ||
+      `Governance updated by ${input.authority.userName}.`,
+    reviewDueAt: input.requestBody.reviewDueAt ?? currentTemplate.reviewDueAt,
+    tags: input.requestBody.tags ?? currentTemplate.tags,
+    updatedAt: input.now,
+    version,
+    visibility
+  };
+
+  return {
+    governance: {
+      governanceStatus,
+      ...(currentTemplate.sourceApprovalId
+        ? { sourceApprovalId: currentTemplate.sourceApprovalId }
+        : {}),
+      tags: input.requestBody.tags ?? currentTemplate.tags
+    },
+    lifecycleStatus,
+    template,
+    visibility,
+    version
+  };
+}
+
+async function readTemplateGovernanceOrganizationUnit(input: {
+  client: PostgresClientLike;
+  organizationUnitId?: string;
+  tenantUuid: string;
+}): Promise<{
+  externalKey?: string;
+  name?: string;
+  parentExternalKey?: string;
+  status?: string;
+}> {
+  const result = input.organizationUnitId
+    ? await input.client.query(templateGovernanceOrganizationUnitSql, [
+        input.tenantUuid,
+        input.organizationUnitId
+      ])
+    : await input.client.query(templateGovernanceDefaultOrganizationUnitSql, [
+        input.tenantUuid
+      ]);
+  const row = result.rows[0];
+
+  if (!row) {
+    throw templateGovernancePayloadError("organization_unit_not_found");
+  }
+
+  const status = nonEmptyString(row.status);
+
+  if (status === "archived") {
+    throw templateGovernancePayloadError("organization_unit_archived");
+  }
+
+  return {
+    externalKey: nonEmptyString(row.external_key),
+    name: nonEmptyString(row.name),
+    parentExternalKey: nonEmptyString(row.parent_external_key),
+    status
+  };
+}
+
+async function resolveTemplateGovernanceOrganizationUnit(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  requestBody: WorkerTemplateGovernanceInput;
+  template: WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+  tenantUuid: string;
+}): Promise<{ organizationUnitId?: string; organizationUnitName?: string }> {
+  if (
+    input.requestBody.organizationUnitId === undefined &&
+    input.requestBody.visibility === undefined
+  ) {
+    return {
+      organizationUnitId: input.template.organizationUnitId,
+      organizationUnitName: input.template.organizationUnitName
+    };
+  }
+
+  if (
+    input.requestBody.visibility === "district" &&
+    !workerHasTenantWideTemplateRole(input.authority)
+  ) {
+    throw templateGovernancePayloadError("template_governance_district_promotion_denied");
+  }
+
+  const requestedOrganizationUnitId =
+    input.requestBody.organizationUnitId ??
+    input.template.organizationUnitId ??
+    (input.requestBody.visibility === "district" ? undefined : input.authority.organizationUnitId);
+  const organizationUnit = await readTemplateGovernanceOrganizationUnit({
+    client: input.client,
+    organizationUnitId: requestedOrganizationUnitId,
+    tenantUuid: input.tenantUuid
+  });
+
+  if (
+    input.requestBody.visibility !== "district" &&
+    !workerHasTenantWideTemplateRole(input.authority) &&
+    organizationUnit.externalKey !== input.authority.organizationUnitId &&
+    organizationUnit.parentExternalKey !== input.authority.organizationUnitId
+  ) {
+    throw templateGovernancePayloadError("template_governance_scope_denied");
+  }
+
+  return {
+    organizationUnitId: organizationUnit.externalKey,
+    organizationUnitName: organizationUnit.name
+  };
+}
+
+function templateGovernanceAuditMetadata(input: {
+  now: string;
+  organizationUnitId?: string;
+  template: WorkerTemplateLibraryItem;
+}): Record<string, string | number | null> {
+  return {
+    governanceStatus: input.template.governanceStatus,
+    lifecycleStatus: input.template.lifecycleStatus,
+    organizationUnitId: input.organizationUnitId ?? null,
+    updatedAt: input.now,
+    version: input.template.version,
+    visibility: input.template.visibility
+  };
 }
 
 function templateLineageAuditByAssignment(rows: QueryResultRow[]) {
@@ -39408,6 +39996,108 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "generated_resources_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.patch("/api/enterprise/templates/:id/governance", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.templateGovernanceWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_template_governance_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const templateId = workerPathParam(c.req.param("id"));
+      const requestBody = await templateGovernanceInputFromRequest(c.req.raw);
+      const template = await updateTemplateGovernanceInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        templateId,
+        tenantExternalKey
+      });
+      const {
+        organizationUnitParentId: _organizationUnitParentId,
+        ...publicTemplate
+      } = template as WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+
+      return c.json({
+        result: {
+          template: publicTemplate
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "template_governance_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "template_governance_unavailable",
           requestId,
           success: false
         },

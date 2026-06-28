@@ -1225,6 +1225,18 @@ function templateLineagePreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): 
   };
 }
 
+function templateGovernancePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_TEMPLATE_GOVERNANCE_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function studentAssignmentsPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -1891,6 +1903,64 @@ function organizationUnitUpdateRequestBody(
     studentLimit: 900,
     teacherSeatLimit: 40,
     type: "school",
+    ...overrides
+  };
+}
+
+function templateGovernanceRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    governanceNote: " District review completed. ",
+    governanceStatus: "school_safe",
+    organizationUnitId: "org_school_northview_elementary",
+    reviewDueAt: "2026-07-15T00:00:00.000Z",
+    tags: ["science", "district"],
+    visibility: "school",
+    ...overrides
+  };
+}
+
+function templateGovernanceTemplateRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    created_at: new Date("2026-06-20T09:00:00.000Z"),
+    current_version: 2,
+    external_key: "template_001",
+    governance: {
+      governanceStatus: "needs_review",
+      tags: ["science"]
+    },
+    id: legacyIdToUuid("enterprise_template", "template_001"),
+    lifecycle_status: "needs_review",
+    name: "Ecosystem Investigation",
+    organization_unit_name: "Northview Elementary",
+    organization_unit_parent_external_key: "org_district_northview",
+    owner_external_key: "user_admin",
+    owner_name: "Northview Admin",
+    owner_organization_unit_external_key: "org_school_northview_elementary",
+    template: {
+      changeSummary: "Initial governance review.",
+      currentVersionId: "template_001_v2",
+      gradeBand: "Grade 5",
+      id: "template_001",
+      organizationUnitId: "org_school_northview_elementary",
+      organizationUnitName: "Northview Elementary",
+      resourceType: "worksheet",
+      subject: "science",
+      version: 2
+    },
+    updated_at: new Date("2026-06-21T09:00:00.000Z"),
+    visibility: "school",
+    ...overrides
+  };
+}
+
+function templateGovernanceOrganizationUnitRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    external_key: "org_school_northview_elementary",
+    name: "Northview Elementary",
+    parent_external_key: "org_district_northview",
+    status: "active",
     ...overrides
   };
 }
@@ -4016,6 +4086,7 @@ function fakePostgresClient(input: {
   failStudentAssignmentsSelect?: boolean;
   failStudentAssignmentsStudentSelect?: boolean;
   failSupportSlaSelect?: boolean;
+  failTemplateGovernanceUpdate?: boolean;
   failTemplateLineageAssignmentsSelect?: boolean;
   failTemplateLineageAuditSelect?: boolean;
   failTemplateLineageTemplateSelect?: boolean;
@@ -4145,6 +4216,9 @@ function fakePostgresClient(input: {
   studentAssignmentRows?: QueryResultRow[];
   studentAssignmentStudentRows?: QueryResultRow[];
   supportRows?: QueryResultRow[];
+  templateGovernanceOrganizationUnitRows?: QueryResultRow[];
+  templateGovernanceRows?: QueryResultRow[];
+  templateGovernanceUpdateRows?: QueryResultRow[];
   templateLineageAssignmentRows?: QueryResultRow[];
   templateLineageAuditRows?: QueryResultRow[];
   templateLineageTemplateRows?: QueryResultRow[];
@@ -4780,6 +4854,14 @@ function fakePostgresClient(input: {
         text.includes("'adminUserIds'")
       ) {
         throw new Error("simulated organization unit update failure");
+      }
+
+      if (
+        input.failTemplateGovernanceUpdate &&
+        text.includes("UPDATE enterprise_resource_templates templates") &&
+        text.includes("current_version = $5")
+      ) {
+        throw new Error("simulated template governance update failure");
       }
 
       if (
@@ -6198,6 +6280,36 @@ function fakePostgresClient(input: {
 
       if (
         text.includes("FROM enterprise_resource_templates templates") &&
+        text.includes("FOR UPDATE OF templates")
+      ) {
+        return {
+          rows: input.templateGovernanceRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_organization_units unit") &&
+        text.includes("unit.external_key = $2") &&
+        text.includes("unit.deleted_at IS NULL") &&
+        !text.includes("FOR UPDATE OF unit")
+      ) {
+        return {
+          rows: input.templateGovernanceOrganizationUnitRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_organization_units unit") &&
+        text.includes("ORDER BY") &&
+        text.includes("unit.type = 'school'")
+      ) {
+        return {
+          rows: input.templateGovernanceOrganizationUnitRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_resource_templates templates") &&
         text.includes("FOR UPDATE")
       ) {
         return {
@@ -6207,7 +6319,7 @@ function fakePostgresClient(input: {
 
       if (text.includes("UPDATE enterprise_resource_templates templates")) {
         return {
-          rows: [{ external_key: values?.[1] }]
+          rows: input.templateGovernanceUpdateRows ?? [{ external_key: values?.[1] }]
         };
       }
 
@@ -35917,6 +36029,368 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "ai_provider_credentials_unavailable",
       requestId: expect.any(String),
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker template governance updates disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/governance", {
+        body: JSON.stringify(templateGovernanceRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_template_governance_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker template governance bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/governance", {
+        body: JSON.stringify({
+          governanceStatus: "school_safe",
+          webhookSecret: "should-not-cross-boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      templateGovernancePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires DB-backed session authority before Worker template governance updates persist", async () => {
+    const fakeClient = fakePostgresClient();
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/governance", {
+        body: JSON.stringify(templateGovernanceRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      templateGovernancePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(fakeClient.calls).toHaveLength(0);
+  });
+
+  it("requires template.publish before Worker template governance updates persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/governance", {
+        body: JSON.stringify(templateGovernanceRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      templateGovernancePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("record_type = 'role_permission'") &&
+          call.values?.[2] === "template.publish"
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text.includes("UPDATE enterprise_resource_templates"))).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("rejects district-wide Worker template governance promotion for non tenant-wide actors", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "teacher_northview_001"
+    });
+    const fakeClient = fakePostgresClient({
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "org_school_northview_elementary",
+          proof: sessionProof,
+          roles: ["teacher"]
+        })
+      ],
+      templateGovernanceRows: [templateGovernanceTemplateRow()]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/governance", {
+        body: JSON.stringify(templateGovernanceRequestBody({
+          visibility: "district"
+        })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      templateGovernancePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "template_governance_district_promotion_denied",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.text.includes("UPDATE enterprise_resource_templates"))).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+  });
+
+  it("updates Worker template governance through Hyperdrive with sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T18:05:00.000Z";
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_template_governance_audit_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["curriculum_lead"] })],
+      templateGovernanceOrganizationUnitRows: [
+        templateGovernanceOrganizationUnitRow()
+      ],
+      templateGovernanceRows: [
+        templateGovernanceTemplateRow()
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/governance", {
+        body: JSON.stringify(templateGovernanceRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-template-governance",
+          "X-Digentra-Request-Id": "req_template_governance_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      templateGovernancePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: { template: Record<string, unknown> };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const templateSelect = calls.find((call) =>
+      call.text.includes("FROM enterprise_resource_templates templates") &&
+      call.text.includes("FOR UPDATE OF templates")
+    );
+    const organizationSelect = calls.find((call) =>
+      call.text.includes("FROM enterprise_organization_units unit") &&
+      call.values?.[1] === "org_school_northview_elementary"
+    );
+    const templateUpdate = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_resource_templates templates") &&
+      call.text.includes("current_version = $5")
+    );
+    const updatedTemplate = templateUpdate?.values?.[5] as Record<string, unknown>;
+    const updatedGovernance = templateUpdate?.values?.[6] as Record<string, unknown>;
+    const auditCall = calls.find((call) => call.text.includes("INSERT INTO enterprise_audit_log"));
+
+    expect(response.status).toBe(200);
+    expect(body).toEqual({
+      result: {
+        template: expect.objectContaining({
+          governanceNote: "District review completed.",
+          governanceStatus: "school_safe",
+          id: "template_001",
+          organizationUnitId: "org_school_northview_elementary",
+          organizationUnitName: "Northview Elementary",
+          tags: ["science", "district"],
+          tenantId: "tenant_northview",
+          title: "Ecosystem Investigation",
+          version: 3,
+          visibility: "school"
+        })
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain("organizationUnitParentId");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["curriculum_lead"],
+      "template.publish"
+    ]);
+    expect(templateSelect?.values).toEqual([expectedTenantUuid, "template_001"]);
+    expect(organizationSelect?.values).toEqual([
+      expectedTenantUuid,
+      "org_school_northview_elementary"
+    ]);
+    expect(templateUpdate?.values?.slice(0, 5)).toEqual([
+      expectedTenantUuid,
+      "template_001",
+      "school",
+      "needs_review",
+      3
+    ]);
+    expect(templateUpdate?.values?.[7]).toBe(now);
+    expect(updatedTemplate).toMatchObject({
+      approved: false,
+      governanceNote: "District review completed.",
+      governanceStatus: "school_safe",
+      organizationUnitId: "org_school_northview_elementary",
+      organizationUnitName: "Northview Elementary",
+      provenanceSummary: "District review completed.",
+      reviewDueAt: "2026-07-15T00:00:00.000Z",
+      tags: ["science", "district"],
+      version: 3
+    });
+    expect(updatedTemplate).not.toHaveProperty("organizationUnitParentId");
+    expect(updatedGovernance).toEqual({
+      governanceStatus: "school_safe",
+      tags: ["science", "district"]
+    });
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_template_governance_updated_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_template_governance_001",
+      "template.governance.updated",
+      "template",
+      "template_001",
+      null,
+      "unit-template-governance",
+      {
+        governanceStatus: "school_safe",
+        lifecycleStatus: "needs_review",
+        organizationUnitId: "org_school_northview_elementary",
+        updatedAt: now,
+        version: 3,
+        visibility: "school"
+      },
+      "previous_template_governance_audit_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker template governance updates when template persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failTemplateGovernanceUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["curriculum_lead"] })],
+      templateGovernanceOrganizationUnitRows: [
+        templateGovernanceOrganizationUnitRow()
+      ],
+      templateGovernanceRows: [
+        templateGovernanceTemplateRow()
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:10:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates/template_001/governance", {
+        body: JSON.stringify(templateGovernanceRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      templateGovernancePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "template_governance_unavailable",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
