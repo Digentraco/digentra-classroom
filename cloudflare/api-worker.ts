@@ -116,6 +116,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL?: string;
   ENABLE_WORKER_ASSIGNMENT_LMS_SYNC_WRITE_MODEL?: string;
   ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL?: string;
+  ENABLE_WORKER_ASSIGNMENT_SUBMISSION_REVIEW_WRITE_MODEL?: string;
   ENABLE_WORKER_ASSIGNMENT_SUBMISSION_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_APPROVAL_WRITE_MODEL?: string;
   ENABLE_WORKER_SESSION_POLICY_EXCEPTION_STATUS_WRITE_MODEL?: string;
@@ -250,6 +251,7 @@ type ApiWorkerConfig = {
   assignmentDeliveryWriteModelEnabled: boolean;
   assignmentLmsSyncWriteModelEnabled: boolean;
   assignmentRubricWriteModelEnabled: boolean;
+  assignmentSubmissionReviewWriteModelEnabled: boolean;
   assignmentSubmissionWriteModelEnabled: boolean;
   requireHyperdrive: boolean;
   securityPolicyId: string;
@@ -563,6 +565,18 @@ type WorkerAssignmentSubmissionInput = {
   responseText: string;
   studentId: string;
 };
+type WorkerAssignmentSubmissionReviewRubricScoreInput = {
+  criterionId: string;
+  feedback?: string;
+  score: number;
+};
+type WorkerAssignmentSubmissionReviewInput = {
+  feedback: string;
+  maxScore: number;
+  returnToStudent?: boolean;
+  rubricScores?: WorkerAssignmentSubmissionReviewRubricScoreInput[];
+  score: number;
+};
 type WorkerAssignmentSubmissionAssignmentSummary = {
   assignmentId: string;
   averageScore?: number;
@@ -593,6 +607,12 @@ type WorkerStudentSubmissionResult = {
 type WorkerAssignmentSubmissionResult = {
   assignmentSummary: WorkerAssignmentSubmissionAssignmentSummary;
   submission: WorkerStudentSubmissionResult;
+};
+type WorkerAssignmentSubmissionReviewScore = {
+  maxScore: number;
+  masteryBand?: MasteryBand;
+  rubricScores?: unknown[];
+  score: number;
 };
 type WorkerInvitationExistingStaff = {
   createdAt: string;
@@ -7545,6 +7565,94 @@ WHERE tenant_id = $1
   AND deleted_at IS NULL
 RETURNING external_key, settings
 `;
+const assignmentSubmissionReviewForUpdateSql = `
+SELECT submissions.id::text AS submission_uuid,
+  submissions.external_key AS submission_external_key,
+  submissions.status AS submission_status,
+  submissions.response AS submission_response,
+  submissions.feedback AS submission_feedback,
+  submissions.submitted_at AS submission_submitted_at,
+  submissions.reviewed_at AS submission_reviewed_at,
+  submissions.created_at AS submission_created_at,
+  submissions.updated_at AS submission_updated_at,
+  assignments.id::text AS assignment_uuid,
+  assignments.external_key,
+  assignments.title,
+  assignments.status,
+  assignments.delivery_status,
+  assignments.due_at,
+  assignments.settings,
+  assignments.created_at,
+  org.external_key AS organization_unit_external_key,
+  resources.external_key AS resource_external_key,
+  resources.title AS resource_title,
+  resources.resource_type AS resource_type,
+  resources.subject AS resource_subject,
+  resources.grade_level AS resource_grade_level,
+  resources.input AS resource_input,
+  resources.content AS resource_content,
+  resources.governance AS resource_governance,
+  resources.created_at AS resource_created_at,
+  students.id::text AS student_uuid,
+  students.external_key AS student_external_key,
+  students.name AS student_name,
+  students.status AS student_status,
+  students.metadata AS student_metadata,
+  classrooms.external_key AS classroom_external_key,
+  classrooms.name AS classroom_name,
+  classrooms.status AS classroom_status,
+  classrooms.student_count,
+  teachers.external_key AS teacher_external_key,
+  reviewers.external_key AS reviewed_by_external_key,
+  reviewers.name AS reviewed_by_name
+FROM enterprise_student_submissions submissions
+JOIN enterprise_assignments assignments
+  ON assignments.id = submissions.assignment_id
+  AND assignments.tenant_id = submissions.tenant_id
+  AND assignments.deleted_at IS NULL
+LEFT JOIN enterprise_organization_units org
+  ON org.id = assignments.organization_unit_id
+  AND org.tenant_id = submissions.tenant_id
+  AND org.deleted_at IS NULL
+LEFT JOIN enterprise_resources resources
+  ON resources.id = assignments.resource_id
+  AND resources.tenant_id = submissions.tenant_id
+  AND resources.deleted_at IS NULL
+LEFT JOIN enterprise_users students
+  ON students.id = submissions.student_user_id
+  AND students.tenant_id = submissions.tenant_id
+  AND students.deleted_at IS NULL
+LEFT JOIN enterprise_classrooms classrooms
+  ON classrooms.tenant_id = submissions.tenant_id
+  AND classrooms.external_key = students.metadata->>'classroomId'
+  AND classrooms.deleted_at IS NULL
+LEFT JOIN enterprise_users teachers
+  ON teachers.id = classrooms.teacher_user_id
+  AND teachers.tenant_id = submissions.tenant_id
+  AND teachers.deleted_at IS NULL
+LEFT JOIN enterprise_users reviewers
+  ON reviewers.id = submissions.reviewed_by_user_id
+  AND reviewers.tenant_id = submissions.tenant_id
+  AND reviewers.deleted_at IS NULL
+WHERE submissions.tenant_id = $1
+  AND submissions.external_key = $2
+  AND submissions.deleted_at IS NULL
+FOR UPDATE OF submissions, assignments
+`;
+const assignmentSubmissionReviewUpdateSql = `
+-- assignment_submission_review_update
+UPDATE enterprise_student_submissions
+SET reviewed_by_user_id = $3,
+  status = $4,
+  feedback = $5::jsonb,
+  reviewed_at = $6::timestamptz,
+  updated_at = $6::timestamptz,
+  deleted_at = NULL
+WHERE tenant_id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+RETURNING id::text, external_key, status, response, feedback, submitted_at, reviewed_at, created_at, updated_at
+`;
 const templateAssignmentRequestedLmsIntegrationSql = `
 SELECT integrations.id::text AS integration_uuid,
   integrations.external_key,
@@ -8168,6 +8276,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     assignmentRubricWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL,
+      false
+    ),
+    assignmentSubmissionReviewWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_ASSIGNMENT_SUBMISSION_REVIEW_WRITE_MODEL,
       false
     ),
     assignmentSubmissionWriteModelEnabled: boolEnabled(
@@ -10244,6 +10356,122 @@ async function assignmentSubmissionInputFromRequest(
   return {
     responseText: assignmentSubmissionText(parsed.responseText, 4000),
     studentId: assignmentSubmissionIdentifier(parsed.studentId)
+  };
+}
+
+function assignmentSubmissionReviewScore(value: unknown, min: number, max: number): number {
+  if (typeof value !== "number" || !Number.isFinite(value) || value < min || value > max) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  return value;
+}
+
+function optionalAssignmentSubmissionReviewBoolean(value: unknown): boolean | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+
+  if (typeof value !== "boolean") {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  return value;
+}
+
+function assignmentSubmissionReviewRubricScoreInput(
+  value: unknown
+): WorkerAssignmentSubmissionReviewRubricScoreInput {
+  if (
+    !isRecord(value) ||
+    Object.keys(value).some((key) =>
+      key !== "criterionId" &&
+      key !== "feedback" &&
+      key !== "score"
+    )
+  ) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  const feedback = value.feedback === undefined ||
+    value.feedback === null ||
+    (typeof value.feedback === "string" && !value.feedback.trim())
+    ? undefined
+    : assignmentSubmissionText(value.feedback, 300);
+
+  return {
+    criterionId: assignmentSubmissionIdentifier(value.criterionId),
+    ...(feedback ? { feedback } : {}),
+    score: assignmentSubmissionReviewScore(value.score, 0, 100)
+  };
+}
+
+async function assignmentSubmissionReviewInputFromRequest(
+  request: Request
+): Promise<WorkerAssignmentSubmissionReviewInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 8192) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 8192) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) =>
+      key !== "feedback" &&
+      key !== "maxScore" &&
+      key !== "returnToStudent" &&
+      key !== "rubricScores" &&
+      key !== "score"
+    )
+  ) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  const score = assignmentSubmissionReviewScore(parsed.score, 0, 100);
+  const maxScore = assignmentSubmissionReviewScore(parsed.maxScore, 1, 100);
+
+  if (score > maxScore) {
+    throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+  }
+
+  if (parsed.rubricScores !== undefined) {
+    if (!Array.isArray(parsed.rubricScores) || parsed.rubricScores.length > 8) {
+      throw assignmentSubmissionPayloadError(400, "invalid_request_body");
+    }
+  }
+
+  const rubricScores = Array.isArray(parsed.rubricScores)
+    ? parsed.rubricScores.map(assignmentSubmissionReviewRubricScoreInput)
+    : undefined;
+  const returnToStudent = optionalAssignmentSubmissionReviewBoolean(parsed.returnToStudent);
+
+  return {
+    feedback: assignmentSubmissionText(parsed.feedback, 1200),
+    maxScore,
+    ...(returnToStudent !== undefined ? { returnToStudent } : {}),
+    ...(rubricScores?.length ? { rubricScores } : {}),
+    score
   };
 }
 
@@ -24714,6 +24942,14 @@ function assignmentSubmissionFromRow(input: {
   const feedback = isRecord(input.row.feedback) ? input.row.feedback : {};
   const status = nonEmptyString(input.row.status) as StudentSubmissionStatus | undefined;
   const submittedAt = isoTimestamp(input.row.submitted_at) ?? isoTimestamp(input.row.created_at);
+  const reviewedAt = isoTimestamp(input.row.reviewed_at);
+  const maxScore = assignmentSubmissionMaxScore(feedback);
+  const score = Number(feedback.score);
+  const rubricScores = Array.isArray(feedback.rubricScores)
+    ? feedback.rubricScores.filter(isRecord)
+    : undefined;
+  const feedbackText = nonEmptyString(feedback.feedback);
+  const masteryBand = nonEmptyString(feedback.masteryBand) as MasteryBand | undefined;
 
   if (!status || !studentSubmissionStatuses.has(status) || !submittedAt) {
     throw new Error("assignment_submission_readback_invalid");
@@ -24724,13 +24960,25 @@ function assignmentSubmissionFromRow(input: {
     classroomId: input.student.classroomId,
     id: nonEmptyString(input.row.external_key) ??
       requiredGeneratedResourceText(input.row.id, "assignment_submission_id"),
-    maxScore: assignmentSubmissionMaxScore(feedback),
+    ...(feedbackText ? { feedback: feedbackText } : {}),
+    ...(masteryBand ? { masteryBand } : {}),
+    maxScore,
     responseText: nonEmptyString(response.responseText) ?? "",
+    ...(reviewedAt ? { reviewedAt } : {}),
+    ...(nonEmptyString(input.row.reviewed_by_external_key)
+      ? { reviewedById: nonEmptyString(input.row.reviewed_by_external_key) }
+      : {}),
+    ...(nonEmptyString(input.row.reviewed_by_name)
+      ? { reviewedByName: nonEmptyString(input.row.reviewed_by_name) }
+      : {}),
+    ...(rubricScores?.length ? { rubricScores } : {}),
+    ...(Number.isFinite(score) ? { score } : {}),
     status,
     studentId: input.student.id,
     studentName: input.student.name,
     submittedAt,
-    tenantId: input.tenantExternalKey
+    tenantId: input.tenantExternalKey,
+    ...(status === "returned" && reviewedAt ? { returnedAt: reviewedAt } : {})
   };
 }
 
@@ -24778,6 +25026,127 @@ function assignmentSubmissionUpdatedSettings(input: {
       ...legacyAssignment,
       ...summaryPatch
     }
+  };
+}
+
+function assignmentSubmissionReviewSubmissionRow(row: QueryResultRow): QueryResultRow {
+  return {
+    created_at: row.submission_created_at,
+    external_key: row.submission_external_key,
+    feedback: row.submission_feedback,
+    id: row.submission_uuid,
+    response: row.submission_response,
+    reviewed_at: row.submission_reviewed_at,
+    reviewed_by_external_key: row.reviewed_by_external_key,
+    reviewed_by_name: row.reviewed_by_name,
+    status: row.submission_status,
+    submitted_at: row.submission_submitted_at,
+    updated_at: row.submission_updated_at
+  };
+}
+
+function assertAssignmentSubmissionReviewScope(input: {
+  authority: WorkerSessionAuthority;
+  row: QueryResultRow;
+}): void {
+  if (assignmentSubmissionHasTenantWideRole(input.authority)) {
+    return;
+  }
+
+  const teacherExternalKey = nonEmptyString(input.row.teacher_external_key);
+
+  if (teacherExternalKey && teacherExternalKey === input.authority.userExternalKey) {
+    return;
+  }
+
+  throw assignmentSubmissionPayloadError(403, "teacher_assignment_review_scope_denied");
+}
+
+function assignmentSubmissionReviewRubricCriteria(
+  assignment: WorkerStudentAssignment
+): Map<string, Record<string, unknown>> {
+  const rubric = isRecord(assignment.rubric) ? assignment.rubric : {};
+  const criteria = Array.isArray(rubric.criteria) ? rubric.criteria.filter(isRecord) : [];
+
+  return new Map(
+    criteria
+      .map((criterion) => {
+        const id = nonEmptyString(criterion.id);
+
+        return id ? [id, criterion] as const : undefined;
+      })
+      .filter((entry): entry is readonly [string, Record<string, unknown>] => Boolean(entry))
+  );
+}
+
+function assignmentSubmissionReviewScoreFromRequest(input: {
+  assignment: WorkerStudentAssignment;
+  requestBody: WorkerAssignmentSubmissionReviewInput;
+}): WorkerAssignmentSubmissionReviewScore {
+  const requestedRubricScores = input.requestBody.rubricScores;
+
+  if (!requestedRubricScores?.length) {
+    const rate = input.requestBody.score / input.requestBody.maxScore;
+
+    return {
+      maxScore: input.requestBody.maxScore,
+      masteryBand: progressMasteryBandForRate(rate, 1),
+      score: input.requestBody.score
+    };
+  }
+
+  const criteria = assignmentSubmissionReviewRubricCriteria(input.assignment);
+  const rubricScores = requestedRubricScores.map((scoreInput) => {
+    const criterion = criteria.get(scoreInput.criterionId);
+
+    if (!criterion) {
+      throw assignmentSubmissionPayloadError(400, "rubric_criterion_not_found");
+    }
+
+    const maxScore = Number(criterion.maxScore);
+
+    if (!Number.isFinite(maxScore) || maxScore <= 0 || scoreInput.score > maxScore) {
+      throw assignmentSubmissionPayloadError(400, "rubric_score_out_of_range");
+    }
+
+    return {
+      criterionId: scoreInput.criterionId,
+      ...(scoreInput.feedback ? { feedback: scoreInput.feedback } : {}),
+      label: nonEmptyString(criterion.label) ?? "Criterion",
+      maxScore,
+      score: scoreInput.score,
+      standardIds: stringArray(criterion.standardIds)
+    };
+  });
+  const totals = rubricScores.reduce(
+    (total, score) => ({
+      maxScore: total.maxScore + score.maxScore,
+      score: total.score + score.score
+    }),
+    { maxScore: 0, score: 0 }
+  );
+  const rate = totals.maxScore > 0 ? totals.score / totals.maxScore : 0;
+
+  return {
+    maxScore: totals.maxScore,
+    masteryBand: progressMasteryBandForRate(rate, 1),
+    rubricScores,
+    score: totals.score
+  };
+}
+
+function assignmentSubmissionReviewFeedback(input: {
+  reviewScore: WorkerAssignmentSubmissionReviewScore;
+  requestBody: WorkerAssignmentSubmissionReviewInput;
+}): Record<string, unknown> {
+  return {
+    feedback: input.requestBody.feedback,
+    masteryBand: input.reviewScore.masteryBand,
+    maxScore: input.reviewScore.maxScore,
+    ...(input.reviewScore.rubricScores?.length
+      ? { rubricScores: input.reviewScore.rubricScores }
+      : {}),
+    score: input.reviewScore.score
   };
 }
 
@@ -25301,6 +25670,205 @@ async function createAssignmentSubmissionInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "assignment_submission_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function reviewAssignmentSubmissionInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAssignmentSubmissionReviewInput;
+  requestId: string;
+  submissionId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerAssignmentSubmissionResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw assignmentSubmissionPayloadError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "assignment.review",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const reviewSourceResult = await client.query(assignmentSubmissionReviewForUpdateSql, [
+      tenantUuid,
+      input.submissionId
+    ]);
+    const reviewSourceRow = reviewSourceResult.rows[0];
+
+    if (!reviewSourceRow) {
+      throw assignmentSubmissionPayloadError(404, "student_submission_not_found");
+    }
+
+    assertAssignmentSubmissionReviewScope({
+      authority,
+      row: reviewSourceRow
+    });
+
+    const assignmentUuid = nonEmptyString(reviewSourceRow.assignment_uuid);
+    const assignment = assignmentDeliveryAssignmentFromRow({
+      row: reviewSourceRow,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const student = assignmentSubmissionStudentFromRow({
+      row: reviewSourceRow,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    if (!assignmentUuid) {
+      throw new Error("assignment_submission_review_assignment_uuid_missing");
+    }
+
+    const existingSubmission = assignmentSubmissionFromRow({
+      assignment,
+      row: assignmentSubmissionReviewSubmissionRow(reviewSourceRow),
+      student,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    if (existingSubmission.assignmentId !== assignment.id || existingSubmission.studentId !== student.id) {
+      throw new Error("assignment_submission_review_relationship_invalid");
+    }
+
+    const reviewScore = assignmentSubmissionReviewScoreFromRequest({
+      assignment,
+      requestBody: input.requestBody
+    });
+    const nowIso = input.now.toISOString();
+    const status: StudentSubmissionStatus = input.requestBody.returnToStudent ? "returned" : "reviewed";
+    const updateResult = await client.query(assignmentSubmissionReviewUpdateSql, [
+      tenantUuid,
+      input.submissionId,
+      authority.userUuid,
+      status,
+      assignmentSubmissionReviewFeedback({
+        requestBody: input.requestBody,
+        reviewScore
+      }),
+      nowIso
+    ]);
+    const updatedSubmissionRow = updateResult.rows[0];
+
+    if (!updatedSubmissionRow) {
+      throw new Error("assignment_submission_review_update_failed");
+    }
+
+    const summaryResult = await client.query(assignmentSubmissionSummarySql, [
+      tenantUuid,
+      assignmentUuid
+    ]);
+    const summary = assignmentSubmissionSummaryFromRow({
+      assignmentId: assignment.id,
+      row: summaryResult.rows[0] ?? {},
+      studentCount: student.studentCount
+    });
+    const assignmentUpdateResult = await client.query(assignmentSubmissionAssignmentUpdateSql, [
+      tenantUuid,
+      assignment.id,
+      assignmentSubmissionUpdatedSettings({
+        assignmentRow: reviewSourceRow,
+        summary
+      }),
+      nowIso
+    ]);
+
+    if (!assignmentUpdateResult.rows[0]) {
+      throw new Error("assignment_submission_review_assignment_summary_update_failed");
+    }
+
+    const submission = assignmentSubmissionFromRow({
+      assignment,
+      row: {
+        ...updatedSubmissionRow,
+        reviewed_by_external_key: authority.userExternalKey,
+        reviewed_by_name: authority.userName
+      },
+      student,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await appendWorkerAuditLogEntry({
+      action: "assignment.submission.reviewed",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: assignment.id,
+      entityType: "assignment",
+      metadata: {
+        maxScore: reviewScore.maxScore,
+        returned: Boolean(input.requestBody.returnToStudent),
+        rubricCriteria: reviewScore.rubricScores?.length ?? 0,
+        score: reviewScore.score,
+        studentId: student.id,
+        submissionId: submission.id
+      },
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      assignmentSummary: summary,
+      submission
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "assignment_submission_review_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "assignment_submission_review_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -50598,6 +51166,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "assignment_submission_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/submissions/:id/review", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.assignmentSubmissionReviewWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_assignment_submission_review_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const submissionId = workerPathParam(c.req.param("id"));
+      const requestBody = await assignmentSubmissionReviewInputFromRequest(c.req.raw);
+      const result = await reviewAssignmentSubmissionInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        submissionId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "assignment_submission_review_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "assignment_submission_review_unavailable",
           requestId,
           success: false
         },

@@ -462,7 +462,7 @@ export async function createEnterpriseStudentSubmission(
 
 export async function reviewEnterpriseStudentSubmission(
   input: ReviewStudentSubmissionInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseStudentSubmissionMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalStudentSubmissionReview({
       input,
@@ -484,7 +484,29 @@ export async function reviewEnterpriseStudentSubmission(
     }
   );
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await parseEnterpriseJsonPayload(response);
+
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      `Enterprise student submission review failed with status ${response.status}.`,
+      {
+        code: typeof payload.error === "string" ? payload.error : undefined,
+        status: response.status
+      }
+    );
+  }
+
+  if ("result" in payload) {
+    return payload.result as EnterpriseStudentSubmissionMutationWireResult;
+  }
+
+  if ("snapshot" in payload) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  throw new EnterpriseApiError("Enterprise student submission review response was invalid.", {
+    status: response.status
+  });
 }
 
 export async function createEnterpriseTeacherSeat(

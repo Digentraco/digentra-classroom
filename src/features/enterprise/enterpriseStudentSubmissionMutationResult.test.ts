@@ -99,6 +99,56 @@ describe("hydrate enterprise student submission mutation result", () => {
     expect(hydrated.snapshot.studentSubmissions).toEqual([updatedSubmission]);
   });
 
+  it("hydrates snapshot-less Worker review results onto existing submissions", () => {
+    const previousSubmission = submission({
+      id: "submission_existing",
+      responseText: "Needs review"
+    });
+    const previousSnapshot = {
+      ...cloneSnapshot(),
+      studentSubmissions: [previousSubmission]
+    };
+    const reviewedSubmission = submission({
+      feedback: "Strong evidence with accurate vocabulary.",
+      id: "submission_existing",
+      masteryBand: "secure",
+      reviewedAt: "2026-06-26T10:00:00.000Z",
+      reviewedById: "teacher_001",
+      reviewedByName: "Aylin Demir",
+      rubricScores: [
+        {
+          criterionId: "crit_water_stages",
+          label: "Cycle stages",
+          maxScore: 4,
+          score: 3,
+          standardIds: ["std_sci_4_earth_01"]
+        }
+      ],
+      score: 8,
+      status: "reviewed"
+    });
+    const hydrated = hydrateEnterpriseStudentSubmissionMutationResult(previousSnapshot, {
+      assignmentSummary: {
+        assignmentId: "assign_001",
+        averageScore: 0.8,
+        reviewedCount: 1,
+        studentCompletionRate: 0.25,
+        submittedCount: 1
+      },
+      submission: reviewedSubmission
+    });
+
+    expect(hydrated.snapshot.studentSubmissions).toEqual([reviewedSubmission]);
+    expect(
+      hydrated.snapshot.assignments.find((candidate) => candidate.id === "assign_001")
+    ).toMatchObject({
+      averageScore: 0.8,
+      reviewedCount: 1,
+      studentCompletionRate: 0.25,
+      submittedCount: 1
+    });
+  });
+
   it("rejects malformed, secret-bearing, or cross-boundary Worker submission payloads", () => {
     const previousSnapshot = cloneSnapshot();
 

@@ -294,7 +294,10 @@ export function createEnterpriseStoreLearningActions(
       set({ isSaving: true, error: undefined });
 
       try {
-        const snapshot = await reviewEnterpriseStudentSubmission(input);
+        const result = await reviewEnterpriseStudentSubmission(input);
+        const { snapshot } = "submission" in result
+          ? hydrateEnterpriseStudentSubmissionMutationResult(previousSnapshot, result)
+          : { snapshot: result };
         set({
           snapshot,
           mode: snapshot.user.mode,
