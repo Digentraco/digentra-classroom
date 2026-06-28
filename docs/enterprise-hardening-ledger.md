@@ -11943,3 +11943,44 @@ context compaction.
   boundary, delivery policy/readiness guard, snapshot-less frontend/mobile
   hydration, verification evidence, route-count delta, and remaining live-edge
   evidence boundary after context compaction.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/assignments/:id/lms-sync`. The route is
+  production disabled by `ENABLE_WORKER_ASSIGNMENT_LMS_SYNC_WRITE_MODEL=false`
+  in Worker config and `wrangler.api.jsonc`, rejects unsafe tenant-data
+  Hyperdrive cache mode, missing Hyperdrive binding, missing tenant header,
+  invalid assignment ids, invalid content types, invalid JSON, oversized
+  bodies, invalid/extra body fields, malformed LMS integration ids, missing
+  session authority, missing `assignment.lms_sync`, missing assignments,
+  teachers outside their classroom scope, missing LMS integrations, and
+  disconnected LMS integrations before durable success. The Worker transaction
+  sets `app.tenant_id`, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions` authority, requires `assignment.lms_sync`,
+  locks the target assignment with `FOR UPDATE`, resolves classroom/teacher
+  scope from PostgreSQL rows, reads tenant delivery policy, verifies the
+  requested connected LMS integration from PostgreSQL authority, writes LMS
+  metadata plus delivery readiness back to `enterprise_assignments.settings`,
+  inserts the matching `lms_sync_run` operational record, and appends sealed
+  `assignment.lms_synced` audit evidence before commit. Permission, scope,
+  integration authority, assignment update, operational-record insert, and
+  audit failures roll back without leaking the Hyperdrive connection string or
+  token material. The response is intentionally narrow
+  (`{ success, result: { assignment, lmsSyncRun } }`) and does not return
+  snapshot fallback data. Frontend/mobile hydration now accepts this
+  snapshot-less Worker response only through a fail-closed assignment LMS sync
+  wire validator that rejects malformed, cross-assignment, cross-tenant, or
+  secret-bearing payloads, while full legacy snapshots remain authoritative
+  when returned. Route inventory after this slice: Express API 141 total
+  (`GET` 44, write 97); Worker/Hono declarations 102 total;
+  Express-equivalent routes moved 98 total (`GET` 44, write 54); Express
+  remaining 43 total (`GET` 0, write 43). Verification before docs logging:
+  focused `npm run test:unit --
+  src/features/enterprise/enterpriseAssignmentLmsSyncMutationResult.test.ts
+  src/features/enterprise/enterpriseAssignmentDeliveryMutationResult.test.ts
+  cloudflare/api-worker.test.ts --testNamePattern 'assignment LMS sync|assignment delivery'`
+  passed 23/23 with 632 unrelated tests skipped; full `npm run test:unit --
+  --reporter=dot` passed 3073/3073; `npm run typecheck` passed; `npm run
+  lint -- --max-warnings=0` passed; `npm run audit` passed with 0
+  vulnerabilities; `npm run verify:cloudflare-api-worker` passed 7/7; `npm run
+  verify:enterprise-continuity-ledger` passed 6/6; `npm run
+  verify:enterprise-security-baseline` passed; and `git diff --check` passed.

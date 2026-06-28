@@ -139,6 +139,24 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `6d430be` moved
+  `POST /api/enterprise/assignments/:id/lms-sync` into the Cloudflare/Hono API
+  Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_ASSIGNMENT_LMS_SYNC_WRITE_MODEL=false` in production config,
+  refuses tenant-data Hyperdrive query caching, validates session authority
+  against PostgreSQL `enterprise_sessions`, requires `assignment.lms_sync`,
+  locks assignment authority with `FOR UPDATE`, enforces teacher classroom
+  scope, resolves the requested connected LMS integration and tenant policy
+  from PostgreSQL, updates assignment LMS metadata and delivery readiness in
+  `enterprise_assignments.settings`, writes an `lms_sync_run` operational
+  record, appends sealed `assignment.lms_synced` audit evidence in the same
+  transaction, and returns a narrow snapshot-less LMS sync response for
+  frontend/mobile hydration. The local contract now reports 141 canonical
+  routes, 98 moved routes, and 43 missing write routes. Remaining closure is
+  unchanged: no production flag enablement, external Worker deploy, live
+  Hyperdrive probe, or protected live edge/session authority evidence has been
+  captured for this route yet.
+
 - 2026-06-28: Commit `7a2ef5e` moved
   `POST /api/enterprise/assignments/:id/delivery` into the Cloudflare/Hono API
   Worker PostgreSQL write path. The route is protected by
