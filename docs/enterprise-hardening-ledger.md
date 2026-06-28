@@ -12120,6 +12120,16 @@ context compaction.
   `npm run verify:cloudflare-api-worker` passed 7/7; and `git diff --check`
   passed.
 
+- 2026-06-28: Docs commit `aa1a511` records the `add51e7`
+  workspace-mode Worker write-model migration across the Cloudflare production
+  runbook, production readiness gap report, hardening ledger, and security
+  baseline. The ledger now preserves the route, production-disabled feature
+  flag, PostgreSQL/RLS/session-authority behavior, `workspace.manage`
+  permission boundary, current-user locking, `enterprise_users.metadata.mode`
+  persistence, snapshot-less frontend/mobile hydration, verification evidence,
+  route-count delta, and remaining live-edge evidence boundary after context
+  compaction.
+
 - 2026-06-28: Extended the Cloudflare API Worker write strangler migration
   with `POST /api/enterprise/assignments` in commit `b4010bb`. The route is
   production disabled by `ENABLE_WORKER_ASSIGNMENT_CREATE_WRITE_MODEL=false` in
