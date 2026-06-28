@@ -32,6 +32,29 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the policy violation acknowledgement compatibility route
+  into the Cloudflare/Hono API Worker in commit `c64e29f`. `POST
+  /api/enterprise/compliance/violations/:id/acknowledge` now reuses the
+  PostgreSQL-authoritative policy-violation status transaction behind
+  `ENABLE_WORKER_POLICY_VIOLATION_STATUS_WRITE_MODEL=false`, refuses tenant-data
+  Hyperdrive cache, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, requires `security.manage`, rejects
+  unexpected body payloads before PostgreSQL, validates safe path ids, locks the
+  digest-verified tenant policy-violation operational record with `FOR UPDATE`,
+  writes acknowledged actor/time evidence, appends sealed
+  `policy.violation.acknowledged` audit evidence in the same transaction, rolls
+  back on operational persistence failure, and keeps frontend/mobile mutation
+  hydration compatible by refreshing the canonical PostgreSQL snapshot after
+  narrow Worker mutation results for both acknowledgement and status updates.
+  Verification: `npm run test:unit -- cloudflare/api-worker.test.ts` passed
+  725/725, `npm run test:unit --
+  src/features/enterprise/enterpriseApiSecurityGovernance.test.ts` passed 2/2,
+  `npm run verify:cloudflare-api-worker -- --json` passed 7/7 with 141
+  canonical routes, 109 moved routes, 41 moved POST routes, and 32 missing write
+  routes, `npm run typecheck -- --pretty false` passed, `npm run lint` passed,
+  `npm audit --audit-level=moderate` reported 0 vulnerabilities, and
+  `git diff --check` passed.
+
 - 2026-06-28: Docs commit `cbd167b` records the `ae0128b` report export
   Worker write-model migration across the Cloudflare production runbook,
   production readiness gap report, hardening ledger, and security baseline. The

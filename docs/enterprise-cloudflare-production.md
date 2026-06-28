@@ -138,7 +138,8 @@ The first database-backed Worker migration slices are
 `POST /api/enterprise/assignments/:id/delivery`, and
 `POST /api/enterprise/assignments/:id/lms-sync`, and
 `POST /api/enterprise/assignments/:id/submissions`, and
-`POST /api/enterprise/reports/exports`.
+`POST /api/enterprise/reports/exports`, and
+`POST /api/enterprise/compliance/violations/:id/acknowledge`.
 They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, open a per-request client, start a
 transaction, set PostgreSQL RLS context with
@@ -287,7 +288,16 @@ record metrics from live PostgreSQL read models, upsert the digest-sealed
 `report_export` operational record, append sealed `report.export.completed` plus
 `report.export.requested` audit evidence in the same transaction, and keep the
 frontend/mobile mutation path compatible by refreshing the canonical
-PostgreSQL-backed snapshot after narrow Worker mutation results; data
+PostgreSQL-backed snapshot after narrow Worker mutation results; policy
+violation acknowledgement writes share the policy-violation status transaction,
+require `security.manage`, reject non-empty or non-JSON-compatible body payloads
+before PostgreSQL, validate the presented session against PostgreSQL
+`enterprise_sessions`, lock the digest-verified tenant policy-violation
+operational record with `FOR UPDATE`, persist the acknowledged status and
+actor/time evidence, append sealed `policy.violation.acknowledged` audit
+evidence, roll back on operational or audit failure, and refresh frontend/mobile
+state through the canonical PostgreSQL snapshot after the narrow Worker result;
+data
 retention runs require `data.manage`, validate bounded retention mode bodies
 before PostgreSQL, lock tenant security policy settings with `FOR UPDATE`,
 compute cutoff summaries from live PostgreSQL tenant data, preserve

@@ -139,6 +139,25 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `c64e29f` moved
+  `POST /api/enterprise/compliance/violations/:id/acknowledge` into the
+  Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_POLICY_VIOLATION_STATUS_WRITE_MODEL=false` in production
+  config, refuses tenant-data Hyperdrive query caching, validates session
+  authority against PostgreSQL `enterprise_sessions`, requires
+  `security.manage`, rejects unexpected body payloads before PostgreSQL,
+  validates safe path ids, locks the digest-verified tenant policy-violation
+  operational record with `FOR UPDATE`, writes acknowledged actor/time evidence,
+  appends sealed `policy.violation.acknowledged` audit evidence in the same
+  transaction, returns a narrow snapshot-less Worker mutation result, and
+  refreshes frontend/mobile state through the canonical PostgreSQL snapshot
+  read-model for both acknowledgement and status Worker results. The local
+  contract now reports 141 canonical routes, 109 moved routes, 41 moved POST
+  routes, and 32 missing write routes. Remaining closure is unchanged: no
+  production flag enablement, external Worker deploy, live Hyperdrive probe, or
+  protected live edge/session authority evidence has been captured for this
+  route yet.
+
 - 2026-06-28: Commit `ae0128b` moved
   `POST /api/enterprise/reports/exports` into the Cloudflare/Hono API Worker
   PostgreSQL write path. The route is protected by
