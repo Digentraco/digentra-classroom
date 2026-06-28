@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the template use write route into the Cloudflare/Hono API
+  Worker as IMPL-015 (`644dd89`). `POST /api/enterprise/templates/:id/use` is
+  now production-disabled by default behind `ENABLE_WORKER_TEMPLATE_USE_WRITE_MODEL`,
+  refuses enabled tenant-data Hyperdrive cache, missing Hyperdrive bindings,
+  missing tenant headers, malformed template ids, invalid JSON/content types,
+  unknown body fields, unsupported `useContext` values, missing session
+  authority, and missing `resource.generate` before durable mutation. The
+  Worker transaction sets tenant RLS context, validates the presented session
+  token hash against PostgreSQL `enterprise_sessions`, locks the
+  `enterprise_resource_templates` row with `FOR UPDATE`, enforces template
+  visibility from PostgreSQL session authority, rejects archived or blocked
+  templates, writes allow-listed usage counters/last-used fields into the
+  template JSONB payload without storing internal organization-unit parent ids,
+  and appends sealed `template.used` audit metadata before commit. The frontend
+  template API adapter now hydrates snapshot-less Worker template mutation
+  results for usage writes while keeping full snapshot responses authoritative.
+  Focused Worker and frontend hydration coverage passed 555/555, full `npm run
+  test:unit` passed 384 files / 2942 tests, `npm run verify:cloudflare-api-worker`
+  passed with 141 canonical routes, 86 moved routes, and 55 missing write
+  routes, and `npm run typecheck -- --pretty false`, `npm run lint
+  -- --max-warnings=0`, `npm run verify:enterprise-security-baseline`, `npm run
+  verify:enterprise-continuity-ledger`, and `git diff --check` passed. Latest
+  `@cloudflare/workers-types@4.20260628.1` still exposes
+  `Hyperdrive.connectionString`, and the Cloudflare Workers best-practices page
+  was fetched during review. No Cloudflare deployment, production flag
+  enablement, live Hyperdrive probe, or external mutation was performed.
+
 - 2026-06-28: Migrated the template governance update write route into the
   Cloudflare/Hono API Worker as IMPL-014 (`959106e`). `PATCH
   /api/enterprise/templates/:id/governance` is now production-disabled by
