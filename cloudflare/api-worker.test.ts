@@ -112,6 +112,7 @@ const env = {
   ENABLE_WORKER_SNAPSHOT_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL: "false",
+  ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL: "false",
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL: "false",
   ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL: "false",
@@ -2149,6 +2150,19 @@ function idpDirectoryHardeningPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL: "true",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function idpDirectorySyncPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL: "true",
     ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
     ...overrides
   };
@@ -5375,6 +5389,8 @@ function fakePostgresClient(input: {
   failDataGovernanceHardeningOperationalUpdate?: boolean;
   failIdpDirectoryHardeningEvidenceSelect?: boolean;
   failIdpDirectoryHardeningOperationalInsert?: boolean;
+  failIdpDirectorySyncOperationalInsert?: boolean;
+  failIdpDirectorySyncUserUpsert?: boolean;
   failDataSubjectRequestCreateAuditInsert?: boolean;
   failDataSubjectRequestCreateOperationalInsert?: boolean;
   failDataSubjectRequestStatusOperationalUpdate?: boolean;
@@ -5599,6 +5615,10 @@ function fakePostgresClient(input: {
   legalPrivacyRows?: QueryResultRow[];
   idpDirectoryReadinessRows?: QueryResultRow[];
   idpDirectoryHardeningStaffRows?: QueryResultRow[];
+  idpDirectorySyncSessionRevokeRows?: QueryResultRow[];
+  idpDirectorySyncSessionRows?: QueryResultRow[];
+  idpDirectorySyncStaffRows?: QueryResultRow[];
+  idpDirectorySyncUserUpsertRows?: QueryResultRow[];
   incidentOwnerRows?: QueryResultRow[];
   incidentRows?: QueryResultRow[];
   implementationReadinessRows?: QueryResultRow[];
@@ -6516,6 +6536,14 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failIdpDirectorySyncOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "idp_directory_sync_run"
+      ) {
+        throw new Error("simulated IdP directory sync operational insert failure");
+      }
+
+      if (
         input.failIdpDirectoryHardeningOperationalInsert &&
         text.includes("INSERT INTO enterprise_operational_records") &&
         values?.[3] === "idp_directory_sync_run"
@@ -7304,6 +7332,36 @@ function fakePostgresClient(input: {
 
       if (
         text.includes("SELECT users.id::text AS user_uuid") &&
+        text.includes("organization_units.id::text AS organization_unit_uuid") &&
+        text.includes("users.user_type = 'staff'") &&
+        text.includes("FOR UPDATE OF users")
+      ) {
+        return {
+          rows: input.idpDirectorySyncStaffRows ?? [
+            {
+              created_at: new Date("2026-06-01T00:00:00.000Z"),
+              email: "ava.teacher@northview.edu",
+              external_key: "user_ava_teacher",
+              metadata: {
+                lastActiveAt: "2026-06-24T09:00:00.000Z",
+                resourcesCreated: 7
+              },
+              name: "Ava Teacher",
+              organization_unit_external_key: "org_school_northview_elementary",
+              organization_unit_uuid: legacyIdToUuid(
+                "enterprise_organization_unit",
+                "org_school_northview_elementary"
+              ),
+              roles: ["teacher"],
+              status: "active",
+              user_uuid: legacyIdToUuid("enterprise_user", "user_ava_teacher")
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("SELECT users.id::text AS user_uuid") &&
         text.includes("users.user_type = 'staff'") &&
         text.includes("roles.role = 'teacher'") &&
         text.includes("FOR UPDATE OF users")
@@ -7912,12 +7970,54 @@ function fakePostgresClient(input: {
 
       if (
         text.includes("FROM enterprise_sessions sessions") &&
+        text.includes("$2::text AS tenant_external_key") &&
+        text.includes("users.external_key = ANY($3::text[])") &&
+        text.includes("FOR UPDATE OF sessions")
+      ) {
+        return {
+          rows: input.idpDirectorySyncSessionRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_sessions sessions") &&
         text.includes("$3::text AS tenant_external_key") &&
         text.includes("sessions.user_id = $2::uuid") &&
         text.includes("FOR UPDATE OF sessions")
       ) {
         return {
           rows: input.userDeprovisionSessionRows ?? []
+        };
+      }
+
+      if (
+        input.failIdpDirectorySyncUserUpsert &&
+        text.includes("INSERT INTO enterprise_users") &&
+        text.includes("'staff', 'active'")
+      ) {
+        throw new Error("simulated IdP directory sync user upsert failure");
+      }
+
+      if (
+        text.includes("INSERT INTO enterprise_users") &&
+        text.includes("'staff', 'active'")
+      ) {
+        const metadata = values?.[6] && typeof values[6] === "object"
+          ? values[6] as Record<string, unknown>
+          : {};
+
+        return {
+          rows: input.idpDirectorySyncUserUpsertRows ?? [
+            {
+              created_at: values?.[7],
+              email: values?.[4],
+              external_key: values?.[3],
+              metadata,
+              name: values?.[5],
+              status: "active",
+              user_uuid: values?.[0]
+            }
+          ]
         };
       }
 
@@ -7973,8 +8073,9 @@ function fakePostgresClient(input: {
           : {};
 
         return {
-          rows: input.userDeprovisionSessionRevokeRows ??
-            (input.userDeprovisionSessionRows ?? []).map((row) => ({
+          rows: input.idpDirectorySyncSessionRevokeRows ??
+            input.userDeprovisionSessionRevokeRows ??
+            (input.idpDirectorySyncSessionRows ?? input.userDeprovisionSessionRows ?? []).map((row) => ({
               ...row,
               metadata: {
                 ...(typeof row.metadata === "object" && row.metadata !== null
@@ -22519,6 +22620,404 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker IdP directory sync disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync", {
+        body: JSON.stringify({
+          mode: "dry_run",
+          providerName: "Okta SCIM",
+          users: [
+            {
+              email: "ava.teacher@northview.edu",
+              groups: ["Teachers"],
+              status: "active"
+            }
+          ]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_idp_directory_sync_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker IdP directory sync bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync", {
+        body: JSON.stringify({
+          mode: "apply",
+          providerName: "Okta SCIM",
+          users: [
+            {
+              email: "ava.teacher@northview.edu",
+              groups: ["Teachers"],
+              status: "active",
+              webhookSecret: "raw-secret"
+            }
+          ]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectorySyncPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a runtime session before Worker IdP directory sync opens PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync", {
+        body: JSON.stringify({
+          mode: "dry_run",
+          providerName: "Okta SCIM",
+          users: [
+            {
+              email: "ava.teacher@northview.edu",
+              groups: ["Teachers"],
+              status: "active"
+            }
+          ]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectorySyncPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("runs Worker IdP directory sync apply through PostgreSQL with staff, session, and audit writes", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T20:30:00.000Z";
+    const staleTeacherUuid = legacyIdToUuid("enterprise_user", "user_stale_teacher");
+    const staleSessionRow = {
+      created_at: new Date("2026-06-24T08:00:00.000Z"),
+      device_name: "Chrome",
+      device_trust_attested_at: null,
+      device_trust_level: null,
+      expires_at: new Date("2026-07-01T08:00:00.000Z"),
+      external_key: "session_stale_teacher",
+      ip_address: "203.0.113.42",
+      last_seen_at: new Date("2026-06-25T07:00:00.000Z"),
+      metadata: {},
+      revoked_at: null,
+      roles: ["teacher"],
+      status: "active",
+      tenant_external_key: "tenant_northview",
+      user_email: "stale.teacher@northview.edu",
+      user_external_key: "user_stale_teacher",
+      user_name: "Stale Teacher"
+    };
+    const writerClient = fakePostgresClient({
+      idpDirectorySyncSessionRows: [staleSessionRow],
+      idpDirectorySyncStaffRows: [
+        {
+          created_at: new Date("2026-06-01T00:00:00.000Z"),
+          email: "ava.teacher@northview.edu",
+          external_key: "user_ava_teacher",
+          metadata: {
+            lastActiveAt: "2026-06-24T09:00:00.000Z",
+            resourcesCreated: 7
+          },
+          name: "Ava Teacher",
+          organization_unit_external_key: "org_school_northview_elementary",
+          organization_unit_uuid: legacyIdToUuid(
+            "enterprise_organization_unit",
+            "org_school_northview_elementary"
+          ),
+          roles: ["teacher"],
+          status: "active",
+          user_uuid: legacyIdToUuid("enterprise_user", "user_ava_teacher")
+        },
+        {
+          created_at: new Date("2026-06-01T00:00:00.000Z"),
+          email: "stale.teacher@northview.edu",
+          external_key: "user_stale_teacher",
+          metadata: {
+            lastActiveAt: "2026-06-24T09:00:00.000Z",
+            resourcesCreated: 3
+          },
+          name: "Stale Teacher",
+          organization_unit_external_key: "org_school_northview_elementary",
+          organization_unit_uuid: legacyIdToUuid(
+            "enterprise_organization_unit",
+            "org_school_northview_elementary"
+          ),
+          roles: ["teacher"],
+          status: "active",
+          user_uuid: staleTeacherUuid
+        }
+      ],
+      latestAuditHashRows: [{ hash: "previous_idp_directory_sync_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      ssoClaimsEvaluationMappingRows: [snapshotSsoClaimMappingOperationalRow()],
+      usageReportPlanUsageRows: [snapshotPlanUsageOperationalRow()]
+    });
+    const snapshotClient = fakePostgresClient(
+      snapshotResponseRows(sessionProof, {
+        snapshotIdpDirectoryRows: [
+          snapshotIdpDirectorySyncRunOperationalRow({
+            externalKey: "idp_sync_apply_from_worker",
+            payload: {
+              appliedAt: now,
+              createdAt: now,
+              id: "idp_sync_apply_from_worker",
+              issues: [],
+              mode: "apply",
+              providerName: "Okta SCIM",
+              requestedById: "user_admin",
+              requestedByName: "Northview Admin",
+              status: "completed",
+              summary: {
+                errors: 0,
+                sessionsToRevoke: 1,
+                skipped: 0,
+                staffToCreate: 1,
+                staffToDeprovision: 1,
+                staffToUpdate: 1,
+                usersSeen: 2,
+                warnings: 0
+              },
+              tenantId: "tenant_northview",
+              trigger: "manual"
+            },
+            status: "completed"
+          })
+        ]
+      })
+    );
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync", {
+        body: JSON.stringify({
+          deprovisionMissingUsers: true,
+          mode: "apply",
+          providerName: "Okta SCIM",
+          users: [
+            {
+              email: "ava.teacher@northview.edu",
+              groups: ["Teachers"],
+              name: "Ava Teacher Updated",
+              status: "active"
+            },
+            {
+              email: "new.teacher@northview.edu",
+              externalId: "okta_new_teacher",
+              groups: ["Teachers"],
+              name: "New Teacher",
+              status: "active"
+            }
+          ]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-idp-directory-sync",
+          "X-Digentra-Request-Id": "req_idp_directory_sync_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectorySyncPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      snapshot: { tenant?: Record<string, unknown> };
+      success: boolean;
+      syncRun: Record<string, unknown>;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const operationalWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "idp_directory_sync_run"
+    );
+    const userUpserts = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_users") &&
+      call.text.includes("'staff', 'active'")
+    );
+    const auditWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(201);
+    expect(body.success).toBe(true);
+    expect(body.syncRun).toMatchObject({
+      appliedAt: now,
+      mode: "apply",
+      providerName: "Okta SCIM",
+      requestedById: "user_admin",
+      requestedByName: "Northview Admin",
+      status: "completed",
+      summary: {
+        errors: 0,
+        sessionsToRevoke: 1,
+        staffToCreate: 1,
+        staffToDeprovision: 1,
+        staffToUpdate: 1,
+        usersSeen: 2,
+        warnings: 0
+      },
+      tenantId: "tenant_northview",
+      trigger: "manual"
+    });
+    expect(body.snapshot).toMatchObject({ tenant: { id: "tenant_northview" } });
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      1,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      2,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(writerCalls[0]).toEqual({
+      text: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+      values: undefined
+    });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerSql.some((statement) => statement.includes("record_type = 'sso_claim_mapping'"))).toBe(true);
+    expect(writerSql.some((statement) => statement.includes("organization_units.id::text AS organization_unit_uuid"))).toBe(true);
+    expect(writerSql.some((statement) => statement.includes("users.external_key = ANY($3::text[])"))).toBe(true);
+    expect(writerSql.some((statement) => statement.includes("record_type = 'plan_usage_snapshot'"))).toBe(true);
+    expect(operationalWrites).toHaveLength(1);
+    expect((operationalWrites[0]?.values?.[15] as Record<string, unknown>)).toMatchObject({
+      mode: "apply",
+      providerName: "Okta SCIM",
+      status: "completed",
+      tenantId: "tenant_northview"
+    });
+    expect(userUpserts).toHaveLength(2);
+    expect(writerSql.some((statement) => statement.includes("DELETE FROM enterprise_user_roles"))).toBe(true);
+    expect(writerSql.some((statement) => statement.includes("INSERT INTO enterprise_user_roles"))).toBe(true);
+    expect(writerSql.some((statement) => statement.includes("UPDATE enterprise_users") && statement.includes("deprovisioned_at"))).toBe(true);
+    expect(writerSql.some((statement) => statement.includes("UPDATE enterprise_sessions sessions"))).toBe(true);
+    expect(auditWrites.map((call) => call.values?.[5])).toEqual([
+      "idp.directory_sync.run",
+      "teacher.deprovisioned",
+      "session.revoked"
+    ]);
+    expect(auditWrites[0]?.values?.[10]).toMatchObject({
+      hardening: false,
+      mode: "apply",
+      sessionsToRevoke: 1,
+      staffToDeprovision: 1
+    });
+    expect(writerSql.filter((statement) => statement === "BEGIN ISOLATION LEVEL SERIALIZABLE")).toHaveLength(1);
+    expect(writerSql.filter((statement) => statement === "COMMIT")).toHaveLength(1);
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(snapshotClient.calls.some((call) =>
+      call.text.includes("SELECT id::text AS id, external_key, name, status, plan")
+    )).toBe(true);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker IdP directory sync when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failIdpDirectorySyncOperationalInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      ssoClaimsEvaluationMappingRows: [snapshotSsoClaimMappingOperationalRow()]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T20:35:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync", {
+        body: JSON.stringify({
+          mode: "dry_run",
+          providerName: "Okta SCIM",
+          users: [
+            {
+              email: "ava.teacher@northview.edu",
+              groups: ["Teachers"],
+              status: "active"
+            }
+          ]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_idp_directory_sync_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectorySyncPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "idp_directory_sync_unavailable",
+      requestId: "req_idp_directory_sync_failure",
+      success: false
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
