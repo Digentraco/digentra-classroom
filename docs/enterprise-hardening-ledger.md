@@ -32,6 +32,17 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Docs commit `2536b31` records the `e2743b2` SSO claims
+  evaluation Worker write-model migration across the Cloudflare production
+  runbook, production readiness gap report, hardening ledger, and security
+  baseline. The ledger now preserves the route, production-disabled feature
+  flag, PostgreSQL/RLS/session-authority behavior, `security.manage` permission
+  boundary, exact body validation, raw token-material refusal, tenant settings
+  and claim-mapping locking, digest-verified PostgreSQL SSO mapping authority,
+  no raw/normalized claim serialization, sealed audit evidence, verification
+  evidence, route-count delta, and remaining live-edge evidence boundary after
+  context compaction.
+
 - 2026-06-28: Migrated the SSO claims evaluation write route into the
   Cloudflare/Hono API Worker in commit `e2743b2`. `POST
   /api/enterprise/security/sso-claims/evaluate` is production-disabled by
