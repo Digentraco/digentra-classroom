@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the data retention run write route into the
+  Cloudflare/Hono API Worker in commit `0d4f94f`. `POST
+  /api/enterprise/data-governance/retention-runs` is production-disabled by
+  `ENABLE_WORKER_DATA_RETENTION_RUN_WRITE_MODEL=false`, refuses tenant-data
+  Hyperdrive cache, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, requires `data.manage`, validates bounded
+  JSON bodies and secret-shaped field names before PostgreSQL work, locks
+  tenant security policy settings with `FOR UPDATE`, computes cutoff summaries
+  from live PostgreSQL tenant data, preserves append-only audit log and policy
+  decision rows while reporting them as summary evidence, cleans supported
+  expired sessions, expired invitations, and policy-violation operational
+  records when `apply` is requested without legal hold, writes the
+  digest-sealed `data_retention_run` operational record, and appends sealed
+  `data.retention.run` audit evidence in the same transaction. Verification:
+  focused data-retention Worker coverage passed 9/9, full
+  `cloudflare/api-worker.test.ts` passed 714/714,
+  `npm run verify:cloudflare-api-worker` passed 7/7 with 141 canonical routes,
+  107 moved routes, 34 missing write routes, 111 Worker declarations, 114
+  effective Worker routes, and 39 moved POST routes,
+  `npm run typecheck -- --pretty false` passed, `npm run lint` passed,
+  `npm audit --audit-level=moderate` reported 0 vulnerabilities, and
+  `git diff --check` passed. No Cloudflare deployment, production flag
+  enablement, live Hyperdrive probe, or external mutation was performed.
+
 - 2026-06-28: Docs commit `24f8877` records the `ad09ae4` data export creation
   Worker write-model migration across the Cloudflare production runbook,
   production readiness gap report, hardening ledger, and security baseline. The

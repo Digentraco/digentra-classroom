@@ -139,6 +139,26 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `0d4f94f` moved
+  `POST /api/enterprise/data-governance/retention-runs` into the
+  Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_DATA_RETENTION_RUN_WRITE_MODEL=false` in production config,
+  refuses tenant-data Hyperdrive query caching, validates session authority
+  against PostgreSQL `enterprise_sessions`, requires `data.manage`, validates
+  bounded retention mode bodies before PostgreSQL, locks tenant security policy
+  settings with `FOR UPDATE`, computes cutoff summaries from live PostgreSQL
+  tenant data, preserves append-only audit log and policy-decision rows while
+  reporting them as summary evidence, cleans supported expired sessions,
+  expired invitations, and policy-violation operational records when `apply`
+  is requested without legal hold, writes the digest-sealed
+  `data_retention_run` operational record, appends sealed
+  `data.retention.run` audit evidence in the same transaction, and returns the
+  narrow snapshot-less retention mutation result. The local contract now
+  reports 141 canonical routes, 107 moved routes, 39 moved POST routes, and 34
+  missing write routes. Remaining closure is unchanged: no production flag
+  enablement, external Worker deploy, live Hyperdrive probe, or protected live
+  edge/session authority evidence has been captured for this route yet.
+
 - 2026-06-28: Commit `ad09ae4` moved
   `POST /api/enterprise/data-governance/exports` into the Cloudflare/Hono API
   Worker PostgreSQL write path. The route is protected by

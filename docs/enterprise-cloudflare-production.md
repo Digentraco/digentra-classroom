@@ -279,6 +279,15 @@ organization-unit scope references when provided, compute export record counts
 from live PostgreSQL tenant data, upsert the digest-sealed `data_export`
 operational record, and append sealed `data.export.completed` plus
 `data.export.requested` audit evidence inside one PostgreSQL transaction; data
+retention runs require `data.manage`, validate bounded retention mode bodies
+before PostgreSQL, lock tenant security policy settings with `FOR UPDATE`,
+compute cutoff summaries from live PostgreSQL tenant data, preserve
+append-only audit logs and policy decisions while reporting them as summary
+evidence, clean supported expired sessions, expired invitations, and
+policy-violation operational records when `apply` is requested without legal
+hold, upsert the digest-sealed `data_retention_run` operational record, and
+append sealed `data.retention.run` audit evidence inside one PostgreSQL
+transaction; data
 subject request creation writes require `data.manage`, validate bounded
 privacy-request bodies before PostgreSQL, lock the active student user row,
 require persisted student-role authority, upsert the digest-sealed
