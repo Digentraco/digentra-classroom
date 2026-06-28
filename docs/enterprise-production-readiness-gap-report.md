@@ -139,6 +139,23 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `183ac23` moved
+  `PUT /api/enterprise/assignments/:id/rubric` into the Cloudflare/Hono API
+  Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL=false` in production config,
+  refuses tenant-data Hyperdrive query caching, validates session authority
+  against PostgreSQL `enterprise_sessions`, requires `assignment.review`, locks
+  assignment authority with `FOR UPDATE`, enforces teacher classroom scope,
+  verifies referenced curriculum standards from PostgreSQL authority, persists
+  rubric and assignment standard ids into `enterprise_assignments.settings`,
+  preserves the legacy assignment projection, appends sealed
+  `assignment.rubric.updated` audit evidence in the same transaction, and
+  returns a narrow snapshot-less rubric response for frontend/mobile hydration.
+  The local contract now reports 141 canonical routes, 96 moved routes, and 45
+  missing write routes. Remaining closure is unchanged: no production flag
+  enablement, external Worker deploy, live Hyperdrive probe, or protected live
+  edge/session authority evidence has been captured for this route yet.
+
 - 2026-06-28: Commit `eaf164b` moved
   `POST /api/enterprise/curriculum/standards` into the Cloudflare/Hono API
   Worker PostgreSQL write path. The route is protected by

@@ -11857,3 +11857,40 @@ context compaction.
   passed 12/12; full `npx vitest run cloudflare/api-worker.test.ts
   --reporter=json --outputFile=work/cloudflare-api-worker-vitest.json --silent`
   passed 572/572; and `npm run verify:cloudflare-api-worker` passed 7/7.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `PUT /api/enterprise/assignments/:id/rubric`. The route is production
+  disabled by `ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL=false` in Worker
+  config and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache
+  mode, missing Hyperdrive binding, missing tenant header, invalid assignment
+  ids, invalid content types, invalid JSON, oversized bodies, invalid/extra
+  body fields, unsafe rubric text, malformed criterion ids, invalid criterion
+  scores, malformed curriculum standard ids, missing session authority, missing
+  `assignment.review`, missing assignments, teachers outside their classroom
+  scope, and referenced standards that are absent from PostgreSQL authority
+  before durable success. The Worker transaction sets `app.tenant_id`, validates
+  the presented session token hash against PostgreSQL `enterprise_sessions`
+  authority, requires `assignment.review`, locks the target assignment with
+  `FOR UPDATE`, checks classroom/teacher scope from PostgreSQL rows, verifies
+  curriculum standard ids, writes `settings.rubric`, `settings.standardIds`,
+  and the `settings.legacyAssignment` projection to `enterprise_assignments`,
+  parses the returned row fail-closed, and appends sealed
+  `assignment.rubric.updated` audit evidence before commit. Permission,
+  scope, standards-authority, malformed persisted row, and persistence failures
+  roll back without leaking the Hyperdrive connection string or token material.
+  The response is intentionally narrow
+  (`{ success, result: { assignmentId, rubric, standardIds } }`) and does not
+  return snapshot fallback data. Frontend/mobile hydration now accepts this
+  snapshot-less Worker response only through a fail-closed assignment rubric
+  wire validator that rejects malformed or secret-bearing payloads, while full
+  legacy snapshots remain authoritative when returned. Route inventory after
+  this slice: Express API 141 total (`GET` 44, write 97); Worker/Hono
+  declarations 100 total; Express-equivalent routes moved 96 total (`GET` 44,
+  write 52); Express remaining 45 total (`GET` 0, write 45). Verification
+  before docs logging: focused `npm run test:unit -- --run
+  cloudflare/api-worker.test.ts
+  src/features/enterprise/enterpriseAssignmentRubricMutationResult.test.ts`
+  passed 635/635; full `npm run test:unit -- --reporter=dot` passed 3049/3049;
+  `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck --
+  --pretty false` passed; `npm run lint -- --max-warnings=0` passed;
+  `npm run audit` passed with 0 vulnerabilities; and `git diff --check` passed.

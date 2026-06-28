@@ -319,6 +319,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL=false`, and
 `ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL=false`, and
+`ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL=false`, and
 `ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false` are default production contracts.
 When a flag is enabled for local/staging parity or a reviewed
@@ -362,6 +363,25 @@ the digest-sealed `curriculum_standard` operational record, and appends sealed
 invalid JSON, unknown fields, missing session authority, unsafe tenant-data
 Hyperdrive caching, and persistence failures before durable success, and both
 return narrow snapshot-less DTOs for frontend/mobile hydration.
+
+The `PUT /api/enterprise/assignments/:id/rubric` Worker write slice follows the
+same disabled-by-default production posture with
+`ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL=false`. When enabled for reviewed
+preview traffic, it rejects unsafe tenant-data Hyperdrive caching, missing
+tenant headers, invalid assignment ids, invalid JSON or unknown body fields,
+oversized rubric payloads, malformed criteria/standard ids, missing session
+authority, missing `assignment.review`, missing assignments, teachers outside
+their classroom scope, and referenced standards that are absent from
+PostgreSQL authority. The PostgreSQL transaction sets tenant RLS context,
+locks the assignment row with `FOR UPDATE`, verifies session-token authority
+against `enterprise_sessions`, writes `settings.rubric` plus assignment
+standard ids to `enterprise_assignments`, preserves the legacy assignment
+settings projection, and appends sealed `assignment.rubric.updated` audit
+evidence before commit. The response is snapshot-less and narrow
+(`{ success, result: { assignmentId, rubric, standardIds } }`), and clients
+hydrate it only through a fail-closed frontend/mobile validator that rejects
+malformed or secret-bearing rubric payloads instead of trusting stale JSON
+fallback state.
 
 Local `wrangler dev` must not load the Node/Express `.env` file into the Worker.
 Use `npm run dev:cloudflare-api`, which launches Wrangler with a sanitized child
