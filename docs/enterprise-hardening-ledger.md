@@ -11894,3 +11894,43 @@ context compaction.
   `npm run verify:cloudflare-api-worker` passed 7/7; `npm run typecheck --
   --pretty false` passed; `npm run lint -- --max-warnings=0` passed;
   `npm run audit` passed with 0 vulnerabilities; and `git diff --check` passed.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/assignments/:id/delivery`. The route is production
+  disabled by `ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL=false` in Worker
+  config and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache
+  mode, missing Hyperdrive binding, missing tenant header, invalid assignment
+  ids, invalid content types, invalid JSON, oversized bodies, invalid/extra
+  body fields, unsupported delivery actions, unsafe delivery notes, missing
+  session authority, missing `assignment.create`, missing assignments, teachers
+  outside their classroom scope, reminder attempts before student visibility,
+  publish attempts blocked by policy, and delivery readiness blockers before
+  durable success. The Worker transaction sets `app.tenant_id`, validates the
+  presented session token hash against PostgreSQL `enterprise_sessions`
+  authority, requires `assignment.create`, locks the target assignment with
+  `FOR UPDATE`, resolves classroom/teacher scope from PostgreSQL rows, reads
+  tenant delivery policy and connected LMS authority, records
+  `assignment.deliver` policy decisions for publish attempts, writes
+  `status`, `delivery_status`, and delivery settings to
+  `enterprise_assignments`, parses the returned row fail-closed, and appends
+  sealed `assignment.delivery.updated` or `assignment.reminder.sent` audit
+  evidence before commit. Permission, scope, policy, readiness, malformed
+  persisted row, and persistence failures roll back without leaking the
+  Hyperdrive connection string or token material. The response is intentionally
+  narrow
+  (`{ success, result: { assignment, blockers, deliveryStatus, studentVisible,
+  warnings } }`) and does not return snapshot fallback data. Frontend/mobile
+  hydration now accepts this snapshot-less Worker response only through a
+  fail-closed assignment delivery wire validator that rejects malformed or
+  secret-bearing payloads, while full legacy snapshots remain authoritative
+  when returned. Route inventory after this slice: Express API 141 total
+  (`GET` 44, write 97); Worker/Hono declarations 101 total;
+  Express-equivalent routes moved 97 total (`GET` 44, write 53); Express
+  remaining 44 total (`GET` 0, write 44). Verification before docs logging:
+  focused `npm run test:unit -- --run cloudflare/api-worker.test.ts
+  src/features/enterprise/enterpriseAssignmentDeliveryMutationResult.test.ts`
+  passed 643/643; full `npm run test:unit -- --reporter=dot` passed
+  3061/3061; `npm run verify:cloudflare-api-worker` passed 7/7; `npm run
+  typecheck -- --pretty false` passed; `npm run lint -- --max-warnings=0`
+  passed; `npm run audit` passed with 0 vulnerabilities; and `git diff --check`
+  passed.

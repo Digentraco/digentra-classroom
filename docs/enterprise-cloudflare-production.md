@@ -129,7 +129,9 @@ The first database-backed Worker migration slices are
 `GET /api/enterprise/procurement-readiness`, plus
 `POST /api/enterprise/students`,
 `POST /api/enterprise/classrooms`, and
-`POST /api/enterprise/curriculum/standards`.
+`POST /api/enterprise/curriculum/standards`,
+`PUT /api/enterprise/assignments/:id/rubric`, and
+`POST /api/enterprise/assignments/:id/delivery`.
 They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, open a per-request client, start a
 transaction, set PostgreSQL RLS context with
@@ -319,6 +321,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL=false`, and
 `ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL=false`, and
+`ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL=false`, and
 `ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL=false`, and
 `ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false` are default production contracts.
@@ -382,6 +385,27 @@ evidence before commit. The response is snapshot-less and narrow
 hydrate it only through a fail-closed frontend/mobile validator that rejects
 malformed or secret-bearing rubric payloads instead of trusting stale JSON
 fallback state.
+
+The `POST /api/enterprise/assignments/:id/delivery` Worker write slice follows
+the same disabled-by-default production posture with
+`ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL=false`. When enabled for reviewed
+preview traffic, it rejects unsafe tenant-data Hyperdrive caching, missing
+tenant headers, invalid assignment ids, invalid content types, invalid JSON,
+oversized or unknown body fields, unsupported delivery actions, missing session
+authority, missing `assignment.create`, missing assignments, teachers outside
+their classroom scope, reminder attempts before student visibility, and publish
+attempts that fail readiness or policy checks before durable success. The
+PostgreSQL transaction sets tenant RLS context, validates session-token
+authority against `enterprise_sessions`, locks the assignment row with
+`FOR UPDATE`, resolves classroom/LMS/tenant policy authority, records
+`assignment.deliver` policy decisions for publish attempts, updates
+`enterprise_assignments.status`, `delivery_status`, and delivery settings, and
+appends sealed `assignment.delivery.updated` or `assignment.reminder.sent` audit
+evidence before commit. The response is snapshot-less and narrow
+(`{ success, result: { assignment, blockers, deliveryStatus, studentVisible,
+warnings } }`), and clients hydrate it only through a fail-closed
+frontend/mobile validator that rejects malformed or secret-bearing assignment
+payloads instead of trusting stale JSON fallback state.
 
 Local `wrangler dev` must not load the Node/Express `.env` file into the Worker.
 Use `npm run dev:cloudflare-api`, which launches Wrangler with a sanitized child
