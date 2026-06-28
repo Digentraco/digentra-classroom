@@ -19,6 +19,7 @@ import {
   upsertEnterpriseAssignmentRubric
 } from "./enterpriseApi";
 import type { EnterpriseState } from "./enterpriseStore";
+import { hydrateEnterpriseAssignmentCreationMutationResult } from "./enterpriseAssignmentCreationMutationResult";
 import { hydrateEnterpriseAssignmentDeliveryMutationResult } from "./enterpriseAssignmentDeliveryMutationResult";
 import { hydrateEnterpriseAssignmentLmsSyncMutationResult } from "./enterpriseAssignmentLmsSyncMutationResult";
 import { hydrateEnterpriseAssignmentRubricMutationResult } from "./enterpriseAssignmentRubricMutationResult";
@@ -115,7 +116,10 @@ export function createEnterpriseStoreLearningActions(
       set({ isSaving: true, error: undefined });
 
       try {
-        const snapshot = await createEnterpriseAssignment(input);
+        const result = await createEnterpriseAssignment(input);
+        const { snapshot } = "assignment" in result
+          ? hydrateEnterpriseAssignmentCreationMutationResult(previousSnapshot, result)
+          : { snapshot: result };
         set({
           snapshot,
           mode: snapshot.user.mode,

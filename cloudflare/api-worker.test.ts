@@ -99,6 +99,7 @@ const env = {
   ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL: "false",
   ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL: "false",
+  ENABLE_WORKER_ASSIGNMENT_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL: "false",
   ENABLE_WORKER_ASSIGNMENT_LMS_SYNC_WRITE_MODEL: "false",
   ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL: "false",
@@ -1340,6 +1341,18 @@ function templateAssignmentPreviewEnv(
   };
 }
 
+function assignmentCreationPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_ASSIGNMENT_CREATE_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function assignmentRubricPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -2220,6 +2233,23 @@ function templateAssignmentRequestBody(
   };
 }
 
+function assignmentCreationRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    approvalId: "approval_direct_assignment_001",
+    classroomId: "classroom_5a",
+    dueAt: "2026-07-20T09:00:00.000Z",
+    resource: templatePublishResource({
+      id: "resource_direct_assignment_001",
+      title: "Direct Ecosystem Investigation"
+    }),
+    resourceType: "worksheet",
+    title: "Direct Ecosystem Field Assignment",
+    ...overrides
+  };
+}
+
 function assignmentRubricRequestBody(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
@@ -2361,6 +2391,43 @@ function templatePublishApprovalRow(overrides: {
     submittedAt: "2026-06-25T17:35:00.000Z",
     tenantId: "tenant_northview",
     title: "Ecosystem Investigation"
+  };
+
+  return snapshotApprovalOperationalRow({
+    externalKey,
+    payload,
+    status: overrides.status ?? String(payload.status ?? "approved"),
+    tamperDigest: overrides.tamperDigest,
+    title: String(payload.title ?? externalKey)
+  });
+}
+
+function assignmentCreationApprovalRow(overrides: {
+  externalKey?: string;
+  payload?: Record<string, unknown>;
+  status?: string;
+  tamperDigest?: boolean;
+} = {}): QueryResultRow {
+  const externalKey = overrides.externalKey ?? "approval_direct_assignment_001";
+  const resource = templatePublishResource({
+    id: "resource_direct_assignment_001",
+    title: "Direct Ecosystem Investigation"
+  });
+  const payload = overrides.payload ?? {
+    id: externalKey,
+    organizationUnitId: "org_school_northview_elementary",
+    organizationUnitName: "Northview Elementary",
+    requestType: "resource",
+    requesterId: "teacher_northview_001",
+    requesterName: "Ava Teacher",
+    resource,
+    resourceType: "worksheet",
+    riskFlags: [],
+    status: overrides.status ?? "approved",
+    subject: "science",
+    submittedAt: "2026-06-25T17:35:00.000Z",
+    tenantId: "tenant_northview",
+    title: "Direct Ecosystem Investigation"
   };
 
   return snapshotApprovalOperationalRow({
@@ -4941,6 +5008,9 @@ function fakePostgresClient(input: {
   failStudentAssignmentsAuditInsert?: boolean;
   failStudentAssignmentsSelect?: boolean;
   failStudentAssignmentsStudentSelect?: boolean;
+  failAssignmentCreationInsert?: boolean;
+  failAssignmentCreationPolicyDecisionInsert?: boolean;
+  failAssignmentCreationResourceInsert?: boolean;
   failAssignmentDeliverySelect?: boolean;
   failAssignmentDeliveryUpdate?: boolean;
   failAssignmentLmsSyncOperationalRecord?: boolean;
@@ -5103,6 +5173,11 @@ function fakePostgresClient(input: {
   ssoReadinessStaffSessionRows?: QueryResultRow[];
   studentAssignmentRows?: QueryResultRow[];
   studentAssignmentStudentRows?: QueryResultRow[];
+  assignmentCreationApprovalRows?: QueryResultRow[];
+  assignmentCreationClassroomRows?: QueryResultRow[];
+  assignmentCreationInsertRows?: QueryResultRow[];
+  assignmentCreationResourceInsertRows?: QueryResultRow[];
+  assignmentCreationTenantPolicyRows?: QueryResultRow[];
   assignmentDeliveryAssignmentRows?: QueryResultRow[];
   assignmentDeliveryClassroomRows?: QueryResultRow[];
   assignmentDeliveryConnectedLmsIntegrationRows?: QueryResultRow[];
@@ -5658,6 +5733,14 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failAssignmentCreationPolicyDecisionInsert &&
+        text.includes("INSERT INTO enterprise_policy_decisions") &&
+        values?.[5] === "assignment.create"
+      ) {
+        throw new Error("simulated assignment creation policy decision insert failure");
+      }
+
+      if (
         input.failTemplateAssignmentPolicyDecisionInsert &&
         text.includes("INSERT INTO enterprise_policy_decisions")
       ) {
@@ -5665,10 +5748,24 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failAssignmentCreationResourceInsert &&
+        text.includes("INSERT INTO enterprise_resources")
+      ) {
+        throw new Error("simulated assignment creation resource insert failure");
+      }
+
+      if (
         input.failTemplateAssignmentResourceInsert &&
         text.includes("INSERT INTO enterprise_resources")
       ) {
         throw new Error("simulated template assignment resource insert failure");
+      }
+
+      if (
+        input.failAssignmentCreationInsert &&
+        text.includes("INSERT INTO enterprise_assignments")
+      ) {
+        throw new Error("simulated assignment creation insert failure");
       }
 
       if (
@@ -7515,7 +7612,11 @@ function fakePostgresClient(input: {
         text.includes("FOR UPDATE")
       ) {
         return {
-          rows: input.templatePublishApprovalRows ?? input.approvalStatusApprovalRows ?? []
+          rows:
+            input.assignmentCreationApprovalRows ??
+            input.templatePublishApprovalRows ??
+            input.approvalStatusApprovalRows ??
+            []
         };
       }
 
@@ -7574,7 +7675,8 @@ function fakePostgresClient(input: {
         !text.includes("FOR UPDATE")
       ) {
         return {
-          rows: input.assignmentLmsSyncTenantPolicyRows ??
+          rows: input.assignmentCreationTenantPolicyRows ??
+            input.assignmentLmsSyncTenantPolicyRows ??
             input.assignmentDeliveryTenantPolicyRows ??
             input.launchOperationsPolicyRows ?? [
             {
@@ -7595,6 +7697,7 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows:
+            input.assignmentCreationClassroomRows ??
             input.assignmentLmsSyncClassroomRows ??
             input.assignmentDeliveryClassroomRows ??
             input.templateAssignmentClassroomRows ??
@@ -7774,7 +7877,8 @@ function fakePostgresClient(input: {
 
       if (text.includes("INSERT INTO enterprise_resources")) {
         return {
-          rows: input.templateAssignmentResourceInsertRows ?? [
+          rows: input.assignmentCreationResourceInsertRows ??
+            input.templateAssignmentResourceInsertRows ?? [
             {
               id: values?.[0]
             }
@@ -7784,7 +7888,8 @@ function fakePostgresClient(input: {
 
       if (text.includes("INSERT INTO enterprise_assignments")) {
         return {
-          rows: input.templateAssignmentInsertRows ?? [
+          rows: input.assignmentCreationInsertRows ??
+            input.templateAssignmentInsertRows ?? [
             {
               external_key: values?.[2]
             }
@@ -40351,6 +40456,384 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls.some((call) => call.text.includes("INSERT INTO enterprise_resource_templates"))).toBe(true);
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker assignment creation writes disabled by default", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments", {
+        body: JSON.stringify(assignmentCreationRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_assignment_create_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects secret-shaped Worker assignment creation bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments", {
+        body: JSON.stringify(assignmentCreationRequestBody({
+          resource: templatePublishResource({
+            id: "resource_direct_assignment_001",
+            webhookSecret: "should-not-cross-boundary"
+          })
+        })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentCreationPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before Worker assignment creation writes can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments", {
+        body: JSON.stringify(assignmentCreationRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentCreationPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires assignment.create before Worker assignment creation writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments", {
+        body: JSON.stringify(assignmentCreationRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentCreationPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.values?.[2] === "assignment.create")).toBe(true);
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_assignments"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("rejects Worker assignment creation for teachers outside their classroom", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "teacher_northview_001"
+    });
+    const fakeClient = fakePostgresClient({
+      assignmentCreationClassroomRows: [
+        templateAssignmentClassroomRow({
+          teacher_external_key: "teacher_other_classroom"
+        })
+      ],
+      sessionRows: [
+        sessionAuthorityRow({
+          proof: sessionProof,
+          roles: ["teacher"]
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments", {
+        body: JSON.stringify(assignmentCreationRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentCreationPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "teacher_classroom_scope_denied",
+      success: false
+    });
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_assignments"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("creates Worker assignment creation records through Hyperdrive with resource, assignment, policy, and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T18:30:00.000Z";
+    const fakeClient = fakePostgresClient({
+      assignmentCreationApprovalRows: [assignmentCreationApprovalRow()],
+      assignmentCreationClassroomRows: [templateAssignmentClassroomRow()],
+      latestAuditHashRows: [{ hash: "previous_assignment_creation_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments", {
+        body: JSON.stringify(assignmentCreationRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-assignment-create",
+          "X-Digentra-Request-Id": "req_assignment_create_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentCreationPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        assignment: Record<string, unknown>;
+        blockers: string[];
+        status: string;
+        warnings: string[];
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const approvalSelect = calls.find((call) =>
+      call.text.includes("record_type = 'approval_request'") &&
+      call.values?.[1] === "approval_direct_assignment_001"
+    );
+    const policyDecisionInsert = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_policy_decisions") &&
+      call.values?.[5] === "assignment.create"
+    );
+    const resourceInsert = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_resources")
+    );
+    const assignmentInsert = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_assignments")
+    );
+    const assignmentSettings = assignmentInsert?.values?.[10] as Record<string, unknown>;
+    const auditCall = calls.find((call) => call.text.includes("INSERT INTO enterprise_audit_log"));
+
+    expect(response.status).toBe(201);
+    expect(body.success).toBe(true);
+    expect(body).not.toHaveProperty("snapshot");
+    expect(body.result.status).toBe("created");
+    expect(body.result.blockers).toEqual([]);
+    expect(body.result.assignment).toMatchObject({
+      approvalId: "approval_direct_assignment_001",
+      approvalStatus: "approved",
+      classroomId: "classroom_5a",
+      deliveryStatus: "ready",
+      dueAt: "2026-07-20T09:00:00.000Z",
+      lmsSyncStatus: "not_synced",
+      organizationUnitId: "org_school_northview_elementary",
+      resource: expect.objectContaining({
+        id: "resource_direct_assignment_001",
+        resourceType: "worksheet"
+      }),
+      resourceType: "worksheet",
+      status: "assigned",
+      studentCompletionRate: 0,
+      studentVisible: false,
+      tenantId: "tenant_northview",
+      title: "Direct Ecosystem Field Assignment"
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(JSON.stringify(body)).not.toContain("webhookSecret");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "assignment.create"
+    ]);
+    expect(approvalSelect?.values).toEqual([expectedTenantUuid, "approval_direct_assignment_001"]);
+    expect(policyDecisionInsert?.values?.[1]).toBe(expectedTenantUuid);
+    expect(policyDecisionInsert?.values?.[5]).toBe("assignment.create");
+    expect(policyDecisionInsert?.values?.[9]).toMatchObject({
+      entityId: "classroom_5a",
+      entityType: "classroom",
+      requiresApproval: false
+    });
+    expect(resourceInsert?.values?.slice(1, 8)).toEqual([
+      expectedTenantUuid,
+      "resource_direct_assignment_001",
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      null,
+      "Direct Ecosystem Investigation",
+      "worksheet",
+      "science"
+    ]);
+    expect(assignmentInsert?.values?.slice(1, 10)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^assign_1782412200000_[a-f0-9]{8}$/),
+      legacyIdToUuid("enterprise_resource", "resource_direct_assignment_001"),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      legacyIdToUuid("enterprise_organization_unit", "org_school_northview_elementary"),
+      "Direct Ecosystem Field Assignment",
+      "assigned",
+      "ready",
+      "2026-07-20T09:00:00.000Z"
+    ]);
+    expect(assignmentSettings).toMatchObject({
+      approvalId: "approval_direct_assignment_001",
+      approvalStatus: "approved",
+      classroomId: "classroom_5a",
+      lms: {
+        status: "not_synced"
+      },
+      studentCompletionRate: 0,
+      studentVisible: false
+    });
+    expect(assignmentSettings.legacyAssignment).toMatchObject({
+      id: expect.stringMatching(/^assign_1782412200000_[a-f0-9]{8}$/),
+      tenantId: "tenant_northview"
+    });
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_assignment_created_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_assignment_create_001",
+      "assignment.created",
+      "assignment",
+      expect.stringMatching(/^assign_1782412200000_[a-f0-9]{8}$/),
+      null,
+      "unit-assignment-create",
+      {
+        approvalId: "approval_direct_assignment_001",
+        classroomId: "classroom_5a",
+        deliveryStatus: "ready",
+        policyDecisionId: expect.stringMatching(/^policy_decision_1782412200000_[a-f0-9]{8}$/),
+        resourceId: "resource_direct_assignment_001",
+        resourceType: "worksheet"
+      },
+      "previous_assignment_creation_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker assignment creation when assignment persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      assignmentCreationApprovalRows: [assignmentCreationApprovalRow()],
+      assignmentCreationClassroomRows: [templateAssignmentClassroomRow()],
+      failAssignmentCreationInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:30:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments", {
+        body: JSON.stringify(assignmentCreationRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentCreationPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "assignment_create_unavailable",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_resources"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_assignments"))).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

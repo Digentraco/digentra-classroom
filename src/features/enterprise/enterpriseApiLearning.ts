@@ -31,6 +31,7 @@ import { runLocalStudentSubmissionCreation } from "./enterpriseLocalStudentSubmi
 import { runLocalStudentSubmissionReview } from "./enterpriseLocalSubmissionReview";
 import { runLocalTeacherSeatCreation } from "./enterpriseLocalTeacherSeatCreation";
 import type { EnterpriseClassroomMutationWireResult } from "./enterpriseClassroomMutationResult";
+import type { EnterpriseAssignmentCreationMutationWireResult } from "./enterpriseAssignmentCreationMutationResult";
 import type { EnterpriseAssignmentDeliveryMutationWireResult } from "./enterpriseAssignmentDeliveryMutationResult";
 import type { EnterpriseAssignmentLmsSyncMutationWireResult } from "./enterpriseAssignmentLmsSyncMutationResult";
 import type { EnterpriseAssignmentRubricMutationWireResult } from "./enterpriseAssignmentRubricMutationResult";
@@ -99,7 +100,7 @@ export async function fetchEnterpriseStudentAssignments(
 
 export async function createEnterpriseAssignment(
   input: CreateAssignmentInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseAssignmentCreationMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalAssignmentCreation({
       input,
@@ -118,7 +119,25 @@ export async function createEnterpriseAssignment(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await parseEnterpriseJsonPayload(response);
+
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      typeof payload.error === "string"
+        ? payload.error
+        : `Assignment creation failed with status ${response.status}.`
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  if (payload.result && typeof payload.result === "object" && "assignment" in payload.result) {
+    return payload.result as EnterpriseAssignmentCreationMutationWireResult;
+  }
+
+  throw new EnterpriseApiError("Assignment creation response did not include a snapshot or result.");
 }
 
 export async function syncEnterpriseAssignmentToLms(
