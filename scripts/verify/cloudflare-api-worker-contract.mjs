@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 37,
-  movedRoutes: 104,
+  missingWriteRoutes: 36,
+  movedRoutes: 105,
   total: 141,
-  workerDeclarations: 108,
-  workerEffectiveRoutes: 111,
+  workerDeclarations: 109,
+  workerEffectiveRoutes: 112,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 36,
+    POST: 37,
     PUT: 3
   }
 };
@@ -129,6 +129,7 @@ const expectedWorkerApiRoutes = [
   "PATCH /api/enterprise/compliance/violations/:id/status",
   "PATCH /api/enterprise/launch-operations-policy",
   "PATCH /api/enterprise/launch-work-orders/:id",
+  "POST /api/enterprise/data-governance/subject-requests",
   "POST /api/enterprise/classrooms",
   "POST /api/enterprise/curriculum/standards",
   "POST /api/enterprise/organization-units",
@@ -190,7 +191,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/customer-success/health-review",
   "POST /api/enterprise/data-governance/exports",
   "POST /api/enterprise/data-governance/retention-runs",
-  "POST /api/enterprise/data-governance/subject-requests",
   "POST /api/enterprise/district-launch-console/actions",
   "POST /api/enterprise/implementation/activate",
   "POST /api/enterprise/implementation/launch-approval-hardening",
@@ -613,6 +613,8 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_AI_SAFETY_EVALUATIONS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CONTINUITY_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_DATA_SUBJECT_REQUEST_CREATE_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL !== "false"
@@ -1139,6 +1141,13 @@ function checkApiWorkerSource(source) {
     "worker_implementation_checklist_write_model_route_disabled",
     "implementation.step.updated",
     "implementation_checklist_unavailable",
+    "ENABLE_WORKER_DATA_SUBJECT_REQUEST_CREATE_WRITE_MODEL",
+    "dataSubjectRequestCreateStudentForUpdateSql",
+    "dataSubjectRequestCreateInputFromRequest",
+    "createDataSubjectRequestInPostgres",
+    "worker_data_subject_request_create_write_model_route_disabled",
+    "data.subject_request.created",
+    "data_subject_request_create_unavailable",
     "ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL",
     "dataSubjectRequestForStatusForUpdateSql",
     "dataSubjectRequestFromOperationalRow",
@@ -2303,6 +2312,17 @@ function checkApiWorkerTests(source) {
     "updates Worker implementation checklist items through Hyperdrive with sealed audit",
     "rolls back Worker implementation checklist updates when operational persistence fails",
     "simulated implementation checklist operational update failure",
+    "ENABLE_WORKER_DATA_SUBJECT_REQUEST_CREATE_WRITE_MODEL",
+    "worker_data_subject_request_create_write_model_route_disabled",
+    "data.subject_request.created",
+    "data_subject_request_create_unavailable",
+    "keeps Worker data subject request creation disabled by default in production config",
+    "rejects invalid Worker data subject request creation bodies before opening PostgreSQL",
+    "creates Worker data subject requests through Hyperdrive with sealed audit",
+    "rolls back Worker data subject request creation when operational persistence fails",
+    "rolls back Worker data subject request creation when audit persistence fails",
+    "simulated data subject request create operational insert failure",
+    "simulated data subject request create audit insert failure",
     "ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL",
     "worker_data_subject_request_status_write_model_route_disabled",
     "data.subject_request.updated",

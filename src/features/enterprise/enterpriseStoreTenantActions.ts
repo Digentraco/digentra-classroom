@@ -46,6 +46,7 @@ import {
   upsertEnterpriseSsoClaimMapping
 } from "./enterpriseApi";
 import { hydrateEnterpriseClassroomMutationResult } from "./enterpriseClassroomMutationResult";
+import { hydrateEnterpriseDataSubjectRequestMutationResult } from "./enterpriseDataSubjectRequestMutationResult";
 import { hydrateEnterpriseStudentMutationResult } from "./enterpriseStudentMutationResult";
 import { hydrateEnterpriseTeacherSeatMutationResult } from "./enterpriseTeacherSeatMutationResult";
 import type { EnterpriseState } from "./enterpriseStore";
@@ -737,7 +738,10 @@ export function createEnterpriseStoreTenantActions(
       set({ isSaving: true, error: undefined });
 
       try {
-        const snapshot = await createEnterpriseDataSubjectRequest(input);
+        const result = await createEnterpriseDataSubjectRequest(input);
+        const { snapshot } = "request" in result
+          ? hydrateEnterpriseDataSubjectRequestMutationResult(previousSnapshot, result)
+          : { snapshot: result };
         set({
           snapshot,
           mode: snapshot.user.mode,
@@ -759,7 +763,10 @@ export function createEnterpriseStoreTenantActions(
       set({ isSaving: true, error: undefined });
 
       try {
-        const snapshot = await updateEnterpriseDataSubjectRequest(input);
+        const result = await updateEnterpriseDataSubjectRequest(input);
+        const { snapshot } = "request" in result
+          ? hydrateEnterpriseDataSubjectRequestMutationResult(previousSnapshot, result)
+          : { snapshot: result };
         set({
           snapshot,
           mode: snapshot.user.mode,

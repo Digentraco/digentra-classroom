@@ -61,6 +61,7 @@ const env = {
   ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL: "false",
   ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL: "false",
   ENABLE_WORKER_IMPLEMENTATION_CHECKLIST_WRITE_MODEL: "false",
+  ENABLE_WORKER_DATA_SUBJECT_REQUEST_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL: "false",
@@ -1832,6 +1833,20 @@ function dataSubjectRequestStatusPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function dataSubjectRequestCreatePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_DATA_SUBJECT_REQUEST_CREATE_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_DATA_SUBJECT_REQUEST_CREATE_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -4299,6 +4314,19 @@ function snapshotDataSubjectRequestOperationalRow(input: {
   });
 }
 
+function dataSubjectRequestCreateStudentRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return {
+    has_student_role: true,
+    organization_unit_external_key: "org_school_northview_elementary",
+    student_external_key: "student_001",
+    student_name: "Jordan Lee",
+    student_status: "active",
+    student_user_type: "student",
+    student_uuid: legacyIdToUuid("enterprise_user", "student_001"),
+    ...overrides
+  };
+}
+
 function snapshotDataGovernanceBillingOperationalRows(): QueryResultRow[] {
   return [
     snapshotPlanUsageOperationalRow(),
@@ -4944,6 +4972,8 @@ function fakePostgresClient(input: {
   failAnalyticsSelect?: boolean;
   failBrandingUpdate?: boolean;
   failCurriculumStandardOperationalUpdate?: boolean;
+  failDataSubjectRequestCreateAuditInsert?: boolean;
+  failDataSubjectRequestCreateOperationalInsert?: boolean;
   failDataSubjectRequestStatusOperationalUpdate?: boolean;
   failRolePermissionsOperationalUpdate?: boolean;
   failUserRolesDelete?: boolean;
@@ -5105,6 +5135,7 @@ function fakePostgresClient(input: {
   accessReviewUserRows?: QueryResultRow[];
   accessReviewExpiredInvitationRows?: QueryResultRow[];
   accessReviewPrivilegedRolePermissionRows?: QueryResultRow[];
+  dataSubjectRequestCreateStudentRows?: QueryResultRow[];
   dataSubjectRequestStatusRows?: QueryResultRow[];
   rolePermissionUpdateRows?: QueryResultRow[];
   userRoleAccountRows?: QueryResultRow[];
@@ -5861,6 +5892,22 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
         throw new Error("simulated curriculum standard operational update failure");
+      }
+
+      if (
+        input.failDataSubjectRequestCreateOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "data_subject_request"
+      ) {
+        throw new Error("simulated data subject request create operational insert failure");
+      }
+
+      if (
+        input.failDataSubjectRequestCreateAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "data.subject_request.created"
+      ) {
+        throw new Error("simulated data subject request create audit insert failure");
       }
 
       if (
@@ -6921,6 +6968,15 @@ function fakePostgresClient(input: {
                 token_preview: values?.[8]
               }
             ]
+        };
+      }
+
+      if (
+        text.includes("data_subject_request_create_student_for_update") &&
+        text.includes("FROM enterprise_users users")
+      ) {
+        return {
+          rows: input.dataSubjectRequestCreateStudentRows ?? [dataSubjectRequestCreateStudentRow()]
         };
       }
 
@@ -25778,6 +25834,451 @@ describe("Cloudflare API Worker", () => {
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker data subject request creation disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/subject-requests", {
+        body: JSON.stringify({
+          requestType: "export",
+          requesterName: "Parent Guardian",
+          studentId: "student_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_data_subject_request_create_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker data subject request creation bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/subject-requests", {
+        body: JSON.stringify({
+          requestType: "export",
+          requesterName: "Parent Guardian",
+          studentId: "student_001",
+          webhookSecret: "should_not_cross_boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataSubjectRequestCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a runtime session before Worker data subject request creation opens a transaction", async () => {
+    const fakeClient = fakePostgresClient();
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/subject-requests", {
+        body: JSON.stringify({
+          requestType: "export",
+          requesterName: "Parent Guardian",
+          studentId: "student_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataSubjectRequestCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(fakeClient.connect).not.toHaveBeenCalled();
+    expect(fakeClient.calls).toEqual([]);
+  });
+
+  it("rejects Worker data subject request creation without data.manage permission", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/subject-requests", {
+        body: JSON.stringify({
+          requestType: "export",
+          requesterName: "Parent Guardian",
+          studentId: "student_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataSubjectRequestCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["teacher"],
+      "data.manage"
+    ]);
+    expect(sql.some((statement) => statement.includes("data_subject_request_create_student_for_update"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects Worker data subject request creation when the student is missing", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      dataSubjectRequestCreateStudentRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/subject-requests", {
+        body: JSON.stringify({
+          requestType: "export",
+          requesterName: "Parent Guardian",
+          studentId: "missing_student"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataSubjectRequestCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(404);
+    expect(body).toEqual({
+      error: "data_subject_request_student_not_found",
+      success: false
+    });
+    expect(sql.some((statement) => statement.includes("data_subject_request_create_student_for_update"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects Worker data subject request creation when the student is inactive", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      dataSubjectRequestCreateStudentRows: [
+        dataSubjectRequestCreateStudentRow({
+          student_status: "suspended"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/subject-requests", {
+        body: JSON.stringify({
+          requestType: "export",
+          requesterName: "Parent Guardian",
+          studentId: "student_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataSubjectRequestCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "data_subject_request_student_inactive",
+      success: false
+    });
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("creates Worker data subject requests through Hyperdrive with sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T17:00:00.000Z";
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_data_subject_request_create_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/subject-requests", {
+        body: JSON.stringify({
+          reason: "  Parent requested a deletion review.  ",
+          requestType: "deletion",
+          requesterName: "  Parent Guardian  ",
+          studentId: "student_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-data-subject-request-create",
+          "X-Digentra-Request-Id": "req_data_subject_request_create_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataSubjectRequestCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        request: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const studentLockCall = calls.find((call) =>
+      call.text.includes("data_subject_request_create_student_for_update")
+    );
+    const requestWrite = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "data_subject_request"
+    );
+    const requestPayload = requestWrite?.values?.[15] as Record<string, unknown>;
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(201);
+    expect(body).toEqual({
+      result: {
+        request: {
+          createdAt: now,
+          id: expect.stringMatching(/^dsr_[a-f0-9]{24}$/),
+          reason: "Parent requested a deletion review.",
+          requestType: "deletion",
+          requesterName: "Parent Guardian",
+          status: "open",
+          studentId: "student_001",
+          studentName: "Jordan Lee",
+          tenantId: "tenant_northview",
+          updatedAt: now
+        }
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "data.manage"
+    ]);
+    expect(studentLockCall?.values).toEqual([expectedTenantUuid, "student_001"]);
+    expect(requestWrite?.values?.[2]).toBe(body.result.request.id);
+    expect(requestWrite?.values?.[4]).toBe("open");
+    expect(requestWrite?.values?.[8]).toBe("student");
+    expect(requestWrite?.values?.[9]).toBe("student_001");
+    expect(requestWrite?.values?.[14]).toBe(now);
+    expect(requestPayload).toEqual(body.result.request);
+    expect(requestWrite?.values?.[16]).toBe(operationalRecordPayloadDigest(requestPayload));
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_data_subject_request_created_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_data_subject_request_create_001",
+      "data.subject_request.created",
+      "data_subject_request",
+      body.result.request.id,
+      null,
+      "unit-data-subject-request-create",
+      {
+        requestType: "deletion",
+        status: "open",
+        studentId: "student_001"
+      },
+      "previous_data_subject_request_create_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker data subject request creation when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failDataSubjectRequestCreateOperationalInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T17:10:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/subject-requests", {
+        body: JSON.stringify({
+          requestType: "export",
+          requesterName: "Parent Guardian",
+          studentId: "student_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_data_subject_request_create_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataSubjectRequestCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "data_subject_request_create_unavailable",
+      requestId: "req_data_subject_request_create_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker data subject request creation when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failDataSubjectRequestCreateAuditInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T17:15:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/subject-requests", {
+        body: JSON.stringify({
+          requestType: "access",
+          requesterName: "Parent Guardian",
+          studentId: "student_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_data_subject_request_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataSubjectRequestCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "data_subject_request_create_unavailable",
+      requestId: "req_data_subject_request_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(true);
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

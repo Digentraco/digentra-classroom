@@ -11,18 +11,57 @@ import {
   runLocalDataSubjectRequestCreation,
   runLocalDataSubjectRequestUpdate
 } from "./enterpriseLocalDataSubjectRequests";
-import { parseEnterpriseSnapshotResponse } from "./enterpriseApiResponse";
+import {
+  parseEnterpriseJsonPayload
+} from "./enterpriseApiResponse";
+import { EnterpriseApiError } from "./enterpriseApiErrors";
+import type { EnterpriseDataSubjectRequestMutationWireResult } from "./enterpriseDataSubjectRequestMutationResult";
+import { withEnterpriseSnapshotDefaults } from "./enterpriseLocalSnapshotDefaults";
 import { createLocalAuditLogEntry } from "./enterpriseLocalAuditLogEntry";
 import { buildUpdateDataSubjectRequestBody } from "./enterpriseOperationalStatusRequest";
 import type {
+  DataSubjectRequest,
   CreateDataSubjectRequestInput,
   EnterpriseSnapshot,
   UpdateDataSubjectRequestInput
 } from "./types";
 
+async function parseDataSubjectRequestMutationResponse(
+  response: Response,
+  failureMessage: string
+): Promise<EnterpriseSnapshot | EnterpriseDataSubjectRequestMutationWireResult> {
+  const payload = await parseEnterpriseJsonPayload(response);
+
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      typeof payload.error === "string"
+        ? payload.error
+        : `${failureMessage} failed with status ${response.status}.`
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  const result = payload.result;
+
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("request" in result)
+  ) {
+    throw new EnterpriseApiError(`${failureMessage} failed with status ${response.status}.`);
+  }
+
+  return {
+    request: (result as { request: DataSubjectRequest }).request
+  };
+}
+
 export async function createEnterpriseDataSubjectRequest(
   input: CreateDataSubjectRequestInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseDataSubjectRequestMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalDataSubjectRequestCreation({
       input,
@@ -41,12 +80,15 @@ export async function createEnterpriseDataSubjectRequest(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseSnapshotResponse(response);
+  return parseDataSubjectRequestMutationResponse(
+    response,
+    "Enterprise data subject request creation"
+  );
 }
 
 export async function updateEnterpriseDataSubjectRequest(
   input: UpdateDataSubjectRequestInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseDataSubjectRequestMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalDataSubjectRequestUpdate({
       input,
@@ -68,5 +110,8 @@ export async function updateEnterpriseDataSubjectRequest(
     }
   );
 
-  return parseEnterpriseSnapshotResponse(response);
+  return parseDataSubjectRequestMutationResponse(
+    response,
+    "Enterprise data subject request update"
+  );
 }
