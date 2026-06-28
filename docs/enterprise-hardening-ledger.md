@@ -32,6 +32,34 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Migrated the risk remediation plan write route into the
+  Cloudflare/Hono API Worker in commit `dbe1aaf`. `POST
+  /api/enterprise/risk-register/remediation-plan` is production-disabled by
+  `ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL=false`, refuses tenant-data
+  Hyperdrive cache, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, requires `implementation.manage`, validates
+  bounded risk identifiers/booleans/notes before PostgreSQL, locks the tenant
+  profile with `FOR UPDATE`, locks active admin notification evidence with
+  `FOR UPDATE OF records`, verifies risk-register and notification operational
+  record digests, builds the remediation plan from PostgreSQL read models,
+  deduplicates active owner/watch notifications, creates deterministic SHA-256
+  notification ids, upserts admin notifications, and appends sealed
+  `risk.remediation_plan.created` audit evidence in the same transaction.
+  Frontend/mobile mutation hydration now accepts the narrow Worker result and
+  refreshes the canonical PostgreSQL snapshot when the Worker response is
+  snapshot-less. Verification: `npm run test:unit --
+  cloudflare/api-worker.test.ts -t "risk remediation"` passed 4/4 with 733
+  skipped, `npm run test:unit -- cloudflare/api-worker.test.ts` passed 737/737,
+  `npm run test:unit --
+  src/features/enterprise/enterpriseApiSecurityGovernance.test.ts
+  src/features/enterprise/enterpriseLocalRiskRemediationPlan.test.ts` passed
+  9/9, `npm run verify:cloudflare-api-worker -- --json` passed 7/7 with 141
+  canonical routes, 115 Worker declarations, 118 effective Worker routes, 111
+  Express-equivalent routes moved, 43 moved POST routes, and 30 missing write
+  routes, `npm run typecheck -- --pretty false` passed, `npm run lint` passed,
+  `npm audit --audit-level=moderate` reported 0 vulnerabilities, and
+  `git diff --check` passed.
+
 - 2026-06-28: Docs commit `496da7d` records the `790dae1` tenant health review
   Worker write-model migration across the Cloudflare production runbook,
   production readiness gap report, hardening ledger, and security baseline. The

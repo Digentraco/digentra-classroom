@@ -306,8 +306,17 @@ health/signal/review lifecycle payloads, persist reviewed actor/time evidence,
 create customer-success notification evidence for `critical`/`at_risk` health,
 append sealed `tenant.health.reviewed` audit evidence, roll back on operational,
 notification, or audit failure, and refresh frontend/mobile state through the
-canonical PostgreSQL snapshot after the narrow Worker result; data retention
-runs require `data.manage`, validate bounded retention mode bodies
+canonical PostgreSQL snapshot after the narrow Worker result; risk remediation
+plan writes require `implementation.manage`, validate bounded risk identifiers,
+booleans, and notes before PostgreSQL, validate the presented session against
+PostgreSQL `enterprise_sessions`, lock the tenant profile and active admin
+notification evidence, verify operational record digests, build remediation
+plans from PostgreSQL risk-register read models, create deterministic SHA-256
+admin notification ids, append sealed `risk.remediation_plan.created` audit
+evidence, roll back on notification or audit persistence failure, and refresh
+frontend/mobile state through the canonical PostgreSQL snapshot after the
+narrow Worker result; data retention runs require `data.manage`, validate
+bounded retention mode bodies
 before PostgreSQL, lock tenant security policy settings with `FOR UPDATE`,
 compute cutoff summaries from live PostgreSQL tenant data, preserve
 append-only audit logs and policy decisions while reporting them as summary

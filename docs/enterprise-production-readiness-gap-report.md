@@ -139,6 +139,26 @@ has tests and evidence.
 
 ## Current Cloudflare Delta
 
+- 2026-06-28: Commit `dbe1aaf` moved
+  `POST /api/enterprise/risk-register/remediation-plan` into the
+  Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by
+  `ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL=false` in production config,
+  refuses tenant-data Hyperdrive query caching, validates session authority
+  against PostgreSQL `enterprise_sessions`, requires `implementation.manage`,
+  validates bounded risk ids, booleans, and notes before PostgreSQL, locks the
+  tenant profile and active admin notification evidence, verifies operational
+  record digests, builds the remediation plan from PostgreSQL read models,
+  deduplicates existing notifications, creates deterministic SHA-256 admin
+  notification ids, appends sealed `risk.remediation_plan.created` audit
+  evidence in the same transaction, returns a narrow snapshot-less Worker
+  mutation result, and refreshes frontend/mobile state through the canonical
+  PostgreSQL snapshot read-model. The local contract now reports 141 canonical
+  routes, 115 Worker declarations, 118 effective Worker routes, 111
+  Express-equivalent routes moved, 43 moved POST routes, and 30 missing write
+  routes. Remaining closure is unchanged: no production flag enablement,
+  external Worker deploy, live Hyperdrive probe, or protected live edge/session
+  authority evidence has been captured for this route yet.
+
 - 2026-06-28: Commit `790dae1` moved
   `POST /api/enterprise/customer-success/health-review` into the
   Cloudflare/Hono API Worker PostgreSQL write path. The route is protected by
