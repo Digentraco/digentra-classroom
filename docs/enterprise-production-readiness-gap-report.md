@@ -555,3 +555,21 @@ Local evidence now reports 141 canonical routes, 113 moved routes, and 28
 remaining write routes. Remaining closure is unchanged: no production flag
 enablement, external Worker deploy, live Hyperdrive probe, or protected live
 edge/session authority evidence has been captured for this route yet.
+
+## 2026-06-28 Cloudflare Worker SSO Hardening Slice
+
+Commit `f08d3a4` moved `POST /api/enterprise/security/sso-hardening` into the
+Cloudflare/Hono API Worker PostgreSQL write path. The route remains production
+disabled until live cutover evidence exists, is guarded by
+`ENABLE_WORKER_SSO_HARDENING_WRITE_MODEL=false`, refuses tenant-data Hyperdrive
+caching, validates session authority against PostgreSQL `enterprise_sessions`,
+requires `security.manage`, locks tenant SSO settings, updates `settings.sso`,
+upserts staff-domain and admin-group SSO claim mappings through the
+digest-sealed operational-record path, appends sealed `sso.updated` and
+`sso.claim_mapping.upserted` audit evidence, and returns a narrow snapshot-less
+SSO hardening response for frontend/mobile hydration.
+
+Local evidence now reports 141 canonical routes, 114 moved routes, and 27
+remaining write routes. Remaining closure is unchanged: no production flag
+enablement, external Worker deploy, live Hyperdrive probe, or protected live
+edge/session authority evidence has been captured for this route yet.

@@ -667,5 +667,24 @@ The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data Hyperdrive
 query caching, validates PostgreSQL session authority, requires
 `security.manage`, writes the `sso_claim_mapping` operational record with
 `payload_sha256`, and appends sealed `sso.claim_mapping.upserted` audit evidence
-inside one transaction. The current local contract reports 28 remaining write
-routes after this migration.
+inside one transaction. At this migration slice the local contract reported 28
+remaining write routes.
+
+## SSO Hardening Worker Write Model
+
+As of commit `f08d3a4`, `POST /api/enterprise/security/sso-hardening` is
+implemented in the API Worker behind
+`ENABLE_WORKER_SSO_HARDENING_WRITE_MODEL=false`. Keep the flag disabled in
+production until protected deployment evidence, live Hyperdrive evidence, and
+live edge/session authority evidence are captured for the API Worker target.
+
+The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data Hyperdrive
+query caching, validates PostgreSQL session authority, requires
+`security.manage`, locks tenant SSO settings, updates `settings.sso`, upserts
+the staff-domain and admin-group `sso_claim_mapping` operational records with
+`payload_sha256`, appends sealed `sso.updated` and
+`sso.claim_mapping.upserted` audit evidence, and rolls back the whole
+transaction on audit or persistence failure. Frontend/mobile clients now hydrate
+the narrow Worker `{ sso, mappings, ssoReadiness }` result without falling back
+to stale JSON snapshot data. The current local contract reports 27 remaining
+write routes after this migration.

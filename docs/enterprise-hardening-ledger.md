@@ -12582,3 +12582,38 @@ context compaction.
   passed 745/745; `npm run typecheck -- --pretty false` passed; `npm run lint`
   passed; `npm audit --audit-level=moderate` reported 0 vulnerabilities; and
   `git diff --check` passed.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/security/sso-hardening` in commit `f08d3a4`.
+  The route is production disabled by
+  `ENABLE_WORKER_SSO_HARDENING_WRITE_MODEL=false` in Worker config and
+  `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache mode,
+  missing Hyperdrive binding, missing tenant header, invalid content types,
+  invalid JSON, oversized bodies, unexpected fields, invalid providers,
+  malformed staff email domains, malformed admin groups, and malformed
+  organization-unit ids before opening PostgreSQL. The Worker transaction sets
+  `app.tenant_id`, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions` authority, requires `security.manage`, locks
+  tenant SSO settings with `FOR UPDATE`, chooses an active district/default
+  organization unit when none is supplied, digest-verifies and locks existing
+  `sso_claim_mapping` operational records, updates tenant `settings.sso`,
+  upserts the staff-domain and admin-group SSO mappings through the canonical
+  `payload_sha256` operational-record path, and appends sealed `sso.updated`
+  plus `sso.claim_mapping.upserted` audit evidence before commit. Audit,
+  mapping persistence, malformed operational rows, or readiness-query failure
+  rolls back without leaking Hyperdrive connection strings or session material.
+  Frontend/mobile SSO hardening hydration now accepts snapshot-less Worker
+  `{ result: { sso, mappings, ssoReadiness } }` responses only through a
+  fail-closed SSO/mapping validator while full legacy snapshots remain
+  authoritative. Route inventory after this slice: Express API 141 total (`GET`
+  44, write 97); Worker/Hono declarations 118 total; Worker effective routes
+  121 total; Express-equivalent routes moved 114 total (`GET` 44, write 70);
+  Express remaining 27 write routes. Verification before docs logging: focused
+  `npm run test:unit -- cloudflare/api-worker.test.ts -t "SSO readiness hardening"`
+  passed 4/4 with 745 unrelated tests skipped; focused `npm run test:unit --
+  src/features/enterprise/enterpriseSsoMutationResult.test.ts` passed 9/9;
+  `npm run verify:cloudflare-api-worker -- --json` passed 7/7 and reported
+  `missingWrites: 27`; full `npm run test:unit -- cloudflare/api-worker.test.ts`
+  passed 749/749; `npm run typecheck -- --pretty false` passed; `npm run lint`
+  passed; `npm audit --audit-level=moderate` reported 0 vulnerabilities; and
+  `git diff --check` passed.

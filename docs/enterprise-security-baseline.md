@@ -1103,3 +1103,22 @@ back on audit or persistence failure. This reduces the remaining Worker write
 surface to 28 routes while preserving the requirement for protected live
 Cloudflare, Hyperdrive, and session-authority evidence before production
 enablement.
+
+## 2026-06-28 SSO Hardening Worker Security Update
+
+Commit `f08d3a4` moves SSO readiness hardening to the Cloudflare API Worker
+PostgreSQL write path behind a production-disabled feature flag. The route now
+fails closed before PostgreSQL on malformed JSON, unexpected fields, invalid
+providers, malformed staff email domains, malformed admin groups, malformed
+organization-unit ids, missing tenant headers, missing Hyperdrive binding, or
+enabled tenant-data Hyperdrive query caching.
+
+The write path validates the presented session token hash against PostgreSQL
+`enterprise_sessions`, requires `security.manage`, locks tenant SSO settings,
+updates `settings.sso`, digest-verifies existing SSO claim mappings, persists
+the staff-domain and admin-group mappings through the sealed operational-record
+path, appends sealed SSO and mapping audit evidence, and rolls back the
+transaction on audit or persistence failure. This reduces the remaining Worker
+write surface to 27 routes while preserving the requirement for protected live
+Cloudflare, Hyperdrive, and session-authority evidence before production
+enablement.
