@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-28: Docs commit `a72a4fb` records the `5c199bf` district launch
+  unit action Worker write-model migration across the Cloudflare production
+  runbook, production readiness gap report, hardening ledger, and security
+  baseline. The ledger now preserves the route, production-disabled feature
+  flag, PostgreSQL/RLS/session-authority behavior, `implementation.manage`
+  permission boundary, bounded input validation, organization-unit locking and
+  scope refusal, status persistence, operational persistence, sealed audit
+  evidence, verification evidence, route-count delta, and remaining live-edge
+  evidence boundary after context compaction.
+
 - 2026-06-28: Migrated the district launch unit action route into the
   Cloudflare/Hono API Worker in commit `5c199bf`. `POST
   /api/enterprise/district-launch-console/actions` is production-disabled by
