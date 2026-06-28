@@ -112,6 +112,7 @@ const env = {
   ENABLE_WORKER_SNAPSHOT_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL: "false",
+  ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL: "false",
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL: "false",
@@ -2163,6 +2164,19 @@ function idpDirectorySyncPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL: "true",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function idpDirectorySyncJobPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL: "true",
     ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
     ...overrides
   };
@@ -5390,6 +5404,7 @@ function fakePostgresClient(input: {
   failIdpDirectoryHardeningEvidenceSelect?: boolean;
   failIdpDirectoryHardeningOperationalInsert?: boolean;
   failIdpDirectorySyncOperationalInsert?: boolean;
+  failIdpDirectorySyncJobOperationalInsert?: boolean;
   failIdpDirectorySyncUserUpsert?: boolean;
   failDataSubjectRequestCreateAuditInsert?: boolean;
   failDataSubjectRequestCreateOperationalInsert?: boolean;
@@ -5614,6 +5629,7 @@ function fakePostgresClient(input: {
   adminNotificationStatusRows?: QueryResultRow[];
   legalPrivacyRows?: QueryResultRow[];
   idpDirectoryReadinessRows?: QueryResultRow[];
+  idpDirectorySyncJobRows?: QueryResultRow[];
   idpDirectoryHardeningStaffRows?: QueryResultRow[];
   idpDirectorySyncSessionRevokeRows?: QueryResultRow[];
   idpDirectorySyncSessionRows?: QueryResultRow[];
@@ -6541,6 +6557,14 @@ function fakePostgresClient(input: {
         values?.[3] === "idp_directory_sync_run"
       ) {
         throw new Error("simulated IdP directory sync operational insert failure");
+      }
+
+      if (
+        input.failIdpDirectorySyncJobOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "idp_directory_sync_job"
+      ) {
+        throw new Error("simulated IdP directory sync job operational insert failure");
       }
 
       if (
@@ -9519,6 +9543,16 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.idpDirectoryReadinessRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'idp_directory_sync_job'") &&
+        text.includes("records.external_key = $2") &&
+        text.includes("FOR UPDATE OF records")
+      ) {
+        return {
+          rows: input.idpDirectorySyncJobRows ?? []
         };
       }
 
@@ -23013,6 +23047,380 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "idp_directory_sync_unavailable",
       requestId: "req_idp_directory_sync_failure",
+      success: false
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker IdP directory sync job upsert disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/jobs", {
+        body: JSON.stringify({
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          providerName: "Okta SCIM",
+          sampleUsers: [snapshotIdpDirectorySampleUser()],
+          webhookEnabled: true,
+          webhookSecret: "raw-webhook-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_idp_directory_sync_job_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker IdP directory sync job bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/jobs", {
+        body: JSON.stringify({
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          providerName: "Okta SCIM",
+          sampleUsers: [
+            {
+              ...snapshotIdpDirectorySampleUser(),
+              webhookSecret: "nested-secret"
+            }
+          ],
+          webhookEnabled: true,
+          webhookSecret: "raw-webhook-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectorySyncJobPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a runtime session before Worker IdP directory sync job upsert opens PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/jobs", {
+        body: JSON.stringify({
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          providerName: "Okta SCIM",
+          sampleUsers: [snapshotIdpDirectorySampleUser()],
+          webhookEnabled: true,
+          webhookSecret: "raw-webhook-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectorySyncJobPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("upserts Worker IdP directory sync jobs through PostgreSQL without persisting raw webhook secrets", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T20:40:00.000Z";
+    const writerClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_idp_directory_sync_job_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const snapshotClient = fakePostgresClient(
+      snapshotResponseRows(sessionProof, {
+        snapshotIdpDirectoryRows: [
+          snapshotIdpDirectorySyncJobOperationalRow({
+            externalKey: "idp_job_worker_created",
+            payload: {
+              adapter: "okta_scim",
+              deprovisionMissingUsers: true,
+              enabled: true,
+              frequency: "daily",
+              id: "idp_job_worker_created",
+              mode: "apply",
+              nextRunAt: "2026-06-26T20:40:00.000Z",
+              providerName: "Okta SCIM",
+              sampleUsers: [snapshotIdpDirectorySampleUser()],
+              status: "scheduled",
+              tenantId: "tenant_northview",
+              updatedAt: now,
+              webhookEnabled: true,
+              webhookSecretConfigured: true
+            }
+          })
+        ]
+      })
+    );
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/jobs", {
+        body: JSON.stringify({
+          deprovisionMissingUsers: true,
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          providerName: "Okta SCIM",
+          sampleUsers: [snapshotIdpDirectorySampleUser()],
+          webhookEnabled: true,
+          webhookSecret: "raw-webhook-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-idp-directory-sync-job",
+          "X-Digentra-Request-Id": "req_idp_directory_sync_job_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectorySyncJobPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      snapshot: { idpDirectorySyncJobs?: Record<string, unknown>[] };
+      success: boolean;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const operationalWrite = writerCalls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "idp_directory_sync_job"
+    );
+    const payload = operationalWrite?.values?.[15] as Record<string, unknown>;
+    const auditWrite = writerCalls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(201);
+    expect(body.success).toBe(true);
+    expect(body.snapshot.idpDirectorySyncJobs?.[0]).toMatchObject({
+      id: "idp_job_worker_created",
+      tenantId: "tenant_northview",
+      webhookEnabled: true,
+      webhookSecretConfigured: true
+    });
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      1,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      2,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(writerCalls[0]).toEqual({
+      text: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+      values: undefined
+    });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerCalls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(writerCalls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(writerCalls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "security.manage"
+    ]);
+    expect(payload).toMatchObject({
+      adapter: "okta_scim",
+      deprovisionMissingUsers: true,
+      enabled: true,
+      frequency: "daily",
+      mode: "apply",
+      providerName: "Okta SCIM",
+      status: "scheduled",
+      tenantId: "tenant_northview",
+      updatedAt: now,
+      webhookEnabled: true,
+      webhookSecretConfigured: true
+    });
+    expect(payload.id).toMatch(/^idp_sync_job_[0-9a-f]{32}$/);
+    expect(payload.nextRunAt).toBe("2026-06-26T20:40:00.000Z");
+    expect(payload).not.toHaveProperty("webhookSecret");
+    expect(payload).not.toHaveProperty("webhookSecretHash");
+    expect(payload).not.toHaveProperty("webhookSecretPreview");
+    expect(JSON.stringify(payload)).not.toContain("raw-webhook-secret");
+    expect(auditWrite?.values?.[5]).toBe("idp.directory_sync.scheduled");
+    expect(auditWrite?.values?.[6]).toBe("idp_directory_sync_job");
+    expect(auditWrite?.values?.[10]).toMatchObject({
+      enabled: true,
+      frequency: "daily",
+      providerName: "Okta SCIM",
+      webhookSecretConfigured: true
+    });
+    expect(writerSql.filter((statement) => statement === "COMMIT")).toHaveLength(1);
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(snapshotClient.calls.some((call) =>
+      call.text.includes("SELECT id::text AS id, external_key, name, status, plan")
+    )).toBe(true);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("updates Worker IdP directory sync jobs by locking the existing PostgreSQL operational row", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T20:45:00.000Z";
+    const writerClient = fakePostgresClient({
+      idpDirectorySyncJobRows: [snapshotIdpDirectorySyncJobOperationalRow()],
+      latestAuditHashRows: [{ hash: "previous_idp_directory_sync_job_update_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const snapshotClient = fakePostgresClient(snapshotResponseRows(sessionProof));
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/jobs", {
+        body: JSON.stringify({
+          enabled: true,
+          frequency: "weekly",
+          id: "idp_job_okta_daily",
+          mode: "apply",
+          providerName: "Okta SCIM",
+          sampleUsers: [snapshotIdpDirectorySampleUser()],
+          webhookEnabled: true
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_idp_directory_sync_job_update",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectorySyncJobPreviewEnv(),
+      context()
+    );
+    const payload = writerClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "idp_directory_sync_job"
+    )?.values?.[15] as Record<string, unknown>;
+    const sql = writerClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toMatchObject({
+      success: true
+    });
+    expect(response.status).toBe(201);
+    expect(writerClient.calls[4]?.text).toContain("record_type = 'idp_directory_sync_job'");
+    expect(writerClient.calls[4]?.text).toContain("FOR UPDATE OF records");
+    expect(writerClient.calls[4]?.values).toEqual([
+      expectedTenantUuid,
+      "idp_job_okta_daily"
+    ]);
+    expect(payload).toMatchObject({
+      frequency: "weekly",
+      id: "idp_job_okta_daily",
+      lastRunAt: "2026-06-24T09:00:00.000Z",
+      lastRunStatus: "completed",
+      nextRunAt: "2026-06-25T09:00:00.000Z",
+      webhookEnabled: true,
+      webhookSecretConfigured: true
+    });
+    expect(payload).not.toHaveProperty("webhookSecret");
+    expect(payload).not.toHaveProperty("webhookSecretHash");
+    expect(payload).not.toHaveProperty("webhookSecretPreview");
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+  });
+
+  it("rolls back Worker IdP directory sync job upsert when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failIdpDirectorySyncJobOperationalInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T20:50:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/jobs", {
+        body: JSON.stringify({
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          providerName: "Okta SCIM",
+          sampleUsers: [snapshotIdpDirectorySampleUser()],
+          webhookEnabled: true,
+          webhookSecret: "raw-webhook-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_idp_directory_sync_job_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectorySyncJobPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "idp_directory_sync_job_unavailable",
+      requestId: "req_idp_directory_sync_job_failure",
       success: false
     });
     expect(sql).toContain("ROLLBACK");

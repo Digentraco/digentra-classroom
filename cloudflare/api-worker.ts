@@ -146,6 +146,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_SNAPSHOT_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL?: string;
+  ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL?: string;
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL?: string;
@@ -308,6 +309,7 @@ type ApiWorkerConfig = {
   snapshotReadModelEnabled: boolean;
   serviceHealthReadModelEnabled: boolean;
   idpDirectoryHardeningWriteModelEnabled: boolean;
+  idpDirectorySyncJobWriteModelEnabled: boolean;
   idpDirectorySyncWriteModelEnabled: boolean;
   sessionTokenAudience: string;
   idpDirectoryReadinessReadModelEnabled: boolean;
@@ -878,6 +880,39 @@ type WorkerRunIdpDirectorySyncInput = {
   providerName: string;
   trigger?: "manual" | "scheduled" | "webhook";
   users: WorkerIdpDirectoryUserRow[];
+};
+type WorkerRosterSyncFrequency = "manual" | "hourly" | "daily" | "weekly";
+type WorkerIdpDirectorySyncJobStatus = "scheduled" | "paused" | "running" | "needs_attention";
+type WorkerUpsertIdpDirectorySyncJobInput = {
+  adapter?: WorkerIdpDirectoryAdapter;
+  deprovisionMissingUsers?: boolean;
+  enabled: boolean;
+  frequency: WorkerRosterSyncFrequency;
+  id?: string;
+  mode: IdpDirectorySyncMode;
+  nextRunAt?: string;
+  providerName: string;
+  sampleUsers: WorkerIdpDirectoryUserRow[];
+  webhookEnabled?: boolean;
+  webhookSecret?: string;
+};
+type WorkerIdentityProviderDirectorySyncJob = {
+  adapter: WorkerIdpDirectoryAdapter;
+  deprovisionMissingUsers: boolean;
+  enabled: boolean;
+  frequency: WorkerRosterSyncFrequency;
+  id: string;
+  lastRunAt?: string;
+  lastRunStatus?: IdpDirectorySyncRunStatus;
+  mode: IdpDirectorySyncMode;
+  nextRunAt?: string;
+  providerName: string;
+  sampleUsers: WorkerIdpDirectoryUserRow[];
+  status: WorkerIdpDirectorySyncJobStatus;
+  tenantId: string;
+  updatedAt: string;
+  webhookEnabled: boolean;
+  webhookSecretConfigured: boolean;
 };
 type WorkerIdentityProviderDirectorySyncRun = {
   appliedAt?: string;
@@ -4758,6 +4793,18 @@ const idpDirectorySyncRunStatuses = new Set<IdpDirectorySyncRunStatus>([
   "blocked",
   "failed"
 ]);
+const workerRosterSyncFrequencies = new Set<WorkerRosterSyncFrequency>([
+  "manual",
+  "hourly",
+  "daily",
+  "weekly"
+]);
+const workerIdpDirectorySyncJobStatuses = new Set<WorkerIdpDirectorySyncJobStatus>([
+  "scheduled",
+  "paused",
+  "running",
+  "needs_attention"
+]);
 const idpDirectoryEventStatuses = new Set<IdpDirectoryEventStatus>([
   "queued",
   "processing",
@@ -5328,6 +5375,16 @@ ORDER BY
   END,
   updated_at DESC,
   external_key ASC
+`;
+const idpDirectorySyncJobForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'idp_directory_sync_job'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE OF records
 `;
 const idpDirectoryHardeningStaffForUpdateSql = `
 SELECT users.id::text AS user_uuid,
@@ -9410,6 +9467,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     sessionTokenAudience: sessionTokenAudienceFor(env, isProduction),
     idpDirectoryHardeningWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL,
+      false
+    ),
+    idpDirectorySyncJobWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL,
       false
     ),
     idpDirectorySyncWriteModelEnabled: boolEnabled(
@@ -14462,6 +14523,386 @@ async function runIdpDirectorySyncInputFromRequest(
   };
 }
 
+function workerIdpDirectorySyncJobId(value: unknown): string | undefined {
+  const id = workerSsoOptionalSafeText(value, 160);
+
+  if (!id) {
+    return undefined;
+  }
+
+  if (!/^[A-Za-z0-9_.:-]+$/.test(id)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return id;
+}
+
+function workerRosterSyncFrequency(value: unknown): WorkerRosterSyncFrequency {
+  const candidate = nonEmptyString(value);
+
+  if (candidate && workerRosterSyncFrequencies.has(candidate as WorkerRosterSyncFrequency)) {
+    return candidate as WorkerRosterSyncFrequency;
+  }
+
+  throw new WorkerAuthorizationError(400, "invalid_request_body");
+}
+
+function workerOptionalIsoTimestampInput(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  const timestamp = isoTimestamp(value);
+
+  if (!timestamp) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return timestamp;
+}
+
+function workerOptionalIdpWebhookSecret(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  const secret = workerSsoSafeText(value, 200);
+
+  if (secret.length < 12) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return secret;
+}
+
+async function idpDirectorySyncJobInputFromRequest(
+  request: Request
+): Promise<WorkerUpsertIdpDirectorySyncJobInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 131_072) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 131_072) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = new Set([
+    "adapter",
+    "deprovisionMissingUsers",
+    "enabled",
+    "frequency",
+    "id",
+    "mode",
+    "nextRunAt",
+    "providerName",
+    "sampleUsers",
+    "webhookEnabled",
+    "webhookSecret"
+  ]);
+  const keys = Object.keys(parsed);
+
+  if (
+    !keys.includes("enabled") ||
+    !keys.includes("frequency") ||
+    !keys.includes("mode") ||
+    !keys.includes("providerName") ||
+    !keys.includes("sampleUsers") ||
+    keys.some((key) => !allowedKeys.has(key))
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (typeof parsed.enabled !== "boolean") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const deprovisionMissingUsers = parsed.deprovisionMissingUsers === undefined
+    ? undefined
+    : parsed.deprovisionMissingUsers;
+  const webhookEnabled = parsed.webhookEnabled === undefined
+    ? undefined
+    : parsed.webhookEnabled;
+
+  if (
+    (deprovisionMissingUsers !== undefined && typeof deprovisionMissingUsers !== "boolean") ||
+    (webhookEnabled !== undefined && typeof webhookEnabled !== "boolean")
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !Array.isArray(parsed.sampleUsers) ||
+    parsed.sampleUsers.length < 1 ||
+    parsed.sampleUsers.length > 500
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const adapter = workerIdpDirectoryAdapter(parsed.adapter);
+  const id = workerIdpDirectorySyncJobId(parsed.id);
+  const nextRunAt = workerOptionalIsoTimestampInput(parsed.nextRunAt);
+  const webhookSecret = workerOptionalIdpWebhookSecret(parsed.webhookSecret);
+
+  return {
+    ...(adapter ? { adapter } : {}),
+    ...(deprovisionMissingUsers !== undefined ? { deprovisionMissingUsers } : {}),
+    enabled: parsed.enabled,
+    frequency: workerRosterSyncFrequency(parsed.frequency),
+    ...(id ? { id } : {}),
+    mode: workerIdpDirectorySyncMode(parsed.mode),
+    ...(nextRunAt ? { nextRunAt } : {}),
+    providerName: workerIdpDirectoryRequiredProviderName(parsed.providerName),
+    sampleUsers: parsed.sampleUsers.map(workerIdpDirectoryUserRow),
+    ...(webhookEnabled !== undefined ? { webhookEnabled } : {}),
+    ...(webhookSecret ? { webhookSecret } : {})
+  };
+}
+
+function workerIdpDirectorySyncJobStatus(value: unknown): WorkerIdpDirectorySyncJobStatus {
+  const candidate = nonEmptyString(value);
+
+  if (candidate && workerIdpDirectorySyncJobStatuses.has(candidate as WorkerIdpDirectorySyncJobStatus)) {
+    return candidate as WorkerIdpDirectorySyncJobStatus;
+  }
+
+  throw new WorkerAuthorizationError(409, "idp_directory_sync_job_status_invalid");
+}
+
+function assertNoIdpDirectoryJobSecretPayloadFields(payload: Record<string, unknown>): void {
+  if (
+    Object.prototype.hasOwnProperty.call(payload, "webhookSecret") ||
+    Object.prototype.hasOwnProperty.call(payload, "webhookSecretHash") ||
+    Object.prototype.hasOwnProperty.call(payload, "webhookSecretPreview")
+  ) {
+    throw new WorkerAuthorizationError(409, "idp_directory_sync_job_secret_payload_invalid");
+  }
+}
+
+async function workerIdpDirectorySyncJobFromOperationalRow(input: {
+  row: QueryResultRow;
+  tenantExternalKey: string;
+}): Promise<WorkerIdentityProviderDirectorySyncJob> {
+  const readinessRow = idpDirectoryReadinessRowFromQueryRow(input.row);
+  const payload = await idpDirectoryPayloadFromRow(readinessRow);
+  assertNoIdpDirectoryJobSecretPayloadFields(payload);
+
+  const id = nonEmptyString(payload.id);
+  const tenantId = nonEmptyString(payload.tenantId);
+  const status = workerIdpDirectorySyncJobStatus(payload.status);
+  const rowStatus = nonEmptyString(readinessRow.status);
+  const nextRunAt = isoTimestamp(payload.nextRunAt);
+  const lastRunAt = isoTimestamp(payload.lastRunAt);
+  const lastRunStatus = nonEmptyString(payload.lastRunStatus);
+
+  if (
+    !id ||
+    id !== readinessRow.external_key ||
+    (tenantId && tenantId !== input.tenantExternalKey) ||
+    (rowStatus && rowStatus !== status) ||
+    (lastRunStatus !== undefined && !idpDirectorySyncRunStatuses.has(lastRunStatus as IdpDirectorySyncRunStatus))
+  ) {
+    throw new WorkerAuthorizationError(409, "idp_directory_sync_job_authority_invalid");
+  }
+
+  return {
+    adapter: workerIdpDirectoryAdapter(payload.adapter) ??
+      workerIdpDirectoryAdapterFromProviderName(nonEmptyString(payload.providerName) ?? ""),
+    deprovisionMissingUsers: booleanValue(payload.deprovisionMissingUsers, false),
+    enabled: booleanValue(payload.enabled, false),
+    frequency: workerRosterSyncFrequency(payload.frequency),
+    id,
+    ...(lastRunAt ? { lastRunAt } : {}),
+    ...(lastRunStatus ? { lastRunStatus: lastRunStatus as IdpDirectorySyncRunStatus } : {}),
+    mode: workerIdpDirectorySyncMode(payload.mode),
+    ...(nextRunAt ? { nextRunAt } : {}),
+    providerName: workerIdpDirectoryRequiredProviderName(payload.providerName),
+    sampleUsers: snapshotLikeIdpDirectoryUsers(payload.sampleUsers),
+    status,
+    tenantId: input.tenantExternalKey,
+    updatedAt: requiredIsoTimestamp(payload.updatedAt, "idp_directory_sync_job_updated_at"),
+    webhookEnabled: booleanValue(payload.webhookEnabled, false),
+    webhookSecretConfigured: booleanValue(payload.webhookSecretConfigured, false)
+  };
+}
+
+function snapshotLikeIdpDirectoryUsers(value: unknown): WorkerIdpDirectoryUserRow[] {
+  if (!Array.isArray(value) || value.length < 1 || value.length > 500) {
+    throw new WorkerAuthorizationError(409, "idp_directory_sync_job_users_invalid");
+  }
+
+  return value.map(workerIdpDirectoryUserRow);
+}
+
+function nextWorkerRosterSyncRunAt(
+  frequency: WorkerRosterSyncFrequency,
+  from: Date
+): string | undefined {
+  if (frequency === "manual") {
+    return undefined;
+  }
+
+  const next = new Date(from.getTime());
+
+  if (frequency === "hourly") {
+    next.setHours(next.getHours() + 1);
+  } else if (frequency === "daily") {
+    next.setDate(next.getDate() + 1);
+  } else {
+    next.setDate(next.getDate() + 7);
+  }
+
+  return next.toISOString();
+}
+
+async function workerIdpDirectorySyncJobIdForCreate(input: {
+  providerName: string;
+  tenantExternalKey: string;
+}): Promise<string> {
+  const digest = await sha256Hex([
+    input.tenantExternalKey,
+    input.providerName,
+    crypto.randomUUID()
+  ].join(":"));
+
+  return `idp_sync_job_${digest.slice(0, 32)}`;
+}
+
+function ensureWorkerIdpDirectorySyncJobInput(input: {
+  existingJob?: WorkerIdentityProviderDirectorySyncJob;
+  requestBody: WorkerUpsertIdpDirectorySyncJobInput;
+}): void {
+  if (
+    input.requestBody.enabled &&
+    input.requestBody.frequency !== "manual" &&
+    !input.requestBody.sampleUsers.length
+  ) {
+    throw new WorkerAuthorizationError(400, "idp_directory_sync_job_sample_users_required");
+  }
+
+  if (
+    input.requestBody.webhookEnabled &&
+    !input.requestBody.webhookSecret &&
+    !input.existingJob?.webhookSecretConfigured
+  ) {
+    throw new WorkerAuthorizationError(400, "idp_directory_sync_job_webhook_secret_required");
+  }
+}
+
+async function buildWorkerIdpDirectorySyncJob(input: {
+  existingJob?: WorkerIdentityProviderDirectorySyncJob;
+  now: Date;
+  requestBody: WorkerUpsertIdpDirectorySyncJobInput;
+  tenantExternalKey: string;
+}): Promise<WorkerIdentityProviderDirectorySyncJob> {
+  const providerName = input.requestBody.providerName.trim();
+  const enabled = input.requestBody.enabled;
+  const frequency = input.requestBody.frequency;
+  const webhookEnabled = Boolean(input.requestBody.webhookEnabled);
+  const webhookSecretConfigured = webhookEnabled &&
+    Boolean(input.requestBody.webhookSecret || input.existingJob?.webhookSecretConfigured);
+  const nextRunAt = enabled && frequency !== "manual"
+    ? input.requestBody.nextRunAt ??
+      input.existingJob?.nextRunAt ??
+      nextWorkerRosterSyncRunAt(frequency, input.now)
+    : undefined;
+
+  return {
+    adapter:
+      input.requestBody.adapter ??
+      input.existingJob?.adapter ??
+      workerIdpDirectoryAdapterFromProviderName(providerName),
+    deprovisionMissingUsers: Boolean(input.requestBody.deprovisionMissingUsers),
+    enabled,
+    frequency,
+    id: input.existingJob?.id ??
+      input.requestBody.id ??
+      await workerIdpDirectorySyncJobIdForCreate({
+        providerName,
+        tenantExternalKey: input.tenantExternalKey
+      }),
+    ...(input.existingJob?.lastRunAt ? { lastRunAt: input.existingJob.lastRunAt } : {}),
+    ...(input.existingJob?.lastRunStatus ? { lastRunStatus: input.existingJob.lastRunStatus } : {}),
+    mode: input.requestBody.mode,
+    ...(nextRunAt ? { nextRunAt } : {}),
+    providerName,
+    sampleUsers: input.requestBody.sampleUsers,
+    status: enabled ? "scheduled" : "paused",
+    tenantId: input.tenantExternalKey,
+    updatedAt: input.now.toISOString(),
+    webhookEnabled,
+    webhookSecretConfigured
+  };
+}
+
+function workerIdpDirectorySyncJobRecordWrite(input: {
+  job: WorkerIdentityProviderDirectorySyncJob;
+  occurredAt: string;
+}): WorkerOperationalRecordWrite {
+  return {
+    externalKey: input.job.id,
+    occurredAt: input.occurredAt,
+    orderIndex: input.job.enabled ? 0 : 1,
+    payload: {
+      adapter: input.job.adapter,
+      deprovisionMissingUsers: input.job.deprovisionMissingUsers,
+      enabled: input.job.enabled,
+      frequency: input.job.frequency,
+      id: input.job.id,
+      lastRunAt: input.job.lastRunAt,
+      lastRunStatus: input.job.lastRunStatus,
+      mode: input.job.mode,
+      nextRunAt: input.job.nextRunAt,
+      providerName: input.job.providerName,
+      sampleUsers: input.job.sampleUsers,
+      status: input.job.status,
+      tenantId: input.job.tenantId,
+      updatedAt: input.job.updatedAt,
+      webhookEnabled: input.job.webhookEnabled,
+      webhookSecretConfigured: input.job.webhookSecretConfigured
+    },
+    recordType: "idp_directory_sync_job",
+    status: input.job.status,
+    title: input.job.providerName
+  };
+}
+
+function workerIdpDirectorySyncJobAuditMetadata(
+  job: WorkerIdentityProviderDirectorySyncJob
+): Record<string, string | number | boolean | null> {
+  return {
+    adapter: job.adapter,
+    deprovisionMissingUsers: job.deprovisionMissingUsers,
+    enabled: job.enabled,
+    frequency: job.frequency,
+    mode: job.mode,
+    providerName: job.providerName,
+    webhookEnabled: job.webhookEnabled,
+    webhookSecretConfigured: job.webhookSecretConfigured
+  };
+}
+
 function workerIdpDirectoryStaffRowEmail(row: QueryResultRow): string | undefined {
   const email = nonEmptyString(row.email)?.toLowerCase();
 
@@ -15354,6 +15795,135 @@ async function runIdpDirectorySyncInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "idp_directory_sync_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function upsertIdpDirectorySyncJobInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerUpsertIdpDirectorySyncJobInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerIdentityProviderDirectorySyncJob> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    let existingJob: WorkerIdentityProviderDirectorySyncJob | undefined;
+
+    if (input.requestBody.id) {
+      const jobResult = await client.query(idpDirectorySyncJobForUpdateSql, [
+        tenantUuid,
+        input.requestBody.id
+      ]);
+
+      if (!jobResult.rows[0]) {
+        throw new WorkerAuthorizationError(404, "idp_directory_sync_job_not_found");
+      }
+
+      existingJob = await workerIdpDirectorySyncJobFromOperationalRow({
+        row: jobResult.rows[0],
+        tenantExternalKey: input.tenantExternalKey
+      });
+    }
+
+    ensureWorkerIdpDirectorySyncJobInput({
+      existingJob,
+      requestBody: input.requestBody
+    });
+
+    const job = await buildWorkerIdpDirectorySyncJob({
+      existingJob,
+      now: input.now,
+      requestBody: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerIdpDirectorySyncJobRecordWrite({
+        job,
+        occurredAt: input.now.toISOString()
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "idp.directory_sync.scheduled",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: job.id,
+      entityType: "idp_directory_sync_job",
+      metadata: workerIdpDirectorySyncJobAuditMetadata(job),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return job;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "idp_directory_sync_job_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "idp_directory_sync_job_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -18314,15 +18884,35 @@ async function workerOperationalRecordDatabaseId(
   return workerLegacyIdToUuid("enterprise_operational_record", `${recordType}:${externalKey}`);
 }
 
+function assertNoOperationalRecordSecretFields(record: WorkerOperationalRecordWrite): void {
+  if (record.recordType === "idp_directory_sync_job") {
+    const { webhookSecretConfigured, ...payloadWithoutAllowedSecretFlag } = record.payload;
+
+    if (
+      webhookSecretConfigured !== undefined &&
+      typeof webhookSecretConfigured !== "boolean"
+    ) {
+      throw sessionPolicyExceptionError(400, "invalid_operational_record_payload");
+    }
+
+    assertNoOutboxSecretFields(payloadWithoutAllowedSecretFlag, () =>
+      sessionPolicyExceptionError(400, "invalid_operational_record_payload")
+    );
+    return;
+  }
+
+  assertNoOutboxSecretFields(record.payload, () =>
+    sessionPolicyExceptionError(400, "invalid_operational_record_payload")
+  );
+}
+
 async function upsertWorkerOperationalRecord(input: {
   client: PostgresClientLike;
   organizationUnitUuid?: string | null;
   record: WorkerOperationalRecordWrite;
   tenantUuid: string;
 }): Promise<void> {
-  assertNoOutboxSecretFields(input.record.payload, () =>
-    sessionPolicyExceptionError(400, "invalid_operational_record_payload")
-  );
+  assertNoOperationalRecordSecretFields(input.record);
 
   await input.client.query(workerOperationalRecordUpsertSql, [
     await workerOperationalRecordDatabaseId(input.record.recordType, input.record.externalKey),
@@ -61225,6 +61815,112 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "idp_directory_sync_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/security/idp-directory-sync/jobs", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.idpDirectorySyncJobWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_idp_directory_sync_job_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await idpDirectorySyncJobInputFromRequest(c.req.raw);
+
+      await upsertIdpDirectorySyncJobInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          snapshot,
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "idp_directory_sync_job_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "idp_directory_sync_job_unavailable",
           requestId,
           success: false
         },
