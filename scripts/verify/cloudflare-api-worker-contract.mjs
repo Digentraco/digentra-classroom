@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 21,
-  movedRoutes: 120,
+  missingWriteRoutes: 20,
+  movedRoutes: 121,
   total: 141,
-  workerDeclarations: 124,
-  workerEffectiveRoutes: 127,
+  workerDeclarations: 125,
+  workerEffectiveRoutes: 128,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 52,
+    POST: 53,
     PUT: 3
   }
 };
@@ -180,6 +180,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/sessions/:id/policy-exception-approvals",
   "POST /api/enterprise/sessions/:id/revoke",
   "POST /api/enterprise/risk-register/remediation-plan",
+  "POST /api/enterprise/security/policy-readiness-hardening",
   "POST /api/enterprise/security/sso-hardening",
   "POST /api/enterprise/security/sso-claim-mappings",
   "POST /api/enterprise/security/sso-claims/evaluate",
@@ -216,7 +217,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/security/idp-directory-sync/jobs",
   "POST /api/enterprise/security/idp-directory-sync/jobs/:jobId/run",
   "POST /api/enterprise/security/idp-directory-sync/webhook/:jobId",
-  "POST /api/enterprise/security/policy-readiness-hardening",
   "POST /api/generate-resource"
 ];
 
@@ -524,6 +524,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL",
     "ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL",
+    "ENABLE_WORKER_POLICY_READINESS_HARDENING_WRITE_MODEL",
     "ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL",
     "ENABLE_WORKER_RISK_REGISTER_READ_MODEL",
     "ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL",
@@ -648,6 +649,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_POLICY_READINESS_HARDENING_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_RISK_REGISTER_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_RISK_REMEDIATION_PLAN_WRITE_MODEL !== "false"
@@ -783,6 +785,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL,
       progressAnalyticsReadModelEnabled:
         productionVars.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL,
+      policyReadinessHardeningWriteModelEnabled:
+        productionVars.ENABLE_WORKER_POLICY_READINESS_HARDENING_WRITE_MODEL,
       procurementReadinessReadModelEnabled:
         productionVars.ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL,
       riskRegisterReadModelEnabled:
@@ -1279,6 +1283,12 @@ function checkApiWorkerSource(source) {
     "worker_policy_violation_work_order_write_model_route_disabled",
     "policy.violation.work_orders.created",
     "policy_violation_work_order_unavailable",
+    "ENABLE_WORKER_POLICY_READINESS_HARDENING_WRITE_MODEL",
+    "policyReadinessHardeningInputFromRequest",
+    "hardenPolicyReadinessInPostgres",
+    "worker_policy_readiness_hardening_write_model_route_disabled",
+    "policy_readiness_hardening_write_model_rollback_failed",
+    "policy_readiness_hardening_unavailable",
     "ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL",
     "launchApprovalWorkOrdersInputFromRequest",
     "worker_launch_approval_work_order_write_model_route_disabled",
@@ -1448,6 +1458,7 @@ function checkApiWorkerSource(source) {
     "worker_ai_operations_evidence_read_model_route_disabled",
     "worker_legal_privacy_read_model_route_disabled",
     "worker_lms_sync_queue_read_model_route_disabled",
+    "worker_policy_readiness_hardening_write_model_route_disabled",
     "worker_procurement_readiness_read_model_route_disabled",
     "worker_risk_register_read_model_route_disabled",
     "worker_implementation_readiness_read_model_route_disabled",
@@ -2486,6 +2497,7 @@ function checkApiWorkerTests(source) {
     "simulated curriculum standard operational update failure",
     "ENABLE_WORKER_POLICY_VIOLATION_STATUS_WRITE_MODEL",
     "ENABLE_WORKER_POLICY_VIOLATION_WORK_ORDER_WRITE_MODEL",
+    "ENABLE_WORKER_POLICY_READINESS_HARDENING_WRITE_MODEL",
     "worker_policy_violation_work_order_write_model_route_disabled",
     "policy.violation.work_orders.created",
     "policy_violation_work_order_unavailable",
@@ -2494,6 +2506,10 @@ function checkApiWorkerTests(source) {
     "creates Worker policy violation work orders through Hyperdrive with sealed audit and snapshot response",
     "rolls back Worker policy violation work-order creation when persistence fails",
     "simulated policy violation work-order operational insert failure",
+    "keeps Worker policy readiness hardening disabled by default in production config",
+    "rejects invalid Worker policy readiness hardening bodies before opening PostgreSQL",
+    "hardens Worker policy readiness through one PostgreSQL transaction",
+    "rolls back Worker policy readiness hardening when persistence fails",
     "ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL",
     "worker_launch_approval_work_order_write_model_route_disabled",
     "launch.approval_work_orders.created",

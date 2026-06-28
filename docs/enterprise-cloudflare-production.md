@@ -785,3 +785,24 @@ This route is a production closure for the legacy demo-session mint surface, not
 a user-login implementation. Real login must flow through signed SSO or
 invitation acceptance paths backed by PostgreSQL `enterprise_sessions` authority.
 The current local contract reports 21 remaining write routes after this closure.
+
+## Policy Readiness Hardening Worker Write Model
+
+`POST /api/enterprise/security/policy-readiness-hardening` is implemented in the
+API Worker behind
+`ENABLE_WORKER_POLICY_READINESS_HARDENING_WRITE_MODEL=false`. Keep the flag
+disabled in production until protected deployment evidence, live Hyperdrive
+evidence, and live edge/session authority evidence are captured for the API
+Worker target.
+
+The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data
+Hyperdrive query caching, validates PostgreSQL session authority, requires
+`security.manage`, validates the bounded `{ note }` body before PostgreSQL,
+locks tenant policy violations and launch work orders with `FOR UPDATE`, creates
+missing policy remediation work orders, completes active remediation work
+orders, resolves linked and remaining policy violations, writes only
+digest-sealed operational records, appends sealed audit evidence, and rolls back
+the single writer transaction on audit, persistence, malformed-row, or evidence
+read failure. The response preserves the existing snapshot result contract after
+commit. The current local contract reports 20 remaining write routes after this
+migration.

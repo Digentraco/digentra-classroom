@@ -1165,3 +1165,23 @@ enabled for verification, valid requests return `demo_session_creation_disabled`
 without touching Hyperdrive or returning snapshot fallback data. This reduces the
 remaining Worker write surface to 21 routes while keeping the demo-session mint
 surface fail-closed for production.
+
+## 2026-06-28 Policy Readiness Hardening Worker Security Update
+
+`POST /api/enterprise/security/policy-readiness-hardening` now has a Cloudflare
+API Worker PostgreSQL write path behind
+`ENABLE_WORKER_POLICY_READINESS_HARDENING_WRITE_MODEL=false`. The route fails
+closed before PostgreSQL on malformed JSON, unexpected fields, oversized
+payloads, unsafe control characters in notes, missing tenant headers, missing
+Hyperdrive binding, or enabled tenant-data Hyperdrive query caching.
+
+The write path validates the presented session token hash against PostgreSQL
+`enterprise_sessions`, requires `security.manage`, rejects scoped launch-work
+order operators, locks policy violations and launch work orders, creates and
+immediately completes tenant-wide policy remediation work orders, resolves
+linked and remaining policy violations, persists every operational change
+through digest-sealed records, appends sealed audit evidence, and rolls back the
+single transaction on audit or persistence failure. This reduces the remaining
+Worker write surface to 20 routes while preserving the requirement for protected
+live Cloudflare, Hyperdrive, and session-authority evidence before production
+enablement.

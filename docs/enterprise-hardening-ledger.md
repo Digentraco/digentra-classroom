@@ -12796,3 +12796,38 @@ context compaction.
   and reported `missingWrites: 21`; `npm run typecheck` passed; `npm run lint`
   passed with no warnings; `npm audit --audit-level=moderate` reported 0
   vulnerabilities; and `git diff --check` passed.
+
+- 2026-06-28: Extended the Cloudflare API Worker write strangler migration
+  with `POST /api/enterprise/security/policy-readiness-hardening`. The route is
+  production disabled by
+  `ENABLE_WORKER_POLICY_READINESS_HARDENING_WRITE_MODEL=false` in Worker config
+  and `wrangler.api.jsonc`, rejects unsafe tenant-data Hyperdrive cache mode,
+  missing Hyperdrive binding, missing tenant header, invalid content types,
+  invalid JSON, oversized bodies, unexpected fields, and unsafe hardening notes
+  before opening PostgreSQL. The Worker write path sets `app.tenant_id`,
+  validates the presented session token hash against PostgreSQL
+  `enterprise_sessions` authority, requires `security.manage`, rejects scoped
+  operators that cannot manage tenant-wide launch work orders, locks tenant
+  policy violations and launch work orders with `FOR UPDATE`, creates missing
+  policy remediation work orders, completes active policy remediation work
+  orders, resolves linked and remaining policy violations, writes every
+  `launch_work_order`, `admin_notification`, and `policy_violation` through the
+  canonical digest-sealed operational-record path, appends sealed
+  `policy.violation.work_orders.created`, `launch.work_order.created`,
+  `launch.work_order.updated`, and `policy.violation.resolved` audit evidence,
+  and builds procurement/trust evidence from PostgreSQL data before a single
+  writer `COMMIT`. Persistence, audit, malformed-row, or evidence read failure
+  rolls back without leaking Hyperdrive connection strings or session material.
+  The success response rehydrates the legacy snapshot after commit so
+  frontend/mobile callers keep the existing result contract while writes remain
+  PostgreSQL-authoritative. Route inventory after this slice: Express API 141
+  total (`GET` 44, write 97); Worker/Hono declarations 125 total; Worker
+  effective routes 128 total; Express-equivalent routes moved 121 total (`GET`
+  44, write 77); Express remaining 20 write routes. Verification before docs
+  logging: focused `npx vitest run cloudflare/api-worker.test.ts -t "policy readiness"`
+  passed 4/4 with 774 unrelated tests skipped; full
+  `npx vitest run cloudflare/api-worker.test.ts` passed 778/778; `npm run
+  verify:cloudflare-api-worker -- --json` passed 7/7 and reported
+  `missingWrites: 20`; `npm run typecheck` passed; `npm run lint` passed with
+  no warnings; `npm audit --audit-level=moderate` reported 0 vulnerabilities;
+  and `git diff --check` passed.

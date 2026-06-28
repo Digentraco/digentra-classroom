@@ -674,3 +674,27 @@ verification. Remaining closure is unchanged: no production flag
 enablement, external Worker deploy, live Hyperdrive probe, or protected live
 edge/session authority evidence has been captured for the broader Worker target
 yet.
+
+## 2026-06-28 Cloudflare Worker Policy Readiness Hardening Slice
+
+Moved `POST /api/enterprise/security/policy-readiness-hardening` into the
+Cloudflare/Hono API Worker PostgreSQL write path. The route remains production
+disabled until live cutover evidence exists, is guarded by
+`ENABLE_WORKER_POLICY_READINESS_HARDENING_WRITE_MODEL=false`, refuses
+tenant-data Hyperdrive caching, validates the presented session token against
+PostgreSQL `enterprise_sessions`, requires `security.manage`, rejects malformed
+or oversized `{ note }` payloads before opening PostgreSQL, and does not use raw
+`DATABASE_URL` secrets in the Worker.
+
+The Worker transaction locks policy violations and launch work orders, creates
+missing policy remediation work orders, completes active remediation work
+orders, resolves linked and remaining violations, writes digest-sealed
+operational records, appends sealed audit evidence, builds procurement/trust
+evidence from PostgreSQL data, and rolls back on audit, evidence, or persistence
+failure. The response rehydrates the legacy snapshot after commit so existing
+frontend/mobile callers keep their contract without using stale JSON for writes.
+
+Local evidence now reports 141 canonical routes, 121 moved routes, and 20
+remaining write routes. Remaining closure is unchanged: no production flag
+enablement, external Worker deploy, live Hyperdrive probe, or protected live
+edge/session authority evidence has been captured for this route yet.

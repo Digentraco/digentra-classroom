@@ -86,6 +86,7 @@ const env = {
   ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL: "false",
   ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL: "false",
   ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL: "false",
+  ENABLE_WORKER_POLICY_READINESS_HARDENING_WRITE_MODEL: "false",
   ENABLE_WORKER_POLICY_VIOLATION_WORK_ORDER_WRITE_MODEL: "false",
   ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL: "false",
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL: "false",
@@ -1642,6 +1643,19 @@ function procurementReadinessPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_PROCUREMENT_READINESS_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function policyReadinessHardeningPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_POLICY_READINESS_HARDENING_WRITE_MODEL: "true",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
     ...overrides
   };
 }
@@ -34926,6 +34940,359 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "policy_violation_work_order_unavailable",
       requestId: "req_policy_violation_work_order_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker policy readiness hardening disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/policy-readiness-hardening", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_policy_readiness_hardening_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker policy readiness hardening bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/policy-readiness-hardening", {
+        body: JSON.stringify({
+          note: "x".repeat(501),
+          webhookSecret: "raw-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      policyReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("hardens Worker policy readiness through one PostgreSQL transaction", async () => {
+    const violationId = "policy_violation_resource_ela";
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const expectedOrganizationUnitUuid = legacyIdToUuid(
+      "enterprise_organization_unit",
+      "org_district_northview"
+    );
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T18:15:00.000Z";
+    const writerClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_policy_readiness_audit_hash"
+        }
+      ],
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              autoReviewEnabled: true,
+              dueSoonHours: 24,
+              escalateOverdueHours: 24,
+              notifyOnDueSoon: true,
+              notifyOnOverdue: true
+            }
+          }
+        }
+      ],
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      launchWorkOrderOrganizationUnitUuidRows: [
+        {
+          organization_unit_uuid: expectedOrganizationUnitUuid
+        }
+      ],
+      launchWorkOrderRows: [],
+      policyViolationWorkOrderRows: [
+        snapshotPolicyViolationOperationalRow({
+          externalKey: violationId,
+          payload: {
+            action: "resource.generate",
+            actorId: "teacher_northview_001",
+            actorName: "Ava Teacher",
+            createdAt: "2026-06-21T10:00:45.000Z",
+            decisionId: "policy_decision_resource_ela",
+            entityId: "resource_ela_central_idea",
+            entityType: "resource",
+            id: violationId,
+            reasons: ["Generated resource requires curriculum lead review."],
+            severity: "warning",
+            status: "open",
+            tenantId: "tenant_northview"
+          }
+        })
+      ],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const snapshotClient = fakePostgresClient(
+      snapshotResponseRows(sessionProof, {
+        snapshotPolicyViolationRows: [
+          snapshotPolicyViolationOperationalRow({
+            externalKey: violationId,
+            payload: {
+              action: "resource.generate",
+              actorId: "teacher_northview_001",
+              actorName: "Ava Teacher",
+              createdAt: "2026-06-21T10:00:45.000Z",
+              decisionId: "policy_decision_resource_ela",
+              entityId: "resource_ela_central_idea",
+              entityType: "resource",
+              id: violationId,
+              reasons: ["Generated resource requires curriculum lead review."],
+              resolutionNote: "Resolved through Worker policy readiness hardening.",
+              resolvedAt: now,
+              resolvedBy: "Northview Admin",
+              severity: "warning",
+              status: "resolved",
+              tenantId: "tenant_northview"
+            }
+          })
+        ]
+      })
+    );
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/policy-readiness-hardening", {
+        body: JSON.stringify({
+          note: "Close procurement policy remediation."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-policy-readiness",
+          "X-Digentra-Request-Id": "req_policy_readiness_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      policyReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        completedWorkOrderIds: string[];
+        createdWorkOrderIds: string[];
+        openPolicyViolations: number;
+        procurementReadiness: Record<string, unknown>;
+        resolvedViolationIds: string[];
+        snapshot: Record<string, unknown>;
+        trustEvidence: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const operationalWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+    const createdWorkOrderId = body.result.createdWorkOrderIds[0];
+    const workOrderCompletionWrite = operationalWrites.find((call) =>
+      call.values?.[3] === "launch_work_order" &&
+      (call.values?.[15] as Record<string, unknown> | undefined)?.status === "completed"
+    );
+    const resolvedViolationWrite = operationalWrites.find((call) =>
+      call.values?.[3] === "policy_violation"
+    );
+    const resolvedViolationPayload = resolvedViolationWrite?.values?.[15] as
+      | Record<string, unknown>
+      | undefined;
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(createdWorkOrderId).toMatch(/^launch_work_order_policy_policy_violation_resource_ela_/);
+    expect(body.result.completedWorkOrderIds).toEqual([createdWorkOrderId]);
+    expect(body.result.resolvedViolationIds).toEqual([violationId]);
+    expect(body.result.openPolicyViolations).toBe(0);
+    expect(body.result.procurementReadiness).toMatchObject({
+      tenantId: "tenant_northview"
+    });
+    expect(body.result.trustEvidence).toMatchObject({
+      tenantId: "tenant_northview"
+    });
+    expect(body.result.snapshot).toMatchObject({
+      tenant: {
+        id: "tenant_northview"
+      }
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      1,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      2,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(writerCalls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerCalls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(writerCalls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(writerCalls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(writerCalls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["owner"],
+      "security.manage"
+    ]);
+    expect(writerSql.filter((statement) => statement === "BEGIN")).toHaveLength(1);
+    expect(writerSql.filter((statement) => statement === "COMMIT")).toHaveLength(1);
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(operationalWrites.map((call) => call.values?.[3])).toEqual([
+      "launch_work_order",
+      "admin_notification",
+      "launch_work_order",
+      "policy_violation"
+    ]);
+    expect(operationalWrites[0]?.values?.[7]).toBe(expectedOrganizationUnitUuid);
+    expect(workOrderCompletionWrite?.values?.[7]).toBe(expectedOrganizationUnitUuid);
+    expect(workOrderCompletionWrite?.values?.[15]).toMatchObject({
+      completedAt: now,
+      id: createdWorkOrderId,
+      sourcePolicyViolationId: violationId,
+      status: "completed",
+      updatedAt: now
+    });
+    expect(resolvedViolationPayload).toMatchObject({
+      id: violationId,
+      resolutionNote:
+        `Close procurement policy remediation. Remediated through work order ${createdWorkOrderId}.`,
+      resolvedAt: now,
+      resolvedBy: "Northview Admin",
+      status: "resolved"
+    });
+    expect(auditWrites.map((call) => call.values?.[5])).toEqual([
+      "policy.violation.work_orders.created",
+      "launch.work_order.created",
+      "launch.work_order.updated",
+      "policy.violation.resolved"
+    ]);
+    expect(writerSql.some((statement) =>
+      statement.includes("record_type = ANY($2::text[])")
+    )).toBe(true);
+    expect(snapshotClient.calls.some((call) =>
+      call.text.includes("SELECT id::text AS id, external_key, name, status, plan")
+    )).toBe(true);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker policy readiness hardening when persistence fails", async () => {
+    const violationId = "policy_violation_resource_ela";
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failPolicyViolationWorkOrderOperationalInsert: true,
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      launchWorkOrderOrganizationUnitUuidRows: [
+        {
+          organization_unit_uuid: legacyIdToUuid(
+            "enterprise_organization_unit",
+            "org_district_northview"
+          )
+        }
+      ],
+      launchWorkOrderRows: [],
+      policyViolationWorkOrderRows: [
+        snapshotPolicyViolationOperationalRow({
+          externalKey: violationId
+        })
+      ],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T18:30:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/policy-readiness-hardening", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_policy_readiness_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      policyReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "policy_readiness_hardening_unavailable",
+      requestId: "req_policy_readiness_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
