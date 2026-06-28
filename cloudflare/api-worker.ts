@@ -109,6 +109,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_RISK_REGISTER_READ_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_REPORT_EXPORT_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL?: string;
   ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL?: string;
   ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL?: string;
@@ -251,6 +252,7 @@ type ApiWorkerConfig = {
   riskRegisterReadModelEnabled: boolean;
   reviewTaskQueueReadModelEnabled: boolean;
   renewalEvidenceReadModelEnabled: boolean;
+  reportExportCreateWriteModelEnabled: boolean;
   rolePermissionsWriteModelEnabled: boolean;
   securityPolicyWriteModelEnabled: boolean;
   tenantExportPolicyWriteModelEnabled: boolean;
@@ -796,6 +798,18 @@ type DataExportScope = "tenant" | "resources" | "students" | "audit";
 type DataExportFormat = "json" | "csv";
 type DataExportStatus = "queued" | "completed" | "failed";
 type DataRetentionMode = "dry_run" | "apply";
+type EnterpriseReportType =
+  | "usage_summary"
+  | "audit_activity"
+  | "capacity_planning"
+  | "launch_operations"
+  | "access_review_evidence"
+  | "launch_evidence"
+  | "renewal_evidence"
+  | "trust_evidence"
+  | "procurement_readiness"
+  | "enterprise_evidence_bundle";
+type EnterpriseReportFormat = "json" | "csv";
 type PolicyAction =
   | "resource.generate"
   | "resource.share"
@@ -3526,6 +3540,39 @@ type WorkerDataExport = {
   tenantId: string;
 };
 
+type WorkerReportExportCreateInput = {
+  format: EnterpriseReportFormat;
+  periodEnd?: string;
+  periodStart?: string;
+  reportType: EnterpriseReportType;
+};
+
+type WorkerReportExportMetrics = {
+  criticalRiskCount: number;
+  recordCount: number;
+  remediationActionCount: number;
+  riskCount: number;
+};
+
+type WorkerReportExport = {
+  completedAt: string;
+  createdAt: string;
+  criticalRiskCount: number;
+  downloadUrl: string;
+  format: EnterpriseReportFormat;
+  id: string;
+  periodEnd: string;
+  periodStart: string;
+  recordCount: number;
+  remediationActionCount: number;
+  reportType: EnterpriseReportType;
+  requestedById: string;
+  requestedByName: string;
+  riskCount: number;
+  status: ReportExportStatus;
+  tenantId: string;
+};
+
 type WorkerDataRetentionSummary = {
   auditLog: number;
   expiredInvitations: number;
@@ -4377,6 +4424,19 @@ const dataExportScopes = new Set<DataExportScope>([
 ]);
 const dataExportFormats = new Set<DataExportFormat>(["json", "csv"]);
 const dataRetentionModes = new Set<DataRetentionMode>(["dry_run", "apply"]);
+const enterpriseReportTypes = new Set<EnterpriseReportType>([
+  "usage_summary",
+  "audit_activity",
+  "capacity_planning",
+  "launch_operations",
+  "access_review_evidence",
+  "launch_evidence",
+  "renewal_evidence",
+  "trust_evidence",
+  "procurement_readiness",
+  "enterprise_evidence_bundle"
+]);
+const enterpriseReportFormats = new Set<EnterpriseReportFormat>(["json", "csv"]);
 const policyViolationStatuses = new Set<PolicyViolationStatus>([
   "open",
   "acknowledged",
@@ -5880,6 +5940,54 @@ WHERE tenant_id = $1
   AND occurred_at <= $3::timestamptz
 ORDER BY occurred_at DESC, external_key ASC
 LIMIT 10
+`;
+const reportExportEvidenceMetricsSql = `
+SELECT
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_audit_log audit
+    WHERE audit.tenant_id = $1
+      AND audit.created_at >= $2::timestamptz
+      AND audit.created_at <= $3::timestamptz
+  ) AS audit_events,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_operational_records records
+    WHERE records.tenant_id = $1
+      AND records.record_type = ANY($4::text[])
+      AND records.deleted_at IS NULL
+  ) AS operational_records,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_access_reviews reviews
+    WHERE reviews.tenant_id = $1
+      AND reviews.deleted_at IS NULL
+  ) AS access_reviews,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_operational_records records
+    WHERE records.tenant_id = $1
+      AND records.record_type = 'policy_violation'
+      AND records.status <> 'resolved'
+      AND records.deleted_at IS NULL
+  ) AS risk_count,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_operational_records records
+    WHERE records.tenant_id = $1
+      AND records.record_type = 'policy_violation'
+      AND records.status <> 'resolved'
+      AND records.severity = 'critical'
+      AND records.deleted_at IS NULL
+  ) AS critical_risk_count,
+  (
+    SELECT COUNT(*)::int
+    FROM enterprise_operational_records records
+    WHERE records.tenant_id = $1
+      AND records.record_type = 'launch_work_order'
+      AND records.related_entity_type = 'policy_violation'
+      AND records.deleted_at IS NULL
+  ) AS remediation_action_count
 `;
 const aiBudgetUsageSql = `
 SELECT
@@ -8662,6 +8770,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL,
       false
     ),
+    reportExportCreateWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_REPORT_EXPORT_CREATE_WRITE_MODEL,
+      false
+    ),
     rolePermissionsWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL,
       false
@@ -9973,6 +10085,110 @@ async function dataExportCreateInputFromRequest(
     ...(organizationUnitId ? { organizationUnitId } : {}),
     scope: parsed.scope as DataExportScope,
     ...(studentId ? { studentId } : {})
+  };
+}
+
+function reportExportPeriodTimestamp(value: unknown, nowMs: number): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  if (typeof value !== "string") {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const timestamp = isoTimestamp(value.trim());
+
+  if (!timestamp) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const timestampValue = timestampMs(timestamp);
+
+  if (timestampValue === undefined || timestampValue > nowMs + 5 * 60 * 1000) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return timestamp;
+}
+
+async function reportExportCreateInputFromRequest(
+  request: Request,
+  now: Date
+): Promise<WorkerReportExportCreateInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 2048) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) =>
+      key !== "format" &&
+      key !== "periodEnd" &&
+      key !== "periodStart" &&
+      key !== "reportType"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  assertNoOutboxSecretFields(
+    parsed,
+    () => new WorkerAuthorizationError(400, "invalid_request_body")
+  );
+
+  if (!enterpriseReportTypes.has(parsed.reportType as EnterpriseReportType)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!enterpriseReportFormats.has(parsed.format as EnterpriseReportFormat)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const nowMs = now.getTime();
+  const periodStart = reportExportPeriodTimestamp(parsed.periodStart, nowMs);
+  const periodEnd = reportExportPeriodTimestamp(parsed.periodEnd, nowMs);
+
+  if (Boolean(periodStart) !== Boolean(periodEnd)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    periodStart &&
+    periodEnd &&
+    (timestampMs(periodStart) ?? Number.POSITIVE_INFINITY) >
+      (timestampMs(periodEnd) ?? Number.NEGATIVE_INFINITY)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    format: parsed.format as EnterpriseReportFormat,
+    ...(periodEnd ? { periodEnd } : {}),
+    ...(periodStart ? { periodStart } : {}),
+    reportType: parsed.reportType as EnterpriseReportType
   };
 }
 
@@ -18798,6 +19014,302 @@ function dataExportRequestedAuditMetadata(
     organizationUnitId: dataExport.organizationUnitId ?? null,
     scope: dataExport.scope,
     studentId: dataExport.studentId ?? null
+  };
+}
+
+function generatedWorkerReportExportExternalKey(): string {
+  return `report_${crypto.randomUUID().replaceAll("-", "").slice(0, 24)}`;
+}
+
+function workerReportExportPeriod(input: {
+  now: Date;
+  requestBody: WorkerReportExportCreateInput;
+}): { periodEnd: string; periodStart: string } {
+  if (input.requestBody.periodStart && input.requestBody.periodEnd) {
+    return {
+      periodEnd: input.requestBody.periodEnd,
+      periodStart: input.requestBody.periodStart
+    };
+  }
+
+  const periodEnd = input.now.toISOString();
+  const periodStart = new Date(input.now.getTime() - 30 * 24 * 60 * 60 * 1000).toISOString();
+
+  return {
+    periodEnd,
+    periodStart
+  };
+}
+
+function workerUsageReportRecordCount(report: WorkerUsageReport): number {
+  return (
+    report.summary.auditEvents +
+    report.resourceMix.length +
+    report.actionActivity.length +
+    report.roleActivity.length +
+    report.capacity.organizationUsage.length +
+    report.recentLimitEvents.length
+  );
+}
+
+function reportExportEvidenceRecordTypes(
+  reportType: EnterpriseReportType
+): string[] {
+  switch (reportType) {
+    case "access_review_evidence":
+      return ["report_export"];
+    case "enterprise_evidence_bundle":
+      return [
+        "accessibility_artifact",
+        "continuity_backup",
+        "customer_success_plan",
+        "data_export",
+        "data_retention_run",
+        "data_subject_request",
+        "idp_directory_event",
+        "idp_directory_sync_job",
+        "idp_directory_sync_run",
+        "implementation_checklist_item",
+        "launch_readiness",
+        "launch_sla_digest",
+        "launch_work_order",
+        "legal_document",
+        "plan_limit_event",
+        "plan_usage_snapshot",
+        "policy_violation",
+        "report_export",
+        "restore_drill",
+        "service_health_check",
+        "support_case"
+      ];
+    case "launch_evidence":
+      return [
+        "implementation_checklist_item",
+        "launch_readiness",
+        "launch_sla_digest",
+        "launch_work_order",
+        "policy_violation"
+      ];
+    case "launch_operations":
+      return ["launch_readiness", "launch_sla_digest", "launch_work_order"];
+    case "procurement_readiness":
+      return [
+        "accessibility_artifact",
+        "continuity_backup",
+        "legal_document",
+        "report_export",
+        "restore_drill",
+        "service_health_check",
+        "support_case"
+      ];
+    case "renewal_evidence":
+      return [
+        "customer_success_plan",
+        "launch_work_order",
+        "plan_limit_event",
+        "plan_usage_snapshot",
+        "policy_violation"
+      ];
+    case "trust_evidence":
+      return [
+        "accessibility_artifact",
+        "data_export",
+        "data_retention_run",
+        "data_subject_request",
+        "idp_directory_event",
+        "idp_directory_sync_job",
+        "idp_directory_sync_run",
+        "legal_document",
+        "policy_violation",
+        "service_health_check",
+        "sso_claim_mapping"
+      ];
+    case "audit_activity":
+    case "capacity_planning":
+    case "usage_summary":
+      return [];
+  }
+}
+
+function reportExportEvidenceMetricsFromRow(row: QueryResultRow | undefined): WorkerReportExportMetrics {
+  if (!row) {
+    throw new WorkerAuthorizationError(503, "report_export_metrics_unavailable");
+  }
+
+  const auditEvents = workerNonNegativeCount(row.audit_events, "report_export_metrics_unavailable");
+  const operationalRecords = workerNonNegativeCount(
+    row.operational_records,
+    "report_export_metrics_unavailable"
+  );
+  const accessReviews = workerNonNegativeCount(
+    row.access_reviews,
+    "report_export_metrics_unavailable"
+  );
+  const riskCount = workerNonNegativeCount(row.risk_count, "report_export_metrics_unavailable");
+  const criticalRiskCount = workerNonNegativeCount(
+    row.critical_risk_count,
+    "report_export_metrics_unavailable"
+  );
+  const remediationActionCount = workerNonNegativeCount(
+    row.remediation_action_count,
+    "report_export_metrics_unavailable"
+  );
+
+  return {
+    criticalRiskCount,
+    recordCount: auditEvents + operationalRecords + accessReviews,
+    remediationActionCount,
+    riskCount
+  };
+}
+
+async function readWorkerReportExportMetrics(input: {
+  client: PostgresClientLike;
+  periodEnd: string;
+  periodStart: string;
+  reportType: EnterpriseReportType;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<WorkerReportExportMetrics> {
+  if (
+    input.reportType === "usage_summary" ||
+    input.reportType === "audit_activity" ||
+    input.reportType === "capacity_planning"
+  ) {
+    const periodValues = [input.tenantUuid, input.periodStart, input.periodEnd] as const;
+    const analyticsResult = await input.client.query(analyticsReadModelSql, [input.tenantUuid]);
+    const planUsageResult = await input.client.query(usageReportPlanUsageSql, [input.tenantUuid]);
+    const auditCountResult = await input.client.query(usageReportAuditCountSql, periodValues);
+    const actionActivityResult = await input.client.query(
+      usageReportAuditActionActivitySql,
+      periodValues
+    );
+    const roleActivityResult = await input.client.query(
+      usageReportAuditRoleActivitySql,
+      periodValues
+    );
+    const recentAuditResult = await input.client.query(usageReportRecentAuditSql, periodValues);
+    const blockedPlanEventsCountResult = await input.client.query(
+      usageReportBlockedPlanEventsCountSql,
+      periodValues
+    );
+    const planLimitResult = await input.client.query(
+      usageReportRecentPlanLimitEventsSql,
+      periodValues
+    );
+    const openPolicyViolationsCountResult = await input.client.query(
+      usageReportOpenPolicyViolationsCountSql,
+      periodValues
+    );
+    const policyViolationResult = await input.client.query(
+      usageReportRecentPolicyViolationsSql,
+      periodValues
+    );
+    const usageReport = await usageReportFromRows({
+      actionActivityRows: actionActivityResult.rows,
+      analyticsRow: analyticsResult.rows[0],
+      auditCountRow: auditCountResult.rows[0],
+      blockedPlanEventsCountRow: blockedPlanEventsCountResult.rows[0],
+      openPolicyViolationsCountRow: openPolicyViolationsCountResult.rows[0],
+      periodEnd: input.periodEnd,
+      periodStart: input.periodStart,
+      planLimitRows: planLimitResult.rows,
+      planUsageRow: planUsageResult.rows[0],
+      policyViolationRows: policyViolationResult.rows,
+      recentAuditRows: recentAuditResult.rows,
+      roleActivityRows: roleActivityResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    return {
+      criticalRiskCount: usageReport.recentPolicyViolations.filter(
+        (violation) => violation.severity === "critical"
+      ).length,
+      recordCount: workerUsageReportRecordCount(usageReport),
+      remediationActionCount: 0,
+      riskCount: usageReport.summary.openPolicyViolations
+    };
+  }
+
+  const metricsResult = await input.client.query(reportExportEvidenceMetricsSql, [
+    input.tenantUuid,
+    input.periodStart,
+    input.periodEnd,
+    reportExportEvidenceRecordTypes(input.reportType)
+  ]);
+
+  return reportExportEvidenceMetricsFromRow(metricsResult.rows[0]);
+}
+
+function buildWorkerReportExport(input: {
+  authority: WorkerSessionAuthority;
+  id: string;
+  metrics: WorkerReportExportMetrics;
+  now: string;
+  periodEnd: string;
+  periodStart: string;
+  requestBody: WorkerReportExportCreateInput;
+  tenantExternalKey: string;
+}): WorkerReportExport {
+  return {
+    completedAt: input.now,
+    createdAt: input.now,
+    criticalRiskCount: input.metrics.criticalRiskCount,
+    downloadUrl: `digentra://reports/${input.tenantExternalKey}/${input.id}.${input.requestBody.format}`,
+    format: input.requestBody.format,
+    id: input.id,
+    periodEnd: input.periodEnd,
+    periodStart: input.periodStart,
+    recordCount: input.metrics.recordCount,
+    remediationActionCount: input.metrics.remediationActionCount,
+    reportType: input.requestBody.reportType,
+    requestedById: input.authority.userExternalKey,
+    requestedByName: input.authority.userName,
+    riskCount: input.metrics.riskCount,
+    status: "completed",
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function workerReportExportRecordWrite(input: {
+  occurredAt: string;
+  reportExport: WorkerReportExport;
+}): WorkerOperationalRecordWrite {
+  return {
+    completedAt: input.reportExport.completedAt,
+    externalKey: input.reportExport.id,
+    occurredAt: input.occurredAt,
+    orderIndex: 0,
+    payload: { ...input.reportExport },
+    recordType: "report_export",
+    relatedEntityId: input.reportExport.reportType,
+    relatedEntityType: "report_export_type",
+    status: input.reportExport.status,
+    title: `Report export: ${input.reportExport.reportType}`
+  };
+}
+
+function reportExportCompletedAuditMetadata(
+  reportExport: WorkerReportExport
+): Record<string, string | number | boolean | null> {
+  return {
+    criticalRiskCount: reportExport.criticalRiskCount,
+    format: reportExport.format,
+    recordCount: reportExport.recordCount,
+    remediationActionCount: reportExport.remediationActionCount,
+    reportType: reportExport.reportType,
+    riskCount: reportExport.riskCount
+  };
+}
+
+function reportExportRequestedAuditMetadata(
+  reportExport: WorkerReportExport
+): Record<string, string | number | boolean | null> {
+  return {
+    format: reportExport.format,
+    periodEnd: reportExport.periodEnd,
+    periodStart: reportExport.periodStart,
+    reportType: reportExport.reportType
   };
 }
 
@@ -30920,6 +31432,142 @@ async function createDataExportInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "data_export_create_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function createReportExportInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerReportExportCreateInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerReportExport> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "reports.export",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const period = workerReportExportPeriod({
+      now: input.now,
+      requestBody: input.requestBody
+    });
+    const metrics = await readWorkerReportExportMetrics({
+      client,
+      periodEnd: period.periodEnd,
+      periodStart: period.periodStart,
+      reportType: input.requestBody.reportType,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const occurredAt = input.now.toISOString();
+    const reportExport = buildWorkerReportExport({
+      authority,
+      id: generatedWorkerReportExportExternalKey(),
+      metrics,
+      now: occurredAt,
+      periodEnd: period.periodEnd,
+      periodStart: period.periodStart,
+      requestBody: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerReportExportRecordWrite({
+        occurredAt,
+        reportExport
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "report.export.completed",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: reportExport.id,
+      entityType: "report_export",
+      metadata: reportExportCompletedAuditMetadata(reportExport),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "report.export.requested",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: reportExport.id,
+      entityType: "report_export",
+      metadata: reportExportRequestedAuditMetadata(reportExport),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return reportExport;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "report_export_create_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "report_export_create_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -52234,6 +52882,106 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "trust_evidence_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/reports/exports", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.reportExportCreateWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_report_export_create_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const now = dependencies.now?.() ?? new Date();
+      const requestBody = await reportExportCreateInputFromRequest(c.req.raw, now);
+      const reportExport = await createReportExportInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now,
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result: {
+            reportExport
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "report_export_create_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "report_export_create_unavailable",
           requestId,
           success: false
         },

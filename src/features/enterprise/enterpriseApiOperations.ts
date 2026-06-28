@@ -35,6 +35,7 @@ import {
   parseEnterpriseResponse,
   parseEnterpriseSnapshotResponse
 } from "./enterpriseApiResponse";
+import { fetchEnterpriseSnapshot } from "./enterpriseApiSnapshot";
 import { createLocalAuditLogEntry } from "./enterpriseLocalAuditLogEntry";
 import {
   buildUpdateAdminNotificationRequestBody,
@@ -66,6 +67,19 @@ import type {
   UpdateSessionPolicyExceptionApprovalInput,
   SessionPolicyExceptionApprovalResult
 } from "./types";
+
+async function parseMutationSnapshotOrRefresh(response: Response): Promise<EnterpriseSnapshot> {
+  try {
+    return await parseEnterpriseSnapshotResponse(response.clone());
+  } catch (error) {
+    if (!response.ok) {
+      throw error;
+    }
+  }
+
+  await parseEnterpriseResponse<Record<string, unknown>>(response, "result");
+  return fetchEnterpriseSnapshot();
+}
 
 export async function reviewEnterpriseLaunchWorkOrderSla(
   input: ReviewLaunchWorkOrderSlaInput = {}
@@ -229,7 +243,7 @@ export async function createEnterpriseReportExport(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseSnapshotResponse(response);
+  return parseMutationSnapshotOrRefresh(response);
 }
 
 export async function createEnterpriseDataExport(
@@ -253,7 +267,7 @@ export async function createEnterpriseDataExport(
     body: JSON.stringify(input)
   });
 
-  return parseEnterpriseSnapshotResponse(response);
+  return parseMutationSnapshotOrRefresh(response);
 }
 
 export async function createEnterpriseApprovalRequest(

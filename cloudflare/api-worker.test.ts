@@ -1853,6 +1853,20 @@ function dataExportCreatePreviewEnv(
   } as ApiWorkerBindings;
 }
 
+function reportExportCreatePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_REPORT_EXPORT_CREATE_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_REPORT_EXPORT_CREATE_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
 function dataRetentionRunPreviewEnv(
   overrides: Partial<ApiWorkerBindings> & {
     ENABLE_WORKER_DATA_RETENTION_RUN_WRITE_MODEL?: string;
@@ -5004,6 +5018,9 @@ function fakePostgresClient(input: {
   failCurriculumStandardOperationalUpdate?: boolean;
   failDataExportCreateAuditInsert?: boolean;
   failDataExportCreateOperationalInsert?: boolean;
+  failReportExportCreateAuditInsert?: boolean;
+  failReportExportCreateOperationalInsert?: boolean;
+  failReportExportMetricsSelect?: boolean;
   failDataRetentionExpiredInvitationDelete?: boolean;
   failDataRetentionExpiredSessionDelete?: boolean;
   failDataRetentionPolicyViolationDelete?: boolean;
@@ -5177,6 +5194,7 @@ function fakePostgresClient(input: {
   dataExportRecordCountRows?: QueryResultRow[];
   dataExportOrganizationUnitRows?: QueryResultRow[];
   dataExportStudentRows?: QueryResultRow[];
+  reportExportMetricsRows?: QueryResultRow[];
   dataRetentionExpiredInvitationDeleteRows?: QueryResultRow[];
   dataRetentionExpiredSessionDeleteRows?: QueryResultRow[];
   dataRetentionPolicyViolationDeleteRows?: QueryResultRow[];
@@ -5955,6 +5973,22 @@ function fakePostgresClient(input: {
         values?.[5] === "data.export.completed"
       ) {
         throw new Error("simulated data export create audit insert failure");
+      }
+
+      if (
+        input.failReportExportCreateOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "report_export"
+      ) {
+        throw new Error("simulated report export create operational insert failure");
+      }
+
+      if (
+        input.failReportExportCreateAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "report.export.completed"
+      ) {
+        throw new Error("simulated report export create audit insert failure");
       }
 
       if (
@@ -9203,6 +9237,32 @@ function fakePostgresClient(input: {
       if (text.includes("record_type = 'plan_usage_snapshot'")) {
         return {
           rows: input.usageReportPlanUsageRows ?? []
+        };
+      }
+
+      if (
+        input.failReportExportMetricsSelect &&
+        text.includes("AS operational_records") &&
+        text.includes("AS remediation_action_count")
+      ) {
+        throw new Error("simulated report export metrics read-model failure");
+      }
+
+      if (
+        text.includes("AS operational_records") &&
+        text.includes("AS remediation_action_count")
+      ) {
+        return {
+          rows: input.reportExportMetricsRows ?? [
+            {
+              access_reviews: 1,
+              audit_events: 3,
+              critical_risk_count: 1,
+              operational_records: 4,
+              remediation_action_count: 2,
+              risk_count: 2
+            }
+          ]
         };
       }
 
@@ -26443,6 +26503,423 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "data_export_create_unavailable",
       requestId: "req_data_export_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(true);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker report export creation disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/exports", {
+        body: JSON.stringify({
+          format: "json",
+          reportType: "trust_evidence"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_report_export_create_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker report export bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never,
+      now: () => new Date("2026-06-25T18:20:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/exports", {
+        body: JSON.stringify({
+          format: "json",
+          periodStart: "2026-06-26T00:00:00.000Z",
+          reportType: "trust_evidence",
+          webhookSecret: "should_not_cross_boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      reportExportCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a runtime session before Worker report export creation opens a transaction", async () => {
+    const fakeClient = fakePostgresClient();
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:25:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/exports", {
+        body: JSON.stringify({
+          format: "csv",
+          reportType: "renewal_evidence"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      reportExportCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(fakeClient.connect).not.toHaveBeenCalled();
+    expect(fakeClient.calls).toEqual([]);
+  });
+
+  it("rejects Worker report export creation without reports.export permission", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:30:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/exports", {
+        body: JSON.stringify({
+          format: "json",
+          reportType: "trust_evidence"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      reportExportCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["teacher"],
+      "reports.export"
+    ]);
+    expect(sql.some((statement) => statement.includes("AS operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("creates Worker report exports through Hyperdrive with live metrics and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T18:35:00.000Z";
+    const periodStart = "2026-06-01T00:00:00.000Z";
+    const periodEnd = "2026-06-25T00:00:00.000Z";
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_report_export_create_hash"
+        }
+      ],
+      reportExportMetricsRows: [
+        {
+          access_reviews: 1,
+          audit_events: 3,
+          critical_risk_count: 1,
+          operational_records: 4,
+          remediation_action_count: 2,
+          risk_count: 2
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/exports", {
+        body: JSON.stringify({
+          format: "json",
+          periodEnd,
+          periodStart,
+          reportType: "trust_evidence"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-report-export-create",
+          "X-Digentra-Request-Id": "req_report_export_create_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      reportExportCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        reportExport: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const metricsCall = calls.find((call) => call.text.includes("AS operational_records"));
+    const reportWrite = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "report_export"
+    );
+    const reportPayload = reportWrite?.values?.[15] as Record<string, unknown>;
+    const completedAuditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log") &&
+      call.values?.[5] === "report.export.completed"
+    );
+    const requestedAuditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log") &&
+      call.values?.[5] === "report.export.requested"
+    );
+
+    expect(response.status).toBe(201);
+    expect(body).toEqual({
+      result: {
+        reportExport: {
+          completedAt: now,
+          createdAt: now,
+          criticalRiskCount: 1,
+          downloadUrl: expect.stringMatching(/^digentra:\/\/reports\/tenant_northview\/report_[a-f0-9]{24}\.json$/),
+          format: "json",
+          id: expect.stringMatching(/^report_[a-f0-9]{24}$/),
+          periodEnd,
+          periodStart,
+          recordCount: 8,
+          remediationActionCount: 2,
+          reportType: "trust_evidence",
+          requestedById: "user_admin",
+          requestedByName: "Northview Admin",
+          riskCount: 2,
+          status: "completed",
+          tenantId: "tenant_northview"
+        }
+      },
+      success: true
+    });
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "reports.export"
+    ]);
+    expect(metricsCall?.values).toEqual([
+      expectedTenantUuid,
+      periodStart,
+      periodEnd,
+      [
+        "accessibility_artifact",
+        "data_export",
+        "data_retention_run",
+        "data_subject_request",
+        "idp_directory_event",
+        "idp_directory_sync_job",
+        "idp_directory_sync_run",
+        "legal_document",
+        "policy_violation",
+        "service_health_check",
+        "sso_claim_mapping"
+      ]
+    ]);
+    expect(reportWrite?.values?.[2]).toBe(body.result.reportExport.id);
+    expect(reportWrite?.values?.[4]).toBe("completed");
+    expect(reportWrite?.values?.[8]).toBe("report_export_type");
+    expect(reportWrite?.values?.[9]).toBe("trust_evidence");
+    expect(reportWrite?.values?.[13]).toBe(now);
+    expect(reportWrite?.values?.[14]).toBe(now);
+    expect(reportPayload).toEqual(body.result.reportExport);
+    expect(reportWrite?.values?.[16]).toBe(operationalRecordPayloadDigest(reportPayload));
+    expect(completedAuditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_report_export_completed_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_report_export_create_001",
+      "report.export.completed",
+      "report_export",
+      body.result.reportExport.id,
+      null,
+      "unit-report-export-create",
+      {
+        criticalRiskCount: 1,
+        format: "json",
+        recordCount: 8,
+        remediationActionCount: 2,
+        reportType: "trust_evidence",
+        riskCount: 2
+      },
+      "previous_report_export_create_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(requestedAuditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_report_export_requested_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_report_export_create_001",
+      "report.export.requested",
+      "report_export",
+      body.result.reportExport.id,
+      null,
+      "unit-report-export-create",
+      {
+        format: "json",
+        periodEnd,
+        periodStart,
+        reportType: "trust_evidence"
+      },
+      "previous_report_export_create_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker report export creation when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failReportExportCreateOperationalInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:40:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/exports", {
+        body: JSON.stringify({
+          format: "csv",
+          reportType: "launch_evidence"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_report_export_create_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      reportExportCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "report_export_create_unavailable",
+      requestId: "req_report_export_create_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker report export creation when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failReportExportCreateAuditInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:45:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/reports/exports", {
+        body: JSON.stringify({
+          format: "json",
+          reportType: "procurement_readiness"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_report_export_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      reportExportCreatePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "report_export_create_unavailable",
+      requestId: "req_report_export_audit_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
