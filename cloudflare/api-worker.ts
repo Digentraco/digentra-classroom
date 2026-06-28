@@ -94,6 +94,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL?: string;
+  ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL?: string;
@@ -244,6 +245,7 @@ type ApiWorkerConfig = {
   districtLaunchUnitActionWriteModelEnabled: boolean;
   launchEvidenceReadModelEnabled: boolean;
   launchOperationsPolicyWriteModelEnabled: boolean;
+  launchApprovalWorkOrderWriteModelEnabled: boolean;
   launchWorkOrderSlaMonitorWriteModelEnabled: boolean;
   launchWorkOrderSlaReviewWriteModelEnabled: boolean;
   launchWorkOrderUpdateWriteModelEnabled: boolean;
@@ -1927,6 +1929,10 @@ type WorkerPolicyViolationStatusInput = {
 type WorkerPolicyViolationWorkOrdersInput = {
   note?: string;
   violationIds?: string[];
+};
+
+type WorkerLaunchApprovalWorkOrdersInput = {
+  note?: string;
 };
 
 type WorkerCompliancePolicyRuleVersion = {
@@ -8893,6 +8899,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL,
       false
     ),
+    launchApprovalWorkOrderWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL,
+      false
+    ),
     launchWorkOrderSlaMonitorWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL,
       false
@@ -11973,6 +11983,46 @@ async function policyViolationWorkOrdersInputFromRequest(
   return {
     ...(note ? { note } : {}),
     ...(violationIds?.length ? { violationIds } : {})
+  };
+}
+
+async function launchApprovalWorkOrdersInputFromRequest(
+  request: Request
+): Promise<WorkerLaunchApprovalWorkOrdersInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed) || Object.keys(parsed).some((key) => key !== "note")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const note = launchWorkOrderUpdateSafeText(parsed.note, 500);
+
+  return {
+    ...(note ? { note } : {})
   };
 }
 
@@ -26452,6 +26502,7 @@ async function buildWorkerLaunchEvidencePacket(input: {
           "tenant.launch.activated",
           "tenant.launch.signed_off",
           "implementation.step.updated",
+          "launch.approval_work_orders.created",
           "policy.violation.work_orders.created",
           "launch.work_order.created",
           "launch.work_order.updated",
@@ -36445,6 +36496,152 @@ function policyViolationWorkOrderCreatedAuditMetadata(
   };
 }
 
+function workerLaunchApprovalWorkOrderCategory(
+  requirement: WorkerLaunchApprovalGateRequirement
+): LaunchWorkOrderCategory {
+  if (requirement.id === "launch_blockers_clear") {
+    return "review_triage";
+  }
+
+  if (requirement.id === "tenant_activation") {
+    return "unit_activation";
+  }
+
+  return "evidence_handoff";
+}
+
+function launchApprovalWorkOrderUnit(input: {
+  authority: WorkerSessionAuthority;
+  organizationUnits: WorkerOrganizationUnit[];
+}): WorkerOrganizationUnit {
+  const actorUnit = input.authority.organizationUnitId
+    ? input.organizationUnits.find((unit) => unit.id === input.authority.organizationUnitId)
+    : undefined;
+  const districtUnit = input.organizationUnits.find((unit) => unit.type === "district");
+  const fallbackUnit = input.organizationUnits[0];
+  const unit = actorUnit ?? districtUnit ?? fallbackUnit;
+
+  if (!unit) {
+    throw new WorkerAuthorizationError(409, "launch_approval_work_order_scope_not_configured");
+  }
+
+  return unit;
+}
+
+function selectWorkerLaunchApprovalRequirementsForWorkOrders(input: {
+  existingWorkOrders: LaunchWorkOrder[];
+  requirements: WorkerLaunchApprovalGateRequirement[];
+}): {
+  requirementsToCreate: WorkerLaunchApprovalGateRequirement[];
+  skippedRequirementIds: string[];
+  unmetRequirements: WorkerLaunchApprovalGateRequirement[];
+} {
+  const activeApprovalRequirementWorkOrderIds = new Set(
+    input.existingWorkOrders
+      .filter((workOrder) => workOrder.status !== "completed" && workOrder.sourceApprovalRequirementId)
+      .map((workOrder) => workOrder.sourceApprovalRequirementId)
+  );
+  const unmetRequirements = input.requirements.filter((requirement) => requirement.status !== "met");
+
+  return {
+    requirementsToCreate: unmetRequirements.filter(
+      (requirement) => !activeApprovalRequirementWorkOrderIds.has(requirement.id)
+    ),
+    skippedRequirementIds: unmetRequirements
+      .filter((requirement) => activeApprovalRequirementWorkOrderIds.has(requirement.id))
+      .map((requirement) => requirement.id),
+    unmetRequirements
+  };
+}
+
+function buildWorkerLaunchApprovalRequirementWorkOrder(input: {
+  authority: WorkerSessionAuthority;
+  note?: string;
+  now: string;
+  nowMs: number;
+  organizationUnits: WorkerOrganizationUnit[];
+  requirement: WorkerLaunchApprovalGateRequirement;
+  tenantExternalKey: string;
+}): LaunchWorkOrder {
+  const unit = launchApprovalWorkOrderUnit({
+    authority: input.authority,
+    organizationUnits: input.organizationUnits
+  });
+  const priority: LaunchWorkOrderPriority =
+    input.requirement.status === "blocked" ? "urgent" : "high";
+  const dueHours = priority === "urgent" ? 24 : 48;
+  const notificationId = `notification_launch_approval_${input.requirement.id}_${input.nowMs}_${crypto.randomUUID().slice(0, 8)}`;
+
+  return {
+    category: workerLaunchApprovalWorkOrderCategory(input.requirement),
+    createdAt: input.now,
+    description: input.note?.trim()
+      ? `${input.note.trim()} ${input.requirement.message}`
+      : input.requirement.evidence
+        ? `${input.requirement.message} Evidence: ${input.requirement.evidence}`
+        : input.requirement.message,
+    dueAt: new Date(input.nowMs + dueHours * 60 * 60 * 1000).toISOString(),
+    id: `launch_work_order_approval_${input.requirement.id}_${input.nowMs}_${crypto.randomUUID().slice(0, 8)}`,
+    organizationUnitId: unit.id,
+    organizationUnitName: unit.name,
+    ownerName: input.authority.userName,
+    ownerUserId: input.authority.userExternalKey,
+    priority,
+    sourceApprovalRequirementId: input.requirement.id,
+    sourceNotificationId: notificationId,
+    status: "open",
+    tenantId: input.tenantExternalKey,
+    title: `Resolve approval gate: ${input.requirement.label}`,
+    updatedAt: input.now
+  };
+}
+
+function workerLaunchApprovalWorkOrderNotification(input: {
+  now: string;
+  tenantExternalKey: string;
+  workOrder: LaunchWorkOrder;
+}): WorkerAdminNotification {
+  return {
+    category: "launch_readiness",
+    createdAt: input.now,
+    entityId: input.workOrder.id,
+    entityType: "launch_work_order",
+    id: input.workOrder.sourceNotificationId ??
+      `notification_launch_approval_${input.workOrder.id}`,
+    message: input.workOrder.description,
+    severity: input.workOrder.priority === "urgent" ? "critical" : "warning",
+    status: "unread",
+    tenantId: input.tenantExternalKey,
+    title: input.workOrder.title
+  };
+}
+
+function launchApprovalWorkOrdersCreatedAuditMetadata(input: {
+  approvalGateStatus: string;
+  requirementsToCreate: WorkerLaunchApprovalGateRequirement[];
+  skippedRequirementIds: string[];
+  workOrders: LaunchWorkOrder[];
+}): Record<string, string | number | boolean | null> {
+  return {
+    approvalGateStatus: input.approvalGateStatus,
+    created: input.workOrders.length,
+    requirementIds: input.requirementsToCreate.map((requirement) => requirement.id).join(","),
+    skipped: input.skippedRequirementIds.length
+  };
+}
+
+function launchApprovalWorkOrderCreatedAuditMetadata(
+  workOrder: LaunchWorkOrder
+): Record<string, string | number | boolean | null> {
+  return {
+    category: workOrder.category,
+    dueAt: workOrder.dueAt,
+    priority: workOrder.priority,
+    sourceApprovalRequirementId: workOrder.sourceApprovalRequirementId ?? null,
+    status: workOrder.status
+  };
+}
+
 function districtLaunchUnitActionNextStatus(
   action: WorkerDistrictLaunchUnitAction
 ): WorkerDistrictLaunchUnitStatus | undefined {
@@ -37589,6 +37786,290 @@ async function createPolicyViolationWorkOrdersInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "policy_violation_work_order_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function createLaunchApprovalWorkOrdersInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerLaunchApprovalWorkOrdersInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  packet: WorkerLaunchEvidencePacket;
+  queue: LaunchWorkOrderQueueSummary;
+  skippedRequirementIds: string[];
+  workOrders: LaunchWorkOrder[];
+}> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "implementation.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    if (!canManageAllLaunchWorkOrdersForAuthority(authority)) {
+      throw new WorkerAuthorizationError(403, "launch_approval_work_order_scope_denied");
+    }
+
+    const tenantProfileResult = await client.query(launchEvidenceTenantProfileSql, [tenantUuid]);
+    const launchPolicyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
+    const readinessResult = await client.query(implementationReadinessReadModelSql, [tenantUuid]);
+    const operationalResult = await client.query(riskRegisterOperationalReadModelSql, [
+      tenantUuid,
+      [...launchEvidenceOperationalRecordTypes]
+    ]);
+    const workOrderResult = await client.query(launchWorkOrderSlaReviewForUpdateSql, [
+      tenantUuid
+    ]);
+    const organizationUnitResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
+      tenantUuid
+    ]);
+    const auditResult = await client.query(auditLogIntegrityReadModelSql, [tenantUuid]);
+    const aiSafetyResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
+    const nowIso = input.now.toISOString();
+    const nowMs = timestampMs(nowIso) ?? input.now.getTime();
+    const tenantProfile = launchEvidenceTenantProfileFromRow(
+      tenantProfileResult.rows[0],
+      input.tenantExternalKey
+    );
+    const readiness = await implementationReadinessFromRow(
+      readinessResult.rows[0]
+        ? implementationReadinessRowFromQueryRow(readinessResult.rows[0])
+        : undefined
+    );
+    const operationalRows = await riskRegisterVerifiedOperationalRows(
+      operationalResult.rows,
+      input.tenantExternalKey
+    );
+    const existingWorkOrders = workOrderResult.rows.map((row) =>
+      launchWorkOrderFromRow(launchWorkOrderRowFromQueryRow(row), input.tenantExternalKey)
+    );
+    const organizationUnits = organizationUnitResult.rows.map(workerOrganizationUnitFromRow);
+    const auditIntegrity = await buildAuditIntegrityReportFromRows(
+      auditResult.rows,
+      input.tenantExternalKey
+    );
+    const auditLog = auditLogEntriesFromRows(auditResult.rows, input.tenantExternalKey);
+    const aiSafetyEvaluations = aiSafetyResult.rows.map((row) =>
+      aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
+    );
+    const launchPolicy = launchOperationsPolicyFromRow(launchPolicyResult.rows[0]);
+    const riskRegister = await buildWorkerRiskRegister({
+      aiSafetyEvaluations,
+      generatedAt: nowIso,
+      operationalRows,
+      policy: launchPolicy,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile
+    });
+    const packet = await buildWorkerLaunchEvidencePacket({
+      aiSafetyEvaluations,
+      auditIntegrity,
+      auditLog,
+      generatedAt: nowIso,
+      launchWorkOrders: existingWorkOrders,
+      operationalRows,
+      readiness,
+      riskRegister,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile
+    });
+    const { requirementsToCreate, skippedRequirementIds } =
+      selectWorkerLaunchApprovalRequirementsForWorkOrders({
+        existingWorkOrders,
+        requirements: packet.approvalGate.requirements
+      });
+
+    if (!requirementsToCreate.length) {
+      const queue = buildLaunchWorkOrderQueueSummary({
+        authority,
+        organizationUnits,
+        policy: launchPolicy,
+        tenantExternalKey: input.tenantExternalKey,
+        workOrders: existingWorkOrders
+      });
+
+      await client.query("COMMIT");
+      inTransaction = false;
+
+      return {
+        packet,
+        queue,
+        skippedRequirementIds,
+        workOrders: []
+      };
+    }
+
+    const workOrders = requirementsToCreate.map((requirement) =>
+      buildWorkerLaunchApprovalRequirementWorkOrder({
+        authority,
+        note: input.requestBody.note,
+        now: nowIso,
+        nowMs,
+        organizationUnits,
+        requirement,
+        tenantExternalKey: input.tenantExternalKey
+      })
+    );
+    const notifications = workOrders.map((workOrder) =>
+      workerLaunchApprovalWorkOrderNotification({
+        now: nowIso,
+        tenantExternalKey: input.tenantExternalKey,
+        workOrder
+      })
+    );
+
+    for (const workOrder of workOrders) {
+      const organizationUnitUuid = await resolveLaunchWorkOrderOrganizationUnitUuid({
+        client,
+        organizationUnitId: workOrder.organizationUnitId,
+        tenantUuid
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        organizationUnitUuid,
+        record: workerLaunchWorkOrderRecordWrite({
+          occurredAt: nowIso,
+          workOrder
+        }),
+        tenantUuid
+      });
+    }
+
+    for (const notification of notifications) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerAdminNotificationRecordWrite({
+          notification,
+          occurredAt: nowIso
+        }),
+        tenantUuid
+      });
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "launch.approval_work_orders.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.tenantExternalKey,
+      entityType: "enterprise",
+      metadata: launchApprovalWorkOrdersCreatedAuditMetadata({
+        approvalGateStatus: packet.approvalGate.status,
+        requirementsToCreate,
+        skippedRequirementIds,
+        workOrders
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    for (const workOrder of workOrders) {
+      await appendWorkerAuditLogEntry({
+        action: "launch.work_order.created",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: workOrder.id,
+        entityType: "launch_work_order",
+        metadata: launchApprovalWorkOrderCreatedAuditMetadata(workOrder),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    const allLaunchWorkOrders = [...workOrders, ...existingWorkOrders];
+    const responsePacket = await buildWorkerLaunchEvidencePacket({
+      aiSafetyEvaluations,
+      auditIntegrity,
+      auditLog,
+      generatedAt: nowIso,
+      launchWorkOrders: allLaunchWorkOrders,
+      operationalRows,
+      readiness,
+      riskRegister,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile
+    });
+    const queue = buildLaunchWorkOrderQueueSummary({
+      authority,
+      organizationUnits,
+      policy: launchPolicy,
+      tenantExternalKey: input.tenantExternalKey,
+      workOrders: allLaunchWorkOrders
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      packet: responsePacket,
+      queue,
+      skippedRequirementIds,
+      workOrders
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "launch_approval_work_order_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "launch_approval_work_order_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -54806,6 +55287,113 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "launch_evidence_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/implementation/launch-approval/work-orders", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.launchApprovalWorkOrderWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_launch_approval_work_order_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await launchApprovalWorkOrdersInputFromRequest(c.req.raw);
+      const result = await createLaunchApprovalWorkOrdersInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result: {
+            ...result,
+            snapshot
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "launch_approval_work_order_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "launch_approval_work_order_unavailable",
           requestId,
           success: false
         },

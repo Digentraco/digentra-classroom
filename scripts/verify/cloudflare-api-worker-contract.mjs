@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 25,
-  movedRoutes: 116,
+  missingWriteRoutes: 24,
+  movedRoutes: 117,
   total: 141,
-  workerDeclarations: 120,
-  workerEffectiveRoutes: 123,
+  workerDeclarations: 121,
+  workerEffectiveRoutes: 124,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 48,
+    POST: 49,
     PUT: 3
   }
 };
@@ -135,6 +135,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/data-governance/retention-runs",
   "POST /api/enterprise/data-governance/subject-requests",
   "POST /api/enterprise/district-launch-console/actions",
+  "POST /api/enterprise/implementation/launch-approval/work-orders",
   "POST /api/enterprise/reports/exports",
   "POST /api/enterprise/customer-success/health-review",
   "POST /api/enterprise/classrooms",
@@ -199,7 +200,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/auth/sso-session",
   "POST /api/enterprise/implementation/activate",
   "POST /api/enterprise/implementation/launch-approval-hardening",
-  "POST /api/enterprise/implementation/launch-approval/work-orders",
   "POST /api/enterprise/implementation/launch-readiness-hardening",
   "POST /api/enterprise/implementation/sign-off",
   "POST /api/enterprise/lms/readiness-hardening",
@@ -507,6 +507,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL",
     "ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL",
     "ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL",
+    "ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL",
@@ -627,6 +628,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_IMPLEMENTATION_READINESS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL !== "false"
@@ -757,6 +759,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL,
       launchEvidenceReadModelEnabled:
         productionVars.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL,
+      launchApprovalWorkOrderWriteModelEnabled:
+        productionVars.ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL,
       launchWorkOrderSlaMonitorWriteModelEnabled:
         productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL,
       launchWorkOrderSlaReviewWriteModelEnabled:
@@ -1267,6 +1271,11 @@ function checkApiWorkerSource(source) {
     "worker_policy_violation_work_order_write_model_route_disabled",
     "policy.violation.work_orders.created",
     "policy_violation_work_order_unavailable",
+    "ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL",
+    "launchApprovalWorkOrdersInputFromRequest",
+    "worker_launch_approval_work_order_write_model_route_disabled",
+    "launch.approval_work_orders.created",
+    "launch_approval_work_order_unavailable",
     "ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL",
     "districtLaunchUnitStatusUpdateSql",
     "districtLaunchUnitActionInputFromRequest",
@@ -2464,6 +2473,15 @@ function checkApiWorkerTests(source) {
     "creates Worker policy violation work orders through Hyperdrive with sealed audit and snapshot response",
     "rolls back Worker policy violation work-order creation when persistence fails",
     "simulated policy violation work-order operational insert failure",
+    "ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL",
+    "worker_launch_approval_work_order_write_model_route_disabled",
+    "launch.approval_work_orders.created",
+    "launch_approval_work_order_unavailable",
+    "keeps Worker launch approval work-order creation disabled by default in production config",
+    "rejects invalid Worker launch approval work-order bodies before opening PostgreSQL",
+    "creates Worker launch approval work orders through Hyperdrive with sealed audit and snapshot response",
+    "rolls back Worker launch approval work-order creation when persistence fails",
+    "simulated launch approval work-order operational insert failure",
     "ENABLE_WORKER_DISTRICT_LAUNCH_UNIT_ACTION_WRITE_MODEL",
     "worker_district_launch_unit_action_write_model_route_disabled",
     "district_launch.unit_action",

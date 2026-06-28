@@ -69,6 +69,7 @@ const env = {
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL: "false",
+  ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL: "false",
@@ -1936,6 +1937,21 @@ function policyViolationWorkOrderPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_POLICY_VIOLATION_WORK_ORDER_WRITE_MODEL: "true",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function launchApprovalWorkOrderPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL: "true",
     ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
@@ -5233,6 +5249,7 @@ function fakePostgresClient(input: {
   failStudentCreateInsert?: boolean;
   failTeacherSeatCreateInsert?: boolean;
   failPolicyViolationWorkOrderOperationalInsert?: boolean;
+  failLaunchApprovalWorkOrderOperationalInsert?: boolean;
   failDistrictLaunchUnitActionOperationalInsert?: boolean;
   failPolicyViolationStatusOperationalUpdate?: boolean;
   failImplementationChecklistOperationalUpdate?: boolean;
@@ -6339,6 +6356,14 @@ function fakePostgresClient(input: {
         values?.[3] === "launch_work_order"
       ) {
         throw new Error("simulated policy violation work-order operational insert failure");
+      }
+
+      if (
+        input.failLaunchApprovalWorkOrderOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "launch_work_order"
+      ) {
+        throw new Error("simulated launch approval work-order operational insert failure");
       }
 
       if (
@@ -34681,6 +34706,412 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "policy_violation_work_order_unavailable",
       requestId: "req_policy_violation_work_order_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker launch approval work-order creation disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-approval/work-orders", {
+        body: JSON.stringify({
+          note: "Create launch approval remediation work orders."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_launch_approval_work_order_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker launch approval work-order bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-approval/work-orders", {
+        body: JSON.stringify({
+          note: "Create launch remediation.",
+          webhookSecret: "raw-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchApprovalWorkOrderPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("creates Worker launch approval work orders through Hyperdrive with sealed audit and snapshot response", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const expectedOrganizationUnitUuid = legacyIdToUuid(
+      "enterprise_organization_unit",
+      "org_district_northview"
+    );
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T18:05:00.000Z";
+    const readinessPayload = {
+      blockers: 1,
+      checks: [
+        {
+          blocking: true,
+          category: "tenant_setup",
+          evidence: "LMS launch handoff is incomplete.",
+          id: "required_lms_handoff",
+          message: "LMS handoff must clear before launch.",
+          status: "blocked",
+          title: "LMS production handoff"
+        }
+      ],
+      completedRequiredSteps: 7,
+      generatedAt: "2026-06-25T12:00:00.000Z",
+      ready: false,
+      requiredSteps: 8,
+      warnings: 0
+    };
+    const writerClient = fakePostgresClient({
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: readinessPayload,
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_launch_approval_work_order_audit_hash"
+        }
+      ],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              enforcedForStaff: true,
+              provider: "google",
+              status: "connected"
+            }
+          },
+          status: "active"
+        }
+      ],
+      launchOperationsPolicyRows: [
+        {
+          settings: {
+            launchOperationsPolicy: {
+              autoReviewEnabled: true,
+              dueSoonHours: 24,
+              escalateOverdueHours: 48,
+              notifyOnDueSoon: true,
+              notifyOnOverdue: true
+            }
+          }
+        }
+      ],
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      launchWorkOrderOrganizationUnitUuidRows: [
+        {
+          organization_unit_uuid: expectedOrganizationUnitUuid
+        }
+      ],
+      launchWorkOrderRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const snapshotClient = fakePostgresClient(snapshotResponseRows(sessionProof));
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-approval/work-orders", {
+        body: JSON.stringify({
+          note: "Create launch approval remediation."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-launch-approval-work-order",
+          "X-Digentra-Request-Id": "req_launch_approval_work_order_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchApprovalWorkOrderPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        packet: { approvalGate: { status: string } };
+        queue: Record<string, unknown>;
+        skippedRequirementIds: string[];
+        snapshot: { tenant: { id: string } };
+        workOrders: Array<Record<string, unknown>>;
+      };
+      success: boolean;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const operationalWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const workOrderWrites = operationalWrites.filter((call) => call.values?.[3] === "launch_work_order");
+    const notificationWrites = operationalWrites.filter((call) => call.values?.[3] === "admin_notification");
+    const workOrderPayloads = workOrderWrites.map((call) => call.values?.[15] as Record<string, unknown>);
+    const auditWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(201);
+    expect(body.success).toBe(true);
+    expect(body.result.workOrders).toHaveLength(4);
+    expect(body.result.workOrders.map((workOrder) => workOrder.sourceApprovalRequirementId)).toEqual([
+      "launch_blockers_clear",
+      "risk_remediation_plan",
+      "critical_risk_owner_acknowledgement",
+      "owner_signoff"
+    ]);
+    expect(body.result.workOrders[0]).toMatchObject({
+      category: "review_triage",
+      description: "Create launch approval remediation. Resolve 1 blocking launch readiness gate(s).",
+      dueAt: "2026-06-26T18:05:00.000Z",
+      organizationUnitId: "org_district_northview",
+      ownerUserId: "user_admin",
+      priority: "urgent",
+      sourceApprovalRequirementId: "launch_blockers_clear",
+      status: "open",
+      tenantId: "tenant_northview",
+      title: "Resolve approval gate: Launch blockers clear",
+      updatedAt: now
+    });
+    expect(body.result.skippedRequirementIds).toEqual([]);
+    expect(body.result.queue).toMatchObject({
+      total: 4,
+      urgent: 4,
+      visibleScope: "tenant"
+    });
+    expect(body.result.packet.approvalGate.status).toBe("blocked");
+    expect(body.result.snapshot).toMatchObject({
+      tenant: {
+        id: "tenant_northview"
+      }
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      1,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      2,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(writerCalls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerCalls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(writerCalls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(writerCalls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(writerCalls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["owner"],
+      "implementation.manage"
+    ]);
+    expect(writerCalls.some((call) =>
+      call.text.includes("record_type = 'launch_work_order'") &&
+      call.text.includes("FOR UPDATE OF records")
+    )).toBe(true);
+    expect(workOrderWrites).toHaveLength(4);
+    expect(notificationWrites).toHaveLength(4);
+    expect(workOrderWrites.map((call) => call.values?.[7])).toEqual([
+      expectedOrganizationUnitUuid,
+      expectedOrganizationUnitUuid,
+      expectedOrganizationUnitUuid,
+      expectedOrganizationUnitUuid
+    ]);
+    expect(workOrderPayloads[0]).toMatchObject({
+      dueAt: "2026-06-26T18:05:00.000Z",
+      id: expect.stringMatching(/^launch_work_order_approval_launch_blockers_clear_/),
+      priority: "urgent",
+      sourceApprovalRequirementId: "launch_blockers_clear",
+      tenantId: "tenant_northview"
+    });
+    expect(workOrderWrites[0]?.values?.[16]).toBe(
+      operationalRecordPayloadDigest(workOrderPayloads[0])
+    );
+    expect(auditWrites.map((call) => call.values?.[5])).toEqual([
+      "launch.approval_work_orders.created",
+      "launch.work_order.created",
+      "launch.work_order.created",
+      "launch.work_order.created",
+      "launch.work_order.created"
+    ]);
+    expect(auditWrites[0]?.values?.[10]).toEqual({
+      approvalGateStatus: "blocked",
+      created: 4,
+      requirementIds: "launch_blockers_clear,risk_remediation_plan,critical_risk_owner_acknowledgement,owner_signoff",
+      skipped: 0
+    });
+    expect(auditWrites[1]?.values?.[10]).toMatchObject({
+      category: "review_triage",
+      dueAt: "2026-06-26T18:05:00.000Z",
+      priority: "urgent",
+      sourceApprovalRequirementId: "launch_blockers_clear",
+      status: "open"
+    });
+    expect(writerSql.at(-1)).toBe("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(snapshotClient.calls.map((call) => call.text)).toContain("COMMIT");
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker launch approval work-order creation when persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failLaunchApprovalWorkOrderOperationalInsert: true,
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: {
+            blockers: 1,
+            checks: [
+              {
+                blocking: true,
+                category: "tenant_setup",
+                evidence: "Launch blocker remains.",
+                id: "required_blocker",
+                message: "Clear launch blocker.",
+                status: "blocked",
+                title: "Launch blocker"
+              }
+            ],
+            completedRequiredSteps: 7,
+            generatedAt: "2026-06-25T12:00:00.000Z",
+            ready: false,
+            requiredSteps: 8,
+            warnings: 0
+          },
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              provider: "google",
+              status: "connected"
+            }
+          },
+          status: "active"
+        }
+      ],
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      launchWorkOrderOrganizationUnitUuidRows: [
+        {
+          organization_unit_uuid: legacyIdToUuid(
+            "enterprise_organization_unit",
+            "org_district_northview"
+          )
+        }
+      ],
+      launchWorkOrderRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T18:15:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-approval/work-orders", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_launch_approval_work_order_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchApprovalWorkOrderPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "launch_approval_work_order_unavailable",
+      requestId: "req_launch_approval_work_order_failure",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
