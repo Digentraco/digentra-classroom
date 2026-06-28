@@ -852,3 +852,27 @@ or malformed authority failure. Blocked syncs remain committed business results:
 the run returns `blocked`, the event moves to `retrying`, and the job moves to
 `needs_attention` without falling back to JSON state. The current local
 contract reports 13 remaining write routes after this migration.
+
+## IdP Directory Event Retry Worker Write Model
+
+`POST /api/enterprise/security/idp-directory-sync/events/:eventId/retry` is
+implemented in the API Worker behind
+`ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL=false`. Keep the flag
+disabled in production until protected deployment evidence, live Hyperdrive
+evidence, and live edge/session authority evidence are captured for the API
+Worker target.
+
+The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data Hyperdrive
+query caching, validates PostgreSQL session authority, requires
+`security.manage`, validates the `idp_event_*` path parameter before PostgreSQL
+mutation, locks the `idp_directory_event` operational record with `FOR UPDATE`,
+rejects already completed events, locks the referenced
+`idp_directory_sync_job` operational record with `FOR UPDATE`, writes
+processing and finalized `idp_directory_event` records, runs the shared IdP
+directory sync core, updates the referenced job status and run timestamps from
+the same transaction, appends sealed `idp.directory_event.retried` and
+`idp.directory_sync.run` audit evidence, and rolls back on persistence, audit,
+or malformed authority failure. Exhausted blocked retries are committed business
+results: the event moves to `dead_letter` and the job moves to
+`needs_attention` without falling back to JSON state. The current local
+contract reports 12 remaining write routes after this migration.

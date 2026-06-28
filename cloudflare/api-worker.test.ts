@@ -112,6 +112,7 @@ const env = {
   ENABLE_WORKER_SNAPSHOT_READ_MODEL: "false",
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL: "false",
+  ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL: "false",
@@ -2191,6 +2192,19 @@ function idpDirectorySyncJobRunPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL: "true",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function idpDirectoryEventRetryPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL: "true",
     ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
     ...overrides
   };
@@ -5417,6 +5431,7 @@ function fakePostgresClient(input: {
   failDataGovernanceHardeningOperationalUpdate?: boolean;
   failIdpDirectoryHardeningEvidenceSelect?: boolean;
   failIdpDirectoryHardeningOperationalInsert?: boolean;
+  failIdpDirectoryEventRetryOperationalInsert?: boolean;
   failIdpDirectorySyncOperationalInsert?: boolean;
   failIdpDirectorySyncJobRunEventOperationalInsert?: boolean;
   failIdpDirectorySyncJobOperationalInsert?: boolean;
@@ -5644,6 +5659,7 @@ function fakePostgresClient(input: {
   adminNotificationStatusRows?: QueryResultRow[];
   legalPrivacyRows?: QueryResultRow[];
   idpDirectoryReadinessRows?: QueryResultRow[];
+  idpDirectoryEventRows?: QueryResultRow[];
   idpDirectorySyncJobRows?: QueryResultRow[];
   idpDirectoryHardeningStaffRows?: QueryResultRow[];
   idpDirectorySyncSessionRevokeRows?: QueryResultRow[];
@@ -6588,6 +6604,14 @@ function fakePostgresClient(input: {
         values?.[3] === "idp_directory_event"
       ) {
         throw new Error("simulated IdP directory sync job run event operational insert failure");
+      }
+
+      if (
+        input.failIdpDirectoryEventRetryOperationalInsert &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "idp_directory_event"
+      ) {
+        throw new Error("simulated IdP directory event retry operational insert failure");
       }
 
       if (
@@ -9576,6 +9600,16 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.idpDirectorySyncJobRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'idp_directory_event'") &&
+        text.includes("records.external_key = $2") &&
+        text.includes("FOR UPDATE OF records")
+      ) {
+        return {
+          rows: input.idpDirectoryEventRows ?? []
         };
       }
 
@@ -23904,6 +23938,552 @@ describe("Cloudflare API Worker", () => {
     expect(body).toEqual({
       error: "idp_directory_sync_job_run_unavailable",
       requestId: "req_idp_directory_sync_job_run_failure",
+      success: false
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker IdP directory event retries disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/events/idp_event_retry_worker/retry", {
+        headers: {
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_idp_directory_event_retry_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker IdP directory event retry path ids before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/events/not_an_idp_event/retry", {
+        headers: {
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryEventRetryPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_path_parameter",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a runtime session before Worker IdP directory event retry opens PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/events/idp_event_retry_worker/retry", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryEventRetryPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("retries Worker IdP directory events through PostgreSQL lifecycle atomically", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T21:15:00.000Z";
+    const retryEventId = "idp_event_retry_worker";
+    const retryEventRow = snapshotIdpDirectoryEventOperationalRow({
+      externalKey: retryEventId,
+      payload: {
+        adapter: "okta_scim",
+        attempts: 1,
+        createdAt: "2026-06-25T20:00:00.000Z",
+        deprovisionMissingUsers: false,
+        id: retryEventId,
+        jobId: "idp_job_okta_daily",
+        lastError: "Previous directory validation error.",
+        maxAttempts: 3,
+        mode: "dry_run",
+        nextAttemptAt: "2026-06-25T20:10:00.000Z",
+        payloadHash: "sha256:idp-event-retry-worker",
+        providerName: "Okta SCIM",
+        status: "retrying",
+        tenantId: "tenant_northview",
+        trigger: "scheduled",
+        updatedAt: "2026-06-25T20:05:00.000Z",
+        userCount: 1,
+        users: [snapshotIdpDirectorySampleUser()]
+      },
+      status: "retrying"
+    });
+    const jobRow = snapshotIdpDirectorySyncJobOperationalRow({
+      payload: {
+        adapter: "okta_scim",
+        deprovisionMissingUsers: false,
+        enabled: true,
+        frequency: "daily",
+        id: "idp_job_okta_daily",
+        lastRunAt: "2026-06-24T09:00:00.000Z",
+        lastRunStatus: "blocked",
+        mode: "dry_run",
+        nextRunAt: "2026-06-25T09:00:00.000Z",
+        providerName: "Okta SCIM",
+        sampleUsers: [snapshotIdpDirectorySampleUser()],
+        status: "needs_attention",
+        tenantId: "tenant_northview",
+        updatedAt: "2026-06-24T09:05:00.000Z",
+        webhookEnabled: true,
+        webhookSecretConfigured: true
+      },
+      status: "needs_attention"
+    });
+    const writerClient = fakePostgresClient({
+      idpDirectoryEventRows: [retryEventRow],
+      idpDirectorySyncJobRows: [jobRow],
+      latestAuditHashRows: [{ hash: "previous_idp_directory_event_retry_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      ssoClaimsEvaluationMappingRows: [snapshotSsoClaimMappingOperationalRow()]
+    });
+    const snapshotClient = fakePostgresClient(
+      snapshotResponseRows(sessionProof, {
+        snapshotIdpDirectoryRows: [
+          snapshotIdpDirectorySyncJobOperationalRow({
+            payload: {
+              adapter: "okta_scim",
+              deprovisionMissingUsers: false,
+              enabled: true,
+              frequency: "daily",
+              id: "idp_job_okta_daily",
+              lastRunAt: now,
+              lastRunStatus: "completed",
+              mode: "dry_run",
+              nextRunAt: "2026-06-26T21:15:00.000Z",
+              providerName: "Okta SCIM",
+              sampleUsers: [snapshotIdpDirectorySampleUser()],
+              status: "scheduled",
+              tenantId: "tenant_northview",
+              updatedAt: now,
+              webhookEnabled: true,
+              webhookSecretConfigured: true
+            }
+          }),
+          snapshotIdpDirectorySyncRunOperationalRow({
+            externalKey: "idp_sync_event_retry_snapshot",
+            payload: {
+              createdAt: now,
+              id: "idp_sync_event_retry_snapshot",
+              issues: [],
+              jobId: "idp_job_okta_daily",
+              mode: "dry_run",
+              providerName: "Okta SCIM",
+              requestedById: "user_admin",
+              requestedByName: "Northview Admin",
+              status: "completed",
+              summary: {
+                errors: 0,
+                sessionsToRevoke: 0,
+                skipped: 0,
+                staffToCreate: 1,
+                staffToDeprovision: 0,
+                staffToUpdate: 0,
+                usersSeen: 1,
+                warnings: 0
+              },
+              tenantId: "tenant_northview",
+              trigger: "scheduled"
+            },
+            status: "completed"
+          }),
+          snapshotIdpDirectoryEventOperationalRow({
+            externalKey: retryEventId,
+            payload: {
+              adapter: "okta_scim",
+              attempts: 2,
+              completedAt: now,
+              createdAt: "2026-06-25T20:00:00.000Z",
+              deprovisionMissingUsers: false,
+              id: retryEventId,
+              jobId: "idp_job_okta_daily",
+              maxAttempts: 3,
+              mode: "dry_run",
+              payloadHash: "sha256:idp-event-retry-worker",
+              providerName: "Okta SCIM",
+              status: "completed",
+              syncRunId: "idp_sync_event_retry_snapshot",
+              tenantId: "tenant_northview",
+              trigger: "scheduled",
+              updatedAt: now,
+              userCount: 1,
+              users: [snapshotIdpDirectorySampleUser()]
+            },
+            status: "completed"
+          })
+        ]
+      })
+    );
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/security/idp-directory-sync/events/${retryEventId}/retry`, {
+        headers: {
+          "User-Agent": "unit-idp-directory-event-retry",
+          "X-Digentra-Request-Id": "req_idp_directory_event_retry_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryEventRetryPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      event: Record<string, unknown>;
+      job: Record<string, unknown>;
+      snapshot: { idpDirectoryEventQueue?: Record<string, unknown>[] };
+      success: boolean;
+      syncRun: Record<string, unknown>;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const eventWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "idp_directory_event"
+    );
+    const auditActions = writerCalls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
+      .map((call) => call.values?.[5]);
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.syncRun).toMatchObject({
+      createdAt: now,
+      jobId: "idp_job_okta_daily",
+      mode: "dry_run",
+      providerName: "Okta SCIM",
+      status: "completed",
+      tenantId: "tenant_northview",
+      trigger: "scheduled"
+    });
+    expect(body.event).toMatchObject({
+      attempts: 2,
+      completedAt: now,
+      id: retryEventId,
+      jobId: "idp_job_okta_daily",
+      status: "completed"
+    });
+    expect(body.event.syncRunId).toBe(body.syncRun.id);
+    expect(body.job).toMatchObject({
+      id: "idp_job_okta_daily",
+      lastRunAt: now,
+      lastRunStatus: "completed",
+      nextRunAt: "2026-06-26T21:15:00.000Z",
+      status: "scheduled"
+    });
+    expect(writerCalls[0]).toEqual({
+      text: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+      values: undefined
+    });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerSql.some((statement) =>
+      statement.includes("record_type = 'idp_directory_event'") &&
+      statement.includes("FOR UPDATE OF records")
+    )).toBe(true);
+    expect(writerSql.some((statement) =>
+      statement.includes("record_type = 'idp_directory_sync_job'") &&
+      statement.includes("FOR UPDATE OF records")
+    )).toBe(true);
+    expect(eventWrites.map((call) => (call.values?.[15] as Record<string, unknown>).status)).toEqual([
+      "processing",
+      "completed"
+    ]);
+    expect(eventWrites[0]?.values?.[15]).toMatchObject({
+      attempts: 2,
+      nextAttemptAt: undefined,
+      status: "processing"
+    });
+    expect(auditActions).toEqual([
+      "idp.directory_event.retried",
+      "idp.directory_sync.run"
+    ]);
+    expect(writerSql.filter((statement) => statement === "COMMIT")).toHaveLength(1);
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(body.snapshot.idpDirectoryEventQueue?.[0]).toMatchObject({
+      id: retryEventId,
+      status: "completed"
+    });
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("dead-letters exhausted Worker IdP directory event retries without rollback", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T21:20:00.000Z";
+    const retryEventId = "idp_event_retry_exhausted";
+    const writerClient = fakePostgresClient({
+      idpDirectoryEventRows: [
+        snapshotIdpDirectoryEventOperationalRow({
+          externalKey: retryEventId,
+          payload: {
+            adapter: "okta_scim",
+            attempts: 2,
+            createdAt: "2026-06-25T20:00:00.000Z",
+            deprovisionMissingUsers: false,
+            id: retryEventId,
+            jobId: "idp_job_okta_daily",
+            lastError: "Previous validation error.",
+            maxAttempts: 3,
+            mode: "dry_run",
+            nextAttemptAt: "2026-06-25T20:30:00.000Z",
+            payloadHash: "sha256:idp-event-retry-exhausted",
+            providerName: "Okta SCIM",
+            status: "retrying",
+            tenantId: "tenant_northview",
+            trigger: "scheduled",
+            updatedAt: "2026-06-25T20:25:00.000Z",
+            userCount: 1,
+            users: [snapshotIdpDirectorySampleUser()]
+          },
+          status: "retrying"
+        })
+      ],
+      idpDirectorySyncJobRows: [snapshotIdpDirectorySyncJobOperationalRow({
+        payload: {
+          adapter: "okta_scim",
+          deprovisionMissingUsers: false,
+          enabled: true,
+          frequency: "manual",
+          id: "idp_job_okta_daily",
+          mode: "dry_run",
+          providerName: "Okta SCIM",
+          sampleUsers: [snapshotIdpDirectorySampleUser()],
+          status: "scheduled",
+          tenantId: "tenant_northview",
+          updatedAt: "2026-06-24T09:05:00.000Z",
+          webhookEnabled: false,
+          webhookSecretConfigured: false
+        }
+      })],
+      latestAuditHashRows: [{ hash: "previous_idp_directory_event_retry_dead_letter_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      ssoClaimsEvaluationMappingRows: []
+    });
+    const snapshotClient = fakePostgresClient(snapshotResponseRows(sessionProof));
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/security/idp-directory-sync/events/${retryEventId}/retry`, {
+        headers: {
+          "X-Digentra-Request-Id": "req_idp_directory_event_retry_dead_letter",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryEventRetryPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      event: Record<string, unknown>;
+      job: Record<string, unknown>;
+      success: boolean;
+      syncRun: { status: string; summary: { errors: number } };
+    };
+    const writerSql = writerClient.calls.map((call) => call.text);
+    const eventWrites = writerClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "idp_directory_event"
+    );
+
+    expect(response.status).toBe(202);
+    expect(body.success).toBe(true);
+    expect(body.syncRun.status).toBe("blocked");
+    expect(body.syncRun.summary.errors).toBe(1);
+    expect(body.event).toMatchObject({
+      attempts: 3,
+      deadLetteredAt: now,
+      lastError: "1 validation error(s) blocked directory sync.",
+      status: "dead_letter"
+    });
+    expect(body.job).toMatchObject({
+      lastRunAt: now,
+      lastRunStatus: "blocked",
+      status: "needs_attention"
+    });
+    expect(eventWrites.map((call) => (call.values?.[15] as Record<string, unknown>).status)).toEqual([
+      "processing",
+      "dead_letter"
+    ]);
+    expect(writerSql).toContain("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+  });
+
+  it("rejects completed Worker IdP directory event retries without mutating rows", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const retryEventId = "idp_event_retry_completed";
+    const fakeClient = fakePostgresClient({
+      idpDirectoryEventRows: [
+        snapshotIdpDirectoryEventOperationalRow({
+          externalKey: retryEventId,
+          payload: {
+            adapter: "okta_scim",
+            attempts: 1,
+            completedAt: "2026-06-25T20:05:00.000Z",
+            createdAt: "2026-06-25T20:00:00.000Z",
+            deprovisionMissingUsers: false,
+            id: retryEventId,
+            jobId: "idp_job_okta_daily",
+            maxAttempts: 3,
+            mode: "dry_run",
+            payloadHash: "sha256:idp-event-retry-completed",
+            providerName: "Okta SCIM",
+            status: "completed",
+            syncRunId: "idp_sync_completed",
+            tenantId: "tenant_northview",
+            trigger: "manual",
+            updatedAt: "2026-06-25T20:05:00.000Z",
+            userCount: 1,
+            users: [snapshotIdpDirectorySampleUser()]
+          },
+          status: "completed"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T21:25:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/security/idp-directory-sync/events/${retryEventId}/retry`, {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryEventRetryPreviewEnv(),
+      context()
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toEqual({
+      error: "idp_directory_event_completed",
+      success: false
+    });
+    expect(response.status).toBe(409);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    )).toBe(false);
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker IdP directory event retries when event persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failIdpDirectoryEventRetryOperationalInsert: true,
+      idpDirectoryEventRows: [
+        snapshotIdpDirectoryEventOperationalRow({
+          externalKey: "idp_event_retry_failure",
+          payload: {
+            adapter: "okta_scim",
+            attempts: 1,
+            createdAt: "2026-06-25T20:00:00.000Z",
+            deprovisionMissingUsers: false,
+            id: "idp_event_retry_failure",
+            jobId: "idp_job_okta_daily",
+            lastError: "Previous validation error.",
+            maxAttempts: 3,
+            mode: "dry_run",
+            nextAttemptAt: "2026-06-25T20:30:00.000Z",
+            payloadHash: "sha256:idp-event-retry-failure",
+            providerName: "Okta SCIM",
+            status: "retrying",
+            tenantId: "tenant_northview",
+            trigger: "manual",
+            updatedAt: "2026-06-25T20:25:00.000Z",
+            userCount: 1,
+            users: [snapshotIdpDirectorySampleUser()]
+          },
+          status: "retrying"
+        })
+      ],
+      idpDirectorySyncJobRows: [snapshotIdpDirectorySyncJobOperationalRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T21:30:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-sync/events/idp_event_retry_failure/retry", {
+        headers: {
+          "X-Digentra-Request-Id": "req_idp_directory_event_retry_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryEventRetryPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "idp_directory_event_retry_unavailable",
+      requestId: "req_idp_directory_event_retry_failure",
       success: false
     });
     expect(sql).toContain("ROLLBACK");

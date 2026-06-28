@@ -32,6 +32,27 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-29: Migrated the IdP directory event retry route into the
+  Cloudflare/Hono API Worker. `POST
+  /api/enterprise/security/idp-directory-sync/events/:eventId/retry` is
+  production-disabled by
+  `ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL=false`, refuses
+  tenant-data Hyperdrive cache, validates `idp_event_*` path parameters before
+  PostgreSQL mutation, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, requires `security.manage`, sets tenant RLS
+  context, locks the target `idp_directory_event` and referenced
+  `idp_directory_sync_job` operational records with `FOR UPDATE`, rejects
+  completed events, validates event tenant/status/timestamp/attempt/user-count
+  authority fail-closed, writes processing and finalized event records, runs the
+  shared IdP directory sync core, updates the referenced job in the same
+  transaction, appends sealed `idp.directory_event.retried` and
+  `idp.directory_sync.run` audit evidence, commits exhausted blocked retries as
+  `dead_letter` business results, and rolls back on persistence failure. Focused
+  event retry tests passed 7/7 and `verify:cloudflare-api-worker -- --json`
+  passed 7/7 with 141 canonical routes, 133 Worker declarations, 136 effective
+  Worker routes, 129 Express-equivalent routes moved, 61 moved POST routes, and
+  12 missing write routes.
+
 - 2026-06-28: Migrated the tenant launch activation route into the
   Cloudflare/Hono API Worker. `POST /api/enterprise/implementation/activate` is
   production-disabled by

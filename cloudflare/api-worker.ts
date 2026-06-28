@@ -146,6 +146,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_SNAPSHOT_READ_MODEL?: string;
   ENABLE_WORKER_SERVICE_HEALTH_READ_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL?: string;
+  ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_RUN_WRITE_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL?: string;
@@ -310,6 +311,7 @@ type ApiWorkerConfig = {
   snapshotReadModelEnabled: boolean;
   serviceHealthReadModelEnabled: boolean;
   idpDirectoryHardeningWriteModelEnabled: boolean;
+  idpDirectoryEventRetryWriteModelEnabled: boolean;
   idpDirectorySyncJobRunWriteModelEnabled: boolean;
   idpDirectorySyncJobWriteModelEnabled: boolean;
   idpDirectorySyncWriteModelEnabled: boolean;
@@ -901,6 +903,9 @@ type WorkerUpsertIdpDirectorySyncJobInput = {
 type WorkerRunIdpDirectorySyncJobInput = {
   jobId: string;
   trigger?: "manual" | "scheduled";
+};
+type WorkerRetryIdpDirectoryEventInput = {
+  eventId: string;
 };
 type WorkerIdentityProviderDirectorySyncJob = {
   adapter: WorkerIdpDirectoryAdapter;
@@ -5417,6 +5422,16 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE OF records
 `;
+const idpDirectoryEventForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'idp_directory_event'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE OF records
+`;
 const idpDirectoryHardeningStaffForUpdateSql = `
 SELECT users.id::text AS user_uuid,
   users.external_key,
@@ -9498,6 +9513,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     sessionTokenAudience: sessionTokenAudienceFor(env, isProduction),
     idpDirectoryHardeningWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL,
+      false
+    ),
+    idpDirectoryEventRetryWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_IDP_DIRECTORY_EVENT_RETRY_WRITE_MODEL,
       false
     ),
     idpDirectorySyncJobRunWriteModelEnabled: boolEnabled(
@@ -14770,6 +14789,18 @@ async function runIdpDirectorySyncJobInputFromRequest(
   };
 }
 
+function retryIdpDirectoryEventInputFromRequest(
+  eventIdParam: string
+): WorkerRetryIdpDirectoryEventInput {
+  const eventId = workerPathParam(eventIdParam);
+
+  if (!eventId.startsWith("idp_event_")) {
+    throw new WorkerAuthorizationError(400, "invalid_path_parameter");
+  }
+
+  return { eventId };
+}
+
 function workerIdpDirectorySyncJobStatus(value: unknown): WorkerIdpDirectorySyncJobStatus {
   const candidate = nonEmptyString(value);
 
@@ -14834,6 +14865,180 @@ async function workerIdpDirectorySyncJobFromOperationalRow(input: {
     updatedAt: requiredIsoTimestamp(payload.updatedAt, "idp_directory_sync_job_updated_at"),
     webhookEnabled: booleanValue(payload.webhookEnabled, false),
     webhookSecretConfigured: booleanValue(payload.webhookSecretConfigured, false)
+  };
+}
+
+function workerIdpDirectoryEventStatus(value: unknown): IdpDirectoryEventStatus {
+  const candidate = nonEmptyString(value);
+
+  if (candidate && idpDirectoryEventStatuses.has(candidate as IdpDirectoryEventStatus)) {
+    return candidate as IdpDirectoryEventStatus;
+  }
+
+  throw new WorkerAuthorizationError(409, "idp_directory_event_status_invalid");
+}
+
+function workerIdpDirectoryEventTrigger(value: unknown): "manual" | "scheduled" | "webhook" {
+  const candidate = nonEmptyString(value);
+
+  if (candidate === "manual" || candidate === "scheduled" || candidate === "webhook") {
+    return candidate;
+  }
+
+  throw new WorkerAuthorizationError(409, "idp_directory_event_trigger_invalid");
+}
+
+function workerIdpDirectoryEventInteger(input: {
+  max: number;
+  min: number;
+  name: string;
+  value: unknown;
+}): number {
+  if (
+    typeof input.value !== "number" ||
+    !Number.isSafeInteger(input.value) ||
+    input.value < input.min ||
+    input.value > input.max
+  ) {
+    throw new WorkerAuthorizationError(409, `idp_directory_event_${input.name}_invalid`);
+  }
+
+  return input.value;
+}
+
+function assertWorkerIdpDirectoryTimestampOrder(input: {
+  after: string;
+  before: string;
+  context: string;
+}): void {
+  const beforeMs = timestampMs(input.before);
+  const afterMs = timestampMs(input.after);
+
+  if (beforeMs === undefined || afterMs === undefined || afterMs < beforeMs) {
+    throw new WorkerAuthorizationError(409, `idp_directory_event_${input.context}_invalid`);
+  }
+}
+
+async function workerIdpDirectoryEventFromOperationalRow(input: {
+  row: QueryResultRow;
+  tenantExternalKey: string;
+}): Promise<WorkerIdentityProviderDirectoryEvent> {
+  const readinessRow = idpDirectoryReadinessRowFromQueryRow(input.row);
+  const payload = await idpDirectoryPayloadFromRow(readinessRow);
+  const id = nonEmptyString(payload.id);
+  const tenantId = nonEmptyString(payload.tenantId);
+  const jobId = nonEmptyString(payload.jobId);
+  const rowStatus = nonEmptyString(readinessRow.status);
+  const status = workerIdpDirectoryEventStatus(payload.status);
+  const attempts = workerIdpDirectoryEventInteger({
+    max: 25,
+    min: 0,
+    name: "attempts",
+    value: payload.attempts
+  });
+  const maxAttempts = workerIdpDirectoryEventInteger({
+    max: 25,
+    min: 1,
+    name: "max_attempts",
+    value: payload.maxAttempts
+  });
+  const createdAt = requiredIsoTimestamp(payload.createdAt, "idp_directory_event_created_at");
+  const updatedAt = requiredIsoTimestamp(payload.updatedAt, "idp_directory_event_updated_at");
+  const completedAt = isoTimestamp(payload.completedAt);
+  const deadLetteredAt = isoTimestamp(payload.deadLetteredAt);
+  const nextAttemptAt = isoTimestamp(payload.nextAttemptAt);
+  const webhookTimestamp = isoTimestamp(payload.webhookTimestamp);
+  const users = snapshotLikeIdpDirectoryUsers(payload.users);
+  const userCount = workerIdpDirectoryEventInteger({
+    max: users.length,
+    min: users.length,
+    name: "user_count",
+    value: payload.userCount
+  });
+  const payloadHash = nonEmptyString(payload.payloadHash);
+  const syncRunId = nonEmptyString(payload.syncRunId);
+  const lastError = nonEmptyString(payload.lastError);
+
+  if (
+    readinessRow.record_type !== "idp_directory_event" ||
+    !id ||
+    !workerPathParamPattern.test(id) ||
+    id !== readinessRow.external_key ||
+    !jobId ||
+    !workerPathParamPattern.test(jobId) ||
+    (tenantId && tenantId !== input.tenantExternalKey) ||
+    (rowStatus && rowStatus !== status) ||
+    attempts > maxAttempts ||
+    !payloadHash
+  ) {
+    throw new WorkerAuthorizationError(409, "idp_directory_event_authority_invalid");
+  }
+
+  assertWorkerIdpDirectoryTimestampOrder({
+    after: updatedAt,
+    before: createdAt,
+    context: "updated_at"
+  });
+
+  if (completedAt) {
+    assertWorkerIdpDirectoryTimestampOrder({
+      after: completedAt,
+      before: createdAt,
+      context: "completed_at"
+    });
+  }
+
+  if (deadLetteredAt) {
+    assertWorkerIdpDirectoryTimestampOrder({
+      after: deadLetteredAt,
+      before: createdAt,
+      context: "dead_lettered_at"
+    });
+  }
+
+  if (nextAttemptAt) {
+    assertWorkerIdpDirectoryTimestampOrder({
+      after: nextAttemptAt,
+      before: createdAt,
+      context: "next_attempt_at"
+    });
+  }
+
+  if (
+    (status === "completed" && (!completedAt || !syncRunId)) ||
+    (status === "retrying" && (!lastError || !nextAttemptAt)) ||
+    (status === "dead_letter" && (!lastError || !deadLetteredAt))
+  ) {
+    throw new WorkerAuthorizationError(409, "idp_directory_event_lifecycle_invalid");
+  }
+
+  return {
+    adapter: workerIdpDirectoryAdapter(payload.adapter) ??
+      workerIdpDirectoryAdapterFromProviderName(nonEmptyString(payload.providerName) ?? ""),
+    attempts,
+    ...(completedAt ? { completedAt } : {}),
+    createdAt,
+    ...(deadLetteredAt ? { deadLetteredAt } : {}),
+    deprovisionMissingUsers: booleanValue(payload.deprovisionMissingUsers, false),
+    id,
+    jobId,
+    ...(lastError ? { lastError } : {}),
+    maxAttempts,
+    mode: workerIdpDirectorySyncMode(payload.mode),
+    ...(nextAttemptAt ? { nextAttemptAt } : {}),
+    payloadHash,
+    providerName: workerIdpDirectoryRequiredProviderName(payload.providerName),
+    status,
+    ...(syncRunId ? { syncRunId } : {}),
+    tenantId: input.tenantExternalKey,
+    trigger: workerIdpDirectoryEventTrigger(payload.trigger),
+    updatedAt,
+    userCount,
+    users,
+    ...(nonEmptyString(payload.webhookReplayKey) ? {
+      webhookReplayKey: nonEmptyString(payload.webhookReplayKey)
+    } : {}),
+    ...(webhookTimestamp ? { webhookTimestamp } : {})
   };
 }
 
@@ -15126,6 +15331,20 @@ function workerIdpDirectoryEventQueuedAuditMetadata(
     trigger: event.trigger,
     userCount: event.userCount,
     webhookReplayKey: event.webhookReplayKey ?? null
+  };
+}
+
+function workerIdpDirectoryEventRetriedAuditMetadata(
+  event: WorkerIdentityProviderDirectoryEvent
+): Record<string, string | number | boolean | null> {
+  return {
+    attempt: event.attempts,
+    jobId: event.jobId,
+    maxAttempts: event.maxAttempts,
+    mode: event.mode,
+    providerName: event.providerName,
+    trigger: event.trigger,
+    userCount: event.userCount
   };
 }
 
@@ -16457,6 +16676,202 @@ async function runIdpDirectorySyncJobInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "idp_directory_sync_job_run_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function runIdpDirectoryEventRetryInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerRetryIdpDirectoryEventInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  event: WorkerIdentityProviderDirectoryEvent;
+  job: WorkerIdentityProviderDirectorySyncJob;
+  syncRun: WorkerIdentityProviderDirectorySyncRun;
+}> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "security.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const eventResult = await client.query(idpDirectoryEventForUpdateSql, [
+      tenantUuid,
+      input.requestBody.eventId
+    ]);
+
+    if (!eventResult.rows[0]) {
+      throw new WorkerAuthorizationError(404, "idp_directory_event_not_found");
+    }
+
+    const event = await workerIdpDirectoryEventFromOperationalRow({
+      row: eventResult.rows[0],
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    if (event.status === "completed") {
+      throw new WorkerAuthorizationError(409, "idp_directory_event_completed");
+    }
+
+    const jobResult = await client.query(idpDirectorySyncJobForUpdateSql, [
+      tenantUuid,
+      event.jobId
+    ]);
+
+    if (!jobResult.rows[0]) {
+      throw new WorkerAuthorizationError(404, "idp_directory_sync_job_not_found");
+    }
+
+    const job = await workerIdpDirectorySyncJobFromOperationalRow({
+      row: jobResult.rows[0],
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    if (!job.enabled) {
+      throw new WorkerAuthorizationError(409, "idp_directory_sync_job_paused");
+    }
+
+    const processingEvent = markWorkerIdpDirectoryEventProcessing(event, input.now);
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerIdpDirectoryEventRecordWrite({
+        event: processingEvent,
+        occurredAt: processingEvent.updatedAt
+      }),
+      tenantUuid
+    });
+
+    if (processingEvent.attempts > 1) {
+      await appendWorkerAuditLogEntry({
+        action: "idp.directory_event.retried",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: processingEvent.id,
+        entityType: "idp_directory_event",
+        metadata: workerIdpDirectoryEventRetriedAuditMetadata(processingEvent),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    const syncRun = await runWorkerIdpDirectorySyncInTransaction({
+      authority,
+      client,
+      now: input.now,
+      request: input.request,
+      requestBody: {
+        adapter: processingEvent.adapter,
+        deprovisionMissingUsers: processingEvent.deprovisionMissingUsers,
+        jobId: processingEvent.jobId,
+        mode: processingEvent.mode,
+        providerName: processingEvent.providerName,
+        trigger: processingEvent.trigger,
+        users: processingEvent.users
+      },
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const updatedJob = workerIdpDirectorySyncJobAfterRun({
+      job,
+      now: input.now,
+      run: syncRun
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerIdpDirectorySyncJobRecordWrite({
+        job: updatedJob,
+        occurredAt: updatedJob.updatedAt
+      }),
+      tenantUuid
+    });
+
+    const finalizedEvent = finalizeWorkerIdpDirectoryEvent({
+      event: processingEvent,
+      now: input.now,
+      run: syncRun
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerIdpDirectoryEventRecordWrite({
+        event: finalizedEvent,
+        occurredAt: finalizedEvent.updatedAt
+      }),
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      event: finalizedEvent,
+      job: updatedJob,
+      syncRun
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "idp_directory_event_retry_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "idp_directory_event_retry_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -62564,6 +62979,113 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "idp_directory_sync_job_run_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/security/idp-directory-sync/events/:eventId/retry", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.idpDirectoryEventRetryWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_idp_directory_event_retry_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = retryIdpDirectoryEventInputFromRequest(c.req.param("eventId"));
+      const result = await runIdpDirectoryEventRetryInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          event: result.event,
+          job: result.job,
+          snapshot,
+          success: true,
+          syncRun: result.syncRun
+        },
+        result.event.status === "completed" ? 200 : 202
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "idp_directory_event_retry_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "idp_directory_event_retry_unavailable",
           requestId,
           success: false
         },
