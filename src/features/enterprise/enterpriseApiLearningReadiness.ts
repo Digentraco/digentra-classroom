@@ -69,7 +69,16 @@ export async function hardenEnterpriseLmsReadiness(
           ...localEnterpriseState.auditLog
         ]);
       },
-      retryLmsSyncRun: retryEnterpriseLmsSyncRun,
+      retryLmsSyncRun: async (request) => {
+        const result = await retryEnterpriseLmsSyncRun(request);
+
+        return "lmsSyncRun" in result
+          ? hydrateEnterpriseAssignmentLmsSyncMutationResult(
+              localEnterpriseState.snapshot,
+              result
+            ).snapshot
+          : result;
+      },
       syncAssignmentToLms: async (request) => {
         const result = await syncEnterpriseAssignmentToLms(request);
 

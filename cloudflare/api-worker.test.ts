@@ -70,6 +70,7 @@ const env = {
   ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
+  ENABLE_WORKER_LMS_SYNC_RETRY_WRITE_MODEL: "false",
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL: "false",
@@ -1391,6 +1392,16 @@ function assignmentLmsSyncPreviewEnv(
   };
 }
 
+function lmsSyncRetryPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_LMS_SYNC_RETRY_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function assignmentSubmissionPreviewEnv(
   overrides: Partial<ApiWorkerBindings> = {}
 ): ApiWorkerBindings {
@@ -2310,6 +2321,15 @@ function assignmentDeliveryRequestBody(
 }
 
 function assignmentLmsSyncRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    integrationId: "lms_canvas_northview",
+    ...overrides
+  };
+}
+
+function lmsSyncRetryRequestBody(
   overrides: Record<string, unknown> = {}
 ): Record<string, unknown> {
   return {
@@ -5048,8 +5068,11 @@ function fakePostgresClient(input: {
   failAssignmentDeliverySelect?: boolean;
   failAssignmentDeliveryUpdate?: boolean;
   failAssignmentLmsSyncOperationalRecord?: boolean;
+  failLmsSyncRetryOperationalRecord?: boolean;
   failAssignmentLmsSyncSelect?: boolean;
   failAssignmentLmsSyncUpdate?: boolean;
+  failLmsSyncRetrySelect?: boolean;
+  failLmsSyncRetryUpdate?: boolean;
   failAssignmentSubmissionAssignmentUpdate?: boolean;
   failAssignmentSubmissionInsert?: boolean;
   failAssignmentSubmissionReviewSelect?: boolean;
@@ -5224,6 +5247,7 @@ function fakePostgresClient(input: {
   assignmentLmsSyncIntegrationRows?: QueryResultRow[];
   assignmentLmsSyncTenantPolicyRows?: QueryResultRow[];
   assignmentLmsSyncUpdateRows?: QueryResultRow[];
+  lmsSyncRetryRows?: QueryResultRow[];
   assignmentSubmissionAssignmentRows?: QueryResultRow[];
   assignmentSubmissionInsertRows?: QueryResultRow[];
   assignmentSubmissionReviewRows?: QueryResultRow[];
@@ -7961,7 +7985,11 @@ function fakePostgresClient(input: {
       }
 
       if (
-        (input.failAssignmentDeliveryUpdate || input.failAssignmentLmsSyncUpdate) &&
+        (
+          input.failAssignmentDeliveryUpdate ||
+          input.failAssignmentLmsSyncUpdate ||
+          input.failLmsSyncRetryUpdate
+        ) &&
         text.includes("UPDATE enterprise_assignments") &&
         text.includes("settings = $5::jsonb")
       ) {
@@ -8209,10 +8237,31 @@ function fakePostgresClient(input: {
       }
 
       if (
+        text.includes("record_type = 'lms_sync_run'") &&
+        text.includes("records.external_key = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        if (input.failLmsSyncRetrySelect) {
+          throw new Error("simulated lms sync retry select failure");
+        }
+
+        return {
+          rows: input.lmsSyncRetryRows ?? []
+        };
+      }
+
+      if (
         input.failAssignmentLmsSyncOperationalRecord &&
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
         throw new Error("simulated assignment lms sync operational record failure");
+      }
+
+      if (
+        input.failLmsSyncRetryOperationalRecord &&
+        text.includes("INSERT INTO enterprise_operational_records")
+      ) {
+        throw new Error("simulated lms sync retry operational record failure");
       }
 
       if (text.includes("INSERT INTO enterprise_operational_records")) {
@@ -9308,6 +9357,47 @@ function sealedIdpDirectoryOperationalRow(input: {
       ? "0".repeat(64)
       : operationalRecordPayloadDigest(input.payload)
   };
+}
+
+function lmsSyncRunOperationalRow(
+  overrides: {
+    externalKey?: string;
+    payload?: Record<string, unknown>;
+    status?: string;
+    tamperDigest?: boolean;
+  } = {}
+): QueryResultRow {
+  const payload = {
+    assignmentId: "assignment_eco_001",
+    assignmentTitle: "Ecosystem Field Assignment",
+    attempt: 1,
+    classroomId: "classroom_5a",
+    classroomName: "Grade 5A",
+    completedAt: "2026-06-25T12:00:00.000Z",
+    errorMessage: "Canvas API timeout.",
+    id: "lms_run_assignment_eco_001_failed",
+    integrationId: "lms_canvas_northview",
+    integrationName: "Canvas Northview",
+    maxAttempts: 3,
+    nextRetryAt: "2026-06-25T12:30:00.000Z",
+    queuedAt: "2026-06-25T12:00:00.000Z",
+    startedAt: "2026-06-25T12:00:00.000Z",
+    status: "failed",
+    tenantId: "tenant_northview",
+    triggeredById: "user_admin",
+    triggeredByName: "Northview Admin",
+    ...overrides.payload
+  };
+
+  return sealedIdpDirectoryOperationalRow({
+    externalKey: overrides.externalKey ?? String(payload.id),
+    payload,
+    recordType: "lms_sync_run",
+    status: overrides.status ?? String(payload.status),
+    tamperDigest: overrides.tamperDigest,
+    title: "Ecosystem Field Assignment LMS sync",
+    updatedAt: "2026-06-25T12:00:00.000Z"
+  });
 }
 
 function generatedResourceRow(input: {
@@ -43237,6 +43327,404 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
     expect(body).toMatchObject({
       error: "assignment_lms_sync_unavailable",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_operational_records"))).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker LMS sync retry writes disabled by default", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/lms-sync-runs/lms_run_assignment_eco_001_failed/retry", {
+        body: JSON.stringify(lmsSyncRetryRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_lms_sync_retry_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker LMS sync retry bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/lms-sync-runs/lms_run_assignment_eco_001_failed/retry", {
+        body: JSON.stringify(lmsSyncRetryRequestBody({
+          sessionToken: "dst1.secret"
+        })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      lmsSyncRetryPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a session proof before Worker LMS sync retry writes can hit PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/lms-sync-runs/lms_run_assignment_eco_001_failed/retry", {
+        body: JSON.stringify(lmsSyncRetryRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      lmsSyncRetryPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires assignment.lms_sync before Worker LMS sync retry writes can persist", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      permissionAllowed: false,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/lms-sync-runs/lms_run_assignment_eco_001_failed/retry", {
+        body: JSON.stringify(lmsSyncRetryRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      lmsSyncRetryPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "enterprise_permission_denied",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) => call.values?.[2] === "assignment.lms_sync")).toBe(true);
+    expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("rejects Worker LMS sync retries when the operational payload digest is not authoritative", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      lmsSyncRetryRows: [
+        lmsSyncRunOperationalRow({
+          tamperDigest: true
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/lms-sync-runs/lms_run_assignment_eco_001_failed/retry", {
+        body: JSON.stringify(lmsSyncRetryRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      lmsSyncRetryPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "lms_sync_retry_unavailable",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("rejects non-retryable Worker LMS sync runs before assignment mutation", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const cases = [
+      {
+        code: "lms_sync_run_already_synced",
+        row: lmsSyncRunOperationalRow({
+          payload: {
+            completedAt: "2026-06-25T12:05:00.000Z",
+            errorMessage: undefined,
+            externalUrl: "https://classroom.example.digentra.local/assignments/assignment_eco_001",
+            nextRetryAt: undefined,
+            status: "synced"
+          },
+          status: "synced"
+        })
+      },
+      {
+        code: "lms_sync_run_retry_limit_reached",
+        row: lmsSyncRunOperationalRow({
+          payload: {
+            attempt: 3,
+            maxAttempts: 3
+          }
+        })
+      }
+    ];
+
+    for (const testCase of cases) {
+      const fakeClient = fakePostgresClient({
+        lmsSyncRetryRows: [testCase.row],
+        sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+      });
+      const worker = createApiWorkerApp({
+        createPostgresClient: vi.fn(() => fakeClient.client)
+      });
+      const response = await worker.fetch(
+        new Request("https://api.digentra.example/api/enterprise/lms-sync-runs/lms_run_assignment_eco_001_failed/retry", {
+          body: JSON.stringify(lmsSyncRetryRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "POST"
+        }),
+        lmsSyncRetryPreviewEnv(),
+        context()
+      );
+      const body = await response.json();
+      const sql = fakeClient.calls.map((call) => call.text);
+
+      expect(response.status).toBe(409);
+      expect(body).toEqual({
+        error: testCase.code,
+        success: false
+      });
+      expect(sql.some((entry) => entry.includes("UPDATE enterprise_assignments"))).toBe(false);
+      expect(sql).toContain("ROLLBACK");
+      expect(sql).not.toContain("COMMIT");
+    }
+  });
+
+  it("retries Worker LMS sync state through Hyperdrive with queue record and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T22:30:00.000Z";
+    const fakeClient = fakePostgresClient({
+      assignmentLmsSyncAssignmentRows: [assignmentDeliveryAssignmentRow()],
+      assignmentLmsSyncClassroomRows: [templateAssignmentClassroomRow()],
+      assignmentLmsSyncIntegrationRows: [templateAssignmentLmsIntegrationRow()],
+      latestAuditHashRows: [{ hash: "previous_lms_sync_retry_hash" }],
+      lmsSyncRetryRows: [lmsSyncRunOperationalRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/lms-sync-runs/lms_run_assignment_eco_001_failed/retry", {
+        body: JSON.stringify(lmsSyncRetryRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-lms-sync-retry",
+          "X-Digentra-Request-Id": "req_lms_sync_retry_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      lmsSyncRetryPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        assignment: Record<string, unknown>;
+        lmsSyncRun: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const updateCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_assignments") &&
+      call.text.includes("settings = $5::jsonb")
+    );
+    const operationalCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditCalls = calls.filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"));
+    const updatedSettings = updateCall?.values?.[4] as Record<string, unknown>;
+    const operationalPayload = operationalCall?.values?.[15] as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      result: {
+        assignment: {
+          deliveryStatus: "ready",
+          id: "assignment_eco_001",
+          lmsExternalUrl: "https://classroom.example.digentra.local/assignments/assignment_eco_001",
+          lmsIntegrationId: "lms_canvas_northview",
+          lmsName: "Canvas Northview",
+          lmsSyncStatus: "synced",
+          lmsSyncedAt: now,
+          status: "draft"
+        },
+        lmsSyncRun: {
+          assignmentId: "assignment_eco_001",
+          attempt: 2,
+          completedAt: now,
+          id: "lms_run_assignment_eco_001_failed",
+          integrationId: "lms_canvas_northview",
+          status: "synced",
+          tenantId: "tenant_northview"
+        }
+      },
+      success: true
+    });
+    expect(body.result.lmsSyncRun).not.toHaveProperty("errorMessage");
+    expect(body.result.lmsSyncRun).not.toHaveProperty("nextRetryAt");
+    expect(body).not.toHaveProperty("snapshot");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(sql.some((entry) =>
+      entry.includes("record_type = 'lms_sync_run'") && entry.includes("FOR UPDATE")
+    )).toBe(true);
+    expect(updateCall?.values?.slice(0, 4)).toEqual([
+      expectedTenantUuid,
+      "assignment_eco_001",
+      "draft",
+      "ready"
+    ]);
+    expect(updatedSettings.lms).toMatchObject({
+      externalUrl: "https://classroom.example.digentra.local/assignments/assignment_eco_001",
+      integrationId: "lms_canvas_northview",
+      name: "Canvas Northview",
+      status: "synced",
+      syncedAt: now
+    });
+    expect(operationalCall?.values?.[2]).toBe("lms_run_assignment_eco_001_failed");
+    expect(operationalCall?.values?.[3]).toBe("lms_sync_run");
+    expect(operationalCall?.values?.[4]).toBe("synced");
+    expect(operationalPayload).toMatchObject({
+      assignmentId: "assignment_eco_001",
+      attempt: 2,
+      integrationId: "lms_canvas_northview",
+      status: "synced"
+    });
+    expect(operationalPayload).not.toHaveProperty("errorMessage");
+    expect(operationalPayload).not.toHaveProperty("nextRetryAt");
+    expect(auditCalls.map((call) => call.values?.[5])).toEqual([
+      "assignment.lms_sync.retry",
+      "assignment.lms_synced"
+    ]);
+    expect(auditCalls[0]?.values?.[10]).toMatchObject({
+      attempt: 2,
+      integrationId: "lms_canvas_northview",
+      integrationName: "Canvas Northview",
+      runId: "lms_run_assignment_eco_001_failed"
+    });
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker LMS sync retry writes when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      assignmentLmsSyncAssignmentRows: [assignmentDeliveryAssignmentRow()],
+      assignmentLmsSyncClassroomRows: [templateAssignmentClassroomRow()],
+      assignmentLmsSyncIntegrationRows: [templateAssignmentLmsIntegrationRow()],
+      failLmsSyncRetryOperationalRecord: true,
+      lmsSyncRetryRows: [lmsSyncRunOperationalRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/lms-sync-runs/lms_run_assignment_eco_001_failed/retry", {
+        body: JSON.stringify(lmsSyncRetryRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      lmsSyncRetryPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "lms_sync_retry_unavailable",
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");

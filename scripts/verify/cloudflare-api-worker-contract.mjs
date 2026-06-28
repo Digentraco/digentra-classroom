@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 38,
-  movedRoutes: 103,
+  missingWriteRoutes: 37,
+  movedRoutes: 104,
   total: 141,
-  workerDeclarations: 107,
-  workerEffectiveRoutes: 110,
+  workerDeclarations: 108,
+  workerEffectiveRoutes: 111,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 35,
+    POST: 36,
     PUT: 3
   }
 };
@@ -161,6 +161,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/assignments",
   "POST /api/enterprise/assignments/:id/delivery",
   "POST /api/enterprise/assignments/:id/lms-sync",
+  "POST /api/enterprise/lms-sync-runs/:id/retry",
   "POST /api/enterprise/assignments/:id/submissions",
   "POST /api/enterprise/submissions/:id/review",
   "POST /api/enterprise/session-policy-exceptions/:id/status",
@@ -196,7 +197,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/implementation/launch-approval/work-orders",
   "POST /api/enterprise/implementation/launch-readiness-hardening",
   "POST /api/enterprise/implementation/sign-off",
-  "POST /api/enterprise/lms-sync-runs/:id/retry",
   "POST /api/enterprise/lms/readiness-hardening",
   "POST /api/enterprise/renewal/readiness-hardening",
   "POST /api/enterprise/reports/exports",
@@ -510,6 +510,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL",
     "ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL",
+    "ENABLE_WORKER_LMS_SYNC_RETRY_WRITE_MODEL",
     "ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL",
     "ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL",
@@ -622,6 +623,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_LMS_SYNC_RETRY_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL !== "false"
@@ -748,6 +750,8 @@ function checkWranglerApiConfig(config) {
       launchWorkOrderQueueReadModelEnabled:
         productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL,
       legalPrivacyReadModelEnabled: productionVars.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL,
+      lmsSyncRetryWriteModelEnabled:
+        productionVars.ENABLE_WORKER_LMS_SYNC_RETRY_WRITE_MODEL,
       lmsSyncQueueReadModelEnabled: productionVars.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL,
       curriculumCoverageReadModelEnabled:
         productionVars.ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL,
@@ -1407,6 +1411,12 @@ function checkApiWorkerSource(source) {
     "permission: \"assignment.lms_sync\"",
     "assignment.lms_synced",
     "lms_sync_run",
+    "ENABLE_WORKER_LMS_SYNC_RETRY_WRITE_MODEL",
+    "worker_lms_sync_retry_write_model_route_disabled",
+    "lmsSyncRunForRetryForUpdateSql",
+    "retryLmsSyncRunInPostgres",
+    "assignment.lms_sync.retry",
+    "lms_sync_run_retry_limit_reached",
     "ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL",
     "worker_assignment_rubric_write_model_route_disabled",
     "assignmentRubricAssignmentForUpdateSql",

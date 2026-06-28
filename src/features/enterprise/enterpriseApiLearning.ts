@@ -196,7 +196,7 @@ export async function syncEnterpriseAssignmentToLms(
 
 export async function retryEnterpriseLmsSyncRun(
   input: RetryLmsSyncRunInput
-): Promise<EnterpriseSnapshot> {
+): Promise<EnterpriseSnapshot | EnterpriseAssignmentLmsSyncMutationWireResult> {
   if (!API_BASE_URL) {
     const result = runLocalLmsSyncRetry({
       input,
@@ -218,7 +218,32 @@ export async function retryEnterpriseLmsSyncRun(
     }
   );
 
-  return parseEnterpriseSnapshotResponse(response);
+  const payload = await parseEnterpriseJsonPayload(response);
+
+  if (!response.ok || payload.success !== true) {
+    throw new EnterpriseApiError(
+      typeof payload.error === "string"
+        ? payload.error
+        : `LMS sync retry failed with status ${response.status}.`
+    );
+  }
+
+  if (payload.snapshot) {
+    return withEnterpriseSnapshotDefaults(payload.snapshot as EnterpriseSnapshot);
+  }
+
+  const result = payload.result;
+
+  if (
+    typeof result !== "object" ||
+    result === null ||
+    !("assignment" in result) ||
+    !("lmsSyncRun" in result)
+  ) {
+    throw new EnterpriseApiError(`LMS sync retry failed with status ${response.status}.`);
+  }
+
+  return result as EnterpriseAssignmentLmsSyncMutationWireResult;
 }
 
 export async function updateEnterpriseAssignmentDelivery(

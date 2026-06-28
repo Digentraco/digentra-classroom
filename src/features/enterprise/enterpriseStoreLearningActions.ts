@@ -196,7 +196,10 @@ export function createEnterpriseStoreLearningActions(
       set({ isSaving: true, error: undefined });
 
       try {
-        const snapshot = await retryEnterpriseLmsSyncRun(input);
+        const result = await retryEnterpriseLmsSyncRun(input);
+        const { snapshot } = "lmsSyncRun" in result
+          ? hydrateEnterpriseAssignmentLmsSyncMutationResult(previousSnapshot, result)
+          : { snapshot: result };
         set({
           snapshot,
           mode: snapshot.user.mode,

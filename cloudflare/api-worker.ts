@@ -93,6 +93,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL?: string;
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL?: string;
+  ENABLE_WORKER_LMS_SYNC_RETRY_WRITE_MODEL?: string;
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_ORGANIZATION_UNIT_UPDATE_WRITE_MODEL?: string;
@@ -231,6 +232,7 @@ type ApiWorkerConfig = {
   launchWorkOrderUpdateWriteModelEnabled: boolean;
   launchWorkOrderQueueReadModelEnabled: boolean;
   legalPrivacyReadModelEnabled: boolean;
+  lmsSyncRetryWriteModelEnabled: boolean;
   lmsSyncQueueReadModelEnabled: boolean;
   organizationUnitCreateWriteModelEnabled: boolean;
   organizationUnitUpdateWriteModelEnabled: boolean;
@@ -3589,6 +3591,10 @@ type WorkerAssignmentLmsSyncInput = {
   integrationId: string;
 };
 
+type WorkerLmsSyncRetryInput = {
+  integrationId?: string;
+};
+
 type WorkerAssignmentLmsSyncResult = {
   assignment: WorkerStudentAssignment;
   lmsSyncRun: LmsSyncRun;
@@ -4454,6 +4460,17 @@ WHERE tenant_id = $1
   AND record_type = 'lms_sync_run'
   AND deleted_at IS NULL
 ORDER BY order_index ASC, updated_at DESC, external_key ASC
+`;
+const lmsSyncRunForRetryForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version,
+  records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'lms_sync_run'
+  AND records.external_key = $2
+  AND records.deleted_at IS NULL
+FOR UPDATE
 `;
 const launchWorkOrderQueueReadModelSql = `
 SELECT records.external_key, records.status, records.title, records.payload,
@@ -8263,6 +8280,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       false
     ),
     legalPrivacyReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL, false),
+    lmsSyncRetryWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_LMS_SYNC_RETRY_WRITE_MODEL,
+      false
+    ),
     lmsSyncQueueReadModelEnabled: boolEnabled(env.ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL, false),
     organizationUnitCreateWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL,
@@ -10513,6 +10534,46 @@ async function assignmentLmsSyncInputFromRequest(
   return {
     integrationId
   };
+}
+
+async function lmsSyncRetryInputFromRequest(request: Request): Promise<WorkerLmsSyncRetryInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed) || Object.keys(parsed).some((key) => key !== "integrationId")) {
+    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
+  }
+
+  const integrationId = nonEmptyString(parsed.integrationId);
+
+  if (parsed.integrationId !== undefined && (!integrationId || !workerPathParamPattern.test(integrationId))) {
+    throw assignmentLmsSyncPayloadError(400, "invalid_request_body");
+  }
+
+  return integrationId ? { integrationId } : {};
 }
 
 function assignmentSubmissionPayloadError(
@@ -20331,6 +20392,17 @@ function lmsSyncRunRowFromQueryRow(row: QueryResultRow): LmsSyncRunRow {
   };
 }
 
+function lmsSyncRunOperationalRowFromQueryRow(
+  row: QueryResultRow
+): LmsSyncRunRow & OperationalRecordDigestRow {
+  return {
+    ...lmsSyncRunRowFromQueryRow(row),
+    payload_integrity_version: nonEmptyString(row.payload_integrity_version) ?? null,
+    payload_sha256: nonEmptyString(row.payload_sha256) ?? null,
+    record_type: nonEmptyString(row.record_type) ?? null
+  };
+}
+
 function lmsSyncRunFromRow(row: LmsSyncRunRow, tenantExternalKey: string): LmsSyncRun {
   const payload = isRecord(row.payload) ? row.payload : {};
 
@@ -20358,6 +20430,67 @@ function lmsSyncRunFromRow(row: LmsSyncRunRow, tenantExternalKey: string): LmsSy
     triggeredById: nonEmptyString(payload.triggeredById),
     triggeredByName: nonEmptyString(payload.triggeredByName)
   };
+}
+
+async function retryableWorkerLmsSyncRunFromOperationalRow(input: {
+  row: LmsSyncRunRow & OperationalRecordDigestRow;
+  runId: string;
+  tenantExternalKey: string;
+}): Promise<LmsSyncRun> {
+  await assertOperationalRecordPayloadDigest(input.row);
+
+  if (input.row.record_type !== "lms_sync_run" || !isRecord(input.row.payload)) {
+    throw new Error("invalid_lms_sync_run_payload");
+  }
+
+  assertNoOutboxSecretFields(input.row.payload, () => new Error("invalid_lms_sync_run_payload"));
+
+  const payload = input.row.payload;
+  const payloadId = nonEmptyString(payload.id);
+  const payloadTenantId = nonEmptyString(payload.tenantId);
+  const payloadAssignmentId = nonEmptyString(payload.assignmentId);
+  const payloadIntegrationId = nonEmptyString(payload.integrationId);
+  const payloadStatus = nonEmptyString(payload.status);
+  const payloadQueuedAt = isoTimestamp(payload.queuedAt);
+  const rawPayloadAttempt = payload.attempt;
+  const rawPayloadMaxAttempts = payload.maxAttempts;
+  const queuedAtMs = timestampMs(payloadQueuedAt);
+
+  if (
+    input.row.external_key !== input.runId ||
+    payloadId !== input.runId ||
+    payloadTenantId !== input.tenantExternalKey ||
+    !payloadAssignmentId ||
+    !workerPathParamPattern.test(payloadAssignmentId) ||
+    !payloadIntegrationId ||
+    !workerPathParamPattern.test(payloadIntegrationId) ||
+    !payloadStatus ||
+    !lmsSyncRunStatuses.has(payloadStatus as LmsSyncRunStatus) ||
+    (input.row.status !== null && input.row.status !== payloadStatus) ||
+    typeof rawPayloadAttempt !== "number" ||
+    typeof rawPayloadMaxAttempts !== "number" ||
+    !Number.isInteger(rawPayloadAttempt) ||
+    !Number.isInteger(rawPayloadMaxAttempts) ||
+    rawPayloadAttempt < 1 ||
+    rawPayloadMaxAttempts < rawPayloadAttempt ||
+    !payloadQueuedAt ||
+    queuedAtMs === undefined ||
+    queuedAtMs > Date.now() + 300_000
+  ) {
+    throw new Error("invalid_lms_sync_run_payload");
+  }
+
+  const run = lmsSyncRunFromRow(input.row, input.tenantExternalKey);
+
+  if (run.status === "synced") {
+    throw assignmentLmsSyncPayloadError(409, "lms_sync_run_already_synced");
+  }
+
+  if (run.attempt >= run.maxAttempts) {
+    throw assignmentLmsSyncPayloadError(409, "lms_sync_run_retry_limit_reached");
+  }
+
+  return run;
 }
 
 function buildLmsSyncQueueSummary(runs: LmsSyncRun[], tenantExternalKey: string) {
@@ -27144,6 +27277,49 @@ function assignmentLmsSyncedAuditMetadata(input: {
   };
 }
 
+function applyWorkerRetriedLmsSyncRun(input: {
+  assignment: WorkerStudentAssignment;
+  authority: WorkerSessionAuthority;
+  externalUrl: string;
+  integration: WorkerLmsIntegration;
+  now: string;
+  run: LmsSyncRun;
+}): LmsSyncRun {
+  const {
+    errorMessage: _errorMessage,
+    nextRetryAt: _nextRetryAt,
+    ...run
+  } = input.run;
+
+  return {
+    ...run,
+    assignmentId: input.assignment.id,
+    assignmentTitle: input.assignment.title,
+    attempt: input.run.attempt + 1,
+    completedAt: input.now,
+    externalUrl: input.externalUrl,
+    integrationId: input.integration.id,
+    integrationName: input.integration.name,
+    startedAt: input.now,
+    status: "synced",
+    triggeredById: input.authority.userExternalKey,
+    triggeredByName: input.authority.userName
+  };
+}
+
+function assignmentLmsSyncRetryAuditMetadata(input: {
+  integration: WorkerLmsIntegration;
+  nextAttempt: number;
+  runId: string;
+}): Record<string, number | string> {
+  return {
+    attempt: input.nextAttempt,
+    integrationId: input.integration.id,
+    integrationName: input.integration.name,
+    runId: input.runId
+  };
+}
+
 async function syncAssignmentToLmsInPostgres(input: {
   assignmentId: string;
   audience: string;
@@ -27342,6 +27518,247 @@ async function syncAssignmentToLmsInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "assignment_lms_sync_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function retryLmsSyncRunInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerLmsSyncRetryInput;
+  requestId: string;
+  runId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerAssignmentLmsSyncResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw assignmentLmsSyncPayloadError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "assignment.lms_sync",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const runResult = await client.query(lmsSyncRunForRetryForUpdateSql, [
+      tenantUuid,
+      input.runId
+    ]);
+    const runRow = runResult.rows[0]
+      ? lmsSyncRunOperationalRowFromQueryRow(runResult.rows[0])
+      : undefined;
+
+    if (!runRow) {
+      throw assignmentLmsSyncPayloadError(404, "lms_sync_run_not_found");
+    }
+
+    const run = await retryableWorkerLmsSyncRunFromOperationalRow({
+      row: runRow,
+      runId: input.runId,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const assignmentResult = await client.query(assignmentLmsSyncAssignmentForUpdateSql, [
+      tenantUuid,
+      run.assignmentId
+    ]);
+    const assignmentRow = assignmentResult.rows[0];
+
+    if (!assignmentRow) {
+      throw assignmentLmsSyncPayloadError(404, "assignment_not_found");
+    }
+
+    const assignment = assignmentDeliveryAssignmentFromRow({
+      row: assignmentRow,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const classroomResult = await client.query(templateAssignmentClassroomForUpdateSql, [
+      tenantUuid,
+      assignment.classroomId
+    ]);
+    const classroomRow = classroomResult.rows[0];
+
+    if (!classroomRow) {
+      throw assignmentLmsSyncPayloadError(404, "classroom_not_found");
+    }
+
+    const classroom = templateAssignmentClassroomFromRow(classroomRow);
+    assertAssignmentLmsSyncActorScope({
+      authority,
+      classroom
+    });
+
+    const integrationId = input.requestBody.integrationId ?? run.integrationId;
+    const requestedLmsResult = await client.query(assignmentLmsSyncRequestedIntegrationSql, [
+      tenantUuid,
+      integrationId
+    ]);
+    const requestedLmsRow = requestedLmsResult.rows[0];
+
+    if (!requestedLmsRow) {
+      throw assignmentLmsSyncPayloadError(404, "lms_integration_not_found");
+    }
+
+    const integration = templateAssignmentLmsIntegrationFromRow(requestedLmsRow);
+
+    if (integration.status !== "connected") {
+      throw assignmentLmsSyncPayloadError(409, "lms_integration_not_connected");
+    }
+
+    const securityPolicyResult = await client.query(approvalSubmissionTenantPolicySql, [
+      tenantUuid
+    ]);
+    const securityPolicy = templateAssignmentSecurityPolicy(
+      securityPolicyResult.rows[0]?.settings
+    );
+    const nowIso = input.now.toISOString();
+    const externalUrl = templateAssignmentLmsExternalUrl(run.assignmentId, integration)
+      ?? `https://classroom.example.digentra.local/assignments/${run.assignmentId}`;
+    const updatedAssignment = applyAssignmentLmsSync({
+      assignment,
+      classroom,
+      externalUrl,
+      integration,
+      now: nowIso,
+      securityPolicy
+    });
+    const updateResult = await client.query(assignmentLmsSyncUpdateSql, [
+      tenantUuid,
+      run.assignmentId,
+      updatedAssignment.status,
+      updatedAssignment.deliveryStatus,
+      assignmentLmsSyncSettings({
+        assignment: updatedAssignment,
+        row: assignmentRow
+      }),
+      nowIso
+    ]);
+
+    if (!updateResult.rows[0]) {
+      throw new Error("lms_sync_retry_assignment_update_failed");
+    }
+
+    const retriedRun = applyWorkerRetriedLmsSyncRun({
+      assignment: updatedAssignment,
+      authority,
+      externalUrl,
+      integration,
+      now: nowIso,
+      run
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      organizationUnitUuid: classroom.organizationUnitUuid ?? null,
+      record: {
+        completedAt: retriedRun.completedAt ?? null,
+        dueAt: null,
+        externalKey: retriedRun.id,
+        occurredAt: retriedRun.completedAt ?? nowIso,
+        orderIndex: 0,
+        payload: { ...retriedRun },
+        recordType: "lms_sync_run",
+        relatedEntityId: updatedAssignment.id,
+        relatedEntityType: "assignment",
+        severity: null,
+        startedAt: retriedRun.startedAt ?? null,
+        status: retriedRun.status,
+        title: `${updatedAssignment.title} LMS sync`
+      },
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "assignment.lms_sync.retry",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: run.assignmentId,
+      entityType: "assignment",
+      metadata: assignmentLmsSyncRetryAuditMetadata({
+        integration,
+        nextAttempt: retriedRun.attempt,
+        runId: run.id
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "assignment.lms_synced",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: run.assignmentId,
+      entityType: "assignment",
+      metadata: assignmentLmsSyncedAuditMetadata({
+        externalUrl,
+        integration
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      assignment: updatedAssignment,
+      lmsSyncRun: retriedRun
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "lms_sync_retry_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "lms_sync_retry_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -52886,6 +53303,102 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "assignment_lms_sync_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/lms-sync-runs/:id/retry", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.lmsSyncRetryWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_lms_sync_retry_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const runId = workerPathParam(c.req.param("id"));
+      const requestBody = await lmsSyncRetryInputFromRequest(c.req.raw);
+      const result = await retryLmsSyncRunInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        runId,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result,
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "lms_sync_retry_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "lms_sync_retry_unavailable",
           requestId,
           success: false
         },
