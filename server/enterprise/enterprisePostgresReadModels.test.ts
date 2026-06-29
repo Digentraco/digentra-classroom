@@ -7,11 +7,13 @@ import {
   mapAssignment,
   mapAuditEntry,
   mapClassroom,
+  mapEnterpriseUser,
   mapInvitation,
   mapResource,
   mapSession,
   mapStudentSubmission,
   mapStudentAccount,
+  mapTenant,
   mapTeacherSeat,
   mapTemplate,
   resolvePostgresAccessReviewReviewerAuthority,
@@ -2405,48 +2407,141 @@ describe("PostgreSQL template owner hydration source authority", () => {
 });
 
 describe("PostgreSQL tenant and root-user hydration source authority", () => {
-  it("does not use JSON tenant/root-user fallback payloads in PostgreSQL hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
+  it("hydrates tenant and root user from PostgreSQL authority without JSON fallback payloads", () => {
+    const tenant = mapTenant(
+      {
+        id: "00000000-0000-4000-8000-000000000080",
+        external_key: "tenant_pg_authority",
+        name: "PostgreSQL District",
+        status: "active",
+        plan: "enterprise",
+        billing_status: "active",
+        region: "us-east-1",
+        settings: {
+          billingEmail: "billing@pg-authority.example",
+          contractStartAt: "2026-01-01T00:00:00.000Z",
+          externalCustomerId: "cus_pg_authority",
+          legalName: "PostgreSQL District Legal",
+          primaryDomain: "pg-authority.example",
+          renewalAt: "2027-01-01T00:00:00.000Z",
+          seatLimit: 250,
+          studentLimit: 5000
+        },
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-02T00:00:00.000Z"
+      } as never
+    );
+    const rootUser = mapEnterpriseUser(
+      {
+        id: "00000000-0000-4000-8000-000000000081",
+        external_key: "user_pg_owner",
+        email: "owner@pg-authority.example",
+        name: "PostgreSQL Owner",
+        user_type: "staff",
+        status: "active",
+        organization_unit_external_key: "ou_pg_authority",
+        metadata: {
+          email: "stale-json-owner@example.invalid",
+          mode: "school",
+          role: "teacher"
+        },
+        roles: ["owner"],
+        deprovisioned_at: null,
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-02T00:00:00.000Z"
+      } as never,
+      "tenant_pg_authority"
     );
 
-    expect(source).not.toContain("...base.tenant");
-    expect(source).not.toContain("base.tenant.");
-    expect(source).not.toContain("base.email");
-    expect(source).not.toContain("base.mode");
-    expect(source).not.toContain("objectSetting(");
-    expect(source).not.toContain("baseSnapshot.branding");
-    expect(source).not.toContain("baseSnapshot.exportPolicy");
-    expect(source).not.toContain("baseSnapshot.launchOperationsPolicy");
-    expect(source).not.toContain("baseSnapshot.securityPolicy");
-    expect(source).not.toContain("baseSnapshot.sso");
-    expect(source).toContain("tenant: mapTenant(tenantRow)");
-    expect(source).toContain("email: resolvePostgresTextAuthority(row.email, \"root user email\")");
-    expect(source).toContain("mode: resolvePostgresWorkspaceModeAuthority(metadata.mode)");
-    expect(source).toContain("plan: resolvePostgresTenantPlanAuthority(row.plan)");
-    expect(source).toContain("status: resolvePostgresTenantStatusAuthority(row.status)");
-    expect(source).toContain(
-      "billingStatus: resolvePostgresBillingStatusAuthority(row.billing_status)"
-    );
-    expect(source).toContain(
-      "seatLimit: resolvePostgresRequiredNumberAuthority(settings.seatLimit"
-    );
-    expect(source).toContain(
-      "renewalAt: resolvePostgresTimestampAuthority("
-    );
-    expect(source).toContain(
-      "branding: resolvePostgresObjectSettingAuthority<EnterpriseSnapshot[\"branding\"]>"
-    );
-    expect(source).toContain(
-      "exportPolicy: resolvePostgresObjectSettingAuthority<EnterpriseSnapshot[\"exportPolicy\"]>"
-    );
-    expect(source).toContain(
-      "securityPolicy: resolvePostgresObjectSettingAuthority<EnterpriseSnapshot[\"securityPolicy\"]>"
-    );
-    expect(source).toContain(
-      "sso: resolvePostgresObjectSettingAuthority<EnterpriseSnapshot[\"sso\"]>"
-    );
+    expect(tenant).toMatchObject({
+      id: "tenant_pg_authority",
+      name: "PostgreSQL District",
+      legalName: "PostgreSQL District Legal",
+      plan: "enterprise",
+      status: "active",
+      billingStatus: "active",
+      billingEmail: "billing@pg-authority.example",
+      externalCustomerId: "cus_pg_authority",
+      primaryDomain: "pg-authority.example",
+      dataRegion: "us-east-1",
+      seatLimit: 250,
+      studentLimit: 5000,
+      contractStartAt: "2026-01-01T00:00:00.000Z",
+      renewalAt: "2027-01-01T00:00:00.000Z"
+    });
+    expect(rootUser).toMatchObject({
+      id: "user_pg_owner",
+      tenantId: "tenant_pg_authority",
+      name: "PostgreSQL Owner",
+      email: "owner@pg-authority.example",
+      roles: ["owner"],
+      mode: "school"
+    });
+    expect(JSON.stringify(rootUser)).not.toContain("stale-json-owner@example.invalid");
+
+    expect(() =>
+      mapTenant(
+        {
+          id: "00000000-0000-4000-8000-000000000082",
+          external_key: "tenant_missing_domain",
+          name: "Missing Domain District",
+          status: "active",
+          plan: "enterprise",
+          billing_status: "active",
+          region: "us-east-1",
+          settings: {
+            contractStartAt: "2026-01-01T00:00:00.000Z",
+            renewalAt: "2027-01-01T00:00:00.000Z",
+            seatLimit: 250,
+            studentLimit: 5000
+          },
+          created_at: "2026-01-01T00:00:00.000Z",
+          updated_at: "2026-01-02T00:00:00.000Z"
+        } as never
+      )
+    ).toThrow("PostgreSQL enterprise tenant primary-domain authority is required");
+
+    expect(() =>
+      mapEnterpriseUser(
+        {
+          id: "00000000-0000-4000-8000-000000000083",
+          external_key: "user_missing_email",
+          email: null,
+          name: "Missing Email Owner",
+          user_type: "staff",
+          status: "active",
+          organization_unit_external_key: "ou_pg_authority",
+          metadata: {
+            mode: "school"
+          },
+          roles: ["owner"],
+          deprovisioned_at: null,
+          created_at: "2026-01-01T00:00:00.000Z",
+          updated_at: "2026-01-02T00:00:00.000Z"
+        } as never,
+        "tenant_pg_authority"
+      )
+    ).toThrow("PostgreSQL enterprise root user email authority is required");
+
+    expect(() =>
+      mapEnterpriseUser(
+        {
+          id: "00000000-0000-4000-8000-000000000084",
+          external_key: "user_missing_mode",
+          email: "owner@pg-authority.example",
+          name: "Missing Mode Owner",
+          user_type: "staff",
+          status: "active",
+          organization_unit_external_key: "ou_pg_authority",
+          metadata: {},
+          roles: ["owner"],
+          deprovisioned_at: null,
+          created_at: "2026-01-01T00:00:00.000Z",
+          updated_at: "2026-01-02T00:00:00.000Z"
+        } as never,
+        "tenant_pg_authority"
+      )
+    ).toThrow("PostgreSQL enterprise root user workspace mode authority is required");
   });
 });
 

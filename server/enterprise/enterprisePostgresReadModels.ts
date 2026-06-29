@@ -1864,7 +1864,7 @@ function auditMetadataFrom(value: unknown): AuditMetadata {
     : undefined;
 }
 
-function mapTenant(row: TenantRow): TenantAccount {
+export function mapTenant(row: TenantRow): TenantAccount {
   const settings = asRecord(row.settings);
 
   return {
@@ -1917,7 +1917,7 @@ function mapOrganizationUnit(row: OrganizationUnitRow, tenantExternalKey: string
   };
 }
 
-function mapEnterpriseUser(
+export function mapEnterpriseUser(
   row: UserRow,
   tenantExternalKey: string
 ): EnterpriseUser {
