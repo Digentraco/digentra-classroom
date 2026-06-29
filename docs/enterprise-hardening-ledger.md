@@ -13549,3 +13549,16 @@ context compaction.
   3378/3378, `npm run typecheck`, `npm run lint`, `npm audit
   --audit-level=moderate`, `npm run verify:enterprise-security-baseline`,
   `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
+
+- 2026-06-29: Hardened P1-12 frontend auth gating in `11422be`. Production
+  enterprise routes now render through `EnterpriseRouteGuard` from the Expo root
+  layout, protected tenant/workflow routes stay blocked until enterprise
+  hydration promotes `snapshotAuthority` to `verified`, failed/pending hydration
+  renders a generic auth-required/SSO recovery state without tenant snapshot
+  data, and `verify:enterprise-frontend-auth-gating` is now wired into
+  production readiness plus the security baseline. Verification before ledger
+  logging: `enterpriseRouteGuard.test.ts` passed 6/6,
+  `npm run verify:enterprise-frontend-auth-gating` passed 19/19, full
+  `npm run test:unit` passed 3384/3384, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
