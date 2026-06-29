@@ -269,10 +269,29 @@ async function waitForBodyText(page, assertions, timeoutMs = 15_000) {
   );
 }
 
-async function gotoReadModelPage(page, url, attempts = 6) {
+function isTransientDevServerError(message) {
+  return (
+    message.includes("ERR_EMPTY_RESPONSE") ||
+    message.includes("ERR_CONNECTION_RESET") ||
+    message.includes("ERR_CONNECTION_REFUSED")
+  );
+}
+
+async function gotoReadModelPage(
+  page,
+  url,
+  {
+    attempts = 12,
+    isServerAlive = () => true
+  } = {}
+) {
   let lastError;
 
   for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    if (!isServerAlive()) {
+      throw new Error(`Web server exited before read-model route became reachable: ${url}`);
+    }
+
     try {
       const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45_000 });
 
@@ -285,16 +304,13 @@ async function gotoReadModelPage(page, url, attempts = 6) {
     } catch (error) {
       lastError = error;
       const message = error instanceof Error ? error.message : String(error);
-      const transientDevServerError =
-        message.includes("ERR_EMPTY_RESPONSE") ||
-        message.includes("ERR_CONNECTION_RESET") ||
-        message.includes("ERR_CONNECTION_REFUSED");
+      const transientDevServerError = isTransientDevServerError(message);
 
       if (!transientDevServerError || attempt === attempts) {
         throw error;
       }
 
-      await new Promise((resolve) => setTimeout(resolve, attempt * 1_500));
+      await new Promise((resolve) => setTimeout(resolve, Math.min(attempt * 2_000, 10_000)));
     }
   }
 
@@ -319,6 +335,7 @@ async function validatePage({
   screenshotPath,
   textAssertions,
   url,
+  webProcess,
   viewport
 }) {
   const page = await browser.newPage({ viewport });
@@ -355,7 +372,9 @@ async function validatePage({
   });
 
   try {
-    await gotoReadModelPage(page, url);
+    await gotoReadModelPage(page, url, {
+      isServerAlive: () => webProcess?.exitCode === null
+    });
     const bodyText = await waitForBodyText(page, textAssertions);
 
     await waitForEndpointHits(responses, expectedEndpoints);
@@ -609,7 +628,8 @@ async function main() {
         results.push(await validatePage({
           browser,
           ...item,
-          url: withRuntimeApiBaseUrl(item.url, apiWithCors.baseUrl)
+          url: withRuntimeApiBaseUrl(item.url, apiWithCors.baseUrl),
+          webProcess: web.process
         }));
       }
     } finally {
