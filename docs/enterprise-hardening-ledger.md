@@ -13713,6 +13713,18 @@ context compaction.
   `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL access-review read-model authority
+  verification from source-token evidence to executable mapper behavior in
+  `b6fae21`. `enterprisePostgresReadModels.test.ts` now maps a PostgreSQL
+  access-review row and proves PostgreSQL reviewer authority wins for
+  `reviewerId` while reviewer role, findings, and account-count evidence
+  hydrate from row authority. The same test proves missing PostgreSQL reviewer
+  identity fails closed instead of hydrating an empty reviewer fallback.
+  Verification before ledger logging: focused
+  `enterprisePostgresReadModels.test.ts` passed 180/180, full
+  `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Promoted PostgreSQL roster read-model authority verification
   from source-token evidence to executable mapper behavior in `75b1fb5`.
   `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
