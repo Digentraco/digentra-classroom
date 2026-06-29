@@ -13630,6 +13630,18 @@ context compaction.
   `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted API schema strictness verification from source-token
+  evidence to executable Zod behavior evidence in `bfde88c`.
+  `enterpriseApiSchemas.test.ts` no longer reads route source files to count
+  helper tokens; it now proves representative base, extended, and session
+  schemas fail closed on spoofed top-level `tenantId` and raw-claims injection
+  while valid report export payloads still parse. Existing AI route handler
+  tests continue to prove strict AI route validation before snapshot,
+  idempotency, or repository side effects. Verification before ledger logging:
+  `enterpriseApiSchemas.test.ts` passed 10/10, full `npm run test:unit` passed
+  3408/3408, `npm run typecheck`, `npm run lint`, `npm audit
+  --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Hardened formal production runbook evidence in `340eb2e`.
   Added `docs/enterprise-production-runbooks.json` with the
   `digentra-enterprise-production-runbooks-v1` schema for production deploy,
