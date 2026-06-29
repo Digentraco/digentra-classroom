@@ -1,17 +1,29 @@
-import { describe, expect, it } from "vitest";
-import { readFileSync } from "fs";
 import type { PoolClient } from "pg";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   AiSafetyEvaluation,
   EnterpriseSnapshot
 } from "../../src/features/enterprise/types";
 import {
   buildGovernanceMirrorSummary,
+  mirrorEnterpriseGovernanceStateToPostgres,
   persistAiSafetyEvaluationRecordToPostgres,
   persistAiGenerationPolicyPreflightToPostgres,
   syncEnterpriseGovernanceSnapshotToPostgres,
   syncAiSafetyEvaluations
 } from "./enterprisePostgresGovernanceWrites";
+
+const mirrorIdentityStateToPostgres = vi.hoisted(() => vi.fn(async () => undefined));
+
+vi.mock("./enterprisePostgresIdentityWrites", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("./enterprisePostgresIdentityWrites")>();
+
+  return {
+    ...actual,
+    mirrorEnterpriseIdentityStateToPostgres: mirrorIdentityStateToPostgres
+  };
+});
 
 function createCapturingGovernanceClient() {
   const queries: { text: string; values: unknown[] }[] = [];
@@ -38,6 +50,14 @@ function createCapturingGovernanceClient() {
 
   return { client, queries };
 }
+
+function sqlIncludes(query: { text: string }, fragment: string): boolean {
+  return query.text.replace(/\s+/g, " ").includes(fragment.replace(/\s+/g, " "));
+}
+
+beforeEach(() => {
+  mirrorIdentityStateToPostgres.mockClear();
+});
 
 describe("buildGovernanceMirrorSummary", () => {
   it("summarizes governance and operations records mirrored to PostgreSQL", () => {
@@ -329,29 +349,63 @@ describe("governance PostgreSQL mirror lifecycle", () => {
     }
   });
 
-  it("soft-deletes missing integrations instead of hard-deleting integration state", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresGovernanceWrites.ts", import.meta.url),
-      "utf8"
+  it("soft-deletes missing integrations instead of hard-deleting integration state", async () => {
+    const { client, queries } = createCapturingGovernanceClient();
+    const snapshot = {
+      aiSafetyEvaluations: [],
+      integrations: [],
+      policyDecisions: [],
+      tenant: {
+        id: "tenant_northview"
+      }
+    } as unknown as EnterpriseSnapshot;
+
+    await syncEnterpriseGovernanceSnapshotToPostgres(snapshot, client);
+
+    const persistedSql = queries.map((query) => query.text).join("\n");
+    const integrationSoftDelete = queries.find((query) =>
+      sqlIncludes(query, "UPDATE enterprise_integrations")
     );
 
-    expect(source).not.toContain("DELETE FROM enterprise_integrations");
-    expect(source).not.toContain("DELETE FROM enterprise_policy_decisions");
-    expect(source).toContain("deleted_at = NULL");
-    expect(source).toContain("UPDATE enterprise_integrations");
-    expect(source).toContain("SET deleted_at = now(), updated_at = now()");
-    expect(source).toContain("AND deleted_at IS NULL");
+    expect(persistedSql).not.toContain("DELETE FROM enterprise_integrations");
+    expect(persistedSql).not.toContain("DELETE FROM enterprise_policy_decisions");
+    expect(integrationSoftDelete).toBeDefined();
+    expect(integrationSoftDelete && sqlIncludes(
+      integrationSoftDelete,
+      "SET deleted_at = now(), updated_at = now()"
+    )).toBe(true);
+    expect(integrationSoftDelete && sqlIncludes(
+      integrationSoftDelete,
+      "AND deleted_at IS NULL"
+    )).toBe(true);
   });
 
-  it("passes the active transaction client to nested identity and governance projections", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresGovernanceWrites.ts", import.meta.url),
-      "utf8"
-    );
+  it("passes the active transaction client to nested identity and governance projections", async () => {
+    const { client, queries } = createCapturingGovernanceClient();
+    const snapshot = {
+      aiSafetyEvaluations: [],
+      integrations: [
+        {
+          id: "lms_active_client_fixture",
+          name: "District LMS",
+          status: "connected"
+        }
+      ],
+      policyDecisions: [],
+      tenant: {
+        id: "tenant_northview"
+      }
+    } as unknown as EnterpriseSnapshot;
 
-    expect(source).toContain("mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog, client)");
-    expect(source).toContain("syncEnterpriseGovernanceSnapshotToPostgres(snapshot, client)");
-    expect(source).not.toContain("mirrorEnterpriseIdentityStateToPostgres(snapshot, auditLog);");
-    expect(source).not.toContain("syncEnterpriseGovernanceSnapshotToPostgres(snapshot);");
+    await mirrorEnterpriseGovernanceStateToPostgres(snapshot, [], client);
+
+    expect(mirrorIdentityStateToPostgres).toHaveBeenCalledOnce();
+    expect(mirrorIdentityStateToPostgres).toHaveBeenCalledWith(snapshot, [], client);
+    expect(queries.some((query) =>
+      sqlIncludes(query, "SELECT set_config('app.tenant_id', $1, true)")
+    )).toBe(true);
+    expect(queries.some((query) =>
+      sqlIncludes(query, "INSERT INTO enterprise_integrations")
+    )).toBe(true);
   });
 });
