@@ -26,6 +26,13 @@ const requiredSecretRefs = new Map([
   ["DATABASE_URL", "secrets.PRODUCTION_DATABASE_URL"]
 ]);
 
+const requiredProductionDatabaseSecretRefs = new Map([
+  [
+    "ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE_JSON",
+    "secrets.PRODUCTION_BACKUP_KEY_CUSTODY_EVIDENCE_JSON"
+  ]
+]);
+
 const requiredLiterals = new Map([
   ["DATABASE_PRODUCT_DATABASE_NAME", "digentra_classroom"],
   ["DATABASE_SSL", "true"],
@@ -43,6 +50,8 @@ const requiredProductionDatabaseCommands = [
   "npm run db:archive-ops-evidence",
   "npm run db:archive-ai-ops-evidence",
   "npm run verify:enterprise-database-provider-recovery-evidence",
+  "npm run db:backup-key-custody-evidence:write",
+  "npm run verify:enterprise-backup-key-custody:env",
   "npm run verify:enterprise-database-promotion-evidence"
 ];
 
@@ -132,6 +141,14 @@ function pushMissingForEnv(validation, jobName, env) {
   }
 }
 
+function pushMissingProductionDatabaseSecretRefs(validation, jobName, env) {
+  for (const [key, reference] of requiredProductionDatabaseSecretRefs) {
+    if (!envIncludesReference(env, key, reference)) {
+      validation.missingSecretMappings.push(`${jobName}:${key}->${reference}`);
+    }
+  }
+}
+
 export function validateProductionDatabaseParityWorkflowSource(workflowSource) {
   const workflow = parseYaml(workflowSource);
   const jobs = isRecord(workflow?.jobs) ? workflow.jobs : {};
@@ -181,6 +198,8 @@ export function validateProductionDatabaseParityWorkflowSource(workflowSource) {
     pushMissingForEnv(validation, jobName, env);
 
     if (jobName === "production-database-release-evidence") {
+      pushMissingProductionDatabaseSecretRefs(validation, jobName, env);
+
       if (stringValue(job.environment) !== "database-production") {
         validation.missingEnvironments.push(`${jobName}:database-production`);
       }

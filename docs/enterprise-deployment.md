@@ -729,7 +729,12 @@ Production deployments must satisfy `.env.production.example`:
   Hyperdrive, and dry-run evidence before promotion. The protected Cloudflare
   deployment job depends on `production-database-release-evidence`, which runs
   from the `database-production` environment against secret-manager PostgreSQL
-  URLs before any production traffic deployment is allowed.
+  URLs before any production traffic deployment is allowed. That job must also
+  materialize `PRODUCTION_BACKUP_KEY_CUSTODY_EVIDENCE_JSON` into
+  `work/enterprise-backup-key-custody-evidence.json` and pass
+  `npm run verify:enterprise-backup-key-custody:env` so encrypted backup
+  promotion proves KMS key custody, rotation, owner separation, restore
+  ownership, and secret-free evidence metadata.
   Production releases must set `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true` and
   `ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH=work/enterprise-signed-artifacts-evidence.json`
   or another reviewed `work/*.json` evidence manifest covering API, web,

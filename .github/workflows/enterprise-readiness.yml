@@ -596,6 +596,8 @@ jobs:
       DATABASE_WAL_ARCHIVE_ENABLED: "true"
       ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON: ${{ secrets.PRODUCTION_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON }}
       ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH: work/enterprise-database-provider-recovery-evidence.json
+      ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE_JSON: ${{ secrets.PRODUCTION_BACKUP_KEY_CUSTODY_EVIDENCE_JSON }}
+      ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE_PATH: work/enterprise-backup-key-custody-evidence.json
       DB_APPLICATION_NAME: digentra-classroom-production-release-gate
       DB_BACKUP_ROLE: ${{ vars.PRODUCTION_DB_BACKUP_ROLE || 'digentra_backup' }}
       DB_CONNECTION_TIMEOUT_MS: "5000"
@@ -669,6 +671,12 @@ jobs:
 
       - name: Verify production database provider recovery evidence
         run: npm run verify:enterprise-database-provider-recovery-evidence
+
+      - name: Materialize production backup key custody evidence
+        run: npm run db:backup-key-custody-evidence:write
+
+      - name: Verify production backup key custody evidence
+        run: npm run verify:enterprise-backup-key-custody:env
 
       - name: Verify production database promotion evidence packet
         run: npm run verify:enterprise-database-promotion-evidence

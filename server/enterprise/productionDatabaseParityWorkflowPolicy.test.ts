@@ -110,4 +110,26 @@ describe("production database parity workflow policy", () => {
       "cloudflare-protected-deployment:production-database-release-evidence"
     );
   });
+
+  it("rejects production database release evidence without backup key custody proof", async () => {
+    const workflowSource = (await readWorkflowSource())
+      .replace(
+        "      ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE_JSON: ${{ secrets.PRODUCTION_BACKUP_KEY_CUSTODY_EVIDENCE_JSON }}\n",
+        ""
+      )
+      .replace(
+        "      - name: Verify production backup key custody evidence\n        run: npm run verify:enterprise-backup-key-custody:env\n\n",
+        ""
+      );
+
+    const validation = validateProductionDatabaseParityWorkflowSource(workflowSource);
+
+    expect(validation.valid).toBe(false);
+    expect(validation.missingSecretMappings).toContain(
+      "production-database-release-evidence:ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE_JSON->secrets.PRODUCTION_BACKUP_KEY_CUSTODY_EVIDENCE_JSON"
+    );
+    expect(validation.missingCommands).toContain(
+      "production-database-release-evidence:npm run verify:enterprise-backup-key-custody:env"
+    );
+  });
 });

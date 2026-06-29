@@ -100,6 +100,8 @@ const docRequiredTokens = [
   "npm run verify:enterprise-idempotency-keys",
   "npm run verify:enterprise-database-completion",
   "npm run verify:enterprise-database-provider-recovery-evidence",
+  "npm run verify:enterprise-backup-key-custody",
+  "npm run verify:enterprise-backup-key-custody:env",
   "npm run verify:enterprise-database-promotion-evidence",
   "npm run verify:enterprise-db",
   "npm run verify:enterprise-local-postgres-compose",
@@ -156,6 +158,8 @@ const docRequiredTokens = [
   "Database and data plane",
   "Database promotion evidence gate",
   "database promotion evidence packet",
+  "Backup key custody evidence",
+  "KMS-backed backup key custody",
   "Production database parity",
   "managed PostgreSQL secrets, verified TLS, and role-isolated evidence",
   "Database runtime readiness",
@@ -529,6 +533,14 @@ const packageRequiredScripts = new Map([
     "verify:enterprise-database-provider-recovery-evidence",
     "node scripts/verify/enterprise-database-provider-recovery-evidence-contract.mjs"
   ],
+  [
+    "verify:enterprise-backup-key-custody",
+    "node scripts/verify/enterprise-backup-key-custody-contract.mjs"
+  ],
+  [
+    "verify:enterprise-backup-key-custody:env",
+    "node scripts/verify/enterprise-backup-key-custody-contract.mjs --current-env"
+  ],
 	  [
 	    "verify:enterprise-database-promotion-evidence",
 	    "node scripts/verify/enterprise-database-promotion-evidence-contract.mjs"
@@ -783,10 +795,13 @@ async function main() {
           enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_RESTORE_ADMIN_URL") &&
           enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_ROLE_DRILL_URL") &&
           enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_BACKUP_ENCRYPTION_KEY") &&
+          enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_BACKUP_KEY_CUSTODY_EVIDENCE_JSON") &&
           enterpriseReadinessWorkflow.includes("Verify live production PostgreSQL readiness") &&
           enterpriseReadinessWorkflow.includes("Run production PostgreSQL enterprise release gate") &&
           enterpriseReadinessWorkflow.includes("Create encrypted production PostgreSQL backup evidence") &&
           enterpriseReadinessWorkflow.includes("Run encrypted production PostgreSQL restore drill evidence") &&
+          enterpriseReadinessWorkflow.includes("Materialize production backup key custody evidence") &&
+          enterpriseReadinessWorkflow.includes("Verify production backup key custody evidence") &&
           enterpriseReadinessWorkflow.includes("Verify production database promotion evidence packet") &&
           enterpriseReadinessWorkflow.includes("- production-database-release-evidence")
       ),

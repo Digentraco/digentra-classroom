@@ -364,7 +364,14 @@ in normal PostgreSQL first.
   restoreable workspace-relative file paths while redacting PostgreSQL
   connection strings, credential assignments, local absolute paths,
   host/user/port details, raw source database names, and `pg_dump` stderr
-  excerpts before evidence persistence.
+  excerpts.
+- `npm run verify:enterprise-backup-key-custody:env` enforces the production
+  backup key custody contract before database promotion. The evidence manifest
+  must prove KMS-backed backup key custody with hashed key identity, MFA-reviewed
+  database/security/recovery custodians, rotation cadence and drill evidence,
+  recovery ownership, break-glass review, separation of duties, digest-pinned
+  source artifacts, and no raw `DATABASE_BACKUP_ENCRYPTION_KEY`, database URL,
+  token, or secret material.
 - `npm run db:verify` enforces the logical restore drill contract:
   `pg_restore --single-transaction`, a dedicated restore role, a disposable
   `digentra_restore_drill_*` database, restored migration/RLS evidence, and

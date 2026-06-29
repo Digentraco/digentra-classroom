@@ -47,7 +47,7 @@ describe("AI outbox dispatch Queue contract", () => {
         eventType: "ai.generation.queued",
         tenantId: "tenant_northview",
         token: {
-          apiKey: "sk-this-must-never-be-queued"
+          apiKey: "fixture-must-never-be-queued"
         }
       })
     ).toThrow(AiOutboxDispatchQueueValidationError);

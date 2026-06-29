@@ -218,6 +218,8 @@ evidence needed to reconstruct a release decision:
 - `work/enterprise-database-readiness-report.json`
 - `work/enterprise-database-completion-report.json`
 - `work/enterprise-database-promotion-evidence-report.json`
+- `work/enterprise-backup-key-custody-evidence.json`
+- `work/enterprise-backup-key-custody-report.json`
 - `work/database-promotion-evidence-history/*.json`
 - `work/enterprise-secops-provenance-report.json`
 - `work/enterprise-secops-sbom.json`
@@ -235,7 +237,7 @@ evidence needed to reconstruct a release decision:
 The database promotion evidence packet is the database-specific subset of this
 artifact set. It ties static DB readiness, live PostgreSQL readiness,
 backup/restore drill evidence, operations evidence archival, redaction
-requirements, artifact path scoping, SHA-256 digest pinning, freshness enforcement,
+requirements, backup key custody evidence, artifact path scoping, SHA-256 digest pinning, freshness enforcement,
 restore drill cadence enforcement,
 `releaseProvenance`, and production role/env separation to the same source revision,
 package-lock digest, dirty-worktree state, and CI run identity.

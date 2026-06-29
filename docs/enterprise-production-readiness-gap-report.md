@@ -101,8 +101,13 @@ These should be scheduled after the P0/P1 foundations are in place.
   bound to `127.0.0.1:5432:5432`, labeled production-forbidden, and covered by
   `verify:enterprise-local-postgres-compose` so local Postgres cannot be
   mistaken for production evidence or carry production/provider secrets.
-- Add KMS-backed backup key custody, key rotation evidence, and recovery
-  ownership records.
+- Code-closed for KMS-backed backup key custody evidence: protected production
+  database release must materialize `digentra-backup-key-custody-evidence-v1`
+  from the `database-production` environment, then run
+  `verify:enterprise-backup-key-custody:env` before database promotion. The
+  gate validates hashed KMS key identity, rotation cadence, custodian MFA
+  review, recovery ownership, separation of duties, break-glass review,
+  digest-pinned source artifacts, and secret-free metadata.
 - Add formal production runbooks for deploy, rollback, restore, incident,
   secret rotation, AI provider outage, and tenant isolation response.
 

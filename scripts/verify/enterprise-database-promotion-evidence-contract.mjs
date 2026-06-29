@@ -19,6 +19,7 @@ const reportPath = path.join(rootDir, "work", "enterprise-database-promotion-evi
 const msPerDay = 24 * 60 * 60 * 1000;
 
 const databasePromotionEvidenceBehaviorTestFiles = [
+  "server/db/backupKeyCustodyEvidence.test.ts",
   "server/db/databaseProviderRecoveryEvidence.test.ts",
   "server/db/databasePromotionEvidence.test.ts",
   "server/db/enterpriseProductionReadinessReport.test.ts",
@@ -31,17 +32,20 @@ const requiredFiles = [
   "scripts/lib/releaseProvenance.mjs",
   "scripts/lib/releaseProvenance.d.mts",
   "scripts/lib/databaseProviderRecoveryEvidence.mjs",
+  "scripts/lib/backupKeyCustodyEvidence.mjs",
   "package.json",
   "scripts/dev/run-with-env-file.mjs",
   "server/db/verifyEnterpriseDatabase.ts",
   "scripts/db/create-logical-backup.mjs",
   "scripts/db/run-logical-restore-drill.mjs",
   "scripts/db/write-provider-recovery-evidence-from-env.mjs",
+  "scripts/db/write-backup-key-custody-evidence-from-env.mjs",
   "scripts/db/archiveDatabaseOperationsEvidence.ts",
   "scripts/db/archiveAiOperationsEvidence.ts",
   "scripts/verify/enterprise-production-readiness.mjs",
   "scripts/verify/refresh-enterprise-database-promotion-evidence.mjs",
   "scripts/verify/enterprise-database-provider-recovery-evidence-contract.mjs",
+  "scripts/verify/enterprise-backup-key-custody-contract.mjs",
   "scripts/verify/enterprise-database-completion-contract.mjs",
   ".github/workflows/enterprise-readiness.yml",
   "docs/enterprise-postgres-foundation.md",
@@ -49,6 +53,7 @@ const requiredFiles = [
   "docs/enterprise-secops-provenance.md",
   "docs/enterprise-security-baseline.md",
   "server/db/databaseProviderRecoveryEvidence.test.ts",
+  "server/db/backupKeyCustodyEvidence.test.ts",
   "server/db/databasePromotionEvidence.test.ts",
   "server/db/enterpriseProductionReadinessReport.test.ts",
   "server/db/databaseOperationsEvidenceArchive.test.ts",
@@ -96,7 +101,45 @@ const sourceContracts = [
           "\"db:restore-drill\": \"node scripts/db/run-logical-restore-drill.mjs --create-backup\"",
           "\"db:archive-ops-evidence\": \"tsx scripts/db/archiveDatabaseOperationsEvidence.ts\"",
           "\"db:archive-ai-ops-evidence\": \"tsx scripts/db/archiveAiOperationsEvidence.ts\"",
-          "\"db:provider-recovery-evidence:write\": \"node scripts/db/write-provider-recovery-evidence-from-env.mjs\""
+          "\"db:provider-recovery-evidence:write\": \"node scripts/db/write-provider-recovery-evidence-from-env.mjs\"",
+          "\"db:backup-key-custody-evidence:write\": \"node scripts/db/write-backup-key-custody-evidence-from-env.mjs\"",
+          "\"verify:enterprise-backup-key-custody\": \"node scripts/verify/enterprise-backup-key-custody-contract.mjs\"",
+          "\"verify:enterprise-backup-key-custody:env\": \"node scripts/verify/enterprise-backup-key-custody-contract.mjs --current-env\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/lib/backupKeyCustodyEvidence.mjs",
+    title: "Backup key custody evidence validates KMS ownership, rotation, and recovery control",
+    checks: [
+      {
+        name: "backup-key-custody-evidence-lib",
+        tokens: [
+          "digentra-backup-key-custody-evidence-v1",
+          "DEFAULT_BACKUP_KEY_CUSTODY_EVIDENCE_PATH",
+          "buildBackupKeyCustodyEvidenceGate",
+          "kms-rotation-not-enabled",
+          "missing-custodian-role:",
+          "separation-of-duties-not-enforced",
+          "invalid-backup-evidence-command",
+          "secret-like-key"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/verify/enterprise-backup-key-custody-contract.mjs",
+    title: "Backup key custody has a current-environment release gate",
+    checks: [
+      {
+        name: "backup-key-custody-evidence-verifier",
+        tokens: [
+          "ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE_PATH",
+          "backup-key-custody-evidence-valid",
+          "enterprise-backup-key-custody-report.json",
+          "buildReleaseProvenance",
+          "--current-env"
         ]
       }
     ]
@@ -385,6 +428,8 @@ const sourceContracts = [
           "DATABASE_PROVIDER_RECOVERY_RETENTION_DAYS",
           "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH",
           "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON",
+          "ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE_PATH",
+          "ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE_JSON",
           "DATABASE_PITR_RPO_MINUTES",
           "DATABASE_PITR_RTO_MINUTES",
           "DATABASE_BACKUP_RETENTION_DAYS",
@@ -427,6 +472,10 @@ const sourceContracts = [
           "Materialize production database provider recovery evidence",
           "Verify production database provider recovery evidence",
           "npm run verify:enterprise-database-provider-recovery-evidence",
+          "Materialize production backup key custody evidence",
+          "npm run db:backup-key-custody-evidence:write",
+          "Verify production backup key custody evidence",
+          "npm run verify:enterprise-backup-key-custody:env",
           "Verify production database promotion evidence packet",
           "npm run verify:enterprise-database-promotion-evidence",
           "production-database-release-evidence:",
@@ -438,10 +487,12 @@ const sourceContracts = [
           "secrets.PRODUCTION_DATABASE_RESTORE_ADMIN_URL",
           "secrets.PRODUCTION_DATABASE_ROLE_DRILL_URL",
           "secrets.PRODUCTION_DATABASE_BACKUP_ENCRYPTION_KEY",
+          "secrets.PRODUCTION_BACKUP_KEY_CUSTODY_EVIDENCE_JSON",
           "Verify live production PostgreSQL readiness",
           "Run production PostgreSQL enterprise release gate",
           "Create encrypted production PostgreSQL backup evidence",
           "Run encrypted production PostgreSQL restore drill evidence",
+          "Verify production backup key custody evidence",
           "Verify production database promotion evidence packet",
           "- production-database-release-evidence",
           "npm run verify:enterprise-secops-provenance",
@@ -467,6 +518,25 @@ const sourceContracts = [
           "rejects provider evidence without digest-pinned source artifacts",
           "buildDatabaseProviderRecoveryEvidenceGate",
           "resolveDatabaseProviderRecoveryEvidencePath"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/backupKeyCustodyEvidence.test.ts",
+    title: "Backup key custody evidence guard is unit covered",
+    checks: [
+      {
+        name: "backup-key-custody-evidence-tests",
+        tokens: [
+          "accepts fresh KMS-backed key custody, rotation, ownership, and recovery evidence",
+          "rejects raw backup keys, connection strings, and secret-bearing fields",
+          "rejects stale evidence, future capture times, and expired approvals",
+          "rejects missing custodians, disabled rotation, and stale drills",
+          "rejects weak recovery ownership and missing separation of duties",
+          "rejects backup evidence commands that do not run the real encrypted backup and restore gates",
+          "buildBackupKeyCustodyEvidenceGate",
+          "resolveBackupKeyCustodyEvidencePath"
         ]
       }
     ]
@@ -860,7 +930,9 @@ export function validateEnterpriseReadinessDatabasePromotionWorkflow(workflowTex
     "DATABASE_ROLE_DRILL_URL",
     "DATABASE_BACKUP_ENCRYPTION_KEY",
     "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON",
-    "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH"
+    "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH",
+    "ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE_JSON",
+    "ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE_PATH"
   ]) {
     if (!hasEnvKey(production, key)) {
       issues.push(`production-database-evidence-env-missing:${key}`);
@@ -877,6 +949,8 @@ export function validateEnterpriseReadinessDatabasePromotionWorkflow(workflowTex
     indexOfStep(productionSteps, (name) => name === "Archive production AI operations evidence"),
     indexOfStep(productionSteps, (name) => name === "Materialize production database provider recovery evidence"),
     indexOfStep(productionSteps, (name) => name === "Verify production database provider recovery evidence"),
+    indexOfStep(productionSteps, (name) => name === "Materialize production backup key custody evidence"),
+    indexOfStep(productionSteps, (name) => name === "Verify production backup key custody evidence"),
     indexOfStep(productionSteps, (name) => name === "Verify production database promotion evidence packet")
   ];
 

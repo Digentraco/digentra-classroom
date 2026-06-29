@@ -5,6 +5,7 @@ import {
   buildProductionReadinessChecks,
   createReadinessReport,
   createEnvironmentCheckResult,
+  shouldRequireBackupKeyCustodyEvidenceEnvCheck,
   shouldRequireCloudflareLiveEdgeEvidenceEnvCheck,
   shouldRequireLiveResponseRedactionEvidenceEnvCheck,
   shouldRequireObservabilityEvidenceEnvCheck,
@@ -305,6 +306,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     expect(shouldRequireObservabilityEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(false);
+    expect(shouldRequireBackupKeyCustodyEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(false);
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
       "enterprise-sso-live-evidence-env"
@@ -322,6 +324,9 @@ describe("enterprise production readiness SSO live evidence gating", () => {
       "enterprise-runtime-e2e-evidence-env"
     );
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
+      "enterprise-backup-key-custody-evidence-env"
+    );
+    expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
       "enterprise-production-config-env"
     );
   });
@@ -335,6 +340,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
         REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE: "true",
         NODE_ENV: "test",
         REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE: "true",
+        REQUIRE_ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE: "true",
         REQUIRE_ENTERPRISE_OBSERVABILITY_EVIDENCE: "true",
         REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE: "true",
         REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE: "true"
@@ -345,6 +351,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
       expect(shouldRequireObservabilityEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(true);
+      expect(shouldRequireBackupKeyCustodyEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(true);
       expect(buildProductionReadinessChecks(env).map((check) => check.name)).toEqual(
         expect.arrayContaining([
@@ -357,6 +364,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
           "enterprise-observability-evidence-env",
           "enterprise-runtime-e2e-evidence",
           "enterprise-runtime-e2e-evidence-env",
+          "enterprise-backup-key-custody-evidence-env",
           "cloudflare-live-edge-evidence",
           "cloudflare-live-edge-evidence-env"
         ])
@@ -375,6 +383,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     expect(shouldRequireObservabilityEvidenceEnvCheck(env)).toBe(true);
     expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(true);
+    expect(shouldRequireBackupKeyCustodyEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(true);
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).toEqual(
       expect.arrayContaining([
@@ -394,6 +403,7 @@ describe("enterprise protected production release gate", () => {
     "enterprise-sso-live-evidence-env",
     "enterprise-session-authority-live-evidence-env",
     "enterprise-database-credential-isolation-live-evidence-env",
+    "enterprise-backup-key-custody-evidence-env",
     "enterprise-live-response-redaction-env",
     "enterprise-observability-evidence-env",
     "cloudflare-live-edge-evidence-env",
@@ -449,6 +459,7 @@ describe("enterprise protected production release gate", () => {
         "enterprise-sso-live-evidence-env",
         "enterprise-session-authority-live-evidence-env",
         "enterprise-database-credential-isolation-live-evidence-env",
+        "enterprise-backup-key-custody-evidence-env",
         "enterprise-live-response-redaction-env",
         "enterprise-observability-evidence-env",
         "cloudflare-live-edge-evidence-env",

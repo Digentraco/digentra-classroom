@@ -417,6 +417,13 @@ const databaseCredentialIsolationEvidenceEnvCheck = {
   title: "Enterprise current-environment PostgreSQL database credential isolation evidence"
 };
 
+const backupKeyCustodyEvidenceEnvCheck = {
+  command: ["run", "verify:enterprise-backup-key-custody:env"],
+  name: "enterprise-backup-key-custody-evidence-env",
+  required: true,
+  title: "Enterprise current-environment backup key custody, rotation, and recovery evidence"
+};
+
 const liveResponseRedactionEvidenceEnvCheck = {
   command: ["run", "verify:enterprise-live-response-redaction:env"],
   name: "enterprise-live-response-redaction-env",
@@ -478,6 +485,7 @@ const protectedReleaseCheckEnvByName = new Map([
     {
       REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE: "true",
       REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: "true",
+      REQUIRE_ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE: "true",
       REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE: "true",
       REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE: "true",
       REQUIRE_ENTERPRISE_OBSERVABILITY_EVIDENCE: "true",
@@ -505,6 +513,12 @@ const protectedReleaseCheckEnvByName = new Map([
     "enterprise-database-credential-isolation-live-evidence-env",
     {
       REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE: "true"
+    }
+  ],
+  [
+    "enterprise-backup-key-custody-evidence-env",
+    {
+      REQUIRE_ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE: "true"
     }
   ],
   [
@@ -642,6 +656,7 @@ const protectedReleaseRequiredCheckNames = [
   "enterprise-sso-live-evidence-env",
   "enterprise-session-authority-live-evidence-env",
   "enterprise-database-credential-isolation-live-evidence-env",
+  "enterprise-backup-key-custody-evidence-env",
   "enterprise-live-response-redaction-env",
   "enterprise-observability-evidence-env",
   "cloudflare-live-edge-evidence-env",
@@ -770,9 +785,23 @@ export function shouldRequireRuntimeE2eEvidenceEnvCheck(env = process.env) {
   );
 }
 
+export function shouldRequireBackupKeyCustodyEvidenceEnvCheck(env = process.env, options = {}) {
+  return (
+    options.protectedRelease === true ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production" ||
+    ["production", "cloudflare-production"].includes(
+      env.DEPLOYMENT_TARGET?.trim().toLowerCase() ?? ""
+    )
+  );
+}
+
 export function shouldRequireProductionConfigCurrentEnvCheck(env = process.env, options = {}) {
   return (
     options.protectedRelease === true ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE) ||
     envFlagEnabled(env.REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE) ||
     envFlagEnabled(env.REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE) ||
     envFlagEnabled(env.REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE) ||
@@ -813,6 +842,9 @@ export function buildProductionReadinessChecks(env = process.env, options = {}) 
       : []),
     ...(shouldRequireDatabaseCredentialIsolationEvidenceEnvCheck(readinessEnv)
       ? [databaseCredentialIsolationEvidenceEnvCheck]
+      : []),
+    ...(shouldRequireBackupKeyCustodyEvidenceEnvCheck(readinessEnv, options)
+      ? [backupKeyCustodyEvidenceEnvCheck]
       : []),
     ...(shouldRequireLiveResponseRedactionEvidenceEnvCheck(readinessEnv)
       ? [liveResponseRedactionEvidenceEnvCheck]

@@ -937,6 +937,15 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-idempotency-keys`
 - `npm run verify:enterprise-database-completion`
 - `npm run verify:enterprise-database-provider-recovery-evidence`
+- `npm run verify:enterprise-backup-key-custody`
+- `npm run verify:enterprise-backup-key-custody:env` against the actual
+  production backup key custody manifest before database promotion. Backup key
+  custody evidence must prove KMS-backed backup key custody, hashed key
+  identity, owner separation, MFA-reviewed custodians, rotation cadence, restore
+  ownership, break-glass review, digest-pinned source artifacts, and no raw
+  backup encryption keys or database credentials.
+  Backup key custody evidence is mandatory before protected production database
+  promotion.
 - `npm run verify:enterprise-database-promotion-evidence`
 - `npm run verify:enterprise-db`
 - `npm run verify:enterprise-local-postgres-compose`

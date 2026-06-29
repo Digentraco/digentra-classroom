@@ -954,8 +954,11 @@ async function main() {
     "docs/enterprise-tabletop-incident-drill.json",
     "enterprise_incident",
     "database promotion evidence packet",
+    "backup key custody evidence",
     "lockfile integrity policy has no blocked findings",
-    "work/enterprise-database-promotion-evidence-report.json"
+    "work/enterprise-database-promotion-evidence-report.json",
+    "work/enterprise-backup-key-custody-evidence.json",
+    "work/enterprise-backup-key-custody-report.json"
   ]);
 
   pushResult(
