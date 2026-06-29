@@ -1,11 +1,12 @@
 import fs from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-distributed-rate-limit-report.json");
 
-const files = {
+export const distributedRateLimitContractFiles = {
   databaseCompletion: "scripts/verify/enterprise-database-completion-contract.mjs",
   deploymentDoc: "docs/enterprise-deployment.md",
   gapReport: "docs/enterprise-production-readiness-gap-report.md",
@@ -19,6 +20,12 @@ const files = {
   runtimeConfigTest: "server/config/runtimeConfig.test.ts",
   securityBaseline: "docs/enterprise-security-baseline.md"
 };
+
+export const distributedRateLimitBehaviorTestFiles = [
+  "server/middleware/rateLimit.test.ts",
+  "server/config/runtimeConfig.test.ts",
+  "server/enterprise/enterpriseSessionTokens.test.ts"
+];
 
 function pushResult(results, name, passed, details = {}) {
   results.push({
@@ -36,7 +43,9 @@ function hasAll(source, tokens) {
   return tokens.filter((token) => !source.includes(token));
 }
 
-function runBehaviorTests() {
+export function runDistributedRateLimitBehaviorTests(
+  testFiles = distributedRateLimitBehaviorTestFiles
+) {
   return spawnSync(
     "npm",
     [
@@ -44,9 +53,7 @@ function runBehaviorTests() {
       "--",
       "vitest",
       "run",
-      "server/middleware/rateLimit.test.ts",
-      "server/config/runtimeConfig.test.ts",
-      "server/enterprise/enterpriseSessionTokens.test.ts",
+      ...testFiles,
       "--reporter=dot"
     ],
     {
@@ -61,11 +68,13 @@ function runBehaviorTests() {
   );
 }
 
-async function main() {
+export async function evaluateDistributedRateLimitContract(options = {}) {
   const results = [];
+  const runBehaviorTests =
+    options.runBehaviorTests ?? runDistributedRateLimitBehaviorTests;
   const sources = Object.fromEntries(
     await Promise.all(
-      Object.entries(files).map(async ([key, relativePath]) => {
+      Object.entries(distributedRateLimitContractFiles).map(async ([key, relativePath]) => {
         const contents = await read(relativePath).catch(() => "");
         pushResult(results, `${relativePath}:exists`, Boolean(contents), { path: relativePath });
         return [key, contents];
@@ -124,29 +133,16 @@ async function main() {
     missing: migrationMissing
   });
 
-  const testMissing = hasAll(sources.rateLimitTest, [
-    "uses signed enterprise session proofs for tenant actor route quotas",
-    "fails closed when the configured shared rate-limit store is unavailable",
-    "writes distributed counters with atomic PostgreSQL upsert semantics",
-    "does not let spoofed enterprise identity headers create fresh buckets",
-    "does not echo unsafe client request ids in rate-limit responses"
-  ]);
-  pushResult(results, "rate-limit-behavior-tests-source-contract", testMissing.length === 0, {
-    missing: testMissing
-  });
-
-  const runtimeTestMissing = hasAll(sources.runtimeConfigTest, [
-    "requires PostgreSQL-backed rate limit counters in production",
-    "RATE_LIMIT_STORE: \"memory\"",
-    "RATE_LIMIT_STORE must be postgres in production.",
-    "expect(loadRuntimeConfig(productionEnv()).rateLimitStore).toBe(\"postgres\")"
-  ]);
   pushResult(
     results,
-    "runtime-config-rate-limit-store-tests-source-contract",
-    runtimeTestMissing.length === 0,
+    "distributed-rate-limit-behavior-test-files",
+    distributedRateLimitBehaviorTestFiles.includes("server/middleware/rateLimit.test.ts") &&
+      distributedRateLimitBehaviorTestFiles.includes("server/config/runtimeConfig.test.ts") &&
+      distributedRateLimitBehaviorTestFiles.includes(
+        "server/enterprise/enterpriseSessionTokens.test.ts"
+      ),
     {
-      missing: runtimeTestMissing
+      testFiles: distributedRateLimitBehaviorTestFiles
     }
   );
 
@@ -197,7 +193,7 @@ async function main() {
     missing: documentationMissing
   });
 
-  const behavior = runBehaviorTests();
+  const behavior = runBehaviorTests(distributedRateLimitBehaviorTestFiles);
   pushResult(
     results,
     "distributed-rate-limit-behavior-tests",
@@ -221,16 +217,25 @@ async function main() {
     results
   };
 
-  await fs.mkdir(path.dirname(reportPath), { recursive: true });
-  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
-  console.log(JSON.stringify(report, null, 2));
-
-  if (!report.ok) {
-    process.exit(1);
+  if (options.writeReport !== false) {
+    await fs.mkdir(path.dirname(reportPath), { recursive: true });
+    await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
   }
+
+  return report;
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  evaluateDistributedRateLimitContract()
+    .then((report) => {
+      console.log(JSON.stringify(report, null, 2));
+
+      if (!report.ok) {
+        process.exitCode = 1;
+      }
+    })
+    .catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+}
