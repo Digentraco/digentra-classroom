@@ -2581,7 +2581,7 @@ function mapPolicyDecision(
   };
 }
 
-function mapAuditEntry(row: AuditRow, tenantExternalKey: string): AuditLogEntry {
+export function mapAuditEntry(row: AuditRow, tenantExternalKey: string): AuditLogEntry {
   const metadata = asRecord(row.metadata);
   const auditActorAuthority = resolvePostgresAuditActorAuthority(row);
 

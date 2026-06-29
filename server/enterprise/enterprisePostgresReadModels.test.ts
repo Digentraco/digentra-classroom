@@ -5,6 +5,7 @@ import type { GeneratedResource } from "../../src/features/resource-generation/t
 import {
   mapAccessReview,
   mapAssignment,
+  mapAuditEntry,
   mapClassroom,
   mapInvitation,
   mapResource,
@@ -2140,28 +2141,89 @@ describe("PostgreSQL access-review hydration source authority", () => {
 });
 
 describe("PostgreSQL audit-log hydration source authority", () => {
-  it("does not use audit metadata actor fallback payloads in PostgreSQL audit hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
+  it("hydrates audit entries from PostgreSQL actor authority without metadata fallbacks", () => {
+    const auditEntry = mapAuditEntry(
+      {
+        id: "00000000-0000-4000-8000-000000000060",
+        external_key: "audit_pg_authority",
+        tenant_external_key: "tenant_pg_authority",
+        actor_user_id: "00000000-0000-4000-8000-000000000061",
+        actor_external_key: "actor_pg_authority",
+        actor_name: "Actor PG Authority",
+        actor_roles: ["school_admin"],
+        request_id: "req_pg_authority",
+        action: "session.created",
+        entity_type: "session",
+        entity_id: "session_pg_authority",
+        ip_address: "203.0.113.45",
+        user_agent: "Enterprise Test Agent",
+        metadata: {
+          legacyId: "audit_stale_json",
+          legacyActorId: "actor_stale_json",
+          actorName: "System",
+          legacyAuditEntry: {
+            actorId: "actor_nested_stale_json"
+          },
+          safeNumber: 7,
+          safeBoolean: true
+        },
+        previous_hash: "hash_previous_pg_authority",
+        hash: "hash_pg_authority",
+        created_at: "2026-06-01T01:00:00.000Z"
+      } as never,
+      "tenant_northview"
     );
 
-    expect(source).not.toContain(
-      "actorId: row.actor_external_key ?? optionalString(metadata.legacyActorId) ?? \"system\""
-    );
-    expect(source).not.toContain("actorName: row.actor_name ?? \"System\"");
-    expect(source).not.toContain("id: optionalString(metadata.legacyId) ?? row.id");
-    expect(source).not.toContain("function maybeLegacyAuditEntry");
-    expect(source).not.toContain("metadata.legacyAuditEntry");
-    expect(source).not.toContain("return legacyAuditEntry");
-    expect(source).not.toContain("WHERE audit.tenant_id = $1 OR audit.tenant_id IS NULL");
-    expect(source).toContain("audit.external_key");
-    expect(source).toContain("id: row.external_key ?? row.id");
-    expect(source).toContain("WHERE audit.tenant_id = $1");
-    expect(source).toContain("audit.actor_user_id::text AS actor_user_id");
-    expect(source).toContain("const auditActorAuthority = resolvePostgresAuditActorAuthority(row)");
-    expect(source).toContain("actorId: auditActorAuthority.id");
-    expect(source).toContain("actorName: auditActorAuthority.name");
+    expect(auditEntry).toMatchObject({
+      id: "audit_pg_authority",
+      tenantId: "tenant_pg_authority",
+      requestId: "req_pg_authority",
+      actorId: "actor_pg_authority",
+      actorName: "Actor PG Authority",
+      actorRoles: ["school_admin"],
+      action: "session.created",
+      entityType: "session",
+      entityId: "session_pg_authority",
+      createdAt: "2026-06-01T01:00:00.000Z",
+      ipAddress: "203.0.113.45",
+      userAgent: "Enterprise Test Agent",
+      previousHash: "hash_previous_pg_authority",
+      hash: "hash_pg_authority"
+    });
+    expect(auditEntry.metadata).toEqual({
+      actorName: "System",
+      legacyActorId: "actor_stale_json",
+      legacyId: "audit_stale_json",
+      safeBoolean: true,
+      safeNumber: 7
+    });
+    expect(() =>
+      mapAuditEntry(
+        {
+          id: "00000000-0000-4000-8000-000000000062",
+          external_key: "audit_missing_actor_external",
+          tenant_external_key: "tenant_pg_authority",
+          actor_user_id: "00000000-0000-4000-8000-000000000061",
+          actor_external_key: null,
+          actor_name: null,
+          actor_roles: ["school_admin"],
+          request_id: "req_pg_authority",
+          action: "session.created",
+          entity_type: "session",
+          entity_id: "session_pg_authority",
+          ip_address: "203.0.113.45",
+          user_agent: "Enterprise Test Agent",
+          metadata: {
+            legacyActorId: "actor_stale_json",
+            actorName: "System"
+          },
+          previous_hash: null,
+          hash: "hash_pg_authority",
+          created_at: "2026-06-01T01:00:00.000Z"
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise audit actor name authority is required");
   });
 });
 
