@@ -1998,7 +1998,7 @@ export function mapStudentAccount(
   };
 }
 
-function mapSession(row: SessionRow, tenantExternalKey: string): EnterpriseSession {
+export function mapSession(row: SessionRow, tenantExternalKey: string): EnterpriseSession {
   const metadata = asRecord(row.metadata);
   const sessionExternalKeyAuthority = resolvePostgresTextAuthority(
     row.external_key,

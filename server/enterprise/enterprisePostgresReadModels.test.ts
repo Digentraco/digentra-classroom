@@ -5,6 +5,7 @@ import type { GeneratedResource } from "../../src/features/resource-generation/t
 import {
   mapAssignment,
   mapResource,
+  mapSession,
   mapStudentAccount,
   mapTeacherSeat,
   mapTemplate,
@@ -1755,32 +1756,130 @@ describe("PostgreSQL roster hydration source authority", () => {
 });
 
 describe("PostgreSQL session hydration source authority", () => {
-  it("does not use JSON session metadata fallback payloads in PostgreSQL session hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
+  it("hydrates sessions from PostgreSQL row authority without JSON metadata fallbacks", () => {
+    const session = mapSession(
+      {
+        id: "00000000-0000-4000-8000-000000000020",
+        external_key: "session_pg_authority",
+        user_id: "00000000-0000-4000-8000-000000000021",
+        user_external_key: "teacher_pg_authority",
+        user_email: "teacher.pg@example.edu",
+        user_name: "Teacher PG Authority",
+        roles: ["teacher"],
+        status: "active",
+        device_name: "Managed MacBook",
+        ip_address: "203.0.113.24",
+        created_at: "2026-06-01T00:00:00.000Z",
+        last_seen_at: "2026-06-02T00:00:00.000Z",
+        expires_at: "2026-06-03T00:00:00.000Z",
+        revoked_at: null,
+        token_hash: "sha256:session-token-hash",
+        metadata: {
+          legacyId: "session_stale_json",
+          userId: "user_stale_json",
+          userName: "Stale JSON User",
+          userEmail: "stale-json-user@example.edu",
+          roles: ["student"],
+          deviceTrustAttestedAt: "2026-06-01T01:00:00.000Z",
+          deviceTrustLevel: "managed",
+          reauthRequiredAt: "2026-06-02T12:00:00.000Z"
+        }
+      } as never,
+      "tenant_northview"
     );
 
-    expect(source).not.toContain("userId: row.user_external_key ?? \"\"");
-    expect(source).not.toContain("userName: row.user_name ?? stringFrom(metadata.userName, \"Unknown user\")");
-    expect(source).not.toContain("userEmail: row.user_email ?? optionalString(metadata.userEmail)");
-    expect(source).not.toContain("const legacyId = optionalString(metadata.legacyId) ?? row.id");
-    expect(source).not.toContain("sessionId: legacyId");
-    expect(source).toContain("sessions.external_key");
-    expect(source).toContain("const sessionExternalKeyAuthority = resolvePostgresTextAuthority(");
-    expect(source).toContain("id: sessionExternalKeyAuthority");
-    expect(source).toContain("sessionId: sessionExternalKeyAuthority");
-    expect(source).toContain("users.id::text AS user_id");
-    expect(source).toContain("LEFT JOIN enterprise_users users");
-    expect(source).toContain("AND users.tenant_id = sessions.tenant_id");
-    expect(source).toContain("AND users.deleted_at IS NULL");
-    expect(source).toContain(
-      "GROUP BY sessions.id, sessions.external_key, users.id, users.external_key, users.email, users.name"
-    );
-    expect(source).toContain("const sessionUserIdAuthority = resolvePostgresSessionUserIdAuthority(row)");
-    expect(source).toContain("userId: sessionUserIdAuthority");
-    expect(source).toContain("userName: resolvePostgresTextAuthority(row.user_name, \"session user name\")");
-    expect(source).toContain("userEmail: optionalString(row.user_email)");
+    expect(session).toMatchObject({
+      id: "session_pg_authority",
+      tenantId: "tenant_northview",
+      userId: "teacher_pg_authority",
+      userName: "Teacher PG Authority",
+      userEmail: "teacher.pg@example.edu",
+      roles: ["teacher"],
+      deviceName: "Managed MacBook",
+      deviceTrustAttestedAt: "2026-06-01T01:00:00.000Z",
+      deviceTrustLevel: "managed",
+      ipAddress: "203.0.113.24",
+      status: "active",
+      createdAt: "2026-06-01T00:00:00.000Z",
+      lastSeenAt: "2026-06-02T00:00:00.000Z",
+      reauthRequiredAt: "2026-06-02T12:00:00.000Z",
+      expiresAt: "2026-06-03T00:00:00.000Z"
+    });
+    expect(() =>
+      mapSession(
+        {
+          id: "00000000-0000-4000-8000-000000000022",
+          external_key: null,
+          user_id: "00000000-0000-4000-8000-000000000021",
+          user_external_key: "teacher_pg_authority",
+          user_email: "teacher.pg@example.edu",
+          user_name: "Teacher PG Authority",
+          roles: ["teacher"],
+          status: "active",
+          device_name: "Managed MacBook",
+          ip_address: "203.0.113.24",
+          created_at: "2026-06-01T00:00:00.000Z",
+          last_seen_at: "2026-06-02T00:00:00.000Z",
+          expires_at: "2026-06-03T00:00:00.000Z",
+          revoked_at: null,
+          token_hash: "sha256:session-token-hash",
+          metadata: {
+            legacyId: "session_stale_json"
+          }
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise session external-key authority is required");
+    expect(() =>
+      mapSession(
+        {
+          id: "00000000-0000-4000-8000-000000000023",
+          external_key: "session_missing_user_authority",
+          user_id: null,
+          user_external_key: null,
+          user_email: "teacher.pg@example.edu",
+          user_name: "Teacher PG Authority",
+          roles: ["teacher"],
+          status: "active",
+          device_name: "Managed MacBook",
+          ip_address: "203.0.113.24",
+          created_at: "2026-06-01T00:00:00.000Z",
+          last_seen_at: "2026-06-02T00:00:00.000Z",
+          expires_at: "2026-06-03T00:00:00.000Z",
+          revoked_at: null,
+          token_hash: "sha256:session-token-hash",
+          metadata: {
+            userId: "user_stale_json"
+          }
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise session user authority is required");
+    expect(() =>
+      mapSession(
+        {
+          id: "00000000-0000-4000-8000-000000000024",
+          external_key: "session_missing_user_name_authority",
+          user_id: "00000000-0000-4000-8000-000000000021",
+          user_external_key: "teacher_pg_authority",
+          user_email: "teacher.pg@example.edu",
+          user_name: null,
+          roles: ["teacher"],
+          status: "active",
+          device_name: "Managed MacBook",
+          ip_address: "203.0.113.24",
+          created_at: "2026-06-01T00:00:00.000Z",
+          last_seen_at: "2026-06-02T00:00:00.000Z",
+          expires_at: "2026-06-03T00:00:00.000Z",
+          revoked_at: null,
+          token_hash: "sha256:session-token-hash",
+          metadata: {
+            userName: "Stale JSON User"
+          }
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise session user name authority is required");
   });
 
   it("fails closed when a cross-tenant session user fixture loses user authority", () => {
