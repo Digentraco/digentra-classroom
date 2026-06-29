@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-29: Migrated the launch approval hardening route into the
+  Cloudflare/Hono API Worker. `POST
+  /api/enterprise/implementation/launch-approval-hardening` is
+  production-disabled by
+  `ENABLE_WORKER_LAUNCH_APPROVAL_HARDENING_WRITE_MODEL=false`, refuses
+  tenant-data Hyperdrive cache, rejects oversized, non-JSON, unknown-field,
+  secret-looking, unsafe-note, or malformed acknowledgement/billing payloads
+  before PostgreSQL, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, requires `implementation.manage`, sets
+  tenant RLS context, locks launch checklist, approval, review task, tenant plan,
+  tenant activation, and customer-success plan authority rows with `FOR UPDATE`,
+  writes fresh launch readiness evidence, approves pending approvals, activates
+  billing when requested, activates the tenant after launch gates pass, signs off
+  owner approval by moving the customer-success plan to adoption, appends sealed
+  launch-readiness, tenant-activation, owner-sign-off, and
+  `launch.approval.hardened` audit evidence, and rolls back on persistence,
+  gate, or evidence-read failure. Focused launch-approval hardening tests passed
+  4/4, full `cloudflare/api-worker.test.ts` passed 844/844, and
+  `verify:cloudflare-api-worker -- --json` passed 7/7 with 141 canonical routes,
+  136 Worker declarations, 139 effective Worker routes, 132 Express-equivalent
+  routes moved, 64 moved POST routes, and 9 missing write routes.
+
 - 2026-06-29: Migrated the launch readiness hardening route into the
   Cloudflare/Hono API Worker. `POST
   /api/enterprise/implementation/launch-readiness-hardening` is
@@ -12980,3 +13002,46 @@ context compaction.
   reported `missingWrites: 10`; `npm run typecheck` passed; `npm run lint --
   --max-warnings=0` passed; `npm audit --audit-level=moderate` reported 0
   vulnerabilities; and `git diff --check` passed.
+
+- 2026-06-29: Migrated `POST
+  /api/enterprise/implementation/launch-approval-hardening` into the
+  Cloudflare/Hono API Worker behind
+  `ENABLE_WORKER_LAUNCH_APPROVAL_HARDENING_WRITE_MODEL=false`. The route is
+  still disabled in production pending live Worker/Hyperdrive/session-authority
+  evidence. The Worker path refuses tenant-data Hyperdrive query caching,
+  requires a tenant header, validates the session token against PostgreSQL
+  `enterprise_sessions`, requires `implementation.manage`, rejects oversized,
+  non-JSON, unknown-field, secret-looking field, control-character note, or
+  malformed `activateBilling`, `acknowledgeWarnings`, and
+  `acknowledgeCriticalRisks` bodies before PostgreSQL, and writes only through
+  `env.HYPERDRIVE.connectionString`.
+
+  The serializable transaction sets `app.tenant_id`, locks implementation
+  checklist items, pending approval requests, linked review tasks, the tenant
+  plan, tenant activation row, and customer-success plan with `FOR UPDATE`,
+  completes required checklist items, writes a fresh `launch_readiness`
+  operational record from the locked checklist rows, approves pending approvals,
+  completes linked review tasks, resolves pending review notifications,
+  optionally activates billing while preserving existing plan limits, activates
+  the tenant only after launch readiness/risk/remediation gates pass, signs off
+  owner launch approval by moving the customer-success plan to adoption, appends
+  sealed `implementation.step.updated`, `review.task.completed`,
+  `approval.status.updated`, `billing.plan.updated`,
+  `launch.readiness.hardened`, `tenant.launch.activated`,
+  `tenant.launch.signed_off`, and `launch.approval.hardened` audit evidence,
+  reads procurement/trust evidence before commit, rolls back on persistence,
+  gate, evidence-read, or malformed authority failure, and returns the existing
+  snapshot-bearing response only after commit. Error and rollback paths are
+  covered without leaking Hyperdrive connection strings, session material, or
+  note content. Route inventory after this slice: Express API 141 total (`GET`
+  44, write 97); Worker/Hono declarations 136 total; Worker effective routes
+  139 total; Express-equivalent routes moved 132 total (`GET` 44, write 88);
+  Express remaining 9 write routes. Verification before docs logging: focused
+  `npx vitest run cloudflare/api-worker.test.ts -t "Worker launch approval
+  hardening"` passed 3/3, focused `npx vitest run
+  cloudflare/api-worker.test.ts -t "hardens Worker launch approval through one
+  PostgreSQL transaction"` passed 1/1, full `npx vitest run
+  cloudflare/api-worker.test.ts` passed 844/844, and `npm run
+  verify:cloudflare-api-worker -- --json` passed 7/7 and reported
+  `missingWrites: 9`. Final typecheck, lint, audit, and diff gates are recorded
+  in the commit closeout for this slice.

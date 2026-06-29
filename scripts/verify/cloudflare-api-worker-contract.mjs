@@ -48,17 +48,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 10,
-  movedRoutes: 131,
+  missingWriteRoutes: 9,
+  movedRoutes: 132,
   total: 141,
-  workerDeclarations: 135,
-  workerEffectiveRoutes: 138,
+  workerDeclarations: 136,
+  workerEffectiveRoutes: 139,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 63,
+    POST: 64,
     PUT: 3
   }
 };
@@ -138,6 +138,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/implementation/activate",
   "POST /api/enterprise/implementation/sign-off",
   "POST /api/enterprise/implementation/launch-readiness-hardening",
+  "POST /api/enterprise/implementation/launch-approval-hardening",
   "POST /api/enterprise/implementation/launch-approval/work-orders",
   "POST /api/enterprise/reports/exports",
   "POST /api/enterprise/customer-success/health-review",
@@ -211,7 +212,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/adoption/readiness-hardening",
   "POST /api/enterprise/auth/accept-invitation",
   "POST /api/enterprise/auth/sso-session",
-  "POST /api/enterprise/implementation/launch-approval-hardening",
   "POST /api/enterprise/lms/readiness-hardening",
   "POST /api/enterprise/renewal/readiness-hardening",
   "POST /api/enterprise/roster/imports",
@@ -512,6 +512,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL",
     "ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL",
     "ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL",
+    "ENABLE_WORKER_LAUNCH_APPROVAL_HARDENING_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL",
@@ -647,6 +648,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_LAUNCH_APPROVAL_HARDENING_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL !== "false"
@@ -791,6 +793,8 @@ function checkWranglerApiConfig(config) {
         productionVars.ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL,
       launchReadinessHardeningWriteModelEnabled:
         productionVars.ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL,
+      launchApprovalHardeningWriteModelEnabled:
+        productionVars.ENABLE_WORKER_LAUNCH_APPROVAL_HARDENING_WRITE_MODEL,
       launchApprovalWorkOrderWriteModelEnabled:
         productionVars.ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL,
       launchWorkOrderSlaMonitorWriteModelEnabled:
@@ -1391,6 +1395,12 @@ function checkApiWorkerSource(source) {
     "worker_launch_readiness_hardening_write_model_route_disabled",
     "launch.readiness.hardened",
     "launch_readiness_hardening_unavailable",
+    "ENABLE_WORKER_LAUNCH_APPROVAL_HARDENING_WRITE_MODEL",
+    "launchApprovalHardeningInputFromRequest",
+    "hardenLaunchApprovalInPostgres",
+    "worker_launch_approval_hardening_write_model_route_disabled",
+    "launch.approval.hardened",
+    "launch_approval_hardening_unavailable",
     "ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL",
     "launchApprovalWorkOrdersInputFromRequest",
     "worker_launch_approval_work_order_write_model_route_disabled",
@@ -2725,6 +2735,10 @@ function checkApiWorkerTests(source) {
     "rejects invalid Worker launch readiness hardening bodies before opening PostgreSQL",
     "hardens Worker launch readiness through one PostgreSQL transaction",
     "rolls back Worker launch readiness hardening when persistence fails",
+    "keeps Worker launch approval hardening disabled by default in production config",
+    "rejects invalid Worker launch approval hardening bodies before opening PostgreSQL",
+    "hardens Worker launch approval through one PostgreSQL transaction",
+    "rolls back Worker launch approval hardening when persistence fails",
     "ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL",
     "worker_launch_approval_work_order_write_model_route_disabled",
     "launch.approval_work_orders.created",

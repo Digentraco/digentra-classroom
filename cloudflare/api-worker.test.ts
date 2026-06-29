@@ -72,6 +72,7 @@ const env = {
   ENABLE_WORKER_DISTRICT_LAUNCH_CONSOLE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL: "false",
+  ENABLE_WORKER_LAUNCH_APPROVAL_HARDENING_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL: "false",
   ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL: "false",
@@ -2077,6 +2078,21 @@ function launchReadinessHardeningPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL: "true",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function launchApprovalHardeningPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_LAUNCH_APPROVAL_HARDENING_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_LAUNCH_APPROVAL_HARDENING_WRITE_MODEL: "true",
     ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
@@ -39922,6 +39938,430 @@ describe("Cloudflare API Worker", () => {
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker launch approval hardening disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-approval-hardening", {
+        body: JSON.stringify({
+          note: "Finalize launch approval."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_launch_approval_hardening_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker launch approval hardening bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-approval-hardening", {
+        body: JSON.stringify({
+          acknowledgeWarnings: "yes",
+          webhookSecret: "raw-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchApprovalHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("hardens Worker launch approval through one PostgreSQL transaction", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T19:00:00.000Z";
+    const approvalId = "approval_launch_approval_resource";
+    const reviewTaskId = "review_task_launch_approval_resource";
+    const initialTenantRow = {
+      billing_status: "trialing",
+      external_key: "tenant_northview",
+      name: "Northview District",
+      settings: {
+        securityPolicy: {
+          allowedEmailDomains: ["northview.example"],
+          dataRetentionDays: 365
+        },
+        sso: {
+          enforcedForStaff: true,
+          provider: "google",
+          status: "connected"
+        }
+      },
+      status: "implementation"
+    };
+    const activeTenantRow = {
+      ...initialTenantRow,
+      billing_status: "active",
+      status: "active"
+    };
+    const blockedChecklistRow = snapshotImplementationChecklistOperationalRow({
+      externalKey: "impl_lms_launch_approval",
+      payload: {
+        blockerNote: "LMS production handoff is still waiting on district admin approval.",
+        category: "lms",
+        description: "Production LMS handoff must be completed before full launch.",
+        dueAt: "2026-06-30T00:00:00.000Z",
+        id: "impl_lms_launch_approval",
+        ownerRole: "school_admin",
+        required: true,
+        status: "blocked",
+        tenantId: "tenant_northview",
+        title: "LMS handoff",
+        updatedAt: "2026-06-25T09:50:00.000Z"
+      },
+      status: "blocked"
+    });
+    const approvalRow = snapshotApprovalOperationalRow({
+      externalKey: approvalId,
+      payload: {
+        id: approvalId,
+        organizationUnitId: "org_school_northview_elementary",
+        organizationUnitName: "Northview Elementary",
+        requestType: "resource",
+        requesterId: "teacher_northview_001",
+        requesterName: "Ava Teacher",
+        resourceType: "worksheet",
+        riskFlags: ["Launch approval gate"],
+        status: "pending",
+        subject: "english_language_arts",
+        submittedAt: "2026-06-22T09:00:00.000Z",
+        tenantId: "tenant_northview",
+        title: "Launch approval resource"
+      },
+      status: "pending",
+      title: "Launch approval resource"
+    });
+    const reviewTaskRow = snapshotReviewTaskOperationalRow({
+      externalKey: reviewTaskId,
+      payload: {
+        approvalId,
+        approvalRequestType: "resource",
+        assignedRole: "curriculum_lead",
+        createdAt: "2026-06-22T09:00:00.000Z",
+        dueAt: "2026-06-24T09:00:00.000Z",
+        id: reviewTaskId,
+        notificationId: "notification_launch_approval_resource",
+        organizationUnitId: "org_school_northview_elementary",
+        organizationUnitName: "Northview Elementary",
+        priority: "high",
+        slaHours: 48,
+        status: "in_progress",
+        taskType: "resource_approval",
+        tenantId: "tenant_northview",
+        title: "Review launch approval resource"
+      },
+      status: "in_progress"
+    });
+    const writerClient = fakePostgresClient({
+      auditLogRows: [],
+      customerSuccessPlanRows: [customerSuccessPlanOperationalRow()],
+      latestAuditHashRows: [{ hash: "previous_launch_approval_hardening_hash" }],
+      launchEvidenceOperationalRows: [],
+      launchEvidenceTenantProfileRows: [initialTenantRow],
+      launchReadinessApprovalRows: [approvalRow],
+      launchReadinessChecklistRows: [
+        snapshotImplementationChecklistOperationalRow(),
+        blockedChecklistRow
+      ],
+      launchReadinessReviewTaskRows: [reviewTaskRow],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      launchWorkOrderRows: [completedLaunchRemediationWorkOrderRow()],
+      procurementAuditRows: [],
+      procurementIdentityCountRows: [
+        {
+          active_sessions: 3,
+          active_students: 420,
+          active_teachers: 20,
+          completed_access_reviews: 1,
+          deprovisioned_teachers: 0,
+          revoked_sessions: 1
+        }
+      ],
+      procurementOperationalRows: [],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })],
+      tenantLaunchActivationUpdateRows: [activeTenantRow],
+      tenantPlanRows: [
+        {
+          billing_status: "trialing",
+          external_key: "tenant_northview",
+          id: expectedTenantUuid,
+          plan: "school",
+          settings: {
+            billingEmail: "billing@northview.edu",
+            renewalAt: "2026-12-31T00:00:00.000Z",
+            seatLimit: 25,
+            studentLimit: 500
+          },
+          updated_at: new Date("2026-06-25T09:00:00.000Z")
+        }
+      ],
+      tenantPlanUsageRows: [
+        {
+          students_used: 420,
+          teacher_seats_used: 20
+        }
+      ]
+    });
+    const snapshotClient = fakePostgresClient(snapshotResponseRows(sessionProof));
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-approval-hardening", {
+        body: JSON.stringify({
+          acknowledgeCriticalRisks: true,
+          acknowledgeWarnings: true,
+          note: "Finalize launch approval evidence."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-launch-approval-hardening",
+          "X-Digentra-Request-Id": "req_launch_approval_hardening_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchApprovalHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        approvedApprovalIds: string[];
+        billingActivated: boolean;
+        completedChecklistItemIds: string[];
+        completedReviewTaskIds: string[];
+        launchEvidence: {
+          launchReadiness: { ready: boolean };
+          launchStatus: string;
+          ownerSignOff: { note?: string; status: string };
+        };
+        ownerSignedOff: boolean;
+        procurementReadiness: Record<string, unknown>;
+        snapshot: { tenant: { id: string } };
+        tenantActivated: boolean;
+        trustEvidence: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const operationalWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditActions = writerCalls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
+      .map((call) => call.values?.[5]);
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.result.completedChecklistItemIds).toEqual(["impl_lms_launch_approval"]);
+    expect(body.result.approvedApprovalIds).toEqual([approvalId]);
+    expect(body.result.completedReviewTaskIds).toEqual([reviewTaskId]);
+    expect(body.result.billingActivated).toBe(true);
+    expect(body.result.tenantActivated).toBe(true);
+    expect(body.result.ownerSignedOff).toBe(true);
+    expect(body.result.launchEvidence).toMatchObject({
+      launchReadiness: {
+        ready: true
+      },
+      launchStatus: "signed_off",
+      ownerSignOff: {
+        note: "Finalize launch approval evidence.",
+        status: "signed_off"
+      }
+    });
+    expect(body.result.procurementReadiness).toMatchObject({
+      tenantId: "tenant_northview"
+    });
+    expect(body.result.trustEvidence).toMatchObject({
+      tenantId: "tenant_northview"
+    });
+    expect(body.result.snapshot).toMatchObject({
+      tenant: {
+        id: "tenant_northview"
+      }
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      1,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      2,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(writerCalls[0]).toEqual({
+      text: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+      values: undefined
+    });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerSql).toContain("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(writerSql.some((statement) =>
+      statement.includes("record_type = 'implementation_checklist_item'") &&
+      statement.includes("FOR UPDATE")
+    )).toBe(true);
+    expect(writerSql.some((statement) =>
+      statement.includes("UPDATE enterprise_tenants") &&
+      statement.includes("billing_status = $3")
+    )).toBe(true);
+    expect(writerSql.some((statement) =>
+      statement.includes("UPDATE enterprise_tenants") &&
+      statement.includes("SET status = 'active'")
+    )).toBe(true);
+    expect(writerSql.some((statement) =>
+      statement.includes("record_type = 'customer_success_plan'") &&
+      statement.includes("FOR UPDATE")
+    )).toBe(true);
+    expect(operationalWrites.map((call) => call.values?.[3])).toEqual([
+      "implementation_checklist_item",
+      "launch_readiness",
+      "approval_request",
+      "review_task",
+      "admin_notification",
+      "customer_success_plan"
+    ]);
+    expect(operationalWrites[0]?.values?.[15]).toMatchObject({
+      completedAt: now,
+      id: "impl_lms_launch_approval",
+      status: "completed",
+      updatedAt: now
+    });
+    expect(operationalWrites[1]?.values?.[15]).toMatchObject({
+      ready: true,
+      tenantId: "tenant_northview"
+    });
+    expect(operationalWrites[5]?.values?.[15]).toMatchObject({
+      lifecycleStage: "adoption",
+      tenantId: "tenant_northview",
+      updatedAt: now
+    });
+    expect(auditActions).toEqual([
+      "implementation.step.updated",
+      "review.task.completed",
+      "approval.status.updated",
+      "billing.plan.updated",
+      "launch.readiness.hardened",
+      "tenant.launch.activated",
+      "tenant.launch.signed_off",
+      "launch.approval.hardened"
+    ]);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker launch approval hardening when persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const initialTenantRow = {
+      billing_status: "active",
+      external_key: "tenant_northview",
+      name: "Northview District",
+      settings: {},
+      status: "implementation"
+    };
+    const fakeClient = fakePostgresClient({
+      auditLogRows: [],
+      customerSuccessPlanRows: [customerSuccessPlanOperationalRow()],
+      failTenantLaunchSignOffCustomerSuccessPlanUpsert: true,
+      latestAuditHashRows: [{ hash: "previous_launch_approval_failure_hash" }],
+      launchEvidenceOperationalRows: [],
+      launchEvidenceTenantProfileRows: [initialTenantRow],
+      launchReadinessChecklistRows: [snapshotImplementationChecklistOperationalRow()],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      launchWorkOrderRows: [completedLaunchRemediationWorkOrderRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })],
+      tenantLaunchActivationUpdateRows: [
+        {
+          ...initialTenantRow,
+          status: "active"
+        }
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T19:05:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-approval-hardening", {
+        body: JSON.stringify({
+          activateBilling: false,
+          acknowledgeCriticalRisks: true,
+          acknowledgeWarnings: true
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_launch_approval_hardening_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchApprovalHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "launch_approval_hardening_unavailable",
+      requestId: "req_launch_approval_hardening_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) =>
+      statement.includes("INSERT INTO enterprise_operational_records") &&
+      statement.includes("record_type")
+    )).toBe(true);
     expect(createPostgresClient).toHaveBeenCalledTimes(1);
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });

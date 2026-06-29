@@ -933,3 +933,29 @@ existing snapshot-bearing response only after commit. Persistence, malformed
 authority, evidence-read, or rollback failures do not fall back to JSON or leak
 Hyperdrive connection strings/session material. The current local contract
 reports 10 remaining write routes after this migration.
+
+## Launch Approval Hardening Worker Write Model
+
+`POST /api/enterprise/implementation/launch-approval-hardening` is implemented
+in the API Worker behind
+`ENABLE_WORKER_LAUNCH_APPROVAL_HARDENING_WRITE_MODEL=false`. Keep the flag
+disabled in production until protected deployment evidence, live Hyperdrive
+evidence, and live edge/session authority evidence are captured for the API
+Worker target.
+
+The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data Hyperdrive
+query caching, validates PostgreSQL session authority, requires
+`implementation.manage`, validates bounded launch-approval JSON before opening
+PostgreSQL, rejects secret-looking payload fields, and sets tenant RLS context
+inside one serializable transaction. It completes required launch checklist
+items, writes a fresh `launch_readiness` operational record, approves pending
+approval requests, completes linked review tasks, resolves review
+notifications, optionally activates billing, activates the tenant only after the
+readiness/risk gates pass, signs off owner launch approval by moving the
+customer-success plan to adoption, appends sealed launch-readiness,
+tenant-activation, owner-sign-off, and `launch.approval.hardened` audit
+evidence, builds procurement/trust evidence from PostgreSQL before commit, and
+returns the existing snapshot-bearing response only after commit. Persistence,
+malformed authority, gate, evidence-read, or rollback failures do not fall back
+to JSON or leak Hyperdrive connection strings/session material. The current
+local contract reports 9 remaining write routes after this migration.
