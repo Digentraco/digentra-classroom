@@ -6,7 +6,9 @@ API contract used by the Cloudflare-fronted web app.
 
 ## App Identity
 
-- `app.json` owns the public Expo app identity.
+- `app.json` owns the baseline Expo app identity.
+- `app.config.js` resolves the build-profile-specific native identity before
+  EAS creates an artifact.
 - iOS uses `com.digentra.classroom` as `ios.bundleIdentifier`.
 - Android uses `com.digentra.classroom` as `android.package`.
 - `runtimeVersion.policy=appVersion` ties native runtime compatibility to the
@@ -15,6 +17,23 @@ API contract used by the Cloudflare-fronted web app.
   does not add custom non-exempt encryption.
 - `android.permissions=[]` keeps native permissions explicit and minimal unless
   a feature genuinely needs more.
+
+## Preview and Production Identity Isolation
+
+Preview and production builds must never share deep-link, native application, or
+session-keychain identity:
+
+- production uses `EXPO_PUBLIC_MOBILE_APP_VARIANT=production`,
+  `digentraclassroom`, `com.digentra.classroom`, and
+  `digentra.enterprise.session.production.v1`.
+- preview uses `EXPO_PUBLIC_MOBILE_APP_VARIANT=preview`,
+  `digentraclassroompreview`, `com.digentra.classroom.preview`, and
+  `digentra.enterprise.session.preview.v1`.
+- `EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE` must match the active app
+  variant. Production builds fail closed if they are configured with the preview
+  keychain service.
+- EAS profile env, Expo native config, runtime app config, and release evidence
+  must agree on the same variant.
 
 ## EAS Profiles
 
@@ -72,8 +91,9 @@ secrets:
 - The plugin keeps `configureAndroidBackup=true`, so SecureStore material is
   excluded from Android Auto Backup by the generated native configuration.
 - The runtime stores session id and bearer session token in SecureStore on
-  native platforms, using a dedicated `digentra.enterprise.session.v1`
-  keychain service.
+  native platforms, using a build-profile-specific keychain service:
+  `digentra.enterprise.session.production.v1` for production and
+  `digentra.enterprise.session.preview.v1` for preview.
 - Runtime session ids and bearer session tokens must pass the bounded
   header-safe allow-list before native persistence, SecureStore restore, or
   `x-digentra-session-*` header emission.
@@ -164,8 +184,11 @@ Every App Store or Play promotion must attach release evidence:
 
 - EAS build id
 - Git commit SHA
+- mobile app variant
+- app scheme
 - iOS bundle identifier
 - Android package name
+- secure storage keychain service
 - App Store Connect build number
 - Play Console version code
 - release channel
@@ -187,8 +210,11 @@ The JSON artifact must stay under `work/`, use schema
 
 - `easBuildId`
 - `gitCommitSha`
+- `appIdentity.mobileAppVariant=production`
+- `appIdentity.appScheme=digentraclassroom`
 - `appIdentity.iosBundleIdentifier=com.digentra.classroom`
 - `appIdentity.androidPackage=com.digentra.classroom`
+- `appIdentity.secureStoreKeychainService=digentra.enterprise.session.production.v1`
 - `appStoreConnectBuildNumber`
 - `playConsoleVersionCode`
 - `releaseChannel=production`

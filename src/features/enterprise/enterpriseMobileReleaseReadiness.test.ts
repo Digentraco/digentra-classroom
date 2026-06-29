@@ -4,11 +4,25 @@ import { buildEnterpriseMobileReleaseReadiness } from "./enterpriseMobileRelease
 const productionEvidence = {
   androidPackage: "com.digentra.classroom",
   androidVersionCode: 12,
+  appScheme: "digentraclassroom",
   buildProfile: "production" as const,
   channel: "production",
   iosBuildNumber: "12",
   iosBundleIdentifier: "com.digentra.classroom",
-  runtimeVersionPolicy: "appVersion"
+  mobileAppVariant: "production" as const,
+  runtimeVersionPolicy: "appVersion",
+  secureStoreKeychainService: "digentra.enterprise.session.production.v1"
+};
+
+const previewEvidence = {
+  ...productionEvidence,
+  androidPackage: "com.digentra.classroom.preview",
+  appScheme: "digentraclassroompreview",
+  buildProfile: "preview" as const,
+  channel: "preview",
+  iosBundleIdentifier: "com.digentra.classroom.preview",
+  mobileAppVariant: "preview" as const,
+  secureStoreKeychainService: "digentra.enterprise.session.preview.v1"
 };
 
 describe("enterprise mobile release readiness", () => {
@@ -90,8 +104,11 @@ describe("enterprise mobile release readiness", () => {
 	      expect.arrayContaining([
 	        "EAS build id",
         "Git commit SHA",
+        "mobile app variant",
+        "app scheme",
         "App Store Connect build number",
         "Play Console version code",
+        "secure storage keychain service",
         "signed artifact checksum",
         "network transport policy review",
         "native secure session storage review",
@@ -101,6 +118,9 @@ describe("enterprise mobile release readiness", () => {
 	    );
 	    expect(readiness.releaseEvidence).toMatchObject({
 	      machineReadableManifestRequired: true,
+      appScheme: "digentraclassroom",
+      mobileAppVariant: "production",
+      secureStoreKeychainService: "digentra.enterprise.session.production.v1",
 	      storeReleaseEvidenceSchema: "digentra-mobile-store-release-evidence-v1"
 	    });
 	    expect(readiness.releaseEvidence.storeReleaseEvidenceSchema).toBe(
@@ -185,16 +205,46 @@ describe("enterprise mobile release readiness", () => {
 	        requirePostgresEnterpriseSessionAuth: true,
 	        requireSignedEnterpriseSession: true,
 	        requireTenantHeader: true
-	      },
-      {
-        ...productionEvidence,
-        buildProfile: "preview",
-        channel: "preview"
-      }
+      },
+      previewEvidence
     );
 
     expect(readiness.ready).toBe(true);
     expect(readiness.authPolicy.demoSessionAllowed).toBe(true);
     expect(readiness.authPolicy.publicIdentityAllowed).toBe(true);
+  });
+
+  it("rejects production mobile releases that reuse preview identity", () => {
+    const readiness = buildEnterpriseMobileReleaseReadiness(
+      {
+        apiBaseUrl: "https://api.digentra.com",
+        appEnv: "production",
+        requireEnterpriseSsoJwt: true,
+        requireEnterpriseSsoJwtTenantClaim: true,
+        requireEnterpriseSession: true,
+        requirePostgresEnterpriseSessionAuth: true,
+        requireSignedEnterpriseSession: true,
+        requireTenantHeader: true
+      },
+      {
+        ...productionEvidence,
+        androidPackage: "com.digentra.classroom.preview",
+        appScheme: "digentraclassroompreview",
+        iosBundleIdentifier: "com.digentra.classroom.preview",
+        mobileAppVariant: "preview",
+        secureStoreKeychainService: "digentra.enterprise.session.preview.v1"
+      }
+    );
+
+    expect(readiness.ready).toBe(false);
+    expect(readiness.violations).toEqual(
+      expect.arrayContaining([
+        "mobile_app_variant_must_match_build_profile",
+        "mobile_app_scheme_must_match_build_profile",
+        "mobile_ios_bundle_identifier_must_match_build_profile",
+        "mobile_android_package_must_match_build_profile",
+        "mobile_keychain_service_must_match_build_profile"
+      ])
+    );
   });
 });

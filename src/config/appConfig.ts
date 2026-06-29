@@ -12,6 +12,81 @@ const productionBuildSignals = [
   .filter(Boolean);
 const isProductionBuild = productionBuildSignals.includes("production");
 export const IS_ENTERPRISE_PRODUCTION_BUILD = isProductionBuild;
+type EnterpriseMobileAppVariant = "development" | "preview" | "production";
+
+const enterpriseSessionKeychainServiceByVariant: Record<
+  EnterpriseMobileAppVariant,
+  string
+> = {
+  development: "digentra.enterprise.session.development.v1",
+  preview: "digentra.enterprise.session.preview.v1",
+  production: "digentra.enterprise.session.production.v1"
+};
+
+function normalizeEnterpriseMobileAppVariant(
+  value: string | undefined
+): EnterpriseMobileAppVariant | "" {
+  const normalizedValue = value?.trim().toLowerCase() ?? "";
+
+  if (normalizedValue === "production") {
+    return "production";
+  }
+
+  if (["preview", "staging"].includes(normalizedValue)) {
+    return "preview";
+  }
+
+  if (["development", "dev", "test"].includes(normalizedValue)) {
+    return "development";
+  }
+
+  return "";
+}
+
+function resolveEnterpriseMobileAppVariant(): EnterpriseMobileAppVariant {
+  const variant =
+    normalizeEnterpriseMobileAppVariant(process.env.EXPO_PUBLIC_MOBILE_APP_VARIANT) ||
+    normalizeEnterpriseMobileAppVariant(process.env.EAS_BUILD_PROFILE) ||
+    normalizeEnterpriseMobileAppVariant(process.env.APP_ENV) ||
+    (isProductionBuild ? "production" : "development");
+
+  if (isProductionBuild && variant !== "production") {
+    throw new Error(
+      "Enterprise production mobile build must use the production mobile app variant."
+    );
+  }
+
+  return variant;
+}
+
+export const ENTERPRISE_MOBILE_APP_VARIANT = resolveEnterpriseMobileAppVariant();
+
+function normalizeEnterpriseSessionKeychainService(value: string | undefined) {
+  const expectedService =
+    enterpriseSessionKeychainServiceByVariant[ENTERPRISE_MOBILE_APP_VARIANT];
+  const normalizedValue = value?.trim() || expectedService;
+
+  if (
+    !/^digentra\.enterprise\.session\.(development|preview|production)\.v1$/.test(
+      normalizedValue
+    )
+  ) {
+    throw new Error("Enterprise session keychain service must use the approved Digentra namespace.");
+  }
+
+  if (normalizedValue !== expectedService) {
+    throw new Error(
+      "Enterprise session keychain service must match the active mobile app variant."
+    );
+  }
+
+  return normalizedValue;
+}
+
+export const ENTERPRISE_SESSION_KEYCHAIN_SERVICE =
+  normalizeEnterpriseSessionKeychainService(
+    process.env.EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE
+  );
 const browserLocation = typeof window !== "undefined" ? window.location : undefined;
 const localWebPreviewHost = Boolean(
   browserLocation &&

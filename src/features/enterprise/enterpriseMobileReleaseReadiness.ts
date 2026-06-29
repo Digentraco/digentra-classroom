@@ -15,11 +15,14 @@ export interface EnterpriseMobileRuntimeConfig {
 export interface EnterpriseMobileReleaseEvidenceInput {
   androidPackage: string;
   androidVersionCode: number;
+  appScheme: string;
   buildProfile: "preview" | "production";
   channel: string;
   iosBundleIdentifier: string;
   iosBuildNumber: string;
+  mobileAppVariant: "preview" | "production";
   runtimeVersionPolicy: string;
+  secureStoreKeychainService: string;
 }
 
 export interface EnterpriseMobileReleaseReadiness {
@@ -54,13 +57,16 @@ export interface EnterpriseMobileReleaseReadiness {
   releaseEvidence: {
     androidPackage: string;
     androidVersionCode: number;
+    appScheme: string;
     buildProfile: string;
     channel: string;
 	  iosBuildNumber: string;
 	  iosBundleIdentifier: string;
 	  machineReadableManifestRequired: boolean;
+    mobileAppVariant: string;
 	  requiredEvidence: string[];
 	  runtimeVersionPolicy: string;
+    secureStoreKeychainService: string;
 	  storeReleaseEvidenceSchema: string;
 	};
   storagePolicy: {
@@ -102,8 +108,11 @@ const safeFailureStates = [
 const requiredStoreEvidence = [
   "EAS build id",
   "Git commit SHA",
+  "mobile app variant",
+  "app scheme",
   "iOS bundle identifier",
   "Android package name",
+  "secure storage keychain service",
   "App Store Connect build number",
   "Play Console version code",
   "release channel",
@@ -125,6 +134,22 @@ const highRiskRecoveryStates = [
   "privileged_session_anomaly_requires_owner_review",
   "runtime_session_cleared_before_reauth"
 ];
+const mobileIdentityByBuildProfile = {
+  preview: {
+    androidPackage: "com.digentra.classroom.preview",
+    appScheme: "digentraclassroompreview",
+    iosBundleIdentifier: "com.digentra.classroom.preview",
+    mobileAppVariant: "preview",
+    secureStoreKeychainService: "digentra.enterprise.session.preview.v1"
+  },
+  production: {
+    androidPackage: "com.digentra.classroom",
+    appScheme: "digentraclassroom",
+    iosBundleIdentifier: "com.digentra.classroom",
+    mobileAppVariant: "production",
+    secureStoreKeychainService: "digentra.enterprise.session.production.v1"
+  }
+} as const;
 
 function isHttpsUrl(value: string) {
   try {
@@ -218,6 +243,31 @@ export function buildEnterpriseMobileReleaseReadiness(
     violations.push("production_build_profile_must_use_production_channel");
   }
 
+  const expectedMobileIdentity = mobileIdentityByBuildProfile[evidence.buildProfile];
+
+  if (evidence.mobileAppVariant !== expectedMobileIdentity.mobileAppVariant) {
+    violations.push("mobile_app_variant_must_match_build_profile");
+  }
+
+  if (evidence.appScheme !== expectedMobileIdentity.appScheme) {
+    violations.push("mobile_app_scheme_must_match_build_profile");
+  }
+
+  if (evidence.iosBundleIdentifier !== expectedMobileIdentity.iosBundleIdentifier) {
+    violations.push("mobile_ios_bundle_identifier_must_match_build_profile");
+  }
+
+  if (evidence.androidPackage !== expectedMobileIdentity.androidPackage) {
+    violations.push("mobile_android_package_must_match_build_profile");
+  }
+
+  if (
+    evidence.secureStoreKeychainService !==
+    expectedMobileIdentity.secureStoreKeychainService
+  ) {
+    violations.push("mobile_keychain_service_must_match_build_profile");
+  }
+
   if (evidence.runtimeVersionPolicy !== "appVersion") {
     violations.push("runtime_version_policy_must_follow_app_version");
   }
@@ -258,13 +308,16 @@ export function buildEnterpriseMobileReleaseReadiness(
     releaseEvidence: {
       androidPackage: evidence.androidPackage,
       androidVersionCode: evidence.androidVersionCode,
+      appScheme: evidence.appScheme,
       buildProfile: evidence.buildProfile,
       channel: evidence.channel,
 	      iosBuildNumber: evidence.iosBuildNumber,
 	      iosBundleIdentifier: evidence.iosBundleIdentifier,
 	      machineReadableManifestRequired: true,
+      mobileAppVariant: evidence.mobileAppVariant,
 	      requiredEvidence: requiredStoreEvidence,
 	      runtimeVersionPolicy: evidence.runtimeVersionPolicy,
+      secureStoreKeychainService: evidence.secureStoreKeychainService,
 	      storeReleaseEvidenceSchema
 	    },
     storagePolicy: {

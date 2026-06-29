@@ -5,7 +5,12 @@ const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "wi
 const originalDocumentDescriptor = Object.getOwnPropertyDescriptor(globalThis, "document");
 const originalNodeEnv = process.env.NODE_ENV;
 const originalExpoPublicApiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL;
+const originalExpoPublicMobileAppVariant = process.env.EXPO_PUBLIC_MOBILE_APP_VARIANT;
+const originalExpoPublicSessionKeychainService =
+  process.env.EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE;
 const originalExpoPublicSsoHandoffUrl = process.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL;
+const developmentSessionKeychainService = "digentra.enterprise.session.development.v1";
+const productionSessionKeychainService = "digentra.enterprise.session.production.v1";
 
 function createSecureStoreMock(initial: Record<string, string> = {}) {
   const storage = new Map(Object.entries(initial));
@@ -80,7 +85,10 @@ function restoreDocument() {
 function enableProductionRuntimeConfig() {
   process.env.NODE_ENV = "production";
   process.env.EXPO_PUBLIC_API_BASE_URL = "https://api.classroom.digentra.co";
+  process.env.EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE =
+    productionSessionKeychainService;
   process.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL = "https://sso.classroom.digentra.co/start";
+  process.env.EXPO_PUBLIC_MOBILE_APP_VARIANT = "production";
 }
 
 describe("enterprise API runtime", () => {
@@ -96,6 +104,17 @@ describe("enterprise API runtime", () => {
       delete process.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL;
     } else {
       process.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL = originalExpoPublicSsoHandoffUrl;
+    }
+    if (originalExpoPublicMobileAppVariant === undefined) {
+      delete process.env.EXPO_PUBLIC_MOBILE_APP_VARIANT;
+    } else {
+      process.env.EXPO_PUBLIC_MOBILE_APP_VARIANT = originalExpoPublicMobileAppVariant;
+    }
+    if (originalExpoPublicSessionKeychainService === undefined) {
+      delete process.env.EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE;
+    } else {
+      process.env.EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE =
+        originalExpoPublicSessionKeychainService;
     }
     restoreWindow();
     restoreDocument();
@@ -462,13 +481,13 @@ describe("enterprise API runtime", () => {
     expect(secureStore.deleteItemAsync).toHaveBeenCalledWith(
       "digentra.enterprise.sessionId",
       expect.objectContaining({
-        keychainService: "digentra.enterprise.session.v1"
+        keychainService: developmentSessionKeychainService
       })
     );
     expect(secureStore.deleteItemAsync).toHaveBeenCalledWith(
       "digentra.enterprise.sessionToken",
       expect.objectContaining({
-        keychainService: "digentra.enterprise.session.v1"
+        keychainService: developmentSessionKeychainService
       })
     );
   });
@@ -519,7 +538,7 @@ describe("enterprise API runtime", () => {
       "token_secure_store",
       expect.objectContaining({
         keychainAccessible: "WHEN_UNLOCKED_THIS_DEVICE_ONLY",
-        keychainService: "digentra.enterprise.session.v1"
+        keychainService: developmentSessionKeychainService
       })
     );
   });
@@ -548,7 +567,7 @@ describe("enterprise API runtime", () => {
     expect(secureStore.getItemAsync).toHaveBeenCalledWith(
       "digentra.enterprise.sessionToken",
       expect.objectContaining({
-        keychainService: "digentra.enterprise.session.v1"
+        keychainService: developmentSessionKeychainService
       })
     );
   });
@@ -580,13 +599,13 @@ describe("enterprise API runtime", () => {
     expect(secureStore.deleteItemAsync).toHaveBeenCalledWith(
       "digentra.enterprise.sessionId",
       expect.objectContaining({
-        keychainService: "digentra.enterprise.session.v1"
+        keychainService: developmentSessionKeychainService
       })
     );
     expect(secureStore.deleteItemAsync).toHaveBeenCalledWith(
       "digentra.enterprise.sessionToken",
       expect.objectContaining({
-        keychainService: "digentra.enterprise.session.v1"
+        keychainService: developmentSessionKeychainService
       })
     );
   });
@@ -628,7 +647,7 @@ describe("enterprise API runtime", () => {
     expect(secureStore.deleteItemAsync).toHaveBeenCalledWith(
       "digentra.enterprise.sessionToken",
       expect.objectContaining({
-        keychainService: "digentra.enterprise.session.v1"
+        keychainService: productionSessionKeychainService
       })
     );
   });

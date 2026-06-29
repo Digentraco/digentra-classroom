@@ -2,6 +2,7 @@ import {
   API_BASE_URL,
   ENTERPRISE_ACTOR_ID,
   ENTERPRISE_SESSION_ID,
+  ENTERPRISE_SESSION_KEYCHAIN_SERVICE,
   ENTERPRISE_TENANT_ID
 } from "@/config/appConfig";
 import {
@@ -18,7 +19,6 @@ export {
 const runtimeEnterpriseSessionStorageKey = "digentra.enterprise.sessionId";
 const runtimeEnterpriseSessionTokenStorageKey = "digentra.enterprise.sessionToken";
 const runtimeEnterpriseActorStorageKey = "digentra.enterprise.actorId";
-const enterpriseSecureSessionKeychainService = "digentra.enterprise.session.v1";
 const enterpriseHeaderValuePattern = /^[A-Za-z0-9._~+:/=-]+$/;
 
 type EnterpriseSecureSessionStorageOptions = {
@@ -180,7 +180,7 @@ function enterpriseSecureSessionStorageOptions(
 ): EnterpriseSecureSessionStorageOptions {
   return {
     keychainAccessible: storage.WHEN_UNLOCKED_THIS_DEVICE_ONLY ?? storage.WHEN_UNLOCKED,
-    keychainService: enterpriseSecureSessionKeychainService
+    keychainService: ENTERPRISE_SESSION_KEYCHAIN_SERVICE
   };
 }
 

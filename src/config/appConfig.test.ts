@@ -12,6 +12,9 @@ async function loadAppConfig(env: Record<string, string>) {
 
 const productionApiBaseUrl = "https://api.classroom.digentra.co";
 const productionSsoHandoffUrl = "https://sso.classroom.digentra.co/start";
+const developmentSessionKeychainService = "digentra.enterprise.session.development.v1";
+const previewSessionKeychainService = "digentra.enterprise.session.preview.v1";
+const productionSessionKeychainService = "digentra.enterprise.session.production.v1";
 
 describe("app config", () => {
   afterEach(() => {
@@ -29,6 +32,10 @@ describe("app config", () => {
     });
 
     expect(config.API_BASE_URL).toBe("http://127.0.0.1:8787");
+    expect(config.ENTERPRISE_MOBILE_APP_VARIANT).toBe("development");
+    expect(config.ENTERPRISE_SESSION_KEYCHAIN_SERVICE).toBe(
+      developmentSessionKeychainService
+    );
     expect(config.ENTERPRISE_TENANT_ID).toBe("tenant_northview");
     expect(config.ENTERPRISE_ACTOR_ID).toBe("user_001");
   });
@@ -44,8 +51,50 @@ describe("app config", () => {
 
     expect(config.API_BASE_URL).toBe(productionApiBaseUrl);
     expect(config.ENTERPRISE_SSO_HANDOFF_URL).toBe(productionSsoHandoffUrl);
+    expect(config.ENTERPRISE_MOBILE_APP_VARIANT).toBe("production");
+    expect(config.ENTERPRISE_SESSION_KEYCHAIN_SERVICE).toBe(
+      productionSessionKeychainService
+    );
     expect(config.ENTERPRISE_TENANT_ID).toBe("");
     expect(config.ENTERPRISE_ACTOR_ID).toBe("");
+  });
+
+  it("keeps preview mobile builds on a separate app variant and keychain service", async () => {
+    const config = await loadAppConfig({
+      APP_ENV: "staging",
+      EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE: previewSessionKeychainService,
+      EXPO_PUBLIC_MOBILE_APP_VARIANT: "preview",
+      NODE_ENV: "test"
+    });
+
+    expect(config.ENTERPRISE_MOBILE_APP_VARIANT).toBe("preview");
+    expect(config.ENTERPRISE_SESSION_KEYCHAIN_SERVICE).toBe(
+      previewSessionKeychainService
+    );
+  });
+
+  it("fails closed when production mobile builds use preview identity", async () => {
+    await expect(
+      loadAppConfig({
+        APP_ENV: "production",
+        EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+        EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE: previewSessionKeychainService,
+        EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: productionSsoHandoffUrl,
+        EXPO_PUBLIC_MOBILE_APP_VARIANT: "preview",
+        NODE_ENV: "test"
+      })
+    ).rejects.toThrow("production mobile app variant");
+  });
+
+  it("fails closed when the keychain service does not match the active mobile app variant", async () => {
+    await expect(
+      loadAppConfig({
+        APP_ENV: "staging",
+        EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE: productionSessionKeychainService,
+        EXPO_PUBLIC_MOBILE_APP_VARIANT: "preview",
+        NODE_ENV: "test"
+      })
+    ).rejects.toThrow("keychain service must match");
   });
 
   it("uses explicit production API and enterprise identifiers when provided", async () => {

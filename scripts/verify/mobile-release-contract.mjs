@@ -1,9 +1,12 @@
 import fs from "node:fs/promises";
 import { spawnSync } from "node:child_process";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const rootDir = process.cwd();
+const require = createRequire(import.meta.url);
+const appConfigJsPath = path.join(rootDir, "app.config.js");
 const appJsonPath = path.join(rootDir, "app.json");
 const easJsonPath = path.join(rootDir, "eas.json");
 const packageJsonPath = path.join(rootDir, "package.json");
@@ -53,6 +56,9 @@ const defaultStoreReleaseEvidencePath = path.join(
 const storeReleaseEvidenceSchema = "digentra-mobile-store-release-evidence-v1";
 const defaultExpectedAppIdentity = {
   androidPackage: "com.digentra.classroom",
+  appScheme: "digentraclassroom",
+  mobileAppVariant: "production",
+  secureStoreKeychainService: "digentra.enterprise.session.production.v1",
   iosBundleIdentifier: "com.digentra.classroom"
 };
 const mobileReleaseBehaviorTestFiles = [
@@ -154,23 +160,44 @@ function isReverseDnsIdentifier(value) {
   return /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){2,}$/.test(String(value ?? ""));
 }
 
+function isMobileAppScheme(value) {
+  return /^[a-z][a-z0-9+.-]*$/u.test(String(value ?? ""));
+}
+
 function expectedMobileAppIdentity(options = {}) {
   return {
     androidPackage:
       options.expectedAndroidPackage ??
       options.appIdentity?.androidPackage ??
       defaultExpectedAppIdentity.androidPackage,
+    appScheme:
+      options.expectedAppScheme ??
+      options.appIdentity?.appScheme ??
+      defaultExpectedAppIdentity.appScheme,
     iosBundleIdentifier:
       options.expectedIosBundleIdentifier ??
       options.appIdentity?.iosBundleIdentifier ??
-      defaultExpectedAppIdentity.iosBundleIdentifier
+      defaultExpectedAppIdentity.iosBundleIdentifier,
+    mobileAppVariant:
+      options.expectedMobileAppVariant ??
+      options.appIdentity?.mobileAppVariant ??
+      defaultExpectedAppIdentity.mobileAppVariant,
+    secureStoreKeychainService:
+      options.expectedSecureStoreKeychainService ??
+      options.appIdentity?.secureStoreKeychainService ??
+      defaultExpectedAppIdentity.secureStoreKeychainService
   };
 }
 
 function appIdentityFromConfig(appConfig) {
+  const mobileIdentity = appConfig?.expo?.extra?.enterprise?.mobileIdentity ?? {};
+
   return {
     androidPackage: appConfig?.expo?.android?.package,
-    iosBundleIdentifier: appConfig?.expo?.ios?.bundleIdentifier
+    appScheme: mobileIdentity.appScheme ?? appConfig?.expo?.scheme,
+    iosBundleIdentifier: appConfig?.expo?.ios?.bundleIdentifier,
+    mobileAppVariant: mobileIdentity.variant,
+    secureStoreKeychainService: mobileIdentity.secureStoreKeychainService
   };
 }
 
@@ -344,6 +371,23 @@ export function validateMobileStoreReleaseEvidenceManifest(evidence, options = {
       violations.push("mobile_store_release_android_package_invalid");
     } else if (evidence.appIdentity.androidPackage !== expectedIdentity.androidPackage) {
       violations.push("mobile_store_release_android_package_mismatch");
+    }
+
+    if (!isMobileAppScheme(evidence.appIdentity.appScheme)) {
+      violations.push("mobile_store_release_app_scheme_invalid");
+    } else if (evidence.appIdentity.appScheme !== expectedIdentity.appScheme) {
+      violations.push("mobile_store_release_app_scheme_mismatch");
+    }
+
+    if (evidence.appIdentity.mobileAppVariant !== expectedIdentity.mobileAppVariant) {
+      violations.push("mobile_store_release_mobile_app_variant_mismatch");
+    }
+
+    if (
+      evidence.appIdentity.secureStoreKeychainService !==
+      expectedIdentity.secureStoreKeychainService
+    ) {
+      violations.push("mobile_store_release_keychain_service_mismatch");
     }
   }
 
@@ -817,6 +861,9 @@ function checkEasConfig(easConfig) {
 	    APP_ENV: "production",
 	    DEPLOYMENT_TARGET: "cloudflare",
 	    ENTERPRISE_STATE_BACKEND: "postgres",
+    EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE:
+      "digentra.enterprise.session.production.v1",
+    EXPO_PUBLIC_MOBILE_APP_VARIANT: "production",
 	    REQUIRE_ENTERPRISE_SSO_JWT: "true",
 	    REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM: "true",
 	    REQUIRE_ENTERPRISE_SESSION: "true",
@@ -857,6 +904,19 @@ function checkEasConfig(easConfig) {
     missing.push("build.preview.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL=non-placeholder-origin");
   }
 
+  if (preview.env?.EXPO_PUBLIC_MOBILE_APP_VARIANT !== "preview") {
+    missing.push("build.preview.env.EXPO_PUBLIC_MOBILE_APP_VARIANT=preview");
+  }
+
+  if (
+    preview.env?.EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE !==
+    "digentra.enterprise.session.preview.v1"
+  ) {
+    missing.push(
+      "build.preview.env.EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE=preview-keychain"
+    );
+  }
+
   if (missing.length || forbiddenEnv.length || forbiddenPublicIds.length) {
     return failed("mobile-eas-config", {
       forbiddenEnv,
@@ -869,6 +929,188 @@ function checkEasConfig(easConfig) {
     cliVersion: easConfig.cli.version,
     previewDistribution: preview.distribution,
     productionChannel: production.channel
+  });
+}
+
+function withTemporaryEnv(env, operation) {
+  const previousValues = new Map(
+    Object.keys(env).map((key) => [key, process.env[key]])
+  );
+
+  try {
+    for (const [key, value] of Object.entries(env)) {
+      process.env[key] = value;
+    }
+
+    return operation();
+  } finally {
+    for (const [key, value] of previousValues.entries()) {
+      if (value === undefined) {
+        delete process.env[key];
+      } else {
+        process.env[key] = value;
+      }
+    }
+  }
+}
+
+function resolveExpoConfigForProfile(buildExpoConfig, appConfig, profile) {
+  const env =
+    profile === "production"
+      ? {
+          APP_ENV: "production",
+          EAS_BUILD_PROFILE: "production",
+          EXPO_PUBLIC_APP_NAME: "Digentra Classroom",
+          EXPO_PUBLIC_MOBILE_APP_VARIANT: "production"
+        }
+      : {
+          APP_ENV: "staging",
+          EAS_BUILD_PROFILE: "preview",
+          EXPO_PUBLIC_APP_NAME: "Digentra Classroom Preview",
+          EXPO_PUBLIC_MOBILE_APP_VARIANT: "preview"
+        };
+
+  return withTemporaryEnv(env, () =>
+    buildExpoConfig({
+      config: appConfig.expo,
+      profile
+    })
+  );
+}
+
+function identityFromResolvedExpoConfig(config) {
+  const mobileIdentity = config?.extra?.enterprise?.mobileIdentity ?? {};
+
+  return {
+    androidPackage: config?.android?.package,
+    appScheme: config?.scheme,
+    iosBundleIdentifier: config?.ios?.bundleIdentifier,
+    mobileAppVariant: mobileIdentity.variant,
+    secureStoreKeychainService: mobileIdentity.secureStoreKeychainService
+  };
+}
+
+function assertResolvedIdentity(identity, expected, prefix, missing) {
+  for (const [key, value] of Object.entries(expected)) {
+    if (identity[key] !== value) {
+      missing.push(`${prefix}.${key}=${value}`);
+    }
+  }
+}
+
+function checkMobileIdentitySeparation(appConfigJsSource, appConfig, easConfig) {
+  const missing = [];
+
+  for (const fragment of [
+    "resolveMobileAppIdentity",
+    "digentraclassroompreview",
+    "com.digentra.classroom.preview",
+    "digentra.enterprise.session.preview.v1",
+    "digentra.enterprise.session.production.v1"
+  ]) {
+    if (!appConfigJsSource.includes(fragment)) {
+      missing.push(`app.config.js fragment: ${fragment}`);
+    }
+  }
+
+  let buildExpoConfig;
+
+  try {
+    const resolvedPath = require.resolve(appConfigJsPath);
+    delete require.cache[resolvedPath];
+    buildExpoConfig = require(appConfigJsPath);
+  } catch (error) {
+    return failed("mobile-identity-separation", {
+      error: error instanceof Error ? error.message : String(error),
+      missing
+    });
+  }
+
+  if (typeof buildExpoConfig !== "function") {
+    return failed("mobile-identity-separation", {
+      missing: [...missing, "app.config.js must export a config function"]
+    });
+  }
+
+  const productionIdentity = identityFromResolvedExpoConfig(
+    resolveExpoConfigForProfile(buildExpoConfig, appConfig, "production")
+  );
+  const previewIdentity = identityFromResolvedExpoConfig(
+    resolveExpoConfigForProfile(buildExpoConfig, appConfig, "preview")
+  );
+  const expectedProductionIdentity = {
+    androidPackage: "com.digentra.classroom",
+    appScheme: "digentraclassroom",
+    iosBundleIdentifier: "com.digentra.classroom",
+    mobileAppVariant: "production",
+    secureStoreKeychainService: "digentra.enterprise.session.production.v1"
+  };
+  const expectedPreviewIdentity = {
+    androidPackage: "com.digentra.classroom.preview",
+    appScheme: "digentraclassroompreview",
+    iosBundleIdentifier: "com.digentra.classroom.preview",
+    mobileAppVariant: "preview",
+    secureStoreKeychainService: "digentra.enterprise.session.preview.v1"
+  };
+
+  assertResolvedIdentity(
+    productionIdentity,
+    expectedProductionIdentity,
+    "production identity",
+    missing
+  );
+  assertResolvedIdentity(previewIdentity, expectedPreviewIdentity, "preview identity", missing);
+
+  for (const key of [
+    "androidPackage",
+    "appScheme",
+    "iosBundleIdentifier",
+    "secureStoreKeychainService"
+  ]) {
+    if (productionIdentity[key] === previewIdentity[key]) {
+      missing.push(`preview and production identity must not share ${key}`);
+    }
+  }
+
+  if (
+    easConfig.build?.production?.env?.EXPO_PUBLIC_MOBILE_APP_VARIANT !==
+    expectedProductionIdentity.mobileAppVariant
+  ) {
+    missing.push("eas production mobile app variant");
+  }
+
+  if (
+    easConfig.build?.preview?.env?.EXPO_PUBLIC_MOBILE_APP_VARIANT !==
+    expectedPreviewIdentity.mobileAppVariant
+  ) {
+    missing.push("eas preview mobile app variant");
+  }
+
+  if (
+    easConfig.build?.production?.env?.EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE !==
+    expectedProductionIdentity.secureStoreKeychainService
+  ) {
+    missing.push("eas production keychain service");
+  }
+
+  if (
+    easConfig.build?.preview?.env?.EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE !==
+    expectedPreviewIdentity.secureStoreKeychainService
+  ) {
+    missing.push("eas preview keychain service");
+  }
+
+  if (missing.length) {
+    return failed("mobile-identity-separation", {
+      missing,
+      previewIdentity,
+      productionIdentity
+    });
+  }
+
+  return passed("mobile-identity-separation", {
+    previewIdentity,
+    productionIdentity
   });
 }
 
@@ -890,8 +1132,14 @@ function checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource) {
   for (const fragment of [
     "eas.json",
     "app.json",
+    "app.config.js",
     "EXPO_PUBLIC_API_BASE_URL",
+    "EXPO_PUBLIC_MOBILE_APP_VARIANT",
+    "EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE",
     "EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL",
+    "Preview and Production Identity Isolation",
+    "digentraclassroompreview",
+    "com.digentra.classroom.preview",
     "Do not put server secrets",
     "Native Storage and Offline Data",
     "Native Secure Session Storage",
@@ -960,13 +1208,16 @@ function checkMobileRuntimeHardening(
 	    "policyExceptionExpiryReviewRequired: true",
 	    "privilegedAnomalyOwnerReviewRequired: true",
 	    "machineReadableManifestRequired: true",
-	    "storeReleaseEvidenceSchema"
+	    "storeReleaseEvidenceSchema",
+      "mobile_app_variant_must_match_build_profile",
+      "mobile_keychain_service_must_match_build_profile"
 	  ];
   const requiredReadinessTestFragments = [
     "requires secure storage, enterprise auth, safe network states, and store evidence",
     "rejects production mobile config with localhost",
     "rejects production mobile config with staging API origin leakage",
 	    "allows preview builds to use public demo identity only outside production",
+    "rejects production mobile releases that reuse preview identity",
     "high-risk session recovery runbook",
     "network transport policy review",
     "native secure session storage review",
@@ -979,7 +1230,8 @@ function checkMobileRuntimeHardening(
     "function safeEnterpriseHeaderValue(value: string): string",
     "const trimmedSessionId = safeEnterpriseHeaderValue(sessionId);",
     "const sessionIdHeader = safeEnterpriseHeaderValue(runtimeEnterpriseSessionId);",
-    "const sessionTokenHeader = safeEnterpriseHeaderValue(runtimeEnterpriseSessionToken);"
+    "const sessionTokenHeader = safeEnterpriseHeaderValue(runtimeEnterpriseSessionToken);",
+    "ENTERPRISE_SESSION_KEYCHAIN_SERVICE"
   ];
   const requiredApiRuntimeTestFragments = [
     "does not bootstrap demo sessions in production mobile releases",
@@ -1050,7 +1302,8 @@ function checkMobileRuntimeHardening(
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
-  const [
+    const [
+    appConfigJsSource,
     appJsonSource,
     easJsonSource,
     packageJsonSource,
@@ -1064,6 +1317,7 @@ async function main() {
     resourceHistoryStorageTestSource
   ] =
     await Promise.all([
+      fs.readFile(appConfigJsPath, "utf8"),
       fs.readFile(appJsonPath, "utf8"),
       fs.readFile(easJsonPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8"),
@@ -1083,6 +1337,7 @@ async function main() {
   const checks = [
     checkAppConfig(appConfig),
     checkEasConfig(easConfig),
+    checkMobileIdentitySeparation(appConfigJsSource, appConfig, easConfig),
     checkDocsAndAutomation(packageJson, readinessSource, mobileDocSource),
     checkMobileRuntimeHardening(
       mobileReadinessSource,

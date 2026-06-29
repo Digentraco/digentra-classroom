@@ -13,7 +13,10 @@ function validMobileStoreReleaseEvidence() {
     gitCommitSha: "a".repeat(40),
     appIdentity: {
       androidPackage: "com.digentra.classroom",
-      iosBundleIdentifier: "com.digentra.classroom"
+      appScheme: "digentraclassroom",
+      iosBundleIdentifier: "com.digentra.classroom",
+      mobileAppVariant: "production",
+      secureStoreKeychainService: "digentra.enterprise.session.production.v1"
     },
     highRiskSessionRecoveryRunbook: {
       path: "docs/enterprise-mobile-release.md",
@@ -152,7 +155,10 @@ describe("mobile store release evidence manifest", () => {
       ...validMobileStoreReleaseEvidence(),
       appIdentity: {
         androidPackage: "com.other.classroom",
-        iosBundleIdentifier: "com.other.classroom"
+        appScheme: "otherclassroom",
+        iosBundleIdentifier: "com.other.classroom",
+        mobileAppVariant: "preview",
+        secureStoreKeychainService: "digentra.enterprise.session.preview.v1"
       }
     };
 
@@ -167,7 +173,10 @@ describe("mobile store release evidence manifest", () => {
     expect(wrongValidation.violations).toEqual(
       expect.arrayContaining([
         "mobile_store_release_ios_bundle_identifier_mismatch",
-        "mobile_store_release_android_package_mismatch"
+        "mobile_store_release_android_package_mismatch",
+        "mobile_store_release_app_scheme_mismatch",
+        "mobile_store_release_mobile_app_variant_mismatch",
+        "mobile_store_release_keychain_service_mismatch"
       ])
     );
   });
