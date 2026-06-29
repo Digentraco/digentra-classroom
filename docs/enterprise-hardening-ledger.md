@@ -32,6 +32,42 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-29: Migrated the roster sync job upsert route into the
+  Cloudflare/Hono API Worker. `POST /api/enterprise/roster/sync-jobs` is
+  production-disabled by
+  `ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL=false`, refuses tenant-data
+  Hyperdrive cache, rejects missing tenant/Hyperdrive authority, non-JSON,
+  oversized, unknown-field, malformed id/source/mode/frequency/status,
+  unsafe-provider, unsafe roster-row, invalid email/role, and enabled-empty
+  sample payloads before PostgreSQL, validates the presented session token hash
+  against PostgreSQL `enterprise_sessions`, requires `roster.manage`, sets
+  tenant RLS context inside one PostgreSQL transaction, locks existing
+  `roster_sync_job` rows with `FOR UPDATE` during updates, writes the
+  digest-sealed `enterprise_operational_records` payload, appends sealed
+  `roster.sync.scheduled` audit evidence, commits before snapshot hydration,
+  and rolls back on persistence or malformed-authority failure without leaking
+  Hyperdrive connection strings, session material, or payload secrets.
+
+  The Cloudflare API Worker contract now also cross-checks the canonical
+  `enterpriseApiContract` route inventory against real non-test
+  `server/api/*.ts` Express source declarations, so stale contract coverage
+  cannot undercount remaining Worker migration work. Verification before docs
+  logging: focused `npx vitest run cloudflare/api-worker.test.ts -t "roster
+  sync job"` passed 5/5 with unrelated tests skipped; full `npx vitest run
+  cloudflare/api-worker.test.ts` passed 853/853; `npx tsc --noEmit --pretty
+  false --project tsconfig.json` passed; and `npm run
+  verify:cloudflare-api-worker -- --json` passed 7/7 with 141 canonical routes,
+  141 server-source routes, zero server/contract drift, 138 Worker
+  declarations, 141 effective Worker routes, 134 Express-equivalent routes
+  moved, 66 moved POST routes, and 7 missing write routes:
+  `POST /api/enterprise/adoption/readiness-hardening`, `POST
+  /api/enterprise/auth/accept-invitation`, `POST
+  /api/enterprise/auth/sso-session`, `POST
+  /api/enterprise/renewal/readiness-hardening`, `POST
+  /api/enterprise/roster/imports`, `POST
+  /api/enterprise/roster/sync-jobs/:id/run`, and `POST
+  /api/generate-resource`.
+
 - 2026-06-29: Migrated the LMS readiness hardening route into the
   Cloudflare/Hono API Worker. `POST /api/enterprise/lms/readiness-hardening` is
   production-disabled by

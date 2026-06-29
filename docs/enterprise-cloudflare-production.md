@@ -422,6 +422,10 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_ASSIGNMENT_DELIVERY_WRITE_MODEL=false`, and
 `ENABLE_WORKER_ASSIGNMENT_RUBRIC_WRITE_MODEL=false`, and
 `ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL=false`, and
+`ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL=false`, and
+`ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL=false`, and
+`ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL=false`, and
+`ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL=false`, and
 `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false` are default production contracts.
 When a flag is enabled for local/staging parity or a reviewed
 production promotion, the route requires a bounded `X-Digentra-Tenant-Id` plus
@@ -464,6 +468,22 @@ the digest-sealed `curriculum_standard` operational record, and appends sealed
 invalid JSON, unknown fields, missing session authority, unsafe tenant-data
 Hyperdrive caching, and persistence failures before durable success, and both
 return narrow snapshot-less DTOs for frontend/mobile hydration.
+
+The `POST /api/enterprise/roster/sync-jobs` Worker write slice is also
+disabled-by-default with `ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL=false`.
+When enabled for reviewed preview traffic, it rejects unsafe tenant-data
+Hyperdrive caching, missing tenant authority, invalid content types, oversized
+JSON, unknown fields, malformed ids/source/mode/frequency/status, unsafe
+provider names, invalid roster payload rows, invalid email/role values, and
+enabled jobs with no sample payload before PostgreSQL. The transaction validates
+the session-token hash against `enterprise_sessions`, requires
+`roster.manage`, sets tenant RLS context, locks existing `roster_sync_job`
+operational records with `FOR UPDATE` during updates, writes the digest-sealed
+operational record, and appends sealed `roster.sync.scheduled` audit evidence
+before commit. Snapshot hydration happens only after the write commits, and the
+Cloudflare API Worker route inventory gate now compares the canonical contract
+against real non-test `server/api/*.ts` Express declarations so remaining
+write-route counts cannot be hidden by stale contract metadata.
 
 The `POST /api/enterprise/implementation/activate` Worker write slice follows
 the same disabled-by-default production posture with

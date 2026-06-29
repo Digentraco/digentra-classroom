@@ -106,6 +106,7 @@ const env = {
   ENABLE_WORKER_TENANT_EXPORT_POLICY_WRITE_MODEL: "false",
   ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL: "false",
   ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL: "false",
+  ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL: "false",
   ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL: "false",
   ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL: "false",
   ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL: "false",
@@ -3643,6 +3644,20 @@ function rosterImportIssueStatusPreviewEnv(
   } as ApiWorkerBindings;
 }
 
+function rosterSyncJobPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
 function approvalSubmissionPreviewEnv(
   overrides: Partial<ApiWorkerBindings> & {
     ENABLE_WORKER_APPROVAL_SUBMISSION_WRITE_MODEL?: string;
@@ -5585,6 +5600,7 @@ function fakePostgresClient(input: {
   failPolicyViolationStatusOperationalUpdate?: boolean;
   failImplementationChecklistOperationalUpdate?: boolean;
   failRosterImportIssueStatusOperationalUpdate?: boolean;
+  failRosterSyncJobOperationalUpdate?: boolean;
   failAdminNotificationStatusOperationalUpdate?: boolean;
   failApprovalSubmissionAuditInsert?: boolean;
   failApprovalSubmissionOperationalInsert?: boolean;
@@ -5777,6 +5793,7 @@ function fakePostgresClient(input: {
   launchReadinessReviewTaskRows?: QueryResultRow[];
   implementationChecklistStatusRows?: QueryResultRow[];
   rosterImportIssueStatusRows?: QueryResultRow[];
+  rosterSyncJobRows?: QueryResultRow[];
   adminNotificationStatusRows?: QueryResultRow[];
   legalPrivacyRows?: QueryResultRow[];
   idpDirectoryReadinessRows?: QueryResultRow[];
@@ -6823,6 +6840,14 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
         throw new Error("simulated roster import issue status operational update failure");
+      }
+
+      if (
+        input.failRosterSyncJobOperationalUpdate &&
+        text.includes("INSERT INTO enterprise_operational_records") &&
+        values?.[3] === "roster_sync_job"
+      ) {
+        throw new Error("simulated roster sync job operational update failure");
       }
 
       if (
@@ -9514,6 +9539,16 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.rosterImportIssueStatusRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'roster_sync_job'") &&
+        text.includes("records.external_key = $2") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.rosterSyncJobRows ?? []
         };
       }
 
@@ -41354,6 +41389,423 @@ describe("Cloudflare API Worker", () => {
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker roster sync job upserts disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/roster/sync-jobs", {
+        body: JSON.stringify({
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          providerName: "Northview SIS",
+          samplePayload: {
+            teachers: [
+              {
+                email: "teacher@example.edu",
+                name: "Teacher One"
+              }
+            ]
+          },
+          source: "sis"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_roster_sync_job_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker roster sync job bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/roster/sync-jobs", {
+        body: JSON.stringify({
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          providerName: "Northview SIS",
+          samplePayload: {},
+          source: "sis"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      rosterSyncJobPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("creates Worker roster sync jobs through Hyperdrive with sealed audit and snapshot", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T16:05:00.000Z";
+    const writerClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_roster_sync_job_audit_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const snapshotClient = fakePostgresClient(snapshotResponseRows(sessionProof));
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/roster/sync-jobs", {
+        body: JSON.stringify({
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          providerName: "  Northview SIS  ",
+          samplePayload: {
+            teachers: [
+              {
+                email: "Teacher.One@Example.edu",
+                name: "Teacher One",
+                organizationUnitId: "org_school_northview_elementary",
+                roles: ["teacher", "reviewer"]
+              }
+            ]
+          },
+          source: "sis"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-roster-sync-job",
+          "X-Digentra-Request-Id": "req_roster_sync_job_create_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      rosterSyncJobPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      snapshot: { tenant?: Record<string, unknown> };
+      success: boolean;
+      syncJob: Record<string, unknown>;
+    };
+    const calls = writerClient.calls;
+    const sql = calls.map((call) => call.text);
+    const syncJobWrite = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "roster_sync_job"
+    );
+    const syncJobPayload = syncJobWrite?.values?.[15] as Record<string, unknown>;
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(201);
+    expect(body.success).toBe(true);
+    expect(body.snapshot.tenant).toMatchObject({
+      id: "tenant_northview"
+    });
+    expect(body.syncJob).toMatchObject({
+      enabled: true,
+      frequency: "daily",
+      id: expect.stringMatching(/^sync_sis_[a-f0-9]{32}$/),
+      mode: "apply",
+      nextRunAt: "2026-06-26T16:05:00.000Z",
+      providerName: "Northview SIS",
+      source: "sis",
+      status: "scheduled",
+      tenantId: "tenant_northview",
+      updatedAt: now
+    });
+    expect(body.syncJob.samplePayload).toEqual({
+      classrooms: [],
+      students: [],
+      teachers: [
+        {
+          email: "teacher.one@example.edu",
+          name: "Teacher One",
+          organizationUnitId: "org_school_northview_elementary",
+          roles: ["teacher", "reviewer"]
+        }
+      ]
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      1,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      2,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["school_admin"],
+      "roster.manage"
+    ]);
+    expect(sql.some((statement) =>
+      statement.includes("record_type = 'roster_sync_job'") &&
+      statement.includes("FOR UPDATE")
+    )).toBe(false);
+    expect(syncJobPayload).toMatchObject({
+      enabled: true,
+      frequency: "daily",
+      mode: "apply",
+      nextRunAt: "2026-06-26T16:05:00.000Z",
+      providerName: "Northview SIS",
+      samplePayload: {
+        teachers: [
+          {
+            email: "teacher.one@example.edu",
+            name: "Teacher One",
+            organizationUnitId: "org_school_northview_elementary",
+            roles: ["teacher", "reviewer"]
+          }
+        ]
+      },
+      source: "sis",
+      status: "scheduled",
+      tenantId: "tenant_northview",
+      updatedAt: now
+    });
+    expect(syncJobWrite?.values?.[4]).toBe("scheduled");
+    expect(syncJobWrite?.values?.[8]).toBe("roster_sync");
+    expect(syncJobWrite?.values?.[9]).toBe(syncJobPayload.id);
+    expect(syncJobWrite?.values?.[14]).toBe(now);
+    expect(syncJobWrite?.values?.[16]).toBe(operationalRecordPayloadDigest(syncJobPayload));
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_roster_sync_scheduled_[a-f0-9]{32}$/),
+      legacyIdToUuid("enterprise_user", "user_admin"),
+      "req_roster_sync_job_create_001",
+      "roster.sync.scheduled",
+      "roster_sync",
+      syncJobPayload.id,
+      null,
+      "unit-roster-sync-job",
+      {
+        enabled: true,
+        frequency: "daily",
+        mode: "apply",
+        providerName: "Northview SIS",
+        source: "sis"
+      },
+      "previous_roster_sync_job_audit_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(sql.at(-1)).toBe("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(snapshotClient.calls.some((call) =>
+      call.text.includes("record_type = ANY($2::text[])") &&
+      Array.isArray(call.values?.[1]) &&
+      call.values[1].includes("roster_sync_job")
+    )).toBe(true);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("updates Worker roster sync jobs through a tenant-scoped FOR UPDATE row", async () => {
+    const jobId = "roster_sync_job_sis_daily";
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T16:10:00.000Z";
+    const writerClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_roster_sync_job_update_hash"
+        }
+      ],
+      rosterSyncJobRows: [
+        snapshotRosterSyncJobOperationalRow({
+          externalKey: jobId
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const snapshotClient = fakePostgresClient(snapshotResponseRows(sessionProof));
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/roster/sync-jobs", {
+        body: JSON.stringify({
+          enabled: false,
+          frequency: "weekly",
+          id: jobId,
+          mode: "dry_run",
+          providerName: "Northview SIS paused",
+          samplePayload: {},
+          source: "sis"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_roster_sync_job_update_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      rosterSyncJobPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      success: boolean;
+      syncJob: Record<string, unknown>;
+    };
+    const calls = writerClient.calls;
+    const syncJobSelect = calls.find((call) =>
+      call.text.includes("record_type = 'roster_sync_job'") &&
+      call.text.includes("FOR UPDATE")
+    );
+    const syncJobWrite = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "roster_sync_job"
+    );
+    const syncJobPayload = syncJobWrite?.values?.[15] as Record<string, unknown>;
+
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({
+      success: true,
+      syncJob: {
+        enabled: false,
+        frequency: "weekly",
+        id: jobId,
+        lastRunAt: "2026-06-24T10:05:00.000Z",
+        lastRunStatus: "completed",
+        mode: "dry_run",
+        providerName: "Northview SIS paused",
+        status: "paused",
+        tenantId: "tenant_northview",
+        updatedAt: now
+      }
+    });
+    expect(syncJobSelect?.values).toEqual([expectedTenantUuid, jobId]);
+    expect(syncJobPayload).toMatchObject({
+      enabled: false,
+      frequency: "weekly",
+      id: jobId,
+      lastRunAt: "2026-06-24T10:05:00.000Z",
+      lastRunStatus: "completed",
+      mode: "dry_run",
+      providerName: "Northview SIS paused",
+      samplePayload: {
+        classrooms: [],
+        students: [],
+        teachers: []
+      },
+      source: "sis",
+      status: "paused",
+      tenantId: "tenant_northview",
+      updatedAt: now
+    });
+    expect(syncJobPayload.nextRunAt).toBeUndefined();
+    expect(syncJobWrite?.values?.[4]).toBe("paused");
+    expect(syncJobWrite?.values?.[16]).toBe(operationalRecordPayloadDigest(syncJobPayload));
+    expect(calls.map((call) => call.text).at(-1)).toBe("COMMIT");
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker roster sync job upserts when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failRosterSyncJobOperationalUpdate: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T16:15:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/roster/sync-jobs", {
+        body: JSON.stringify({
+          enabled: true,
+          frequency: "daily",
+          mode: "apply",
+          providerName: "Northview SIS",
+          samplePayload: {
+            teachers: [
+              {
+                email: "teacher@example.edu",
+                name: "Teacher One"
+              }
+            ]
+          },
+          source: "sis"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_roster_sync_job_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      rosterSyncJobPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "roster_sync_job_unavailable",
+      requestId: "req_roster_sync_job_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

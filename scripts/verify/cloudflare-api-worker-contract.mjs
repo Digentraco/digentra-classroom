@@ -27,6 +27,7 @@ const apiWorkerQueueTestPath = path.join(
   "aiOutboxQueue.test.ts"
 );
 const packageJsonPath = path.join(rootDir, "package.json");
+const serverApiDir = path.join(rootDir, "server", "api");
 
 const forbiddenWorkerSecrets = [
   "DATABASE_URL",
@@ -48,17 +49,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 8,
-  movedRoutes: 133,
+  missingWriteRoutes: 7,
+  movedRoutes: 134,
   total: 141,
-  workerDeclarations: 137,
-  workerEffectiveRoutes: 140,
+  workerDeclarations: 138,
+  workerEffectiveRoutes: 141,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 65,
+    POST: 66,
     PUT: 3
   }
 };
@@ -145,6 +146,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/classrooms",
   "POST /api/enterprise/curriculum/standards",
   "POST /api/enterprise/organization-units",
+  "POST /api/enterprise/roster/sync-jobs",
   "POST /api/enterprise/students",
   "POST /api/enterprise/teacher-seats",
   "POST /api/enterprise/templates",
@@ -215,7 +217,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/auth/sso-session",
   "POST /api/enterprise/renewal/readiness-hardening",
   "POST /api/enterprise/roster/imports",
-  "POST /api/enterprise/roster/sync-jobs",
   "POST /api/enterprise/roster/sync-jobs/:id/run",
   "POST /api/generate-resource"
 ];
@@ -345,6 +346,16 @@ function parseEnterpriseApiContractRoutes(source) {
   );
 }
 
+function collectExpressRoutes(sources) {
+  return sources.flatMap(({ relativePath, source }) =>
+    [...source.matchAll(/\bapp\.(get|post|put|patch|delete)\(\s*"([^"]+)"/g)].map((match) => ({
+      file: relativePath,
+      method: match[1].toUpperCase(),
+      path: match[2]
+    }))
+  );
+}
+
 function collectHonoRoutes(source) {
   const constants = new Map(
     [...source.matchAll(/const\s+([A-Za-z_$][\w$]*)\s*=\s*"([^"]+)";/g)].map((match) => [
@@ -409,6 +420,27 @@ function collectHonoRoutes(source) {
     routes: [...directRoutes, ...loopRoutes],
     unresolvedArguments
   };
+}
+
+async function readServerApiSources() {
+  const entries = await fs.readdir(serverApiDir, { withFileTypes: true });
+  const routeFiles = entries
+    .filter((entry) => entry.isFile())
+    .map((entry) => entry.name)
+    .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts") && !name.endsWith(".d.ts"))
+    .sort();
+
+  return Promise.all(
+    routeFiles.map(async (name) => {
+      const absolutePath = path.join(serverApiDir, name);
+
+      return {
+        absolutePath,
+        relativePath: path.relative(rootDir, absolutePath),
+        source: await fs.readFile(absolutePath, "utf8")
+      };
+    })
+  );
 }
 
 function hasOnlyHttpsOrigins(value) {
@@ -526,6 +558,9 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL",
+    "ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL",
+    "ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL",
+    "ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL",
     "ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL",
     "ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL",
     "ENABLE_WORKER_DATA_GOVERNANCE_HARDENING_WRITE_MODEL",
@@ -663,6 +698,9 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_POLICY_READINESS_HARDENING_WRITE_MODEL !== "false"
@@ -1786,12 +1824,15 @@ function checkApiWorkerSource(source) {
   });
 }
 
-function checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSource) {
+function checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSource, serverApiSources) {
   const canonicalRoutes = parseEnterpriseApiContractRoutes(enterpriseApiContractSource);
+  const serverRoutes = collectExpressRoutes(serverApiSources);
   const workerInventory = collectHonoRoutes(apiWorkerSource);
   const workerRoutes = workerInventory.routes;
+  const serverKeys = sortUnique(serverRoutes.map(routeKey));
   const canonicalKeys = sortUnique(canonicalRoutes.map(routeKey));
   const workerKeys = sortUnique(workerRoutes.map(routeKey));
+  const serverRouteDiff = listDiff(serverKeys, canonicalKeys);
   const canonicalSet = new Set(canonicalKeys);
   const workerSet = new Set(workerKeys);
   const movedRoutes = canonicalKeys.filter((key) => workerSet.has(key));
@@ -1814,12 +1855,26 @@ function checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSour
     })
   );
   const duplicateCanonicalRoutes = duplicateValues(canonicalRoutes.map(routeKey));
+  const duplicateServerRoutes = duplicateValues(serverRoutes.map(routeKey));
   const duplicateWorkerRoutes = duplicateValues(workerRoutes.map(routeKey));
+  const serverByMethod = routeMethodCounts(
+    serverKeys.map((key) => {
+      const [method, ...routeParts] = key.split(" ");
+
+      return {
+        method,
+        path: routeParts.join(" ")
+      };
+    })
+  );
   const failures = {
     canonicalCountDrift: canonicalRoutes.length !== expectedEnterpriseApiRouteCounts.total,
     canonicalMethodDrift: !countsMatch(canonicalByMethod, expectedEnterpriseApiRouteCounts.byMethod),
     duplicateCanonicalRoutes,
+    duplicateServerRoutes,
     duplicateWorkerRoutes,
+    serverRoutesAdded: serverRouteDiff.added,
+    serverRoutesRemoved: serverRouteDiff.removed,
     missingReadRoutes,
     missingWriteCountDrift:
       missingWriteRoutes.length !== expectedEnterpriseApiRouteCounts.missingWriteRoutes,
@@ -1842,7 +1897,10 @@ function checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSour
     failures.canonicalCountDrift ||
     failures.canonicalMethodDrift ||
     failures.duplicateCanonicalRoutes.length > 0 ||
+    failures.duplicateServerRoutes.length > 0 ||
     failures.duplicateWorkerRoutes.length > 0 ||
+    failures.serverRoutesAdded.length > 0 ||
+    failures.serverRoutesRemoved.length > 0 ||
     failures.missingReadRoutes.length > 0 ||
     failures.missingWriteCountDrift ||
     failures.missingWriteRoutesAdded.length > 0 ||
@@ -1860,11 +1918,19 @@ function checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSour
   const details = {
     canonicalByMethod,
     canonicalRoutes: canonicalRoutes.length,
+    missingReadRoutes,
+    missingWriteRoutes,
     missingWrites: missingWriteRoutes.length,
     movedByMethod,
     movedRoutes: movedRoutes.length,
+    serverByMethod,
+    serverContractRoutesAdded: serverRouteDiff.added,
+    serverContractRoutesRemoved: serverRouteDiff.removed,
+    serverSourceFiles: serverApiSources.length,
+    serverSourceRoutes: serverKeys.length,
     workerDeclarations: workerInventory.declarations.length,
     workerEffectiveRoutes: workerRoutes.length,
+    workerOnlyRouteList: workerOnlyRoutes,
     workerOnlyRoutes: workerOnlyRoutes.length
   };
 
@@ -2912,12 +2978,13 @@ async function main() {
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
     ]);
+  const serverApiSources = await readServerApiSources();
   const config = JSON.parse(stripJsonComments(wranglerSource));
   const packageJson = JSON.parse(packageJsonSource);
   const checks = [
     checkWranglerApiConfig(config),
     checkApiWorkerSource(apiWorkerSource),
-    checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSource),
+    checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSource, serverApiSources),
     checkApiWorkerQueueBoundary(apiWorkerSource, apiWorkerQueueSource, apiWorkerQueueTestSource),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerTests(apiWorkerTestSource),
