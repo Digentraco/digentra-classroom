@@ -13823,6 +13823,19 @@ context compaction.
   `npm run test:unit` passed 3409/3409, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL relationship read-query scope verification
+  from source-file inspection to executable query-capture behavior in
+  `03f2803`. `enterprisePostgresReadModels.test.ts` now calls the actual
+  tenant-scoped PostgreSQL read functions with a fake client, captures the SQL
+  they execute, proves required tenant and lifecycle guards are present for
+  organization/user/actor relationships, and scans every executed current
+  relationship join for tenant scope plus soft-delete scope except explicitly
+  historical actor joins. The test file no longer uses `readFileSync` source
+  inspection for read-model authority evidence. Verification before ledger
+  logging: focused `enterprisePostgresReadModels.test.ts` passed 181/181, full
+  `npm run test:unit` passed 3409/3409, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Promoted PostgreSQL roster read-model authority verification
   from source-token evidence to executable mapper behavior in `75b1fb5`.
   `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
