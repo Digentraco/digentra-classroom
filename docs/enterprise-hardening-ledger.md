@@ -13534,6 +13534,32 @@ context compaction.
   `verify:enterprise-database-promotion-evidence` before Cloudflare production
   deployment can depend on the database release evidence packet.
 
+- 2026-06-29: Hardened backup key custody evidence in `ccf994b`. Protected
+  production database release now materializes
+  `digentra-backup-key-custody-evidence-v1` from the `database-production`
+  environment and runs `verify:enterprise-backup-key-custody:env` before
+  database promotion. The verifier enforces hashed KMS key identity,
+  MFA-reviewed database/security/recovery custodians, rotation cadence and
+  drill evidence, recovery ownership, break-glass review, separation of duties,
+  exact encrypted-backup/restore/promotion commands, digest-pinned source
+  artifacts, and no raw `DATABASE_BACKUP_ENCRYPTION_KEY`, database URL, token,
+  or secret material. It is wired into production readiness, production
+  database parity, promotion evidence behavior tests, SecOps provenance, the
+  security baseline, and the protected GitHub workflow. Verification before
+  ledger logging: `backupKeyCustodyEvidence.test.ts`,
+  `enterpriseProductionReadinessReport.test.ts`, and
+  `productionDatabaseParityWorkflowPolicy.test.ts` passed 30/30,
+  `npm run verify:enterprise-backup-key-custody`,
+  `npm run verify:enterprise-production-database-parity`,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-secops-provenance`, full `npm run test:unit`
+  passed 3403/3403, `npm run typecheck`, `npm run lint`, `npm audit
+  --audit-level=moderate`, and `git diff --check` passed. The local
+  `npm run verify:enterprise-database-promotion-evidence` static/source and
+  behavior checks passed, while the generated live evidence section remained
+  fail-closed because the retained `work/` artifacts are stale and from a dirty
+  worktree; it was not refreshed against local PostgreSQL.
+
 - 2026-06-29: Hardened P1-13 mobile release identity isolation in `a85c4c1`.
   Preview and production mobile artifacts now resolve through `app.config.js`
   with distinct schemes, iOS bundle identifiers, Android packages, and
