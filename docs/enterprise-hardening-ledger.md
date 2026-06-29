@@ -13787,6 +13787,19 @@ context compaction.
   `npm run test:unit` passed 3409/3409, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL policy decision read-model authority
+  verification from source-token evidence to executable mapper behavior in
+  `5e04591`. `enterprisePostgresReadModels.test.ts` now maps a PostgreSQL
+  policy decision row and proves decision id, actor identity, request/entity
+  context, action, effect, allowed/requires-approval booleans, rule ids,
+  reasons, and created timestamp hydrate from PostgreSQL row/context authority.
+  The same test proves legacy actor/decision fallback metadata does not surface
+  for real actors, and missing actor name, effect/allowed conflicts, or missing
+  reasons fail closed. Verification before ledger logging: focused
+  `enterprisePostgresReadModels.test.ts` passed 181/181, full
+  `npm run test:unit` passed 3409/3409, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Promoted PostgreSQL roster read-model authority verification
   from source-token evidence to executable mapper behavior in `75b1fb5`.
   `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
