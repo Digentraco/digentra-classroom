@@ -13811,6 +13811,18 @@ context compaction.
   `npm run test:unit` passed 3409/3409, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL operational singleton/collection read-model
+  authority verification from source-token evidence to executable behavior in
+  `c1ff662`. `enterprisePostgresReadModels.test.ts` now iterates the
+  production operational singleton and collection definitions and proves every
+  singleton object and every collection array hydrates from PostgreSQL
+  operational-record authority. The same test proves missing or malformed
+  singleton/collection authority fails closed instead of spreading the JSON base
+  snapshot or operational patch fallback. Verification before ledger logging:
+  focused `enterprisePostgresReadModels.test.ts` passed 181/181, full
+  `npm run test:unit` passed 3409/3409, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Promoted PostgreSQL roster read-model authority verification
   from source-token evidence to executable mapper behavior in `75b1fb5`.
   `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
