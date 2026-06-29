@@ -5,6 +5,8 @@ import type { GeneratedResource } from "../../src/features/resource-generation/t
 import {
   mapAssignment,
   mapResource,
+  mapStudentAccount,
+  mapTeacherSeat,
   mapTemplate,
   resolvePostgresAccessReviewReviewerAuthority,
   resolvePostgresAiModelProviderAuthority,
@@ -1567,27 +1569,112 @@ describe("PostgreSQL assignment hydration source authority", () => {
 });
 
 describe("PostgreSQL roster hydration source authority", () => {
-  it("does not use JSON teacher/student fallback payloads in PostgreSQL roster hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
+  it("hydrates roster rows from PostgreSQL row authority without JSON teacher/student fallbacks", () => {
+    const teacher = mapTeacherSeat(
+      {
+        id: "00000000-0000-4000-8000-000000000010",
+        external_key: "teacher_pg_authority",
+        email: "teacher.pg@example.edu",
+        name: "Teacher PG Authority",
+        user_type: "staff",
+        status: "active",
+        organization_unit_external_key: "ou_pg_authority",
+        metadata: {
+          originalEmail: "stale-json-teacher@example.edu",
+          resourcesCreated: 4,
+          lastActiveAt: "2026-06-02T00:00:00.000Z"
+        },
+        roles: ["teacher"],
+        deprovisioned_at: null,
+        created_at: "2026-06-01T00:00:00.000Z",
+        updated_at: "2026-06-03T00:00:00.000Z"
+      } as never,
+      "tenant_northview"
+    );
+    const student = mapStudentAccount(
+      {
+        id: "00000000-0000-4000-8000-000000000011",
+        external_key: "student_pg_authority",
+        email: "student.pg@example.edu",
+        name: "Student PG Authority",
+        user_type: "student",
+        status: "active",
+        organization_unit_external_key: "ou_pg_authority",
+        metadata: {
+          gradeLevel: "Grade 6",
+          classroomId: "classroom_pg_authority",
+          activeAssignments: 3,
+          jsonFallbackClassroomId: "classroom_stale_json"
+        },
+        roles: ["student"],
+        deprovisioned_at: null,
+        created_at: "2026-06-01T00:00:00.000Z",
+        updated_at: "2026-06-03T00:00:00.000Z"
+      } as never,
+      "tenant_northview"
     );
 
-    expect(source).not.toContain("baseTeacher");
-    expect(source).not.toContain("baseStudent");
-    expect(source).not.toContain("const baseTeachers =");
-    expect(source).not.toContain("const baseStudents =");
-    expect(source).not.toContain("row.email ?? metadata.originalEmail");
-    expect(source).toContain(
-      "COALESCE(users.email::text, duplicate_email_owner.email::text) AS email"
-    );
-    expect(source).toContain("duplicate_email_owner.external_key = NULLIF(btrim(users.metadata->>'duplicateEmailOwnerId'), '')");
-    expect(source).toContain("email: resolvePostgresTextAuthority(row.email, \"staff user email\")");
-    expect(source).toContain("resolvePostgresSeatStatusAuthority(row.status)");
-    expect(source).toContain("resolvePostgresStudentAccountStatusAuthority(row.status)");
-    expect(source).toContain("gradeLevel: resolvePostgresTextAuthority(metadata.gradeLevel");
-    expect(source).toContain("classroomId: resolvePostgresTextAuthority(metadata.classroomId");
-    expect(source).toContain("users.metadata, users.deprovisioned_at");
+    expect(teacher).toMatchObject({
+      id: "teacher_pg_authority",
+      tenantId: "tenant_northview",
+      email: "teacher.pg@example.edu",
+      organizationUnitId: "ou_pg_authority",
+      status: "active",
+      resourcesCreated: 4,
+      roles: ["teacher"]
+    });
+    expect(student).toMatchObject({
+      id: "student_pg_authority",
+      tenantId: "tenant_northview",
+      gradeLevel: "Grade 6",
+      classroomId: "classroom_pg_authority",
+      organizationUnitId: "ou_pg_authority",
+      status: "active",
+      activeAssignments: 3
+    });
+    expect(() =>
+      mapTeacherSeat(
+        {
+          id: "00000000-0000-4000-8000-000000000012",
+          external_key: "teacher_missing_pg_email",
+          email: null,
+          name: "Teacher Missing PG Email",
+          user_type: "staff",
+          status: "active",
+          organization_unit_external_key: "ou_pg_authority",
+          metadata: {
+            originalEmail: "stale-json-teacher@example.edu"
+          },
+          roles: ["teacher"],
+          deprovisioned_at: null,
+          created_at: "2026-06-01T00:00:00.000Z",
+          updated_at: "2026-06-03T00:00:00.000Z"
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise staff user email authority is required");
+    expect(() =>
+      mapStudentAccount(
+        {
+          id: "00000000-0000-4000-8000-000000000013",
+          external_key: "student_missing_pg_metadata",
+          email: "student.pg@example.edu",
+          name: "Student Missing PG Metadata",
+          user_type: "student",
+          status: "active",
+          organization_unit_external_key: "ou_pg_authority",
+          metadata: {
+            baseStudentGradeLevel: "Grade 8",
+            baseStudentClassroomId: "classroom_stale_json"
+          },
+          roles: ["student"],
+          deprovisioned_at: null,
+          created_at: "2026-06-01T00:00:00.000Z",
+          updated_at: "2026-06-03T00:00:00.000Z"
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise student grade-level authority is required");
   });
 
   it("tenant-scopes organization and actor relationship authority", () => {

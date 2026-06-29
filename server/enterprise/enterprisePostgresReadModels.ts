@@ -1933,7 +1933,7 @@ function mapEnterpriseUser(
   };
 }
 
-function mapTeacherSeat(
+export function mapTeacherSeat(
   row: UserRow,
   tenantExternalKey: string
 ): TeacherSeat {
@@ -1968,7 +1968,7 @@ function mapTeacherSeat(
   };
 }
 
-function mapStudentAccount(
+export function mapStudentAccount(
   row: UserRow,
   tenantExternalKey: string
 ): StudentAccount {
