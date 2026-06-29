@@ -13533,3 +13533,19 @@ context compaction.
   then rechecks the same evidence inside
   `verify:enterprise-database-promotion-evidence` before Cloudflare production
   deployment can depend on the database release evidence packet.
+
+- 2026-06-29: Hardened P1-13 mobile release identity isolation in `a85c4c1`.
+  Preview and production mobile artifacts now resolve through `app.config.js`
+  with distinct schemes, iOS bundle identifiers, Android packages, and
+  SecureStore keychain services. EAS profiles pin
+  `EXPO_PUBLIC_MOBILE_APP_VARIANT` plus
+  `EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE`, runtime config refuses
+  mismatched production/preview keychain state, release-readiness rejects
+  preview identity reuse in production, and store release evidence validation
+  now requires `appIdentity.mobileAppVariant`, `appIdentity.appScheme`, and
+  `appIdentity.secureStoreKeychainService`. Verification before ledger logging:
+  focused mobile runtime/readiness/app-config tests passed 41/41,
+  `npm run verify:mobile-release` passed 7/7, full `npm run test:unit` passed
+  3378/3378, `npm run typecheck`, `npm run lint`, `npm audit
+  --audit-level=moderate`, `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
