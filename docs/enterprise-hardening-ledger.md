@@ -13737,6 +13737,19 @@ context compaction.
   `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL submission read-model authority
+  verification from source-token evidence to executable mapper behavior in
+  `1ab72ba`. `enterprisePostgresReadModels.test.ts` now maps a reviewed
+  PostgreSQL submission row and proves PostgreSQL assignment, student,
+  reviewer, classroom, response, feedback, score, mastery, and rubric evidence
+  hydrate from row authority. The same test proves stale feedback metadata
+  cannot override `reviewedByName`, and missing PostgreSQL student or reviewer
+  names fail closed instead of hydrating placeholder/fallback display names.
+  Verification before ledger logging: focused
+  `enterprisePostgresReadModels.test.ts` passed 180/180, full
+  `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Promoted PostgreSQL roster read-model authority verification
   from source-token evidence to executable mapper behavior in `75b1fb5`.
   `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
