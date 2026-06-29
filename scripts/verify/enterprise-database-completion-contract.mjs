@@ -6,7 +6,7 @@ import { buildReleaseProvenance } from "../lib/releaseProvenance.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-completion-report.json");
-const databaseCompletionBehaviorTestFiles = [
+export const databaseCompletionBehaviorTestFiles = [
   "server/db/verifyEnterpriseDatabase.test.ts",
   "server/db/enterpriseDatabaseCompletionContract.test.ts",
   "server/enterprise/enterpriseApprovalValidation.test.ts",
@@ -42,7 +42,7 @@ const databaseCompletionBehaviorTestFiles = [
   "server/enterprise/authorization.test.ts",
   "server/enterprise/enterpriseRepositoryKernelPostgresAuthority.test.ts"
 ];
-const dataGovernancePrivacyBehaviorTestFiles = [
+export const dataGovernancePrivacyBehaviorTestFiles = [
   "server/enterprise/enterpriseDataExportWorkflow.test.ts",
   "server/enterprise/enterpriseDataRetentionWorkflow.test.ts",
   "server/enterprise/enterpriseDataSubjectRequestMutation.test.ts",
@@ -50,12 +50,12 @@ const dataGovernancePrivacyBehaviorTestFiles = [
   "server/enterprise/enterpriseRepositoryDataGovernance.test.ts",
   "server/api/enterpriseDataGovernanceRoutes.test.ts"
 ];
-const releaseSecurityBehaviorTestFiles = [
+export const releaseSecurityBehaviorTestFiles = [
   "server/enterprise/enterpriseSignedArtifactsContract.test.ts",
   "server/enterprise/cloudflareProtectedDeploymentContract.test.ts",
   "src/features/enterprise/enterpriseApiRuntime.test.ts"
 ];
-const apiBoundaryBehaviorTestFiles = [
+export const apiBoundaryBehaviorTestFiles = [
   "server/api/apiServerLifecycle.test.ts",
   "server/api/generate-resource.lifecycle.test.ts",
   "server/api/enterpriseRouteAuthCoverage.test.ts",
@@ -69,18 +69,18 @@ const apiBoundaryBehaviorTestFiles = [
   "src/features/resource-generation/resourceApi.test.ts",
   "server/api/readinessResponse.test.ts"
 ];
-const frontendCredentialRedactionBehaviorTestFiles = [
+export const frontendCredentialRedactionBehaviorTestFiles = [
   "src/features/enterprise/enterpriseApiAiJobs.test.ts",
   "src/features/enterprise/enterpriseUiSecretRedaction.test.ts"
 ];
-const frontendIdpWebhookSecretRedactionBehaviorTestFiles = [
+export const frontendIdpWebhookSecretRedactionBehaviorTestFiles = [
   "src/features/enterprise/enterpriseLocalIdpDirectorySyncJobUpsert.test.ts",
   "src/features/enterprise/enterpriseLocalSnapshotDefaults.test.ts",
   "src/features/enterprise/enterpriseIdpDirectoryResponses.test.ts",
   "src/features/enterprise/enterpriseLocalIdpDirectorySyncJobs.test.ts",
   "src/features/enterprise/enterpriseLocalIdpDirectoryEventRetry.test.ts"
 ];
-const routeSecretRedactionBehaviorTestFiles = [
+export const routeSecretRedactionBehaviorTestFiles = [
   "server/enterprise/enterpriseSnapshotScope.test.ts",
   "server/api/enterpriseAiRoutes.test.ts",
   "server/api/enterpriseGovernanceRoutes.test.ts",
@@ -92,7 +92,7 @@ const routeSecretRedactionBehaviorTestFiles = [
   "server/api/enterpriseOverviewRoutes.test.ts",
   "server/api/enterpriseLearningOperationsRoutes.test.ts"
 ];
-const databaseOperationsEvidenceBehaviorTestFiles = [
+export const databaseOperationsEvidenceBehaviorTestFiles = [
   "server/db/databasePromotionEvidence.test.ts",
   "server/db/databaseCredentialIsolationEvidenceContract.test.ts",
   "server/db/enterpriseProductionReadinessReport.test.ts",
@@ -103,26 +103,101 @@ const databaseOperationsEvidenceBehaviorTestFiles = [
   "server/db/enterpriseEvidenceTenant.test.ts",
   "server/db/archiveAiOperationsEvidence.test.ts"
 ];
-const secopsEvidenceBehaviorTestFiles = [
+export const secopsEvidenceBehaviorTestFiles = [
   "server/enterprise/enterpriseSastSarifContract.test.ts",
   "server/enterprise/enterpriseSecopsProvenanceContract.test.ts",
   "server/enterprise/enterpriseTabletopIncidentDrillContract.test.ts",
   "server/enterprise/cloudflareLiveEdgeEvidenceContract.test.ts"
 ];
-const mobileReleaseBehaviorTestFiles = [
+export const mobileReleaseBehaviorTestFiles = [
   "src/config/appConfig.test.ts",
   "src/features/enterprise/enterpriseMobileReleaseReadiness.test.ts",
   "src/features/enterprise/enterpriseApiRuntime.test.ts",
   "server/db/mobileReleaseEvidenceContract.test.ts"
 ];
-const runtimeE2eEvidenceBehaviorTestFiles = [
+export const runtimeE2eEvidenceBehaviorTestFiles = [
   "server/enterprise/enterpriseRuntimeE2eEvidenceContract.test.ts"
 ];
-const observabilityEvidenceBehaviorTestFiles = [
+export const observabilityEvidenceBehaviorTestFiles = [
   "server/enterprise/enterpriseObservabilityEvidenceContract.test.ts"
 ];
 
-const requiredFiles = [
+export const databaseCompletionPackageScriptEvidence = Object.freeze({
+  webUiReadModelSmoke: "test:e2e:enterprise-ui",
+  webUiCrossWorkflow: "test:e2e:enterprise-ui-cross-workflow",
+  webUiRoleJourney: "test:e2e:enterprise-role-journey",
+  webUiSessionTenantOperation: "test:e2e:enterprise-session-tenant-operation",
+  enterpriseCrossWorkflowUi: "verify:enterprise-cross-workflow-ui",
+  enterpriseRoleJourneyUi: "verify:enterprise-role-journey-ui",
+  enterpriseSessionTenantOperationUi: "verify:enterprise-session-tenant-operation-ui",
+  enterpriseAccessControlUi: "verify:enterprise-access-control-ui",
+  enterpriseRosterManagementUi: "verify:enterprise-roster-management-ui",
+  enterpriseAssignmentManagementUi: "verify:enterprise-assignment-management-ui",
+  enterpriseDataGovernanceUi: "verify:enterprise-data-governance-ui",
+  enterpriseReportsUi: "verify:enterprise-reports-ui",
+  enterpriseBillingUi: "verify:enterprise-billing-ui",
+  enterpriseDistrictLaunchUi: "verify:enterprise-district-launch-ui",
+  enterpriseCompliancePolicyUi: "verify:enterprise-compliance-policy-ui",
+  enterpriseAdminCommandCenterUi: "verify:enterprise-admin-command-center-ui",
+  enterpriseSecuritySettingsUi: "verify:enterprise-security-settings-ui",
+  enterpriseRouteAuthCoverage: "verify:enterprise-route-auth",
+  enterpriseObjectAuthorization: "verify:enterprise-object-auth",
+  enterpriseWebhookReplay: "verify:enterprise-webhook-replay",
+  enterpriseIdempotencyKeys: "verify:enterprise-idempotency-keys",
+  enterpriseProviderCredentialRotation: "verify:enterprise-provider-credential-rotation",
+  enterpriseIntegrationAllowlist: "verify:enterprise-integration-allowlist",
+  enterpriseOutboxWebhookSigning: "verify:enterprise-outbox-webhook-signing",
+  enterpriseDistributedRateLimit: "verify:enterprise-distributed-rate-limit",
+  enterpriseApiLifecycle: "verify:enterprise-api-lifecycle",
+  enterpriseWebSessionCookie: "verify:enterprise-web-session-cookie",
+  enterpriseHttpSecurityHeaders: "verify:enterprise-http-security-headers",
+  enterpriseObservabilityPrivacy: "verify:enterprise-observability-privacy",
+  enterpriseObservabilityEvidence: "verify:enterprise-observability-evidence",
+  cloudflareApiWorker: "verify:cloudflare-api-worker",
+  enterpriseAiProviderResilience: "verify:enterprise-ai-provider-resilience",
+  enterpriseAiWorker: "verify:enterprise-ai-worker",
+  enterpriseAiProviderObservability: "verify:enterprise-ai-provider-observability",
+  enterpriseAiEvalFailover: "verify:enterprise-ai-eval-failover",
+  enterpriseAiOpsEvidenceArchive: "verify:enterprise-ai-ops-evidence-archive",
+  enterpriseAiOpsEvidenceAccess: "verify:enterprise-ai-ops-evidence-access"
+});
+
+export const databaseCompletionLocalPostgresPackageScriptEvidence = Object.freeze({
+  webUiPostgresReadModelSmoke: "test:e2e:enterprise-ui:postgres"
+});
+
+export const databaseCompletionNamedBehaviorEvidence = Object.freeze({
+  ssoSessionTransaction: Object.freeze({
+    testFile: "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
+    testName: "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
+  }),
+  signedArtifactVerifier: Object.freeze({
+    testFile: "server/enterprise/enterpriseSignedArtifactsContract.test.ts",
+    testName: "rejects self-asserted attestation booleans without verifier output"
+  }),
+  signedArtifactTimestampEntry: Object.freeze({
+    testFile: "server/enterprise/enterpriseSignedArtifactsContract.test.ts",
+    testName: "rejects verifier output that stitches timestamp value and source trust across entries"
+  }),
+  runtimeHttpsEnforcement: Object.freeze({
+    testFile: "src/features/enterprise/enterpriseApiRuntime.test.ts",
+    testName: "fails closed before sending non-HTTPS production enterprise requests"
+  }),
+  cloudflareLiveEdgeRouteBinding: Object.freeze({
+    testFile: "server/enterprise/cloudflareLiveEdgeEvidenceContract.test.ts",
+    testName: "rejects live edge observations that are not bound to the production route host"
+  }),
+  cloudflareLiveEdgeRoutePattern: Object.freeze({
+    testFile: "server/enterprise/cloudflareLiveEdgeEvidenceContract.test.ts",
+    testName: "rejects live edge observations outside the declared production route pattern"
+  }),
+  postgresReadModelCrossTenant: Object.freeze({
+    testFile: "server/enterprise/enterprisePostgresReadModels.test.ts",
+    testName: "fails closed when a cross-tenant session user fixture loses user authority"
+  })
+});
+
+export const requiredFiles = [
   "server/db/config.ts",
   "server/db/config.test.ts",
   "server/db/migrate.ts",
@@ -227,6 +302,10 @@ const requiredFiles = [
   "server/db/migrations/107_runtime_session_import_update_grant.sql",
   "server/db/migrations/108_runtime_policy_decision_import_update_grant.sql",
   "server/db/migrations/109_runtime_schema_migration_observability_grant.sql",
+  "server/db/migrations/110_operational_usage_report_period_indexes.sql",
+  "server/db/migrations/111_runtime_role_grant_drift_reconciliation.sql",
+  "server/db/migrations/112_runtime_role_grant_restore_drill_reconciliation.sql",
+  "server/db/migrations/113_idp_directory_webhook_secret_authority.sql",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -358,6 +437,7 @@ const requiredFiles = [
   "scripts/build/build-api.mjs",
   "scripts/verify/enterprise-signed-artifacts-contract.mjs",
   "Dockerfile.api",
+  "wrangler.api.jsonc",
   ".dockerignore",
   "tsconfig.server.json",
   "server/api/apiServerLifecycle.ts",
@@ -373,7 +453,7 @@ const requiredFiles = [
   "docs/enterprise-security-baseline.md"
 ];
 
-const sourceContracts = [
+export const sourceContracts = [
   {
     file: "package.json",
     title: "Database release commands are wired into the enterprise package scripts",
@@ -9702,71 +9782,107 @@ async function main() {
     runVitestBehaviorTests(runtimeE2eEvidenceBehaviorTestFiles);
   const observabilityEvidenceBehaviorTestRun =
     runVitestBehaviorTests(observabilityEvidenceBehaviorTestFiles);
-  const webUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
-  const webUiCrossWorkflowRun = runPackageScript("test:e2e:enterprise-ui-cross-workflow");
-  const webUiRoleJourneyRun = runPackageScript("test:e2e:enterprise-role-journey");
-  const webUiSessionTenantOperationRun = runPackageScript("test:e2e:enterprise-session-tenant-operation");
-  const webUiPostgresReadModelSmokeRun = runPackageScriptWithLocalPostgresEnv("test:e2e:enterprise-ui:postgres");
-  const enterpriseCrossWorkflowUiRun = runPackageScript("verify:enterprise-cross-workflow-ui");
-  const enterpriseRoleJourneyUiRun = runPackageScript("verify:enterprise-role-journey-ui");
-  const enterpriseSessionTenantOperationUiRun = runPackageScript("verify:enterprise-session-tenant-operation-ui");
-  const enterpriseAccessControlUiRun = runPackageScript("verify:enterprise-access-control-ui");
-  const enterpriseRosterManagementUiRun = runPackageScript("verify:enterprise-roster-management-ui");
-  const enterpriseAssignmentManagementUiRun = runPackageScript("verify:enterprise-assignment-management-ui");
-  const enterpriseDataGovernanceUiRun = runPackageScript("verify:enterprise-data-governance-ui");
-  const enterpriseReportsUiRun = runPackageScript("verify:enterprise-reports-ui");
-  const enterpriseBillingUiRun = runPackageScript("verify:enterprise-billing-ui");
-  const enterpriseDistrictLaunchUiRun = runPackageScript("verify:enterprise-district-launch-ui");
-  const enterpriseCompliancePolicyUiRun = runPackageScript("verify:enterprise-compliance-policy-ui");
-  const enterpriseAdminCommandCenterUiRun = runPackageScript("verify:enterprise-admin-command-center-ui");
-  const enterpriseSecuritySettingsUiRun = runPackageScript("verify:enterprise-security-settings-ui");
-  const enterpriseRouteAuthCoverageRun = runPackageScript("verify:enterprise-route-auth");
-  const enterpriseObjectAuthorizationRun = runPackageScript("verify:enterprise-object-auth");
-  const enterpriseWebhookReplayRun = runPackageScript("verify:enterprise-webhook-replay");
-  const enterpriseIdempotencyKeysRun = runPackageScript("verify:enterprise-idempotency-keys");
-  const enterpriseProviderCredentialRotationRun = runPackageScript("verify:enterprise-provider-credential-rotation");
-  const enterpriseIntegrationAllowlistRun = runPackageScript("verify:enterprise-integration-allowlist");
-  const enterpriseOutboxWebhookSigningRun = runPackageScript("verify:enterprise-outbox-webhook-signing");
-  const enterpriseDistributedRateLimitRun = runPackageScript("verify:enterprise-distributed-rate-limit");
-  const enterpriseApiLifecycleRun = runPackageScript("verify:enterprise-api-lifecycle");
-  const enterpriseWebSessionCookieRun = runPackageScript("verify:enterprise-web-session-cookie");
-  const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
-  const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
-  const enterpriseObservabilityEvidenceRun = runPackageScript("verify:enterprise-observability-evidence");
-  const cloudflareApiWorkerRun = runPackageScript("verify:cloudflare-api-worker");
-  const enterpriseAiProviderResilienceRun = runPackageScript("verify:enterprise-ai-provider-resilience");
-  const enterpriseAiWorkerRun = runPackageScript("verify:enterprise-ai-worker");
-  const enterpriseAiProviderObservabilityRun = runPackageScript("verify:enterprise-ai-provider-observability");
-  const enterpriseAiEvalFailoverRun = runPackageScript("verify:enterprise-ai-eval-failover");
-  const enterpriseAiOpsEvidenceArchiveRun = runPackageScript("verify:enterprise-ai-ops-evidence-archive");
-  const enterpriseAiOpsEvidenceAccessRun = runPackageScript("verify:enterprise-ai-ops-evidence-access");
+  const webUiReadModelSmokeRun = runPackageScript(databaseCompletionPackageScriptEvidence.webUiReadModelSmoke);
+  const webUiCrossWorkflowRun = runPackageScript(databaseCompletionPackageScriptEvidence.webUiCrossWorkflow);
+  const webUiRoleJourneyRun = runPackageScript(databaseCompletionPackageScriptEvidence.webUiRoleJourney);
+  const webUiSessionTenantOperationRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.webUiSessionTenantOperation);
+  const webUiPostgresReadModelSmokeRun = runPackageScriptWithLocalPostgresEnv(
+    databaseCompletionLocalPostgresPackageScriptEvidence.webUiPostgresReadModelSmoke
+  );
+  const enterpriseCrossWorkflowUiRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseCrossWorkflowUi);
+  const enterpriseRoleJourneyUiRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseRoleJourneyUi);
+  const enterpriseSessionTenantOperationUiRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseSessionTenantOperationUi);
+  const enterpriseAccessControlUiRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseAccessControlUi);
+  const enterpriseRosterManagementUiRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseRosterManagementUi);
+  const enterpriseAssignmentManagementUiRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseAssignmentManagementUi);
+  const enterpriseDataGovernanceUiRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseDataGovernanceUi);
+  const enterpriseReportsUiRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseReportsUi);
+  const enterpriseBillingUiRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseBillingUi);
+  const enterpriseDistrictLaunchUiRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseDistrictLaunchUi);
+  const enterpriseCompliancePolicyUiRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseCompliancePolicyUi);
+  const enterpriseAdminCommandCenterUiRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseAdminCommandCenterUi);
+  const enterpriseSecuritySettingsUiRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseSecuritySettingsUi);
+  const enterpriseRouteAuthCoverageRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseRouteAuthCoverage);
+  const enterpriseObjectAuthorizationRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseObjectAuthorization);
+  const enterpriseWebhookReplayRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseWebhookReplay);
+  const enterpriseIdempotencyKeysRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseIdempotencyKeys);
+  const enterpriseProviderCredentialRotationRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseProviderCredentialRotation);
+  const enterpriseIntegrationAllowlistRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseIntegrationAllowlist);
+  const enterpriseOutboxWebhookSigningRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseOutboxWebhookSigning);
+  const enterpriseDistributedRateLimitRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseDistributedRateLimit);
+  const enterpriseApiLifecycleRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseApiLifecycle);
+  const enterpriseWebSessionCookieRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseWebSessionCookie);
+  const enterpriseHttpSecurityHeadersRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseHttpSecurityHeaders);
+  const enterpriseObservabilityPrivacyRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseObservabilityPrivacy);
+  const enterpriseObservabilityEvidenceRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseObservabilityEvidence);
+  const cloudflareApiWorkerRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.cloudflareApiWorker);
+  const enterpriseAiProviderResilienceRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseAiProviderResilience);
+  const enterpriseAiWorkerRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseAiWorker);
+  const enterpriseAiProviderObservabilityRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseAiProviderObservability);
+  const enterpriseAiEvalFailoverRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseAiEvalFailover);
+  const enterpriseAiOpsEvidenceArchiveRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseAiOpsEvidenceArchive);
+  const enterpriseAiOpsEvidenceAccessRun =
+    runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseAiOpsEvidenceAccess);
   const ssoSessionTransactionBehaviorRun = runVitestNamedBehaviorTest(
-    "server/enterprise/enterpriseRepositoryIdentityAccess.test.ts",
-    "writes production SSO sessions through PostgreSQL identity authority without JSON mutation"
+    databaseCompletionNamedBehaviorEvidence.ssoSessionTransaction.testFile,
+    databaseCompletionNamedBehaviorEvidence.ssoSessionTransaction.testName
   );
   const signedArtifactVerifierBehaviorRun = runVitestNamedBehaviorTest(
-    "server/enterprise/enterpriseSignedArtifactsContract.test.ts",
-    "rejects self-asserted attestation booleans without verifier output"
+    databaseCompletionNamedBehaviorEvidence.signedArtifactVerifier.testFile,
+    databaseCompletionNamedBehaviorEvidence.signedArtifactVerifier.testName
   );
   const signedArtifactTimestampEntryBehaviorRun = runVitestNamedBehaviorTest(
-    "server/enterprise/enterpriseSignedArtifactsContract.test.ts",
-    "rejects verifier output that stitches timestamp value and source trust across entries"
+    databaseCompletionNamedBehaviorEvidence.signedArtifactTimestampEntry.testFile,
+    databaseCompletionNamedBehaviorEvidence.signedArtifactTimestampEntry.testName
   );
   const runtimeHttpsEnforcementBehaviorRun = runVitestNamedBehaviorTest(
-    "src/features/enterprise/enterpriseApiRuntime.test.ts",
-    "fails closed before sending non-HTTPS production enterprise requests"
+    databaseCompletionNamedBehaviorEvidence.runtimeHttpsEnforcement.testFile,
+    databaseCompletionNamedBehaviorEvidence.runtimeHttpsEnforcement.testName
   );
   const cloudflareLiveEdgeRouteBindingBehaviorRun = runVitestNamedBehaviorTest(
-    "server/enterprise/cloudflareLiveEdgeEvidenceContract.test.ts",
-    "rejects live edge observations that are not bound to the production route host"
+    databaseCompletionNamedBehaviorEvidence.cloudflareLiveEdgeRouteBinding.testFile,
+    databaseCompletionNamedBehaviorEvidence.cloudflareLiveEdgeRouteBinding.testName
   );
   const cloudflareLiveEdgeRoutePatternBehaviorRun = runVitestNamedBehaviorTest(
-    "server/enterprise/cloudflareLiveEdgeEvidenceContract.test.ts",
-    "rejects live edge observations outside the declared production route pattern"
+    databaseCompletionNamedBehaviorEvidence.cloudflareLiveEdgeRoutePattern.testFile,
+    databaseCompletionNamedBehaviorEvidence.cloudflareLiveEdgeRoutePattern.testName
   );
   const postgresReadModelCrossTenantBehaviorRun = runVitestNamedBehaviorTest(
-    "server/enterprise/enterprisePostgresReadModels.test.ts",
-    "fails closed when a cross-tenant session user fixture loses user authority"
+    databaseCompletionNamedBehaviorEvidence.postgresReadModelCrossTenant.testFile,
+    databaseCompletionNamedBehaviorEvidence.postgresReadModelCrossTenant.testName
   );
   const webUiPostgresReadModelSmokeArtifact = await readJson(
     "work/e2e/enterprise-ui-read-model-smoke-postgres-report.json"
