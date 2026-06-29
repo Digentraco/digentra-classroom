@@ -20,7 +20,10 @@ import {
   readEnterpriseSnapshotCoreAuthorityFromPostgres,
   snapshotSsoClaimMappingsFromRows
 } from "./api-worker/snapshotReadModel";
-import { buildEnterpriseSessionRiskAssessment } from "../src/features/enterprise/enterpriseSessionSecurityPolicy";
+import {
+  buildEnterpriseSessionRiskAssessment,
+  enterpriseDeviceTrustLevelFromDeviceName
+} from "../src/features/enterprise/enterpriseSessionSecurityPolicy";
 import {
   applyCompliancePolicyRuleLifecycleUpdate,
   findCompliancePolicyRollbackVersion
@@ -158,6 +161,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL?: string;
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL?: string;
+  ENABLE_WORKER_INVITATION_ACCEPT_WRITE_MODEL?: string;
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL?: string;
   ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL?: string;
@@ -332,6 +336,7 @@ type ApiWorkerConfig = {
   idpDirectorySyncWriteModelEnabled: boolean;
   sessionTokenAudience: string;
   idpDirectoryReadinessReadModelEnabled: boolean;
+  invitationAcceptWriteModelEnabled: boolean;
   invitationRevokeWriteModelEnabled: boolean;
   invitationCreateWriteModelEnabled: boolean;
   ssoClaimMappingWriteModelEnabled: boolean;
@@ -585,6 +590,11 @@ type WorkerCreateEnterpriseInvitationInput = {
   name?: string;
   organizationUnitId?: string;
   roles: EnterpriseRole[];
+};
+type WorkerAcceptEnterpriseInvitationInput = {
+  acceptanceCode: string;
+  deviceName: string;
+  invitationId: string;
 };
 type WorkerCreateTeacherSeatInput = {
   email: string;
@@ -5782,8 +5792,11 @@ FOR UPDATE OF users
 const idpDirectorySyncActiveSessionsForUpdateSql = `
 SELECT sessions.external_key, $2::text AS tenant_external_key,
   users.external_key AS user_external_key, users.name AS user_name,
-  users.email AS user_email, sessions.roles, sessions.device_name,
-  sessions.device_trust_level, sessions.device_trust_attested_at,
+  users.email AS user_email,
+  COALESCE(sessions.metadata->'roles', '[]'::jsonb) AS roles,
+  sessions.device_name,
+  sessions.metadata->>'deviceTrustLevel' AS device_trust_level,
+  sessions.metadata->>'deviceTrustAttestedAt' AS device_trust_attested_at,
   sessions.ip_address::text AS ip_address, sessions.status,
   sessions.created_at, sessions.last_seen_at, sessions.expires_at,
   sessions.revoked_at, sessions.metadata
@@ -7269,8 +7282,11 @@ ORDER BY assignments.created_at DESC, assignments.external_key ASC
 const userDeprovisionActiveSessionsForUpdateSql = `
 SELECT sessions.external_key, $3::text AS tenant_external_key,
   users.external_key AS user_external_key, users.name AS user_name,
-  users.email AS user_email, sessions.roles, sessions.device_name,
-  sessions.device_trust_level, sessions.device_trust_attested_at,
+  users.email AS user_email,
+  COALESCE(sessions.metadata->'roles', '[]'::jsonb) AS roles,
+  sessions.device_name,
+  sessions.metadata->>'deviceTrustLevel' AS device_trust_level,
+  sessions.metadata->>'deviceTrustAttestedAt' AS device_trust_attested_at,
   sessions.ip_address::text AS ip_address, sessions.status,
   sessions.created_at, sessions.last_seen_at, sessions.expires_at,
   sessions.revoked_at, sessions.metadata
@@ -7312,8 +7328,11 @@ WHERE sessions.tenant_id = $1
   AND users.deleted_at IS NULL
 RETURNING sessions.external_key, $5::text AS tenant_external_key,
   users.external_key AS user_external_key, users.name AS user_name,
-  users.email AS user_email, sessions.roles, sessions.device_name,
-  sessions.device_trust_level, sessions.device_trust_attested_at,
+  users.email AS user_email,
+  COALESCE(sessions.metadata->'roles', '[]'::jsonb) AS roles,
+  sessions.device_name,
+  sessions.metadata->>'deviceTrustLevel' AS device_trust_level,
+  sessions.metadata->>'deviceTrustAttestedAt' AS device_trust_attested_at,
   sessions.ip_address::text AS ip_address, sessions.status,
   sessions.created_at, sessions.last_seen_at, sessions.expires_at,
   sessions.revoked_at, sessions.metadata
@@ -7384,8 +7403,8 @@ SELECT sessions.external_key,
   sessions.last_seen_at,
   sessions.expires_at,
   sessions.revoked_at,
-  sessions.device_trust_level,
-  sessions.device_trust_attested_at,
+  sessions.metadata->>'deviceTrustLevel' AS device_trust_level,
+  sessions.metadata->>'deviceTrustAttestedAt' AS device_trust_attested_at,
   sessions.token_hash,
   sessions.metadata
 FROM enterprise_sessions sessions
@@ -7461,6 +7480,16 @@ LEFT JOIN enterprise_users accepted_by
   AND accepted_by.deleted_at IS NULL
 `;
 const enterpriseInvitationForRevokeForUpdateSql = `
+SELECT ${enterpriseInvitationAuthoritySelectColumns}
+FROM enterprise_invitations invitations
+${enterpriseInvitationAuthorityJoins}
+WHERE invitations.tenant_id = $1
+  AND invitations.external_key = $2
+  AND invitations.deleted_at IS NULL
+FOR UPDATE OF invitations
+`;
+const enterpriseInvitationForAcceptForUpdateSql = `
+/* enterprise_invitation_accept_for_update */
 SELECT ${enterpriseInvitationAuthoritySelectColumns}
 FROM enterprise_invitations invitations
 ${enterpriseInvitationAuthorityJoins}
@@ -7577,6 +7606,32 @@ ON CONFLICT (id) DO UPDATE SET
   name = EXCLUDED.name,
   user_type = 'staff',
   status = 'invited',
+  metadata = enterprise_users.metadata || EXCLUDED.metadata,
+  updated_at = EXCLUDED.updated_at,
+  deprovisioned_at = NULL,
+  deleted_at = NULL
+RETURNING id::text AS user_uuid, external_key, email::text AS email,
+  name, status, metadata, created_at
+`;
+const enterpriseInvitationAcceptUserUpsertSql = `
+/* enterprise_invitation_accept_user_upsert */
+INSERT INTO enterprise_users (
+  id, tenant_id, organization_unit_id, external_key, email, name,
+  user_type, status, metadata, created_at, updated_at, deprovisioned_at,
+  deleted_at
+)
+VALUES (
+  $1::uuid, $2::uuid, $3::uuid, $4, $5, $6,
+  'staff', 'active', $7::jsonb, $8::timestamptz, $8::timestamptz, NULL,
+  NULL
+)
+ON CONFLICT (id) DO UPDATE SET
+  organization_unit_id = EXCLUDED.organization_unit_id,
+  external_key = EXCLUDED.external_key,
+  email = EXCLUDED.email,
+  name = EXCLUDED.name,
+  user_type = 'staff',
+  status = 'active',
   metadata = enterprise_users.metadata || EXCLUDED.metadata,
   updated_at = EXCLUDED.updated_at,
   deprovisioned_at = NULL,
@@ -7740,6 +7795,77 @@ WITH updated AS (
 SELECT ${enterpriseInvitationAuthoritySelectColumns}
 FROM updated invitations
 ${enterpriseInvitationAuthorityJoins}
+`;
+const enterpriseInvitationAcceptSql = `
+/* enterprise_invitation_accept_update */
+WITH updated AS (
+  UPDATE enterprise_invitations
+  SET status = 'accepted',
+    accepted_by_user_id = $3::uuid,
+    accepted_at = $4::timestamptz,
+    revoked_at = NULL,
+    metadata = metadata || $5::jsonb,
+    updated_at = $4::timestamptz
+  WHERE tenant_id = $1
+    AND external_key = $2
+    AND status = 'pending'
+    AND deleted_at IS NULL
+  RETURNING *
+)
+SELECT ${enterpriseInvitationAuthoritySelectColumns}
+FROM updated invitations
+${enterpriseInvitationAuthorityJoins}
+`;
+const enterpriseInvitationExpireSql = `
+/* enterprise_invitation_expire_update */
+WITH updated AS (
+  UPDATE enterprise_invitations
+  SET status = 'expired',
+    accepted_by_user_id = NULL,
+    accepted_at = NULL,
+    revoked_at = NULL,
+    metadata = metadata || $3::jsonb,
+    updated_at = $4::timestamptz
+  WHERE tenant_id = $1
+    AND external_key = $2
+    AND status = 'pending'
+    AND deleted_at IS NULL
+  RETURNING *
+)
+SELECT ${enterpriseInvitationAuthoritySelectColumns}
+FROM updated invitations
+${enterpriseInvitationAuthorityJoins}
+`;
+const enterpriseInvitationAcceptSessionInsertSql = `
+/* enterprise_invitation_accept_session_insert */
+WITH inserted AS (
+  INSERT INTO enterprise_sessions (
+    id, tenant_id, user_id, external_key, status, device_name, ip_address,
+    user_agent, created_at, last_seen_at, expires_at, revoked_at, token_hash,
+    metadata
+  )
+  VALUES (
+    $1::uuid, $2::uuid, $3::uuid, $4, 'active', $5, $6::inet,
+    $7, $8::timestamptz, $8::timestamptz, $9::timestamptz, NULL, $10,
+    $11::jsonb
+  )
+  RETURNING *
+)
+SELECT inserted.external_key, $12::text AS tenant_external_key,
+  users.external_key AS user_external_key, users.name AS user_name,
+  users.email AS user_email,
+  COALESCE(inserted.metadata->'roles', '[]'::jsonb) AS roles,
+  inserted.device_name,
+  inserted.metadata->>'deviceTrustLevel' AS device_trust_level,
+  inserted.metadata->>'deviceTrustAttestedAt' AS device_trust_attested_at,
+  inserted.ip_address::text AS ip_address, inserted.status,
+  inserted.created_at, inserted.last_seen_at, inserted.expires_at,
+  inserted.revoked_at, inserted.metadata
+FROM inserted
+JOIN enterprise_users users
+  ON users.id = inserted.user_id
+  AND users.tenant_id = inserted.tenant_id
+  AND users.deleted_at IS NULL
 `;
 const accessReviewPrivilegedRolePermissionsSql = `
 SELECT records.external_key AS role,
@@ -8091,8 +8217,11 @@ FOR UPDATE
 const enterpriseSessionForRevokeSql = `
 SELECT sessions.external_key, tenants.external_key AS tenant_external_key,
   users.external_key AS user_external_key, users.name AS user_name,
-  users.email AS user_email, sessions.roles, sessions.device_name,
-  sessions.device_trust_level, sessions.device_trust_attested_at,
+  users.email AS user_email,
+  COALESCE(sessions.metadata->'roles', '[]'::jsonb) AS roles,
+  sessions.device_name,
+  sessions.metadata->>'deviceTrustLevel' AS device_trust_level,
+  sessions.metadata->>'deviceTrustAttestedAt' AS device_trust_attested_at,
   sessions.ip_address::text AS ip_address, sessions.status,
   sessions.created_at, sessions.last_seen_at, sessions.expires_at,
   sessions.revoked_at, sessions.metadata
@@ -8123,8 +8252,11 @@ WHERE sessions.tenant_id = $1
   AND users.deleted_at IS NULL
 RETURNING sessions.external_key, $5::text AS tenant_external_key,
   users.external_key AS user_external_key, users.name AS user_name,
-  users.email AS user_email, sessions.roles, sessions.device_name,
-  sessions.device_trust_level, sessions.device_trust_attested_at,
+  users.email AS user_email,
+  COALESCE(sessions.metadata->'roles', '[]'::jsonb) AS roles,
+  sessions.device_name,
+  sessions.metadata->>'deviceTrustLevel' AS device_trust_level,
+  sessions.metadata->>'deviceTrustAttestedAt' AS device_trust_attested_at,
   sessions.ip_address::text AS ip_address, sessions.status,
   sessions.created_at, sessions.last_seen_at, sessions.expires_at,
   sessions.revoked_at, sessions.metadata
@@ -10051,6 +10183,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     idpDirectoryReadinessReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL,
+      false
+    ),
+    invitationAcceptWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_INVITATION_ACCEPT_WRITE_MODEL,
       false
     ),
     invitationRevokeWriteModelEnabled: boolEnabled(
@@ -19661,6 +19797,70 @@ async function createEnterpriseInvitationInputFromRequest(
     ...(name ? { name } : {}),
     ...(organizationUnitId ? { organizationUnitId } : {}),
     roles: workerInvitationInputRoles(parsed.roles)
+  };
+}
+
+async function acceptEnterpriseInvitationInputFromRequest(
+  request: Request
+): Promise<WorkerAcceptEnterpriseInvitationInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) =>
+      key !== "acceptanceCode" &&
+      key !== "deviceName" &&
+      key !== "invitationId"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const invitationId = workerPathParam(nonEmptyString(parsed.invitationId));
+  const acceptanceCode = nonEmptyString(parsed.acceptanceCode);
+  const deviceName = nonEmptyString(parsed.deviceName) ?? "New staff device";
+
+  if (
+    !acceptanceCode ||
+    acceptanceCode.length < 4 ||
+    acceptanceCode.length > 40 ||
+    !/^[A-Za-z0-9_-]+$/.test(acceptanceCode)
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (deviceName.length < 2 || deviceName.length > 120 || /[\r\n\t]/.test(deviceName)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return {
+    acceptanceCode,
+    deviceName,
+    invitationId
   };
 }
 
@@ -42611,6 +42811,168 @@ function assertWorkerInvitationPersisted(input: {
   return input.invitation;
 }
 
+function assertWorkerInvitationAcceptedStaffPersisted(input: {
+  email: string;
+  row: QueryResultRow | undefined;
+  staffExternalKey: string;
+}): WorkerInvitationExistingStaff {
+  const staff = workerInvitationExistingStaffFromRow(input.row);
+
+  if (
+    !staff ||
+    staff.externalKey !== input.staffExternalKey ||
+    staff.email.toLowerCase() !== input.email ||
+    staff.status !== "active"
+  ) {
+    throw new WorkerAuthorizationError(409, "invitation_accept_staff_not_persisted");
+  }
+
+  if (staff.metadata.source !== "worker.invitation_acceptance") {
+    throw new WorkerAuthorizationError(409, "invitation_accept_staff_not_persisted");
+  }
+
+  return staff;
+}
+
+function assertWorkerInvitationAcceptedPersisted(input: {
+  acceptedAt: string;
+  acceptedByUserId: string;
+  invitation: WorkerEnterpriseInvitation | undefined;
+  invitationId: string;
+}): WorkerEnterpriseInvitation {
+  if (
+    !input.invitation ||
+    input.invitation.id !== input.invitationId ||
+    input.invitation.status !== "accepted" ||
+    input.invitation.acceptedAt !== input.acceptedAt ||
+    input.invitation.acceptedByUserId !== input.acceptedByUserId
+  ) {
+    throw new WorkerAuthorizationError(409, "invitation_accept_not_persisted");
+  }
+
+  return input.invitation;
+}
+
+function invitationAcceptedAuditMetadata(input: {
+  invitation: WorkerEnterpriseInvitation;
+  teacherId: string;
+}): Record<string, string | number | boolean | null> {
+  return {
+    email: input.invitation.email,
+    teacherId: input.teacherId
+  };
+}
+
+function invitationSessionCreatedAuditMetadata(input: {
+  deviceName: string;
+  teacherId: string;
+}): Record<string, string | number | boolean | null> {
+  return {
+    deviceName: input.deviceName,
+    userId: input.teacherId
+  };
+}
+
+function workerJsonBase64Url(value: unknown): string {
+  return bytesToBase64Url(new TextEncoder().encode(JSON.stringify(value)));
+}
+
+function randomBase64Url(byteLength: number): string {
+  const bytes = new Uint8Array(byteLength);
+
+  crypto.getRandomValues(bytes);
+
+  return bytesToBase64Url(bytes);
+}
+
+async function issueWorkerDatabaseSessionProof(input: {
+  audience: string;
+  createdAt: string;
+  expiresAt: string;
+  sessionId: string;
+  tenantId: string;
+  userId: string;
+}): Promise<{ sessionToken: string; sessionTokenHash: string }> {
+  const payload: WorkerSessionTokenPayload = {
+    audience: input.audience,
+    createdAt: input.createdAt,
+    expiresAt: input.expiresAt,
+    sessionId: input.sessionId,
+    tenantId: input.tenantId,
+    tokenId: randomBase64Url(32),
+    userId: input.userId,
+    version: 1
+  };
+  const sessionToken = `dst1.${workerJsonBase64Url(payload)}.${randomBase64Url(32)}`;
+
+  return {
+    sessionToken,
+    sessionTokenHash: await workerSessionTokenHash(sessionToken)
+  };
+}
+
+function requestIpAddressForSession(request: Request): string | null {
+  const ipAddress = requestIpAddressForAudit(request);
+
+  return ipAddress && /^[0-9A-Fa-f:.]+$/.test(ipAddress) ? ipAddress : null;
+}
+
+function enterpriseSessionTokenCookieHeader(input: {
+  now: Date;
+  session: EnterpriseSession;
+  sessionToken: string;
+}): string | undefined {
+  const expiresAtMs = Date.parse(input.session.expiresAt);
+  const maxAge = Math.floor((expiresAtMs - input.now.getTime()) / 1000);
+
+  if (!Number.isFinite(expiresAtMs) || maxAge <= 0) {
+    return undefined;
+  }
+
+  return [
+    `${enterpriseSessionTokenCookieName}=${encodeURIComponent(input.sessionToken)}`,
+    "Path=/",
+    "HttpOnly",
+    "Secure",
+    "SameSite=Strict",
+    `Max-Age=${maxAge}`
+  ].join("; ");
+}
+
+function requestWithEnterpriseSessionProof(request: Request, sessionToken: string): Request {
+  const headers = new Headers(request.headers);
+
+  headers.set("X-Digentra-Session-Token", sessionToken);
+
+  return new Request(request.url, {
+    headers,
+    method: "GET"
+  });
+}
+
+function assertWorkerInvitationSessionPersisted(input: {
+  row: QueryResultRow | undefined;
+  sessionId: string;
+  tenantExternalKey: string;
+  userId: string;
+}): EnterpriseSession {
+  if (!input.row) {
+    throw new WorkerAuthorizationError(409, "invitation_accept_session_not_persisted");
+  }
+
+  const session = enterpriseSessionFromRow(input.row as EnterpriseSessionRow, input.tenantExternalKey);
+
+  if (
+    session.id !== input.sessionId ||
+    session.userId !== input.userId ||
+    session.status !== "active"
+  ) {
+    throw new WorkerAuthorizationError(409, "invitation_accept_session_not_persisted");
+  }
+
+  return session;
+}
+
 async function createAccessReviewInTransaction(input: {
   authority: WorkerSessionAuthority;
   client: PostgresClientLike;
@@ -43047,6 +43409,347 @@ async function createEnterpriseInvitationInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "invitation_create_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function acceptEnterpriseInvitationInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAcceptEnterpriseInvitationInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  invitation: WorkerEnterpriseInvitation;
+  session: EnterpriseSession;
+  sessionToken: string;
+}> {
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+
+    const existingResult = await client.query(enterpriseInvitationForAcceptForUpdateSql, [
+      tenantUuid,
+      input.requestBody.invitationId
+    ]);
+    const existingInvitation = existingResult.rows[0]
+      ? workerEnterpriseInvitationFromRow({
+          row: existingResult.rows[0],
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+
+    if (!existingInvitation) {
+      throw new WorkerAuthorizationError(404, "invitation_not_found");
+    }
+
+    if (existingInvitation.status !== "pending") {
+      throw new WorkerAuthorizationError(409, "invitation_not_pending");
+    }
+
+    const expiresAtMs = timestampMs(existingInvitation.expiresAt);
+    const createdAtMs = timestampMs(existingInvitation.createdAt);
+
+    if (
+      createdAtMs === undefined ||
+      expiresAtMs === undefined ||
+      createdAtMs > input.now.getTime() + 300_000
+    ) {
+      throw new WorkerAuthorizationError(409, "invitation_temporal_integrity_violation");
+    }
+
+    if (expiresAtMs <= input.now.getTime()) {
+      const expiredMetadata = {
+        expiredVia: "cloudflare-worker"
+      };
+
+      assertNoOutboxSecretFields(
+        expiredMetadata,
+        () => new WorkerAuthorizationError(409, "invitation_metadata_invalid")
+      );
+      await client.query(enterpriseInvitationExpireSql, [
+        tenantUuid,
+        input.requestBody.invitationId,
+        expiredMetadata,
+        input.now.toISOString()
+      ]);
+      await client.query("COMMIT");
+      inTransaction = false;
+      throw new WorkerAuthorizationError(409, "invitation_expired");
+    }
+
+    const codeMatches = await timingSafeTokenMatch(
+      input.requestBody.acceptanceCode.trim().toUpperCase(),
+      existingInvitation.tokenPreview.toUpperCase()
+    );
+
+    if (!codeMatches) {
+      throw new WorkerAuthorizationError(403, "invitation_code_invalid");
+    }
+
+    await client.query(enterpriseInvitationCreateEmailLockSql, [
+      input.tenantExternalKey,
+      existingInvitation.email.toLowerCase()
+    ]);
+
+    const tenantResult = await client.query(procurementTenantProfileSql, [tenantUuid]);
+    const tenantProfile = procurementTenantProfileFromRow(
+      tenantResult.rows[0],
+      input.tenantExternalKey
+    );
+
+    assertWorkerInvitationEmailDomain({
+      email: existingInvitation.email,
+      tenantProfile
+    });
+
+    if (
+      tenantProfile.ssoEnforcedForStaff &&
+      tenantProfile.ssoStatus !== "connected" &&
+      !existingInvitation.roles.includes("owner")
+    ) {
+      throw new WorkerAuthorizationError(409, "staff_sso_enforced_not_connected");
+    }
+
+    const existingStaffResult = await client.query(enterpriseInvitationExistingStaffForUpdateSql, [
+      tenantUuid,
+      existingInvitation.email.toLowerCase()
+    ]);
+    const existingStaff = workerInvitationExistingStaffFromRow(existingStaffResult.rows[0]);
+    const requestedOrganizationUnitId =
+      existingInvitation.organizationUnitId ?? existingStaff?.organizationUnitId;
+    const organizationUnit = requestedOrganizationUnitId
+      ? assertWorkerInvitationOrganizationUnitAllowed({
+          organizationUnit: workerInvitationOrganizationUnitFromRow(
+            (await client.query(enterpriseInvitationOrganizationUnitForUpdateSql, [
+              tenantUuid,
+              requestedOrganizationUnitId
+            ])).rows[0]
+          ),
+          requestedOrganizationUnitId
+        })
+      : undefined;
+    const nowIso = input.now.toISOString();
+    const staffExternalKey = existingStaff?.externalKey ??
+      generatedWorkerInvitedTeacherExternalKey(input.now);
+    const staffUserUuid = existingStaff?.userUuid ??
+      await workerLegacyIdToUuid("enterprise_user", staffExternalKey);
+    const acceptedTeacherName =
+      existingInvitation.name ?? existingStaff?.name ?? existingInvitation.email.split("@")[0] ?? "Teacher";
+    const staffMetadata = {
+      invitationId: existingInvitation.id,
+      lastActiveAt: nowIso,
+      resourcesCreated: typeof existingStaff?.metadata.resourcesCreated === "number"
+        ? existingStaff.metadata.resourcesCreated
+        : 0,
+      source: "worker.invitation_acceptance"
+    };
+
+    assertNoOutboxSecretFields(
+      staffMetadata,
+      () => new WorkerAuthorizationError(409, "invitation_staff_metadata_invalid")
+    );
+
+    const staffResult = await client.query(enterpriseInvitationAcceptUserUpsertSql, [
+      staffUserUuid,
+      tenantUuid,
+      organizationUnit?.uuid ?? null,
+      staffExternalKey,
+      existingInvitation.email.toLowerCase(),
+      acceptedTeacherName,
+      staffMetadata,
+      nowIso
+    ]);
+    const acceptedStaff = assertWorkerInvitationAcceptedStaffPersisted({
+      email: existingInvitation.email.toLowerCase(),
+      row: staffResult.rows[0],
+      staffExternalKey
+    });
+
+    await client.query(userRolesDeleteSql, [
+      tenantUuid,
+      staffUserUuid
+    ]);
+    const insertRolesResult = await client.query(userRolesInsertSql, [
+      tenantUuid,
+      staffUserUuid,
+      null,
+      nowIso,
+      existingInvitation.roles
+    ]);
+    const persistedRoles = insertRolesResult.rows.map(userRoleFromRow);
+
+    if (
+      persistedRoles.length !== existingInvitation.roles.length ||
+      persistedRoles.some((role, index) => role !== existingInvitation.roles[index])
+    ) {
+      throw new WorkerAuthorizationError(409, "invitation_accept_roles_not_persisted");
+    }
+
+    const sessionId = `session_${input.now.getTime()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+    const sessionUuid = await workerLegacyIdToUuid("enterprise_session", sessionId);
+    const expiresAt = new Date(input.now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+    const reauthRequiredAt = new Date(input.now.getTime() + 12 * 60 * 60 * 1000).toISOString();
+    const deviceTrustLevel = enterpriseDeviceTrustLevelFromDeviceName(
+      input.requestBody.deviceName
+    ) as EnterpriseDeviceTrustLevel;
+    const issuedSession = await issueWorkerDatabaseSessionProof({
+      audience: input.audience,
+      createdAt: nowIso,
+      expiresAt,
+      sessionId,
+      tenantId: input.tenantExternalKey,
+      userId: staffExternalKey
+    });
+    const sessionMetadata = {
+      deviceTrustLevel,
+      legacyId: sessionId,
+      reauthRequiredAt,
+      roles: persistedRoles,
+      sessionTokenHashSource: "issued_session_token",
+      source: "worker.invitation_acceptance",
+      userEmail: acceptedStaff.email,
+      userName: acceptedStaff.name
+    };
+
+    assertNoOutboxSecretFields(
+      sessionMetadata,
+      () => new WorkerAuthorizationError(409, "invitation_session_metadata_invalid")
+    );
+
+    const sessionResult = await client.query(enterpriseInvitationAcceptSessionInsertSql, [
+      sessionUuid,
+      tenantUuid,
+      staffUserUuid,
+      sessionId,
+      input.requestBody.deviceName,
+      requestIpAddressForSession(input.request) ?? "0.0.0.0",
+      requestUserAgentForAudit(input.request),
+      nowIso,
+      expiresAt,
+      issuedSession.sessionTokenHash,
+      sessionMetadata,
+      input.tenantExternalKey
+    ]);
+    const session = assertWorkerInvitationSessionPersisted({
+      row: sessionResult.rows[0],
+      sessionId,
+      tenantExternalKey: input.tenantExternalKey,
+      userId: staffExternalKey
+    });
+    const invitationMetadata = {
+      acceptedByExternalKey: staffExternalKey,
+      acceptedByName: acceptedStaff.name,
+      acceptedVia: "cloudflare-worker"
+    };
+
+    assertNoOutboxSecretFields(
+      invitationMetadata,
+      () => new WorkerAuthorizationError(409, "invitation_metadata_invalid")
+    );
+
+    const acceptResult = await client.query(enterpriseInvitationAcceptSql, [
+      tenantUuid,
+      existingInvitation.id,
+      staffUserUuid,
+      nowIso,
+      invitationMetadata
+    ]);
+    const acceptedInvitation = acceptResult.rows[0]
+      ? workerEnterpriseInvitationFromRow({
+          row: acceptResult.rows[0],
+          tenantExternalKey: input.tenantExternalKey
+        })
+      : undefined;
+    const persistedInvitation = assertWorkerInvitationAcceptedPersisted({
+      acceptedAt: nowIso,
+      acceptedByUserId: staffExternalKey,
+      invitation: acceptedInvitation,
+      invitationId: existingInvitation.id
+    });
+    const authority: WorkerAuditAuthority = {
+      ...(organizationUnit?.externalKey ? { organizationUnitId: organizationUnit.externalKey } : {}),
+      expiresAt: session.expiresAt,
+      externalKey: session.id,
+      roles: persistedRoles,
+      userExternalKey: staffExternalKey,
+      userName: acceptedStaff.name,
+      userUuid: staffUserUuid
+    };
+
+    await appendWorkerAuditLogEntry({
+      action: "session.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: session.id,
+      entityType: "session",
+      metadata: invitationSessionCreatedAuditMetadata({
+        deviceName: session.deviceName,
+        teacherId: acceptedStaff.externalKey
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "invitation.accepted",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: persistedInvitation.id,
+      entityType: "invitation",
+      metadata: invitationAcceptedAuditMetadata({
+        invitation: existingInvitation,
+        teacherId: acceptedStaff.externalKey
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      invitation: persistedInvitation,
+      session,
+      sessionToken: issuedSession.sessionToken
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "invitation_accept_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "invitation_accept_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -71275,6 +71978,125 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "invitation_create_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/auth/accept-invitation", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.invitationAcceptWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_invitation_accept_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const now = dependencies.now?.() ?? new Date();
+      const requestBody = await acceptEnterpriseInvitationInputFromRequest(c.req.raw);
+      const accepted = await acceptEnterpriseInvitationInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now,
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+      const sessionCookie = enterpriseSessionTokenCookieHeader({
+        now,
+        session: accepted.session,
+        sessionToken: accepted.sessionToken
+      });
+
+      if (sessionCookie) {
+        c.header("Set-Cookie", sessionCookie);
+      }
+
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: requestWithEnterpriseSessionProof(c.req.raw, accepted.sessionToken),
+        tenantExternalKey
+      });
+
+      return c.json({
+        auth: {
+          session: accepted.session,
+          sessionToken: accepted.sessionToken,
+          snapshot
+        },
+        result: {
+          invitation: accepted.invitation
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "invitation_accept_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "invitation_accept_unavailable",
           requestId,
           success: false
         },

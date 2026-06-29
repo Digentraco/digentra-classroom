@@ -124,6 +124,7 @@ const env = {
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_JOB_WRITE_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_SYNC_WRITE_MODEL: "false",
   ENABLE_WORKER_IDP_DIRECTORY_READINESS_READ_MODEL: "false",
+  ENABLE_WORKER_INVITATION_ACCEPT_WRITE_MODEL: "false",
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL: "false",
   ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_SSO_READINESS_READ_MODEL: "false",
@@ -1853,6 +1854,20 @@ function invitationCreateWritePreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function invitationAcceptWritePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_INVITATION_ACCEPT_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_INVITATION_ACCEPT_WRITE_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
 }
@@ -5628,6 +5643,9 @@ function fakePostgresClient(input: {
   failTenantSecurityPolicyUpdate?: boolean;
   failUserDeprovisionSessionRevoke?: boolean;
   failUserDeprovisionUpdate?: boolean;
+  failInvitationAcceptSessionInsert?: boolean;
+  failInvitationAcceptUpdate?: boolean;
+  failInvitationAcceptUserUpsert?: boolean;
   failInvitationCreateInsert?: boolean;
   failInvitationCreateUserUpsert?: boolean;
   failClassroomCreateInsert?: boolean;
@@ -5822,6 +5840,12 @@ function fakePostgresClient(input: {
   invitationCreateRows?: QueryResultRow[];
   invitationCreateStaffRows?: QueryResultRow[];
   invitationCreateStaffUpsertRows?: QueryResultRow[];
+  invitationAcceptRows?: QueryResultRow[];
+  invitationAcceptSessionRows?: QueryResultRow[];
+  invitationAcceptStaffRows?: QueryResultRow[];
+  invitationAcceptStaffUpsertRows?: QueryResultRow[];
+  invitationAcceptUpdateRows?: QueryResultRow[];
+  invitationExpireRows?: QueryResultRow[];
   classroomCreateInsertRows?: QueryResultRow[];
   classroomCreateTeacherRows?: QueryResultRow[];
   studentActiveAssignmentRows?: QueryResultRow[];
@@ -5927,6 +5951,10 @@ function fakePostgresClient(input: {
   sessionPolicyExceptionStatusApprovalRows?: QueryResultRow[];
   sessionRevokeSelectRows?: QueryResultRow[];
   sessionRevokeUpdateRows?: QueryResultRow[];
+  sessionRowsResolver?: (input: {
+    text: string;
+    values?: readonly unknown[];
+  }) => QueryResultRow[];
   sessionRows?: QueryResultRow[];
   snapshotAccessReviewRows?: QueryResultRow[];
   snapshotAiSafetyEvaluationRows?: QueryResultRow[];
@@ -7987,7 +8015,7 @@ function fakePostgresClient(input: {
         text.includes("FOR UPDATE OF users")
       ) {
         return {
-          rows: input.invitationCreateStaffRows ?? []
+          rows: input.invitationAcceptStaffRows ?? input.invitationCreateStaffRows ?? []
         };
       }
 
@@ -8093,6 +8121,162 @@ function fakePostgresClient(input: {
                 roles,
                 status: "pending",
                 token_preview: values?.[8]
+              }
+            ]
+        };
+      }
+
+      if (
+        text.includes("enterprise_invitation_accept_for_update") &&
+        text.includes("FOR UPDATE OF invitations")
+      ) {
+        return {
+          rows: input.invitationAcceptRows ?? [snapshotInvitationCoreRow()]
+        };
+      }
+
+      if (
+        input.failInvitationAcceptUserUpsert &&
+        text.includes("enterprise_invitation_accept_user_upsert")
+      ) {
+        throw new Error("simulated invitation accept staff upsert failure");
+      }
+
+      if (text.includes("enterprise_invitation_accept_user_upsert")) {
+        const metadata = values?.[6] && typeof values[6] === "object"
+          ? values[6] as Record<string, unknown>
+          : {};
+
+        return {
+          rows: input.invitationAcceptStaffUpsertRows ??
+            [
+              {
+                created_at: values?.[7],
+                email: values?.[4],
+                external_key: values?.[3],
+                metadata,
+                name: values?.[5],
+                organization_unit_external_key:
+                  input.invitationAcceptStaffRows?.[0]?.organization_unit_external_key ??
+                  "org_school_northview_elementary",
+                roles: input.invitationAcceptStaffRows?.[0]?.roles ?? ["teacher"],
+                status: "active",
+                user_uuid: values?.[0]
+              }
+            ]
+        };
+      }
+
+      if (
+        input.failInvitationAcceptSessionInsert &&
+        text.includes("enterprise_invitation_accept_session_insert")
+      ) {
+        throw new Error("simulated invitation accept session insert failure");
+      }
+
+      if (text.includes("enterprise_invitation_accept_session_insert")) {
+        const metadata = values?.[10] && typeof values[10] === "object"
+          ? values[10] as Record<string, unknown>
+          : {};
+        const acceptedStaffExternalKey = String(
+          input.invitationAcceptStaffUpsertRows?.[0]?.external_key ??
+          input.invitationAcceptStaffRows?.[0]?.external_key ??
+          "teacher_northview_001"
+        );
+        const acceptedStaffName = String(
+          input.invitationAcceptStaffUpsertRows?.[0]?.name ??
+          input.invitationAcceptStaffRows?.[0]?.name ??
+          "Ava Teacher"
+        );
+        const acceptedStaffEmail = String(
+          input.invitationAcceptStaffUpsertRows?.[0]?.email ??
+          input.invitationAcceptStaffRows?.[0]?.email ??
+          "teacher@northview.edu"
+        );
+
+        return {
+          rows: input.invitationAcceptSessionRows ??
+            [
+              {
+                created_at: values?.[7],
+                device_name: values?.[4],
+                device_trust_attested_at: metadata.deviceTrustAttestedAt ?? null,
+                device_trust_level: metadata.deviceTrustLevel ?? "managed",
+                external_key: values?.[3],
+                expires_at: values?.[8],
+                ip_address: values?.[5],
+                last_seen_at: values?.[7],
+                metadata,
+                revoked_at: null,
+                roles: metadata.roles ?? ["teacher"],
+                status: "active",
+                tenant_external_key: values?.[11],
+                user_email: acceptedStaffEmail,
+                user_external_key: acceptedStaffExternalKey,
+                user_name: acceptedStaffName
+              }
+            ]
+        };
+      }
+
+      if (
+        input.failInvitationAcceptUpdate &&
+        text.includes("enterprise_invitation_accept_update")
+      ) {
+        throw new Error("simulated invitation accept update failure");
+      }
+
+      if (text.includes("enterprise_invitation_accept_update")) {
+        const existing = input.invitationAcceptRows?.[0] ?? snapshotInvitationCoreRow();
+        const metadataPatch = values?.[4] && typeof values[4] === "object"
+          ? values[4] as Record<string, unknown>
+          : {};
+
+        return {
+          rows: input.invitationAcceptUpdateRows ??
+            [
+              {
+                ...existing,
+                accepted_at: values?.[3],
+                accepted_by_external_key:
+                  metadataPatch.acceptedByExternalKey ??
+                  input.invitationAcceptStaffUpsertRows?.[0]?.external_key ??
+                  input.invitationAcceptStaffRows?.[0]?.external_key ??
+                  "teacher_northview_001",
+                metadata: {
+                  ...(typeof existing.metadata === "object" && existing.metadata !== null
+                    ? existing.metadata
+                    : {}),
+                  ...metadataPatch
+                },
+                revoked_at: null,
+                status: "accepted"
+              }
+            ]
+        };
+      }
+
+      if (text.includes("enterprise_invitation_expire_update")) {
+        const existing = input.invitationAcceptRows?.[0] ?? snapshotInvitationCoreRow();
+        const metadataPatch = values?.[2] && typeof values[2] === "object"
+          ? values[2] as Record<string, unknown>
+          : {};
+
+        return {
+          rows: input.invitationExpireRows ??
+            [
+              {
+                ...existing,
+                accepted_at: null,
+                accepted_by_external_key: null,
+                metadata: {
+                  ...(typeof existing.metadata === "object" && existing.metadata !== null
+                    ? existing.metadata
+                    : {}),
+                  ...metadataPatch
+                },
+                revoked_at: null,
+                status: "expired"
               }
             ]
         };
@@ -9750,7 +9934,7 @@ function fakePostgresClient(input: {
 
       if (text.includes("FROM enterprise_sessions")) {
         return {
-          rows: input.sessionRows ?? []
+          rows: input.sessionRowsResolver?.({ text, values }) ?? input.sessionRows ?? []
         };
       }
 
@@ -35600,6 +35784,477 @@ describe("Cloudflare API Worker", () => {
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker invitation acceptance disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
+        body: JSON.stringify({
+          acceptanceCode: "INVITEC7F2",
+          deviceName: "Managed MacBook Pro",
+          invitationId: "invitation_teacher_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_invitation_accept_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker invitation acceptance bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
+        body: JSON.stringify({
+          acceptanceCode: "INVITEC7F2",
+          deviceName: "Managed MacBook Pro",
+          invitationId: "invitation_teacher_001",
+          sessionToken: "should_not_cross_boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationAcceptWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("accepts Worker invitations through Hyperdrive with session hash authority, cookie, snapshot, and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const staffUuid = legacyIdToUuid("enterprise_user", "teacher_northview_001");
+    const nowDate = new Date(Date.now() - 60_000);
+    const now = nowDate.toISOString();
+    const expectedSessionExpiresAt = new Date(nowDate.getTime() + 24 * 60 * 60 * 1000).toISOString();
+    const expectedReauthRequiredAt = new Date(nowDate.getTime() + 12 * 60 * 60 * 1000).toISOString();
+    const acceptedStaffRow = invitationExistingStaffRow({
+      created_at: new Date("2026-06-20T09:00:00.000Z"),
+      email: "teacher@northview.edu",
+      external_key: "teacher_northview_001",
+      metadata: {
+        resourcesCreated: 8,
+        source: "snapshot.teachers"
+      },
+      name: "Ava Teacher",
+      status: "invited",
+      user_uuid: staffUuid
+    });
+    const writerClient = fakePostgresClient({
+      invitationAcceptRows: [
+        snapshotInvitationCoreRow({
+          email: "teacher@northview.edu",
+          metadata: {
+            invitedByName: "Northview Admin"
+          },
+          name: "Ava Teacher",
+          roles: ["teacher", "reviewer"],
+          token_preview: "INVITEC7F2"
+        })
+      ],
+      invitationAcceptStaffRows: [acceptedStaffRow],
+      latestAuditHashRows: [
+        {
+          hash: "previous_invitation_accept_hash"
+        }
+      ],
+      procurementTenantProfileRows: [procurementTenantProfileRow()]
+    });
+    const snapshotClient = fakePostgresClient(
+      snapshotResponseRows(createWorkerSessionProof(), {
+        sessionRowsResolver: ({ values }) => {
+          const sessionInsertCall = writerClient.calls.find((call) =>
+            call.text.includes("enterprise_invitation_accept_session_insert")
+          );
+          const insertValues = sessionInsertCall?.values;
+          const metadata = insertValues?.[10] && typeof insertValues[10] === "object"
+            ? insertValues[10] as Record<string, unknown>
+            : {};
+
+          return [
+            {
+              expires_at: insertValues?.[8],
+              external_key: insertValues?.[3],
+              revoked_at: null,
+              roles: metadata.roles ?? ["teacher", "reviewer"],
+              status: "active",
+              token_hash: values?.[1],
+              user_external_key: "teacher_northview_001",
+              user_id: staffUuid,
+              user_name: "Ava Teacher",
+              user_organization_unit_external_key: "org_school_northview_elementary",
+              user_organization_unit_name: "Northview Elementary",
+              user_status: "active"
+            }
+          ];
+        },
+        snapshotSessionRows: [
+          snapshotSessionRow(createWorkerSessionProof(), {
+            external_key: "session_worker_accept",
+            roles: ["teacher", "reviewer"],
+            user_email: "teacher@northview.edu",
+            user_external_key: "teacher_northview_001",
+            user_id: staffUuid,
+            user_name: "Ava Teacher"
+          })
+        ],
+        snapshotUserRows: [
+          snapshotRootUserRow(),
+          snapshotTeacherUserRow({
+            email: "teacher@northview.edu",
+            external_key: "teacher_northview_001",
+            metadata: {
+              lastActiveAt: now,
+              mode: "teacher",
+              resourcesCreated: 8
+            },
+            name: "Ava Teacher",
+            roles: ["teacher", "reviewer"],
+            status: "active"
+          })
+        ]
+      })
+    );
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
+        body: JSON.stringify({
+          acceptanceCode: "invitec7f2",
+          deviceName: "Managed MacBook Pro",
+          invitationId: "invitation_teacher_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-invitation-accept",
+          "X-Digentra-Request-Id": "req_invitation_accept_001",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationAcceptWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      auth: {
+        session: Record<string, unknown>;
+        sessionToken: string;
+        snapshot: Record<string, unknown>;
+      };
+      result: {
+        invitation: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const selectCall = writerCalls.find((call) =>
+      call.text.includes("enterprise_invitation_accept_for_update")
+    );
+    const staffUpsertCall = writerCalls.find((call) =>
+      call.text.includes("enterprise_invitation_accept_user_upsert")
+    );
+    const sessionInsertCall = writerCalls.find((call) =>
+      call.text.includes("enterprise_invitation_accept_session_insert")
+    );
+    const invitationUpdateCall = writerCalls.find((call) =>
+      call.text.includes("enterprise_invitation_accept_update")
+    );
+    const auditActions = writerCalls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
+      .map((call) => call.values?.[5]);
+    const cookie = response.headers.get("Set-Cookie") ?? "";
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.auth.sessionToken).toMatch(/^dst1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    expect(body.auth.session).toMatchObject({
+      deviceName: "Managed MacBook Pro",
+      status: "active",
+      tenantId: "tenant_northview",
+      userId: "teacher_northview_001"
+    });
+    expect(body.result.invitation).toMatchObject({
+      acceptedAt: now,
+      acceptedByUserId: "teacher_northview_001",
+      email: "teacher@northview.edu",
+      id: "invitation_teacher_001",
+      roles: ["teacher", "reviewer"],
+      status: "accepted",
+      tenantId: "tenant_northview"
+    });
+    expect(body.auth.snapshot).toMatchObject({
+      tenant: {
+        id: "tenant_northview"
+      }
+    });
+    expect(cookie).toContain("__Host-digentra-enterprise-session-token=");
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("Secure");
+    expect(cookie).toContain("SameSite=Strict");
+    expect(cookie).toContain("Max-Age=86400");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      1,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      2,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(writerCalls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(selectCall?.values).toEqual([expectedTenantUuid, "invitation_teacher_001"]);
+    expect(staffUpsertCall?.values).toEqual([
+      staffUuid,
+      expectedTenantUuid,
+      legacyIdToUuid("enterprise_organization_unit", "org_school_northview_elementary"),
+      "teacher_northview_001",
+      "teacher@northview.edu",
+      "Ava Teacher",
+      {
+        invitationId: "invitation_teacher_001",
+        lastActiveAt: now,
+        resourcesCreated: 8,
+        source: "worker.invitation_acceptance"
+      },
+      now
+    ]);
+    expect(sessionInsertCall?.values?.slice(1, 12)).toEqual([
+      expectedTenantUuid,
+      staffUuid,
+      expect.stringMatching(/^session_\d+_[a-f0-9]{8}$/),
+      "Managed MacBook Pro",
+      "0.0.0.0",
+      "unit-invitation-accept",
+      now,
+      expectedSessionExpiresAt,
+      expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+      {
+        deviceTrustLevel: "managed",
+        legacyId: expect.stringMatching(/^session_\d+_[a-f0-9]{8}$/),
+        reauthRequiredAt: expectedReauthRequiredAt,
+        roles: ["teacher", "reviewer"],
+        sessionTokenHashSource: "issued_session_token",
+        source: "worker.invitation_acceptance",
+        userEmail: "teacher@northview.edu",
+        userName: "Ava Teacher"
+      },
+      "tenant_northview"
+    ]);
+    expect(invitationUpdateCall?.values).toEqual([
+      expectedTenantUuid,
+      "invitation_teacher_001",
+      staffUuid,
+      now,
+      {
+        acceptedByExternalKey: "teacher_northview_001",
+        acceptedByName: "Ava Teacher",
+        acceptedVia: "cloudflare-worker"
+      }
+    ]);
+    expect(auditActions).toEqual(["session.created", "invitation.accepted"]);
+    expect(writerSql).toContain("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(snapshotClient.calls.some((call) => call.text.includes("FROM enterprise_sessions"))).toBe(true);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker invitation acceptance when the acceptance code is wrong", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const fakeClient = fakePostgresClient({
+      invitationAcceptRows: [
+        snapshotInvitationCoreRow({
+          token_preview: "INVITEC7F2"
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:35:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
+        body: JSON.stringify({
+          acceptanceCode: "wrongc7f2",
+          deviceName: "Managed MacBook Pro",
+          invitationId: "invitation_teacher_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationAcceptWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "invitation_code_invalid",
+      success: false
+    });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_user_upsert"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_session_insert"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("commits Worker invitation expiry without creating a session when the invitation is expired", async () => {
+    const fakeClient = fakePostgresClient({
+      invitationAcceptRows: [
+        snapshotInvitationCoreRow({
+          expires_at: new Date("2026-06-24T19:30:00.000Z"),
+          token_preview: "INVITEC7F2"
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:40:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
+        body: JSON.stringify({
+          acceptanceCode: "INVITEC7F2",
+          deviceName: "Managed MacBook Pro",
+          invitationId: "invitation_teacher_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationAcceptWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+    const expireCall = fakeClient.calls.find((call) =>
+      call.text.includes("enterprise_invitation_expire_update")
+    );
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "invitation_expired",
+      success: false
+    });
+    expect(expireCall?.values?.slice(1, 4)).toEqual([
+      "invitation_teacher_001",
+      {
+        expiredVia: "cloudflare-worker"
+      },
+      "2026-06-25T19:40:00.000Z"
+    ]);
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_session_insert"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker invitation acceptance when session persistence fails", async () => {
+    const fakeClient = fakePostgresClient({
+      failInvitationAcceptSessionInsert: true,
+      invitationAcceptRows: [
+        snapshotInvitationCoreRow({
+          email: "teacher@northview.edu",
+          roles: ["teacher"],
+          token_preview: "INVITEC7F2"
+        })
+      ],
+      invitationAcceptStaffRows: [
+        invitationExistingStaffRow({
+          email: "teacher@northview.edu",
+          status: "invited"
+        })
+      ],
+      procurementTenantProfileRows: [procurementTenantProfileRow()]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:45:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
+        body: JSON.stringify({
+          acceptanceCode: "INVITEC7F2",
+          deviceName: "Managed MacBook Pro",
+          invitationId: "invitation_teacher_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_invitation_accept_failure",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationAcceptWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "invitation_accept_unavailable",
+      requestId: "req_invitation_accept_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_user_upsert"))).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_update"))).toBe(false);
     expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
