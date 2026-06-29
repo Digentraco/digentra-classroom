@@ -13560,6 +13560,26 @@ context compaction.
   fail-closed because the retained `work/` artifacts are stale and from a dirty
   worktree; it was not refreshed against local PostgreSQL.
 
+- 2026-06-29: Hardened formal production runbook evidence in `340eb2e`.
+  Added `docs/enterprise-production-runbooks.json` with the
+  `digentra-enterprise-production-runbooks-v1` schema for production deploy,
+  protected rollback, managed PostgreSQL restore, incident response, secret
+  rotation, AI provider outage, and tenant isolation response. Added
+  `verify:enterprise-production-runbooks`, which validates required runbook
+  coverage, separated owner/backup-owner roles, 90-day review cadence, required
+  executable evidence commands, rollback steps, stop conditions, `work/` or
+  `docs/` JSON evidence artifacts, communication policy, OWASP mappings, and
+  absence of raw secrets, database URLs, localhost references, or placeholders.
+  Production readiness, SecOps provenance, security baseline, deployment docs,
+  and the P2 gap report now require this runbook catalog. Verification before
+  ledger logging: `productionRunbooksContract.test.ts` passed 5/5,
+  `npm run verify:enterprise-production-runbooks` passed 3/3,
+  `enterpriseProductionReadinessReport.test.ts` passed 16/16,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-secops-provenance`, full `npm run test:unit`
+  passed 3408/3408, `npm run typecheck`, `npm run lint`, `npm audit
+  --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Hardened P1-13 mobile release identity isolation in `a85c4c1`.
   Preview and production mobile artifacts now resolve through `app.config.js`
   with distinct schemes, iOS bundle identifiers, Android packages, and
