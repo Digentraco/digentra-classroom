@@ -2,6 +2,7 @@ import { createDecipheriv, createHash } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { createReadStream, createWriteStream, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
+import { performance } from "node:perf_hooks";
 import { spawn } from "node:child_process";
 import { pipeline } from "node:stream/promises";
 import path from "node:path";
@@ -13,11 +14,14 @@ const { Client } = pg;
 
 const rootDir = process.cwd();
 const defaultOutputDir = path.join(rootDir, "work", "database-restore-drills");
+const defaultMigrationDir = path.join(rootDir, "server", "db", "migrations");
 const redactedValue = "[redacted]";
 const postgresUrlPattern = /\bpostgres(?:ql)?:\/\/[^\s"',)]+/gi;
 const secretAssignmentPattern =
   /\b((?:DATABASE(?:_[A-Z0-9]+)?_URL|DATABASE_BACKUP_ENCRYPTION_KEY|PGPASSWORD|PASSWORD|SECRET|TOKEN|API_KEY))=([^\s"',)]+)/gi;
 const absolutePathPattern = /(?:[A-Za-z]:\\|\/(?:Users|private|var\/folders|tmp|repo)\/)[^\s"',)]*/g;
+const enterpriseTenantStatuses = new Set(["implementation", "active", "suspended"]);
+const enterpriseTenantPlans = new Set(["pilot", "school", "district", "enterprise"]);
 
 export function isProductionRestoreMode(env = process.env) {
   return env.APP_ENV === "production" || env.NODE_ENV === "production";
@@ -447,6 +451,22 @@ function positiveManifestInteger(manifest, field) {
   return Number.isInteger(value) && value > 0 ? value : undefined;
 }
 
+function positiveIntegerEnv(name, fallback) {
+  const raw = process.env[name]?.trim();
+
+  if (!raw) {
+    return fallback;
+  }
+
+  const value = Number(raw);
+
+  if (!Number.isInteger(value) || value <= 0) {
+    throw new Error(`${name} must be a positive integer.`);
+  }
+
+  return value;
+}
+
 function validateEncryptedBackupRecoveryPolicy(manifest) {
   const rpoMinutes = positiveManifestInteger(manifest, "rpoMinutes");
   const rtoMinutes = positiveManifestInteger(manifest, "rtoMinutes");
@@ -616,6 +636,271 @@ async function runPgRestore(driver, backupFilePath, targetUrl) {
   return runCommand(commandSpec.command, commandSpec.args, { inputPath: backupFilePath });
 }
 
+function sha256(value) {
+  return createHash("sha256").update(String(value ?? "")).digest("hex");
+}
+
+function migrationChecksum(content) {
+  return sha256(content);
+}
+
+async function loadExpectedMigrationChecksums(migrationDir = defaultMigrationDir) {
+  const entries = await fs.readdir(migrationDir, { withFileTypes: true });
+  const files = entries
+    .filter((entry) => entry.isFile() && entry.name.endsWith(".sql"))
+    .map((entry) => entry.name)
+    .sort((left, right) => left.localeCompare(right));
+
+  return Promise.all(
+    files.map(async (name) => ({
+      checksum: migrationChecksum(await fs.readFile(path.join(migrationDir, name), "utf8")),
+      name
+    }))
+  );
+}
+
+export function buildMigrationChecksumParityEvidence(input = {}) {
+  const expectedMigrations = Array.isArray(input.expectedMigrations)
+    ? input.expectedMigrations
+    : [];
+  const appliedMigrations = Array.isArray(input.appliedMigrations)
+    ? input.appliedMigrations
+    : [];
+  const expectedByName = new Map(expectedMigrations.map((migration) => [migration.name, migration]));
+  const appliedByName = new Map(appliedMigrations.map((migration) => [migration.name, migration]));
+  const missingMigrations = expectedMigrations
+    .filter((migration) => !appliedByName.has(migration.name))
+    .map((migration) => migration.name);
+  const unknownMigrations = appliedMigrations
+    .filter((migration) => !expectedByName.has(migration.name))
+    .map((migration) => migration.name);
+  const checksumMismatches = expectedMigrations
+    .map((expected) => {
+      const applied = appliedByName.get(expected.name);
+
+      if (!applied || applied.checksum === expected.checksum) {
+        return undefined;
+      }
+
+      return {
+        actualSha256: applied.checksum,
+        expectedSha256: expected.checksum,
+        name: expected.name
+      };
+    })
+    .filter(Boolean);
+  const matchedCount = expectedMigrations.filter((expected) => {
+    return appliedByName.get(expected.name)?.checksum === expected.checksum;
+  }).length;
+  const issues = [
+    expectedMigrations.length > 0 ? undefined : "missing-expected-migration-catalog",
+    missingMigrations.length ? "missing-applied-migrations" : undefined,
+    unknownMigrations.length ? "unknown-applied-migrations" : undefined,
+    checksumMismatches.length ? "migration-checksum-mismatch" : undefined
+  ].filter(Boolean);
+
+  return {
+    appliedCount: appliedMigrations.length,
+    checksumMismatches,
+    expectedCount: expectedMigrations.length,
+    issues,
+    matchedCount,
+    missingMigrations,
+    status: issues.length === 0 ? "valid" : "invalid",
+    unknownMigrations
+  };
+}
+
+async function tenantSampleIntegrityEvidence(client) {
+  const tenantTotalResult = await client.query(
+    `
+      SELECT
+        COUNT(*)::TEXT AS total,
+        COUNT(*) FILTER (WHERE status = 'active')::TEXT AS active_total
+      FROM enterprise_tenants
+      WHERE deleted_at IS NULL
+    `
+  );
+  const tenantResult = await client.query(
+    `
+      SELECT id::TEXT AS id, external_key, status, plan
+      FROM enterprise_tenants
+      WHERE deleted_at IS NULL
+      ORDER BY created_at ASC, id ASC
+      LIMIT 3
+    `
+  );
+  const samples = [];
+
+  for (const row of tenantResult.rows) {
+    const [users, organizationUnits, resources, assignments] = await Promise.all([
+      client.query(
+        "SELECT COUNT(*)::TEXT AS count FROM enterprise_users WHERE tenant_id = $1 AND deleted_at IS NULL",
+        [row.id]
+      ),
+      client.query(
+        "SELECT COUNT(*)::TEXT AS count FROM enterprise_organization_units WHERE tenant_id = $1 AND deleted_at IS NULL",
+        [row.id]
+      ),
+      client.query(
+        "SELECT COUNT(*)::TEXT AS count FROM enterprise_resources WHERE tenant_id = $1 AND deleted_at IS NULL",
+        [row.id]
+      ),
+      client.query(
+        "SELECT COUNT(*)::TEXT AS count FROM enterprise_assignments WHERE tenant_id = $1 AND deleted_at IS NULL",
+        [row.id]
+      )
+    ]);
+
+    samples.push({
+      assignmentCount: Number(assignments.rows[0]?.count ?? 0),
+      externalKeySha256: `sha256:${sha256(row.external_key)}`,
+      organizationUnitCount: Number(organizationUnits.rows[0]?.count ?? 0),
+      plan: row.plan,
+      resourceCount: Number(resources.rows[0]?.count ?? 0),
+      status: row.status,
+      tenantIdSha256: `sha256:${sha256(row.id)}`,
+      userCount: Number(users.rows[0]?.count ?? 0)
+    });
+  }
+
+  const issues = [
+    Number(tenantTotalResult.rows[0]?.total ?? 0) > 0 ? undefined : "no-restored-tenant-sample",
+    samples.some((sample) => sample.userCount > 0) ? undefined : "no-restored-tenant-users",
+    samples.every((sample) => enterpriseTenantStatuses.has(sample.status))
+      ? undefined
+      : "invalid-restored-tenant-status",
+    samples.every((sample) => enterpriseTenantPlans.has(sample.plan))
+      ? undefined
+      : "invalid-restored-tenant-plan",
+    samples.every((sample) => /^sha256:[a-f0-9]{64}$/.test(sample.externalKeySha256))
+      ? undefined
+      : "invalid-restored-tenant-sample-hash"
+  ].filter(Boolean);
+
+  return {
+    activeTenantCount: Number(tenantTotalResult.rows[0]?.active_total ?? 0),
+    issues,
+    nonDeletedTenantCount: Number(tenantTotalResult.rows[0]?.total ?? 0),
+    samples,
+    status: issues.length === 0 ? "valid" : "invalid"
+  };
+}
+
+async function restoredAppSmokeEvidence(client, tenantSampleIntegrity) {
+  const sample = tenantSampleIntegrity.samples?.[0];
+
+  if (!sample) {
+    return {
+      issues: ["missing-tenant-sample"],
+      status: "invalid"
+    };
+  }
+
+  const tenantResult = await client.query(
+    `
+      SELECT id::TEXT AS id
+      FROM enterprise_tenants
+      WHERE encode(digest(id::TEXT, 'sha256'), 'hex') = $1
+        AND deleted_at IS NULL
+      LIMIT 1
+    `,
+    [sample.tenantIdSha256.replace(/^sha256:/, "")]
+  );
+  const tenantId = tenantResult.rows[0]?.id;
+
+  if (!tenantId) {
+    return {
+      issues: ["sample-tenant-not-found"],
+      status: "invalid"
+    };
+  }
+
+  await client.query("SELECT set_config('app.tenant_id', $1, false)", [tenantId]);
+
+  const currentTenant = await client.query(
+    "SELECT digentra_current_tenant_id()::TEXT AS tenant_id"
+  );
+  const [tenantRead, userRead, orgRead] = await Promise.all([
+    client.query(
+      `
+        SELECT COUNT(*)::TEXT AS count
+        FROM enterprise_tenants
+        WHERE id = digentra_current_tenant_id()
+          AND deleted_at IS NULL
+      `
+    ),
+    client.query(
+      `
+        SELECT COUNT(*)::TEXT AS count
+        FROM enterprise_users
+        WHERE tenant_id = digentra_current_tenant_id()
+          AND deleted_at IS NULL
+      `
+    ),
+    client.query(
+      `
+        SELECT COUNT(*)::TEXT AS count
+        FROM enterprise_organization_units
+        WHERE tenant_id = digentra_current_tenant_id()
+          AND deleted_at IS NULL
+      `
+    )
+  ]);
+  const tenantMatches = `sha256:${sha256(currentTenant.rows[0]?.tenant_id)}` === sample.tenantIdSha256;
+  const tenantCount = Number(tenantRead.rows[0]?.count ?? 0);
+  const userCount = Number(userRead.rows[0]?.count ?? 0);
+  const organizationUnitCount = Number(orgRead.rows[0]?.count ?? 0);
+  const issues = [
+    tenantMatches ? undefined : "tenant-context-mismatch",
+    tenantCount === 1 ? undefined : "tenant-read-smoke-failed",
+    userCount > 0 ? undefined : "tenant-user-read-smoke-empty",
+    organizationUnitCount >= 0 ? undefined : "tenant-org-read-smoke-failed"
+  ].filter(Boolean);
+
+  return {
+    issues,
+    organizationUnitCount,
+    status: issues.length === 0 ? "valid" : "invalid",
+    tenantCount,
+    tenantIdSha256: sample.tenantIdSha256,
+    tenantMatches,
+    userCount
+  };
+}
+
+export function buildRestoreTimingEvidence(input = {}) {
+  const targetMinutes = Number(input.targetMinutes);
+  const durationMs = Number(input.durationMs);
+  const rtoMinutes = Number((durationMs / 60_000).toFixed(2));
+  const issues = [
+    input.startedAt && Number.isFinite(Date.parse(input.startedAt))
+      ? undefined
+      : "invalid-restore-started-at",
+    input.completedAt && Number.isFinite(Date.parse(input.completedAt))
+      ? undefined
+      : "invalid-restore-completed-at",
+    Number.isFinite(durationMs) && durationMs > 0 ? undefined : "invalid-restore-duration-ms",
+    Number.isInteger(targetMinutes) && targetMinutes > 0 ? undefined : "invalid-rto-target-minutes",
+    Number.isFinite(durationMs) &&
+    Number.isInteger(targetMinutes) &&
+    targetMinutes > 0 &&
+    durationMs <= targetMinutes * 60_000
+      ? undefined
+      : "restore-duration-exceeds-rto"
+  ].filter(Boolean);
+
+  return {
+    completedAt: input.completedAt,
+    durationMs: Number.isFinite(durationMs) ? Number(durationMs.toFixed(2)) : undefined,
+    issues,
+    rtoMinutes: Number.isFinite(rtoMinutes) ? rtoMinutes : undefined,
+    rtoTargetMinutes: Number.isInteger(targetMinutes) ? targetMinutes : undefined,
+    startedAt: input.startedAt,
+    status: issues.length === 0 ? "valid" : "invalid"
+  };
+}
+
 async function restoredDatabaseEvidence(targetUrl) {
   return withPgClient(targetUrl, async (client) => {
     const tableCount = await client.query(
@@ -668,6 +953,9 @@ async function restoredDatabaseEvidence(targetUrl) {
       `
     );
     const rowCounts = {};
+    const appliedMigrationResult = await client.query(
+      "SELECT name, checksum FROM enterprise_schema_migrations ORDER BY name"
+    );
 
     for (const { table_name: tableName } of tableResult.rows) {
       const countResult = await client.query(
@@ -676,25 +964,44 @@ async function restoredDatabaseEvidence(targetUrl) {
       rowCounts[tableName] = Number(countResult.rows[0]?.count ?? 0);
     }
 
+    const expectedMigrations = await loadExpectedMigrationChecksums();
+    const migrationChecksumParity = buildMigrationChecksumParityEvidence({
+      appliedMigrations: appliedMigrationResult.rows,
+      expectedMigrations
+    });
+    const tenantSampleIntegrity = await tenantSampleIntegrityEvidence(client);
+    const appSmoke = await restoredAppSmokeEvidence(client, tenantSampleIntegrity);
+
     return {
+      appSmoke,
       extensions: extensionResult.rows.map((row) => row.extname),
+      migrationChecksumParity,
       migrationCount: Number(migrationCount.rows[0]?.count ?? 0),
       policyCount: Number(policyCount.rows[0]?.count ?? 0),
       rlsEnabledTables: Number(rlsCount.rows[0]?.count ?? 0),
       rowCounts,
-      tableCount: Number(tableCount.rows[0]?.count ?? 0)
+      tableCount: Number(tableCount.rows[0]?.count ?? 0),
+      tenantSampleIntegrity
     };
   });
 }
 
-function validateEvidence(evidence) {
+export function validateEvidence(evidence) {
   const failures = [
     evidence.tableCount >= 20 ? undefined : "restored-enterprise-table-count-too-low",
     evidence.migrationCount >= 1 ? undefined : "schema-migrations-not-restored",
     evidence.rlsEnabledTables >= 20 ? undefined : "rls-catalog-not-restored",
     evidence.policyCount >= 20 ? undefined : "rls-policies-not-restored",
     evidence.extensions.includes("citext") ? undefined : "citext-extension-not-restored",
-    evidence.extensions.includes("pgcrypto") ? undefined : "pgcrypto-extension-not-restored"
+    evidence.extensions.includes("pgcrypto") ? undefined : "pgcrypto-extension-not-restored",
+    evidence.migrationChecksumParity?.status === "valid"
+      ? undefined
+      : "migration-checksum-parity-invalid",
+    evidence.tenantSampleIntegrity?.status === "valid"
+      ? undefined
+      : "tenant-sample-integrity-invalid",
+    evidence.appSmoke?.status === "valid" ? undefined : "restored-app-smoke-invalid",
+    evidence.restoreTiming?.status === "valid" ? undefined : "restore-rto-invalid"
   ].filter(Boolean);
 
   if (failures.length) {
@@ -736,11 +1043,27 @@ async function main() {
       .filter((line) => line && !line.startsWith(";"))
       .length;
 
+    const restoreStartedAt = new Date().toISOString();
+    const restoreStartedMs = performance.now();
+
     await createRestoreDatabase(adminUrl, databaseName, restoreConnections.restoreRole);
     databaseCreated = true;
 
     const restore = await runPgRestore(driver, backupSource.backupFilePath, targetUrl);
-    const evidence = await restoredDatabaseEvidence(targetUrl);
+    const restoredEvidence = await restoredDatabaseEvidence(targetUrl);
+    const restoreCompletedAt = new Date().toISOString();
+    const restoreTiming = buildRestoreTimingEvidence({
+      completedAt: restoreCompletedAt,
+      durationMs: performance.now() - restoreStartedMs,
+      startedAt: restoreStartedAt,
+      targetMinutes:
+        positiveManifestInteger(backupSource.manifest ?? {}, "rtoMinutes") ??
+        positiveIntegerEnv("DATABASE_PITR_RTO_MINUTES", 30)
+    });
+    const evidence = {
+      ...restoredEvidence,
+      restoreTiming
+    };
     const failures = validateEvidence(evidence);
 
     if (!args.keepDatabase) {

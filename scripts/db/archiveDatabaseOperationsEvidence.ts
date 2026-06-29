@@ -68,12 +68,31 @@ interface RestoreDrillReport {
   };
   driver?: string;
   evidence?: {
+    appSmoke?: {
+      status?: string;
+    };
     extensions?: string[];
+    migrationChecksumParity?: {
+      appliedCount?: number;
+      expectedCount?: number;
+      matchedCount?: number;
+      status?: string;
+    };
     migrationCount?: number;
     policyCount?: number;
+    restoreTiming?: {
+      rtoMinutes?: number;
+      rtoTargetMinutes?: number;
+      status?: string;
+    };
     rlsEnabledTables?: number;
     rowCounts?: Record<string, number>;
     tableCount?: number;
+    tenantSampleIntegrity?: {
+      nonDeletedTenantCount?: number;
+      samples?: unknown[];
+      status?: string;
+    };
   };
   ok?: boolean;
   restore?: {
@@ -410,6 +429,22 @@ function assertPairedFreshOperationsEvidence(input: {
   if (restoreCreatedAtMs + 60_000 < backupCreatedAtMs) {
     throw new Error("Restore drill evidence predates its backup manifest.");
   }
+
+  if (input.restoreReport.evidence?.migrationChecksumParity?.status !== "valid") {
+    throw new Error("Database operations evidence requires restore migration checksum parity.");
+  }
+
+  if (input.restoreReport.evidence?.tenantSampleIntegrity?.status !== "valid") {
+    throw new Error("Database operations evidence requires restore tenant sample integrity.");
+  }
+
+  if (input.restoreReport.evidence?.appSmoke?.status !== "valid") {
+    throw new Error("Database operations evidence requires restore app smoke validation.");
+  }
+
+  if (input.restoreReport.evidence?.restoreTiming?.status !== "valid") {
+    throw new Error("Database operations evidence requires measured restore RTO evidence.");
+  }
 }
 
 export function buildBackupEvidencePayload(input: {
@@ -461,6 +496,7 @@ export function buildRestoreDrillEvidencePayload(input: {
   const migrationCount = input.report.evidence?.migrationCount ?? 0;
   const rlsEnabledTables = input.report.evidence?.rlsEnabledTables ?? 0;
   const policyCount = input.report.evidence?.policyCount ?? 0;
+  const measuredRtoMinutes = input.report.evidence?.restoreTiming?.rtoMinutes;
   const targetDatabase = input.report.database?.target?.database ?? stableHash(input.report).slice(0, 12);
   const passed = Boolean(input.report.ok && input.report.database?.dropped);
   const testedAt = input.report.createdAt || new Date().toISOString();
@@ -481,16 +517,26 @@ export function buildRestoreDrillEvidencePayload(input: {
     status: passed ? "passed" : "failed",
     testedAt,
     testedByName: "Digentra enterprise database gate",
-    rtoMinutes: 30,
+    rtoMinutes:
+      Number.isFinite(measuredRtoMinutes) && Number(measuredRtoMinutes) > 0
+        ? Number(measuredRtoMinutes)
+        : 30,
     recoveredRecords: rowCount,
     validationSummary:
       `Restored ${tableCount} enterprise tables, ${migrationCount} migrations, ` +
-      `${rlsEnabledTables} RLS-enabled tables, and ${policyCount} policies into a disposable database.`,
+      `${rlsEnabledTables} RLS-enabled tables, ${policyCount} policies, ` +
+      `${input.report.evidence?.migrationChecksumParity?.matchedCount ?? 0} migration checksum matches, ` +
+      `and ${input.report.evidence?.tenantSampleIntegrity?.nonDeletedTenantCount ?? 0} tenant sample(s) ` +
+      `into a disposable database.`,
     evidence: [
       `Restore drill report archived from ${archiveEvidencePath(input.reportPath)}.`,
       `Disposable restore database dropped: ${input.report.database?.dropped === true}.`,
       `pg_restore driver: ${input.report.driver ?? "unknown"}.`,
       `TOC entries validated: ${input.report.restore?.tocEntries ?? 0}.`,
+      `Migration checksum parity: ${input.report.evidence?.migrationChecksumParity?.status ?? "missing"}.`,
+      `Tenant sample integrity: ${input.report.evidence?.tenantSampleIntegrity?.status ?? "missing"}.`,
+      `Restored app smoke: ${input.report.evidence?.appSmoke?.status ?? "missing"}.`,
+      `Measured restore RTO: ${input.report.evidence?.restoreTiming?.rtoMinutes ?? "missing"} minute(s).`,
       `Recovered row count: ${rowCount}.`,
       nextDueAt
         ? `Next restore drill due by ${nextDueAt} on a ${input.restoreDrillCadenceDays}-day cadence.`

@@ -32,6 +32,26 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-29: Code-closed P1-10 restore correctness. The encrypted logical
+  restore drill now records `migrationChecksumParity`, `tenantSampleIntegrity`,
+  `appSmoke`, and `restoreTiming` inside
+  `work/database-restore-drills/*.manifest.json`. `scripts/db/run-logical-restore-drill.mjs`
+  compares restored `enterprise_schema_migrations.checksum` rows with the
+  immutable SQL migration catalog, hashes restored tenant identifiers while
+  proving at least one tenant sample with linked users, runs restored
+  tenant-context app smoke through `digentra_current_tenant_id()`, measures RTO
+  against `DATABASE_PITR_RTO_MINUTES`, and fails `validateEvidence()` when any
+  correctness proof is missing. `scripts/db/archiveDatabaseOperationsEvidence.ts`
+  now rejects fresh but broad-shape-only restore reports before writing
+  continuity records and maps the measured RTO into the restore-drill record.
+  `scripts/verify/enterprise-database-promotion-evidence-contract.mjs` now uses
+  `buildRestoreCorrectnessEvidence()` so production promotion cannot pass with
+  only table/RLS counts. Focused verification before docs logging:
+  `npm test -- server/db/logicalRestoreDrillSafety.test.ts
+  server/db/databaseOperationsEvidenceArchive.test.ts
+  server/db/databasePromotionEvidence.test.ts` passed 52/52, and
+  `npm run typecheck -- --pretty false` passed.
+
 - 2026-06-29: Closed the legacy Node/Express AI query-filter broadening gap in
   code. `server/api/enterpriseAiRoutes.ts` now uses strict query schemas before
   snapshot/auth/repository access for `/api/enterprise/ai/policy-decisions`,

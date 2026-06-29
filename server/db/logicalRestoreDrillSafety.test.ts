@@ -1,12 +1,15 @@
 import { describe, expect, it } from "vitest";
 import {
   assertRestoreDrillSafety,
+  buildMigrationChecksumParityEvidence,
+  buildRestoreTimingEvidence,
   isProductionRestoreMode,
   parseRestoreDrillArgs,
   redactRestoreDrillText,
   resolveRestoreDrillConnectionUrls,
   restoreDrillDatabaseSummary,
-  restoreDrillEvidencePath
+  restoreDrillEvidencePath,
+  validateEvidence
 } from "../../scripts/db/run-logical-restore-drill.mjs";
 
 const productionEnv: NodeJS.ProcessEnv = {
@@ -125,5 +128,122 @@ describe("logical restore drill safety", () => {
     expect(JSON.stringify(summary)).not.toContain("secret");
     expect(JSON.stringify(summary)).not.toContain("db.internal.example");
     expect(JSON.stringify(summary)).not.toContain("5432");
+  });
+
+  it("requires restored migration checksums to match the immutable migration catalog", () => {
+    const valid = buildMigrationChecksumParityEvidence({
+      appliedMigrations: [
+        { checksum: "a".repeat(64), name: "001_enterprise_foundation.sql" },
+        { checksum: "b".repeat(64), name: "002_enterprise_seed.sql" }
+      ],
+      expectedMigrations: [
+        { checksum: "a".repeat(64), name: "001_enterprise_foundation.sql" },
+        { checksum: "b".repeat(64), name: "002_enterprise_seed.sql" }
+      ]
+    });
+    const drift = buildMigrationChecksumParityEvidence({
+      appliedMigrations: [
+        { checksum: "0".repeat(64), name: "001_enterprise_foundation.sql" },
+        { checksum: "z".repeat(64), name: "999_unknown.sql" }
+      ],
+      expectedMigrations: [
+        { checksum: "a".repeat(64), name: "001_enterprise_foundation.sql" },
+        { checksum: "b".repeat(64), name: "002_enterprise_seed.sql" }
+      ]
+    });
+
+    expect(valid).toMatchObject({
+      appliedCount: 2,
+      expectedCount: 2,
+      matchedCount: 2,
+      status: "valid"
+    });
+    expect(drift).toMatchObject({
+      issues: expect.arrayContaining([
+        "missing-applied-migrations",
+        "unknown-applied-migrations",
+        "migration-checksum-mismatch"
+      ]),
+      status: "invalid"
+    });
+  });
+
+  it("records measured restore RTO and fails when the drill exceeds the target", () => {
+    expect(
+      buildRestoreTimingEvidence({
+        completedAt: "2026-06-29T12:10:00.000Z",
+        durationMs: 10 * 60 * 1000,
+        startedAt: "2026-06-29T12:00:00.000Z",
+        targetMinutes: 30
+      })
+    ).toMatchObject({
+      rtoMinutes: 10,
+      rtoTargetMinutes: 30,
+      status: "valid"
+    });
+    expect(
+      buildRestoreTimingEvidence({
+        completedAt: "2026-06-29T12:31:00.000Z",
+        durationMs: 31 * 60 * 1000,
+        startedAt: "2026-06-29T12:00:00.000Z",
+        targetMinutes: 30
+      })
+    ).toMatchObject({
+      issues: expect.arrayContaining(["restore-duration-exceeds-rto"]),
+      status: "invalid"
+    });
+  });
+
+  it("rejects restored database evidence without checksum, tenant sample, app smoke, and RTO proof", () => {
+    const baseEvidence = {
+      appSmoke: { status: "valid" },
+      extensions: ["citext", "pgcrypto"],
+      migrationChecksumParity: {
+        appliedCount: 104,
+        expectedCount: 104,
+        matchedCount: 104,
+        status: "valid"
+      },
+      migrationCount: 104,
+      policyCount: 60,
+      restoreTiming: {
+        rtoMinutes: 5,
+        rtoTargetMinutes: 30,
+        status: "valid"
+      },
+      rlsEnabledTables: 40,
+      tableCount: 42,
+      tenantSampleIntegrity: {
+        nonDeletedTenantCount: 1,
+        samples: [{ userCount: 1 }],
+        status: "valid"
+      }
+    };
+
+    expect(validateEvidence(baseEvidence)).toEqual([]);
+    expect(() =>
+      validateEvidence({
+        ...baseEvidence,
+        appSmoke: { status: "invalid" }
+      })
+    ).toThrow("restored-app-smoke-invalid");
+    expect(() =>
+      validateEvidence({
+        ...baseEvidence,
+        tenantSampleIntegrity: { status: "invalid" }
+      })
+    ).toThrow("tenant-sample-integrity-invalid");
+    expect(() =>
+      validateEvidence({
+        ...baseEvidence,
+        migrationChecksumParity: { status: "invalid" }
+      })
+    ).toThrow("migration-checksum-parity-invalid");
+    expect(() =>
+      validateEvidence({
+        ...baseEvidence,
+        restoreTiming: { status: "invalid" }
+      })
+    ).toThrow("restore-rto-invalid");
   });
 });

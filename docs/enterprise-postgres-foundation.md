@@ -366,6 +366,15 @@ in normal PostgreSQL first.
   existing encrypted backup manifest; `--allow-plaintext-backup`,
   `--create-backup`, and `--keep-database` are local-only escape hatches and
   fail closed when `APP_ENV` or `NODE_ENV` is `production`. Restore drill
+  reports must also include correctness evidence: `migrationChecksumParity`
+  matches every restored `enterprise_schema_migrations.checksum` row against
+  the immutable migration files, `tenantSampleIntegrity` proves at least one
+  restored tenant sample with hashed identifiers and linked users,
+  `appSmoke` proves restored tenant-context reads work under
+  `digentra_current_tenant_id()`, and `restoreTiming` records measured RTO
+  within `DATABASE_PITR_RTO_MINUTES`. Database operations archival and
+  promotion evidence both reject restore reports missing any of those fields.
+  Restore drill
   reports also redact PostgreSQL connection strings, credential assignments,
   local absolute paths, host/user/port details, raw source database names,
   disposable target database suffixes, and `pg_restore` stderr excerpts before
@@ -528,11 +537,14 @@ unique check names plus summary counts present and matching the item list; fixed
 thresholds are not sufficient for promotion approval. The restore drill archive must
 cross-check the encrypted backup manifest, restore drill report, and database
 operations archive so manifest paths, encrypted artifact paths, backup checksum,
-backup run ID, restore record, and write record types all describe the same
-restore. The encrypted backup artifact itself must also exist under the managed
-backup evidence directories and match the manifest byte size and SHA-256 before
-promotion approval; a stale, missing, or tampered `.enc` file fails closed even
-when the JSON evidence still links cleanly.
+backup run ID, restore record, write record types, migration checksum parity,
+tenant sample integrity, restored app smoke, and measured RTO all describe the
+same restore. The encrypted backup artifact itself must also exist under the
+managed backup evidence directories and match the manifest byte size and
+SHA-256 before promotion approval; a stale, missing, tampered `.enc` file, broad
+shape-only restore report, checksum mismatch, empty tenant sample, failed app
+smoke, or RTO overrun fails closed even when the JSON evidence still links
+cleanly.
 executed drill; plaintext dump paths in restore reports fail the promotion gate.
 Provider recovery evidence must also use the
 `digentra-database-provider-recovery-evidence-v1` schema and prove the managed

@@ -107,16 +107,33 @@ describe("database operations evidence archive mapping", () => {
         },
         driver: "docker",
         evidence: {
+          appSmoke: { status: "valid" },
           extensions: ["citext", "pgcrypto"],
+          migrationChecksumParity: {
+            appliedCount: 104,
+            expectedCount: 104,
+            matchedCount: 104,
+            status: "valid"
+          },
           migrationCount: 9,
           policyCount: 23,
+          restoreTiming: {
+            rtoMinutes: 6.5,
+            rtoTargetMinutes: 30,
+            status: "valid"
+          },
           rlsEnabledTables: 23,
           rowCounts: {
             enterprise_audit_log: 637,
             enterprise_operational_records: 205,
             enterprise_tenants: 17
           },
-          tableCount: 25
+          tableCount: 25,
+          tenantSampleIntegrity: {
+            nonDeletedTenantCount: 17,
+            samples: [{ userCount: 1 }],
+            status: "valid"
+          }
         },
         ok: true,
         restore: { tocEntries: 250 }
@@ -131,17 +148,23 @@ describe("database operations evidence archive mapping", () => {
       recoveredRecords: 859,
       restoreDrillCadenceDays: 30,
       nextDueAt: "2026-07-17T21:05:00.000Z",
+      rtoMinutes: 6.5,
       status: "passed",
       tenantId: "tenant_northview",
       testedByName: "Digentra enterprise database gate"
     });
     expect(restoreDrill.id).toMatch(/^db_restore_[a-f0-9]{16}$/);
     expect(restoreDrill.validationSummary).toContain("25 enterprise tables");
+    expect(restoreDrill.validationSummary).toContain("104 migration checksum matches");
     expect(restoreDrill.evidence).toEqual(
       expect.arrayContaining([
         "Disposable restore database dropped: true.",
         "pg_restore driver: docker.",
         "TOC entries validated: 250.",
+        "Migration checksum parity: valid.",
+        "Tenant sample integrity: valid.",
+        "Restored app smoke: valid.",
+        "Measured restore RTO: 6.5 minute(s).",
         "Recovered row count: 859.",
         "Next restore drill due by 2026-07-17T21:05:00.000Z on a 30-day cadence."
       ])
@@ -189,11 +212,28 @@ describe("database operations evidence archive mapping", () => {
         },
         driver: "pg_restore",
         evidence: {
+          appSmoke: { status: "valid" },
+          migrationChecksumParity: {
+            appliedCount: 104,
+            expectedCount: 104,
+            matchedCount: 104,
+            status: "valid"
+          },
           migrationCount: 18,
           policyCount: 25,
+          restoreTiming: {
+            rtoMinutes: 2.25,
+            rtoTargetMinutes: 30,
+            status: "valid"
+          },
           rlsEnabledTables: 25,
           rowCounts: { enterprise_tenants: 12 },
-          tableCount: 25
+          tableCount: 25,
+          tenantSampleIntegrity: {
+            nonDeletedTenantCount: 12,
+            samples: [{ userCount: 1 }],
+            status: "valid"
+          }
         },
         ok: true,
         restore: { tocEntries: 120 }
@@ -261,11 +301,28 @@ describe("database operations evidence archive mapping", () => {
       },
       driver: "pg_restore",
       evidence: {
+        appSmoke: { status: "valid" },
+        migrationChecksumParity: {
+          appliedCount: 104,
+          expectedCount: 104,
+          matchedCount: 104,
+          status: "valid"
+        },
         migrationCount: 21,
         policyCount: 48,
+        restoreTiming: {
+          rtoMinutes: 4.75,
+          rtoTargetMinutes: 30,
+          status: "valid"
+        },
         rlsEnabledTables: 24,
         rowCounts: { enterprise_tenants: 1 },
-        tableCount: 26
+        tableCount: 26,
+        tenantSampleIntegrity: {
+          nonDeletedTenantCount: 1,
+          samples: [{ userCount: 1 }],
+          status: "valid"
+        }
       },
       ok: true,
       restore: { tocEntries: 289 }
@@ -287,9 +344,74 @@ describe("database operations evidence archive mapping", () => {
     expect(archive.backup.encrypted).toBe(true);
     expect(archive.restoreDrillCadenceDays).toBe(30);
     expect(archive.restoreDrill.status).toBe("passed");
+    expect(archive.restoreDrill.rtoMinutes).toBe(4.75);
     expect(archive.restoreDrill.nextDueAt).toBe(
       restoreDrillNextDueAt(restoreReport.createdAt, 30)
     );
+  });
+
+  it("rejects fresh restore evidence that lacks correctness proof", async () => {
+    const tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "digentra-db-evidence-weak-"));
+    const backupManifestPath = path.join(tempDir, "backup.manifest.json");
+    const encryptedPath = path.join(tempDir, "backup.dump.enc");
+    const restoreReportPath = path.join(tempDir, "restore.manifest.json");
+    const createdAt = recentIsoDate(-30_000);
+
+    await writeJson(backupManifestPath, {
+      backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
+      command: { driver: "pg_dump" },
+      createdAt,
+      files: {
+        encryptedDump: {
+          byteSize: 128,
+          encryption: { algorithm: "aes-256-gcm" },
+          path: encryptedPath,
+          sha256: "f".repeat(64)
+        }
+      },
+      pitrEnabled: true,
+      retentionDays: 35,
+      restoreDrillCadenceDays: 30,
+      rpoMinutes: 15,
+      rtoMinutes: 30,
+      walArchiveEnabled: true
+    });
+    await writeJson(restoreReportPath, {
+      backup: {
+        byteSize: 128,
+        encryptedPath,
+        encryptedSource: true,
+        manifestPath: backupManifestPath,
+        source: "manifest-encrypted-dump",
+        temporaryPlaintextDeleted: true
+      },
+      createdAt,
+      database: {
+        dropped: true,
+        target: { database: "digentra_restore_drill_test" }
+      },
+      driver: "pg_restore",
+      evidence: {
+        migrationCount: 21,
+        policyCount: 48,
+        rlsEnabledTables: 24,
+        rowCounts: { enterprise_tenants: 1 },
+        tableCount: 26
+      },
+      ok: true,
+      restore: { tocEntries: 289 }
+    });
+
+    await expect(
+      buildDatabaseOperationsEvidenceArchive({
+        backupManifestPath,
+        dryRun: true,
+        maxEvidenceAgeMinutes: 60,
+        outputPath: path.join(tempDir, "archive.json"),
+        restoreReportPath,
+        tenantExternalKey: "tenant_northview"
+      })
+    ).rejects.toThrow("restore migration checksum parity");
   });
 
   it("rejects stale or unpaired database operations evidence before archival", async () => {

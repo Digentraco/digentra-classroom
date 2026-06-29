@@ -958,14 +958,20 @@ Production deployments must satisfy `.env.production.example`:
   transaction, verifies restored migrations/RLS/extensions, and drops the
   restore database. Production restore drills reject plaintext backup flags,
   local backup creation, and retained restore databases. The generated restore
-  report is redacted at source so connection strings, credentials, absolute
-  paths, database endpoint details, disposable restore database suffixes, and
-  `pg_restore` stderr secrets are not persisted as release evidence.
+  report must include `migrationChecksumParity`, `tenantSampleIntegrity`,
+  `appSmoke`, and `restoreTiming` so the release gate proves immutable migration
+  parity, restored tenant data, application-context tenant reads, and measured
+  RTO before promotion. The generated restore report is redacted at source so
+  connection strings, credentials, absolute paths, database endpoint details,
+  disposable restore database suffixes, and `pg_restore` stderr secrets are not
+  persisted as release evidence.
 - `DATABASE_URL=postgres://... DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES=60 npm run db:archive-ops-evidence`
   archives the latest backup/restore drill manifests into PostgreSQL
   operational evidence records for trust, continuity, and procurement read
   models. The archive step rejects stale or unpaired evidence, plaintext
-  restores, and restore drills that leave temporary plaintext behind.
+  restores, restore drills that leave temporary plaintext behind, missing
+  migration checksum parity, missing tenant sample integrity, missing restored
+  app smoke, and missing measured RTO evidence.
 - `npm run verify:enterprise-ai-ops-evidence-archive` checks that AI operations
   evidence archival has migration coverage, safe payload construction,
   production readiness wiring, and documentation.

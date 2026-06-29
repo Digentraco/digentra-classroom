@@ -10,6 +10,7 @@ import {
   buildPromotionEvidenceHistoryArtifact,
   buildPromotionEvidenceProvenance,
   buildPromotionEvidenceFreshness,
+  buildRestoreCorrectnessEvidence,
   buildRestoreDrillCadenceEvidence,
   latestPromotionEvidenceTimestamp,
   promotionEvidenceProvenanceFingerprint,
@@ -520,6 +521,29 @@ function backupRestoreLinkFixture() {
         created: true,
         dropped: true
       },
+      evidence: {
+        appSmoke: { status: "valid" },
+        migrationChecksumParity: {
+          appliedCount: 104,
+          expectedCount: 104,
+          matchedCount: 104,
+          status: "valid"
+        },
+        migrationCount: 104,
+        policyCount: 60,
+        restoreTiming: {
+          rtoMinutes: 5,
+          rtoTargetMinutes: 30,
+          status: "valid"
+        },
+        rlsEnabledTables: 40,
+        tableCount: 42,
+        tenantSampleIntegrity: {
+          nonDeletedTenantCount: 1,
+          samples: [{ userCount: 1 }],
+          status: "valid"
+        }
+      },
       failures: [],
       ok: true
     }
@@ -560,6 +584,98 @@ describe("database promotion backup restore artifact link guard", () => {
       issues: expect.arrayContaining([
         "restore-backup-manifest-path-mismatch",
         "restore-report-exposes-plaintext-backup-path"
+      ]),
+      status: "invalid"
+    });
+  });
+});
+
+describe("database promotion restore correctness guard", () => {
+  it("requires migration checksum parity, tenant sample integrity, app smoke, and measured RTO", () => {
+    expect(buildRestoreCorrectnessEvidence(backupRestoreLinkFixture())).toMatchObject({
+      appSmokeStatus: "valid",
+      issues: [],
+      migrationChecksumParity: {
+        appliedCount: 104,
+        expectedCount: 104,
+        matchedCount: 104,
+        status: "valid"
+      },
+      restoreTiming: {
+        rtoMinutes: 5,
+        status: "valid"
+      },
+      status: "valid",
+      tenantSampleIntegrity: {
+        nonDeletedTenantCount: 1,
+        sampleCount: 1,
+        status: "valid"
+      }
+    });
+  });
+
+  it("rejects restore reports that only prove broad shape without correctness evidence", () => {
+    const fixture = backupRestoreLinkFixture();
+
+    expect(
+      buildRestoreCorrectnessEvidence({
+        ...fixture,
+        restoreReport: {
+          ...fixture.restoreReport,
+          evidence: {
+            migrationCount: 104,
+            policyCount: 60,
+            rlsEnabledTables: 40,
+            tableCount: 42
+          }
+        }
+      })
+    ).toMatchObject({
+      issues: expect.arrayContaining([
+        "restore-migration-checksum-parity-invalid",
+        "restore-tenant-sample-integrity-invalid",
+        "restore-app-smoke-invalid",
+        "restore-rto-invalid"
+      ]),
+      status: "invalid"
+    });
+  });
+
+  it("rejects checksum mismatch and RTO overrun even when the restore completed", () => {
+    const fixture = backupRestoreLinkFixture();
+
+    expect(
+      buildRestoreCorrectnessEvidence(
+        {
+          ...fixture,
+          restoreReport: {
+            ...fixture.restoreReport,
+            evidence: {
+              ...fixture.restoreReport.evidence,
+              migrationChecksumParity: {
+                appliedCount: 104,
+                expectedCount: 104,
+                matchedCount: 103,
+                status: "invalid"
+              },
+              restoreTiming: {
+                rtoMinutes: 31,
+                rtoTargetMinutes: 30,
+                status: "invalid"
+              }
+            }
+          }
+        },
+        {
+          maxRtoMinutes: 30
+        }
+      )
+    ).toMatchObject({
+      issues: expect.arrayContaining([
+        "restore-migration-checksum-parity-invalid",
+        "restore-migration-checksum-count-mismatch",
+        "restore-rto-invalid",
+        "restore-rto-exceeds-target"
       ]),
       status: "invalid"
     });

@@ -1238,6 +1238,81 @@ export async function buildBackupArtifactIntegrityEvidence(input = {}, options =
   };
 }
 
+export function buildRestoreCorrectnessEvidence(input = {}, options = {}) {
+  const restoreReport = input.restoreReport ?? {};
+  const databaseOperationsArchive = input.databaseOperationsArchive ?? {};
+  const evidence = restoreReport.evidence ?? {};
+  const migrationChecksumParity = evidence.migrationChecksumParity ?? {};
+  const tenantSampleIntegrity = evidence.tenantSampleIntegrity ?? {};
+  const appSmoke = evidence.appSmoke ?? {};
+  const restoreTiming = evidence.restoreTiming ?? {};
+  const maxRtoMinutes = options.maxRtoMinutes ?? positiveIntegerEnv("DATABASE_PITR_RTO_MINUTES", 30);
+  const issues = [
+    input.restoreReport ? undefined : "missing-restore-report",
+    restoreReport.ok === true ? undefined : "restore-report-not-ok",
+    asArray(restoreReport.failures).length === 0 ? undefined : "restore-report-has-failures",
+    restoreReport.backup?.encryptedSource === true ? undefined : "restore-backup-not-encrypted",
+    restoreReport.backup?.temporaryPlaintextDeleted === true
+      ? undefined
+      : "restore-temporary-plaintext-not-deleted",
+    restoreReport.backup?.manifestPath === databaseOperationsArchive.backupManifestPath
+      ? undefined
+      : "restore-backup-manifest-path-mismatch",
+    restoreReport.database?.created === true ? undefined : "restore-database-not-created",
+    restoreReport.database?.dropped === true ? undefined : "restore-database-not-dropped",
+    evidence.tableCount >= 26 ? undefined : "restored-enterprise-table-count-too-low",
+    evidence.migrationCount >= 51 ? undefined : "restored-migration-count-too-low",
+    evidence.rlsEnabledTables >= 24 ? undefined : "restored-rls-enabled-table-count-too-low",
+    evidence.policyCount >= 48 ? undefined : "restored-rls-policy-count-too-low",
+    migrationChecksumParity.status === "valid"
+      ? undefined
+      : "restore-migration-checksum-parity-invalid",
+    migrationChecksumParity.expectedCount >= 51
+      ? undefined
+      : "restore-migration-checksum-catalog-too-small",
+    migrationChecksumParity.matchedCount === migrationChecksumParity.expectedCount &&
+    migrationChecksumParity.expectedCount === migrationChecksumParity.appliedCount
+      ? undefined
+      : "restore-migration-checksum-count-mismatch",
+    tenantSampleIntegrity.status === "valid"
+      ? undefined
+      : "restore-tenant-sample-integrity-invalid",
+    tenantSampleIntegrity.nonDeletedTenantCount > 0
+      ? undefined
+      : "restore-tenant-sample-empty",
+    asArray(tenantSampleIntegrity.samples).length > 0
+      ? undefined
+      : "restore-tenant-sample-missing",
+    appSmoke.status === "valid" ? undefined : "restore-app-smoke-invalid",
+    restoreTiming.status === "valid" ? undefined : "restore-rto-invalid",
+    Number(restoreTiming.rtoMinutes) > 0 ? undefined : "restore-rto-missing",
+    Number(restoreTiming.rtoMinutes) <= maxRtoMinutes ? undefined : "restore-rto-exceeds-target"
+  ].filter(Boolean);
+
+  return {
+    appSmokeStatus: appSmoke.status,
+    issues,
+    maxRtoMinutes,
+    migrationChecksumParity: {
+      appliedCount: migrationChecksumParity.appliedCount,
+      expectedCount: migrationChecksumParity.expectedCount,
+      matchedCount: migrationChecksumParity.matchedCount,
+      status: migrationChecksumParity.status
+    },
+    restoreTiming: {
+      rtoMinutes: restoreTiming.rtoMinutes,
+      rtoTargetMinutes: restoreTiming.rtoTargetMinutes,
+      status: restoreTiming.status
+    },
+    status: issues.length ? "invalid" : "valid",
+    tenantSampleIntegrity: {
+      nonDeletedTenantCount: tenantSampleIntegrity.nonDeletedTenantCount,
+      sampleCount: asArray(tenantSampleIntegrity.samples).length,
+      status: tenantSampleIntegrity.status
+    }
+  };
+}
+
 function positiveIntegerEnv(name, fallback, env = process.env) {
   const value = env[name]?.trim();
 
@@ -2045,32 +2120,38 @@ async function pushGeneratedEvidenceChecks(results) {
     restoreReport
   );
 
+  const restoreCorrectness = buildRestoreCorrectnessEvidence(
+    {
+      databaseOperationsArchive: databaseOperationsArchive.data,
+      restoreReport: restoreReport.data
+    },
+    {
+      maxRtoMinutes: positiveIntegerEnv("DATABASE_PITR_RTO_MINUTES", 30)
+    }
+  );
+
   pushResult(
     results,
     "generated-restore-drill-report-valid",
-    "Generated restore drill report proves disposable encrypted restore success",
-    Boolean(restoreReport.data) &&
-      restoreReport.data.ok === true &&
-      asArray(restoreReport.data.failures).length === 0 &&
-      restoreReport.data.backup?.encryptedSource === true &&
-      restoreReport.data.backup?.temporaryPlaintextDeleted === true &&
-      restoreReport.data.backup?.manifestPath === databaseOperationsArchive.data?.backupManifestPath &&
-      restoreReport.data.database?.created === true &&
-      restoreReport.data.database?.dropped === true &&
-      restoreReport.data.evidence?.tableCount >= 26 &&
-      restoreReport.data.evidence?.migrationCount >= 51 &&
-      restoreReport.data.evidence?.rlsEnabledTables >= 24 &&
-      restoreReport.data.evidence?.policyCount >= 48,
+    "Generated restore drill report proves disposable encrypted restore correctness",
+    restoreCorrectness.status === "valid",
     {
       evidence: restoreReport.data?.evidence
         ? {
+            appSmokeStatus: restoreReport.data.evidence.appSmoke?.status,
+            migrationChecksumParity:
+              restoreReport.data.evidence.migrationChecksumParity?.status,
             migrationCount: restoreReport.data.evidence.migrationCount,
             policyCount: restoreReport.data.evidence.policyCount,
+            restoreRtoMinutes: restoreReport.data.evidence.restoreTiming?.rtoMinutes,
             rlsEnabledTables: restoreReport.data.evidence.rlsEnabledTables,
-            tableCount: restoreReport.data.evidence.tableCount
+            tableCount: restoreReport.data.evidence.tableCount,
+            tenantSampleIntegrity:
+              restoreReport.data.evidence.tenantSampleIntegrity?.status
           }
         : undefined,
       path: restoreReport.path,
+      restoreCorrectness,
       temporaryPlaintextDeleted: restoreReport.data?.backup?.temporaryPlaintextDeleted
     }
   );
