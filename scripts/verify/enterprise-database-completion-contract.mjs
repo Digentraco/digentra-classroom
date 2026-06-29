@@ -306,6 +306,7 @@ export const requiredFiles = [
   "server/db/migrations/111_runtime_role_grant_drift_reconciliation.sql",
   "server/db/migrations/112_runtime_role_grant_restore_drill_reconciliation.sql",
   "server/db/migrations/113_idp_directory_webhook_secret_authority.sql",
+  "server/db/migrations/114_idp_directory_webhook_secret_grant_reconciliation.sql",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -10834,7 +10835,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "113_idp_directory_webhook_secret_authority.sql";
+  const expectedLatestMigration = "114_idp_directory_webhook_secret_grant_reconciliation.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

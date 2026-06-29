@@ -308,4 +308,35 @@ describe("production PostgreSQL grant drift evaluation", () => {
     expect(report.failures).toEqual([]);
     expect(report.tableGrantDrift).toEqual([]);
   });
+
+  it("accepts intentional runtime access for encrypted IdP webhook secret authority rows", () => {
+    const input = validInput();
+    input.backupPolicies = [
+      backupPolicy({
+        tableName: "enterprise_idp_directory_webhook_secrets"
+      })
+    ];
+    input.tableGrants = [
+      tableGrant(roleNames.runtime, {
+        canDelete: false,
+        canInsert: true,
+        canSelect: true,
+        canUpdate: true,
+        tableName: "enterprise_idp_directory_webhook_secrets"
+      }),
+      tableGrant(roleNames.backup, {
+        canDelete: false,
+        canInsert: false,
+        canSelect: true,
+        canUpdate: false,
+        tableName: "enterprise_idp_directory_webhook_secrets"
+      })
+    ];
+
+    const report = evaluateProductionGrantDrift(input);
+
+    expect(report.failures).toEqual([]);
+    expect(report.tableGrantDrift).toEqual([]);
+    expect(report.backupPolicyDrift).toEqual([]);
+  });
 });
