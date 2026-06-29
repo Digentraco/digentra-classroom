@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import {
+  mapAssignment,
   mapResource,
   mapTemplate,
   resolvePostgresAccessReviewReviewerAuthority,
@@ -1450,19 +1451,96 @@ describe("PostgreSQL assignment hydration source authority", () => {
   });
 
   it("does not spread JSON assignment fallback payloads into PostgreSQL assignment hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
+    const resource: GeneratedResource = {
+      id: "resource_pg_authority",
+      title: "PostgreSQL Resource",
+      gradeLevel: "Grade 6",
+      subject: "science",
+      resourceType: "Quiz",
+      sections: [],
+      createdAt: "2026-06-01T00:00:00.000Z",
+      input: {
+        colorMode: "color",
+        detailLevel: "standard",
+        difficulty: "medium",
+        gradeLevel: "Grade 6",
+        includeAnswerKey: true,
+        questionCount: 8,
+        resourceType: "quiz",
+        subject: "science",
+        topic: "Ecosystems",
+        visualStyle: "clean"
+      }
+    };
+    const assignment = mapAssignment(
+      {
+        id: "00000000-0000-4000-8000-000000000002",
+        external_key: "assignment_pg_authority",
+        resource_id: "00000000-0000-4000-8000-000000000001",
+        resource_external_key: resource.id,
+        created_by_external_key: "teacher_001",
+        created_by_name: "Teacher Owner",
+        organization_unit_external_key: "school_001",
+        has_organization_unit_reference: true,
+        title: "PostgreSQL Assignment Title",
+        status: "assigned",
+        delivery_status: "delivered",
+        due_at: "2026-06-20T00:00:00.000Z",
+        settings: {
+          approvalId: "approval_pg",
+          classroomId: "classroom_pg",
+          deliveryReadiness: {
+            ready: true
+          },
+          legacyAssignment: {
+            deliveryStatus: "draft",
+            dueAt: "2099-01-01T00:00:00.000Z",
+            resourceType: "worksheet",
+            status: "closed",
+            studentVisible: false,
+            title: "Stale JSON Assignment"
+          },
+          lms: {
+            externalUrl: "https://lms.example/assignment",
+            integrationId: "lms_google",
+            name: "Google Classroom",
+            status: "synced",
+            syncedAt: "2026-06-19T00:00:00.000Z"
+          },
+          policyDecisionId: "policy_pg",
+          standardIds: ["SCI-6-1"],
+          studentCompletionRate: 0.72,
+          studentVisible: true
+        },
+        created_at: "2026-06-01T00:00:00.000Z",
+        updated_at: "2026-06-02T00:00:00.000Z"
+      } as never,
+      resource,
+      "tenant_northview"
     );
 
-    expect(source).not.toContain("...baseAssignment");
-    expect(source).not.toContain("...legacyAssignment");
-    expect(source).not.toContain("const legacyAssignment =");
-    expect(source).toContain("title: resolvePostgresTextAuthority(row.title, \"assignment title\")");
-    expect(source).toContain("status: resolvePostgresAssignmentStatusAuthority(row.status)");
-    expect(source).toContain(
-      "deliveryStatus: resolvePostgresAssignmentDeliveryStatusAuthority(row.delivery_status)"
-    );
+    expect(assignment).toMatchObject({
+      id: "assignment_pg_authority",
+      tenantId: "tenant_northview",
+      title: "PostgreSQL Assignment Title",
+      classroomId: "classroom_pg",
+      resourceType: "quiz",
+      dueAt: "2026-06-20T00:00:00.000Z",
+      status: "assigned",
+      deliveryStatus: "delivered",
+      studentVisible: true,
+      studentCompletionRate: 0.72,
+      organizationUnitId: "school_001",
+      approvalId: "approval_pg",
+      policyDecisionId: "policy_pg",
+      standardIds: ["SCI-6-1"],
+      lmsIntegrationId: "lms_google",
+      lmsName: "Google Classroom",
+      lmsSyncStatus: "synced"
+    });
+    expect(assignment.resource).toBe(resource);
+    expect(JSON.stringify(assignment)).not.toContain("Stale JSON Assignment");
+    expect(JSON.stringify(assignment)).not.toContain("2099-01-01T00:00:00.000Z");
   });
 
   it("fails closed when a cross-tenant assignment relationship fixture loses resource or organization authority", () => {

@@ -2232,7 +2232,7 @@ export function mapTemplate(
   };
 }
 
-function mapAssignment(
+export function mapAssignment(
   row: AssignmentRow,
   resource: GeneratedResource | undefined,
   tenantExternalKey: string
