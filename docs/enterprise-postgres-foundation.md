@@ -23,7 +23,13 @@ in normal PostgreSQL first.
 - `DATABASE_ROLE_DRILL_URL` points at a verification-only PostgreSQL credential
   that can create disposable roles for the rollback-only production role drill.
   Runtime traffic must never use this credential.
-- Local development can start PostgreSQL with `docker compose up -d postgres`.
+- Local development can start PostgreSQL with
+  `docker compose --profile local-dev up -d postgres`; the compose project is
+  `digentra-classroom-local`, exposes Postgres only on
+  `127.0.0.1:5432:5432`, carries `local-development-only` / `production:
+  forbidden` labels, and is verified by
+  `npm run verify:enterprise-local-postgres-compose` so production database or
+  provider secrets cannot be introduced into the local compose profile.
 - `DATABASE_SSL=true` should be used for hosted production databases.
 - `DB_POOL_MAX`, timeouts, and `DB_APPLICATION_NAME` tune the Node API pool.
 - Production separates database duties:

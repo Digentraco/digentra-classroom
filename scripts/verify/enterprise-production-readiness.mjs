@@ -322,6 +322,12 @@ const baseChecks = [
     title: "Enterprise database readiness static contract"
   },
   {
+    command: ["run", "verify:enterprise-local-postgres-compose"],
+    name: "enterprise-local-postgres-compose",
+    required: true,
+    title: "Enterprise local PostgreSQL compose dev-only boundary"
+  },
+  {
     command: ["run", "verify:enterprise-security-baseline"],
     name: "enterprise-security-baseline",
     required: true,

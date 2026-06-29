@@ -1,7 +1,14 @@
+name: digentra-classroom-local
+
 services:
   postgres:
     image: postgres:18
     container_name: digentra-classroom-postgres
+    profiles:
+      - local-dev
+    labels:
+      com.digentra.classroom.scope: local-development-only
+      com.digentra.classroom.production: forbidden
     environment:
       POSTGRES_DB: digentra_classroom
       POSTGRES_USER: digentra

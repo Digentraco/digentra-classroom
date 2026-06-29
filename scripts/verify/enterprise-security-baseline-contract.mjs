@@ -102,6 +102,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-database-provider-recovery-evidence",
   "npm run verify:enterprise-database-promotion-evidence",
   "npm run verify:enterprise-db",
+  "npm run verify:enterprise-local-postgres-compose",
   "npm run scan:security",
   "npm run verify:enterprise-secops-provenance",
   "npm run verify:enterprise-sast-sarif",
@@ -158,6 +159,8 @@ const docRequiredTokens = [
   "Production database parity",
   "managed PostgreSQL secrets, verified TLS, and role-isolated evidence",
   "Database runtime readiness",
+  "Local PostgreSQL compose",
+  "dev-only, localhost-bound, and cannot carry production database or provider secrets",
   "PostgreSQL database credential isolation live evidence",
   "Database readiness response redaction",
   "Enterprise smoke evidence gate",
@@ -517,6 +520,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-database-completion",
     "node scripts/verify/enterprise-database-completion-contract.mjs"
+  ],
+  [
+    "verify:enterprise-local-postgres-compose",
+    "node scripts/verify/enterprise-local-postgres-compose-contract.mjs"
   ],
   [
     "verify:enterprise-database-provider-recovery-evidence",
@@ -1336,6 +1343,19 @@ async function main() {
       readiness?.includes("verify:enterprise-database-promotion-evidence") &&
         readiness.includes("enterprise-database-promotion-evidence") &&
         readiness.includes("generated-provider-recovery-evidence-valid")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-local-postgres-compose",
+    "Production readiness gate runs the local PostgreSQL compose dev-only contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-local-postgres-compose") &&
+        readiness.includes("enterprise-local-postgres-compose")
     ),
     {
       path: readinessPath

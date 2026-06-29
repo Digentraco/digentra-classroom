@@ -938,6 +938,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-database-provider-recovery-evidence`
 - `npm run verify:enterprise-database-promotion-evidence`
 - `npm run verify:enterprise-db`
+- `npm run verify:enterprise-local-postgres-compose`
 - `npm run verify:enterprise-api-lifecycle`
 - `npm run verify:enterprise-secops-provenance`
 - `npm run verify:enterprise-sast-sarif`
@@ -978,6 +979,8 @@ store snapshot authority is verified by successful enterprise hydration.
 Production database parity is a required release boundary: protected production
 jobs must use managed PostgreSQL secrets, verified TLS, and role-isolated evidence
 instead of localhost CI PostgreSQL service output.
+
+Local PostgreSQL compose is dev-only, localhost-bound, and cannot carry production database or provider secrets; it is not production database evidence.
 
 ## OWASP Baseline
 

@@ -97,7 +97,10 @@ These should be scheduled after the P0/P1 foundations are in place.
   reports, billing, assignments, identity, AI, and admin routes.
 - Add web/mobile accessibility, privacy, session-expiry, offline, and error
   boundary E2E coverage.
-- Mark `docker-compose.yml` as dev-only and bind Postgres locally if retained.
+- Code-closed: `docker-compose.yml` is dev-only, profile-gated as `local-dev`,
+  bound to `127.0.0.1:5432:5432`, labeled production-forbidden, and covered by
+  `verify:enterprise-local-postgres-compose` so local Postgres cannot be
+  mistaken for production evidence or carry production/provider secrets.
 - Add KMS-backed backup key custody, key rotation evidence, and recovery
   ownership records.
 - Add formal production runbooks for deploy, rollback, restore, incident,
