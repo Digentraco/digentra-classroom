@@ -13774,6 +13774,19 @@ context compaction.
   `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL AI safety read-model authority
+  verification from source-token evidence to executable mapper behavior in
+  `45ac30e`. `enterprisePostgresReadModels.test.ts` now maps a PostgreSQL AI
+  safety evaluation row and proves requester identity, resource
+  identity/title/type, subject, grade, status, risk, flags, checked timestamp,
+  model provider, prompt policy, fingerprint, and source topic hydrate from
+  PostgreSQL/output authority. The same test proves stale generated-by and
+  metadata resource fallbacks do not surface, and missing requester name or
+  resource authority fails closed. Verification before ledger logging: focused
+  `enterprisePostgresReadModels.test.ts` passed 181/181, full
+  `npm run test:unit` passed 3409/3409, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Promoted PostgreSQL roster read-model authority verification
   from source-token evidence to executable mapper behavior in `75b1fb5`.
   `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
