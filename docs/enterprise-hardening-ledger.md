@@ -1,6 +1,6 @@
 # Digentra Enterprise Hardening Ledger
 
-Updated: 2026-06-29
+Updated: 2026-06-30
 
 This file is the durable work ledger for moving Digentra Classroom from pilot/demo
 state toward enterprise production readiness. Keep it current after every material
@@ -31,6 +31,31 @@ context compaction.
 - Current production status: not approved beyond pilot until C1-C4 are closed.
 
 ## Latest Material Update
+
+- 2026-06-30: Closed the API lifecycle verifier's remaining source-test
+  theater gap in code. `scripts/verify/enterprise-api-lifecycle-contract.mjs`
+  now exports the behavior-test file plan and injectable evaluator instead of
+  approving lifecycle coverage by searching for test-name strings. The verifier
+  records the exact Vitest files it runs for graceful shutdown, readiness drain,
+  HTTP close failure, duplicate signals, forced timeout failure, late callback
+  safety, and liveness/readiness split behavior. Added
+  `server/api/enterpriseApiLifecycleContract.test.ts` to prove the evaluator
+  passes the executable behavior plan into the runner and no longer emits the
+  legacy source-contract result names. `server/api/generate-resource.ts` now
+  exposes production health/readiness response builders, and
+  `server/api/generate-resource.lifecycle.test.ts` proves draining readiness
+  fails closed without opening a transient HTTP listener, avoiding sandbox-only
+  bind failures while preserving the runtime behavior contract. Verification
+  before docs logging: `npm run test:unit --
+  server/api/enterpriseApiLifecycleContract.test.ts
+  server/api/apiServerLifecycle.test.ts
+  server/api/generate-resource.lifecycle.test.ts` passed 9/9;
+  `npm run verify:enterprise-api-lifecycle` passed 19/19 with 2 behavior files
+  and 8 behavior tests; `npm run typecheck` passed; `npm run lint` passed;
+  repo-wide `npm run test:unit` passed 408 files and 3354 tests;
+  `npm audit --audit-level=moderate` reported 0 vulnerabilities; and
+  `git diff --check` passed. No local or remote PostgreSQL command was run for
+  this slice.
 
 - 2026-06-29: Code-closed P1-10 restore correctness. The encrypted logical
   restore drill now records `migrationChecksumParity`, `tenantSampleIntegrity`,
