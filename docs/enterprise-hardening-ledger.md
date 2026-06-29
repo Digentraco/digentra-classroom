@@ -13654,6 +13654,17 @@ context compaction.
   `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL template read-model authority verification
+  from source-token evidence to executable mapper behavior in `dac6637`.
+  `enterprisePostgresReadModels.test.ts` now maps real template rows and proves
+  scalar template authority hydrates without a full resource payload,
+  resource-backed templates derive required scalar authority from resource
+  input when needed, and missing resource type, subject, or grade band fails
+  closed instead of silently falling back to stale JSON. Verification before
+  ledger logging: `enterprisePostgresReadModels.test.ts` passed 180/180, full
+  `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Hardened formal production runbook evidence in `340eb2e`.
   Added `docs/enterprise-production-runbooks.json` with the
   `digentra-enterprise-production-runbooks-v1` schema for production deploy,
