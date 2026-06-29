@@ -263,6 +263,18 @@ function normalizeConfiguredSsoHandoffUrl(value: string | undefined) {
   return normalizedValue;
 }
 
+function normalizeConfiguredClerkPublishableKey(value: string | undefined) {
+  const normalizedValue = value?.trim() || "";
+
+  if (isProductionBuild && !/^pk_live_[^\s"']{16,}$/.test(normalizedValue)) {
+    throw new Error(
+      "Enterprise production Clerk publishable key is required; set EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY to the live Clerk publishable key for Digentra Classroom."
+    );
+  }
+
+  return normalizedValue;
+}
+
 function isFrontendDevelopmentOrigin(url: string) {
   if (!url) {
     return false;
@@ -313,5 +325,8 @@ export const ENTERPRISE_SESSION_ID =
 
 export const ENTERPRISE_SSO_HANDOFF_URL =
   normalizeConfiguredSsoHandoffUrl(process.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL);
+
+export const CLERK_PUBLISHABLE_KEY =
+  normalizeConfiguredClerkPublishableKey(process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY);
 
 export const APP_VERSION = "0.1.0";

@@ -11,6 +11,7 @@ async function loadAppConfig(env: Record<string, string>) {
 }
 
 const productionApiBaseUrl = "https://api.classroom.digentra.co";
+const productionClerkPublishableKey = "pk_live_digentra_classroom_1234567890";
 const productionSsoHandoffUrl = "https://sso.classroom.digentra.co/start";
 const developmentSessionKeychainService = "digentra.enterprise.session.development.v1";
 const previewSessionKeychainService = "digentra.enterprise.session.preview.v1";
@@ -43,6 +44,7 @@ describe("app config", () => {
   it("requires production API config and does not bake demo tenant or actor identifiers into production builds", async () => {
     const config = await loadAppConfig({
       EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+      EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: productionClerkPublishableKey,
       EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: productionSsoHandoffUrl,
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "",
@@ -50,6 +52,7 @@ describe("app config", () => {
     });
 
     expect(config.API_BASE_URL).toBe(productionApiBaseUrl);
+    expect(config.CLERK_PUBLISHABLE_KEY).toBe(productionClerkPublishableKey);
     expect(config.ENTERPRISE_SSO_HANDOFF_URL).toBe(productionSsoHandoffUrl);
     expect(config.ENTERPRISE_MOBILE_APP_VARIANT).toBe("production");
     expect(config.ENTERPRISE_SESSION_KEYCHAIN_SERVICE).toBe(
@@ -100,6 +103,7 @@ describe("app config", () => {
   it("uses explicit production API and enterprise identifiers when provided", async () => {
     const config = await loadAppConfig({
       EXPO_PUBLIC_API_BASE_URL: `${productionApiBaseUrl}/`,
+      EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: productionClerkPublishableKey,
       EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: `${productionSsoHandoffUrl}/`,
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
@@ -116,6 +120,7 @@ describe("app config", () => {
     await expect(
       loadAppConfig({
         EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+        EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: productionClerkPublishableKey,
         EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: "",
         EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
         EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
@@ -128,6 +133,7 @@ describe("app config", () => {
     await expect(
       loadAppConfig({
         EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+        EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: productionClerkPublishableKey,
         EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: "https://staging-sso.classroom.digentra.co/start",
         EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
         EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
@@ -138,6 +144,7 @@ describe("app config", () => {
     await expect(
       loadAppConfig({
         EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+        EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: productionClerkPublishableKey,
         EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: "http://sso.classroom.digentra.co/start",
         EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
         EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
@@ -215,6 +222,7 @@ describe("app config", () => {
     const config = await loadAppConfig({
       APP_ENV: "production",
       EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+      EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: productionClerkPublishableKey,
       EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: productionSsoHandoffUrl,
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
@@ -222,7 +230,32 @@ describe("app config", () => {
     });
 
     expect(config.API_BASE_URL).toBe(productionApiBaseUrl);
+    expect(config.CLERK_PUBLISHABLE_KEY).toBe(productionClerkPublishableKey);
     expect(config.ENTERPRISE_SSO_HANDOFF_URL).toBe(productionSsoHandoffUrl);
+  });
+
+  it("fails closed before import when the production Clerk publishable key is missing or not live", async () => {
+    await expect(
+      loadAppConfig({
+        EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+        EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
+        EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: productionSsoHandoffUrl,
+        EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
+        NODE_ENV: "production"
+      })
+    ).rejects.toThrow("Enterprise production Clerk publishable key is required");
+
+    await expect(
+      loadAppConfig({
+        EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+        EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_digentra_classroom_1234567890",
+        EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: productionSsoHandoffUrl,
+        EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_prod_admin",
+        EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_prod",
+        NODE_ENV: "production"
+      })
+    ).rejects.toThrow("Enterprise production Clerk publishable key is required");
   });
 
   it("uses a localhost runtime API override for local web preview E2E", async () => {

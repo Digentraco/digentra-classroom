@@ -114,6 +114,11 @@ const requiredDocumentedKeys = [
   "ALLOW_DEMO_GENERATION",
   "ALLOW_ROLE_OVERRIDE",
   "APP_ENV",
+  "CLERK_JWKS_URL",
+  "CLERK_JWT_AUDIENCE",
+  "CLERK_JWT_ISSUER",
+  "CLERK_SECRET_KEY",
+  "CLERK_WEBHOOK_SECRET",
   "CLOUDFLARE_ENV",
   "CLOUDFLARE_LIVE_EDGE_EVIDENCE_PATH",
   "CORS_ALLOWED_ORIGINS",
@@ -163,6 +168,7 @@ const requiredDocumentedKeys = [
   "ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS",
   "ENTERPRISE_AI_WORKER_STALE_PROCESSING_SECONDS",
   "ENTERPRISE_AI_WORKER_TENANTS",
+  "ENTERPRISE_AUTH_PROVIDER",
   "ENTERPRISE_EVIDENCE_TENANT_ID",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
   "ENTERPRISE_METRICS_ACCESS_TOKEN",
@@ -185,6 +191,7 @@ const requiredDocumentedKeys = [
   "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH",
   "EXPO_PUBLIC_API_BASE_URL",
   "EXPO_PUBLIC_APP_NAME",
+  "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
   "EXPO_PUBLIC_ENTERPRISE_ACTOR_ID",
   "EXPO_PUBLIC_ENTERPRISE_SESSION_ID",
   "EXPO_PUBLIC_ENTERPRISE_TENANT_ID",
@@ -237,6 +244,11 @@ const productionRequiredKeys = [
   "AI_PROVIDER_TIMEOUT_MS",
   "LAUNCH_SLA_MONITOR_TIMEOUT_MS",
   "APP_ENV",
+  "CLERK_JWKS_URL",
+  "CLERK_JWT_AUDIENCE",
+  "CLERK_JWT_ISSUER",
+  "CLERK_SECRET_KEY",
+  "CLERK_WEBHOOK_SECRET",
   "CLOUDFLARE_ENV",
   "CLOUDFLARE_LIVE_EDGE_EVIDENCE_PATH",
   "CORS_ALLOWED_ORIGINS",
@@ -285,6 +297,7 @@ const productionRequiredKeys = [
   "ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS",
   "ENTERPRISE_AI_WORKER_STALE_PROCESSING_SECONDS",
   "ENTERPRISE_AI_WORKER_TENANTS",
+  "ENTERPRISE_AUTH_PROVIDER",
   "ENTERPRISE_INTEGRATION_ALLOWED_HOSTS",
   "ENTERPRISE_METRICS_ACCESS_TOKEN",
   "ENTERPRISE_RUNTIME_TENANT_ID",
@@ -304,6 +317,7 @@ const productionRequiredKeys = [
   "ENTERPRISE_SSO_LIVE_EVIDENCE_TENANT_ID",
   "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH",
   "EXPO_PUBLIC_API_BASE_URL",
+  "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
   "FAL_KEY",
   "GEMINI_API_KEY",
   "GEMINI_TEXT_MODEL",
@@ -332,6 +346,8 @@ const productionRequiredKeys = [
 ];
 
 const secretKeys = new Set([
+  "CLERK_SECRET_KEY",
+  "CLERK_WEBHOOK_SECRET",
   "DATABASE_BACKUP_ENCRYPTION_KEY",
   "DATABASE_BACKUP_URL",
   "DATABASE_RESTORE_URL",
@@ -346,6 +362,9 @@ const secretKeys = new Set([
   "FAL_KEY",
   "GEMINI_API_KEY",
   "OPENAI_API_KEY"
+]);
+const publicSecretKeyAllowList = new Set([
+  "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY"
 ]);
 const demoPublicIdentifiers = new Map([
   ["EXPO_PUBLIC_ENTERPRISE_ACTOR_ID", "user_001"],
@@ -415,6 +434,52 @@ function isHttpsUrl(value) {
   } catch {
     return false;
   }
+}
+
+function isCredentiallessHttpsUrl(value) {
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.protocol === "https:" &&
+      !isLocalHostname(parsed.hostname) &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.search &&
+      !parsed.hash
+    );
+  } catch {
+    return false;
+  }
+}
+
+function isClerkPublishableKey(value, options) {
+  const trimmed = value.trim();
+
+  if (options.allowPlaceholders && isPlaceholder(trimmed)) {
+    return true;
+  }
+
+  return /^pk_live_[^\s"']{16,}$/.test(trimmed);
+}
+
+function isClerkSecretKey(value, options) {
+  const trimmed = value.trim();
+
+  if (options.allowPlaceholders && isPlaceholder(trimmed)) {
+    return true;
+  }
+
+  return /^sk_live_[^\s"']{16,}$/.test(trimmed);
+}
+
+function isWebhookSigningSecret(value, options) {
+  const trimmed = value.trim();
+
+  if (options.allowPlaceholders && isPlaceholder(trimmed)) {
+    return true;
+  }
+
+  return /^whsec_[^\s"']{16,}$/.test(trimmed);
 }
 
 function isPostgresUrl(value) {
@@ -745,6 +810,7 @@ function validateLocalExample(results, env) {
 function validateNoPublicSecrets(results, env, sourceName) {
   const publicSecrets = Object.entries(env)
     .filter(([key, value]) => key.startsWith("EXPO_PUBLIC_") && value.trim())
+    .filter(([key]) => !publicSecretKeyAllowList.has(key))
     .filter(([key]) => /(KEY|SECRET|TOKEN|PASSWORD)/i.test(key))
     .map(([key]) => key);
 
@@ -1291,6 +1357,33 @@ function validateProductionPolicy(results, env, options) {
     isStrongSessionSecret(env.ENTERPRISE_METRICS_ACCESS_TOKEN ?? "", options),
     {
       key: "ENTERPRISE_METRICS_ACCESS_TOKEN",
+      placeholderAllowed: options.allowPlaceholders
+    }
+  );
+
+  pushResult(
+    results,
+    `${options.sourceName}-clerk-auth-provider`,
+    `${options.sourceName} binds external identity to Clerk while keeping Digentra Classroom session authority product-scoped`,
+    env.ENTERPRISE_AUTH_PROVIDER === "clerk" &&
+      isCredentiallessHttpsUrl(env.CLERK_JWT_ISSUER ?? "") &&
+      isCredentiallessHttpsUrl(env.CLERK_JWKS_URL ?? "") &&
+      isProductAudience(env.CLERK_JWT_AUDIENCE ?? "") &&
+      env.CLERK_JWT_AUDIENCE === env.ENTERPRISE_SESSION_TOKEN_AUDIENCE &&
+      isClerkSecretKey(env.CLERK_SECRET_KEY ?? "", options) &&
+      isWebhookSigningSecret(env.CLERK_WEBHOOK_SECRET ?? "", options) &&
+      isClerkPublishableKey(env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "", options),
+    {
+      keys: [
+        "ENTERPRISE_AUTH_PROVIDER",
+        "CLERK_JWT_ISSUER",
+        "CLERK_JWKS_URL",
+        "CLERK_JWT_AUDIENCE",
+        "CLERK_SECRET_KEY",
+        "CLERK_WEBHOOK_SECRET",
+        "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY",
+        "ENTERPRISE_SESSION_TOKEN_AUDIENCE"
+      ],
       placeholderAllowed: options.allowPlaceholders
     }
   );
@@ -1895,6 +1988,11 @@ async function validateCentralProductionClassifierGuard(results) {
     "ProductionRuntimeRequirement",
     "failureMessages",
     "ENTERPRISE_STATE_BACKEND",
+    "ENTERPRISE_AUTH_PROVIDER",
+    "CLERK_JWT_ISSUER",
+    "CLERK_JWKS_URL",
+    "CLERK_SECRET_KEY",
+    "CLERK_WEBHOOK_SECRET",
     "ENTERPRISE_SESSION_TOKEN_SECRET",
     "ENTERPRISE_SSO_JWT_PUBLIC_KEY",
     "GEMINI_TEXT_MODEL",

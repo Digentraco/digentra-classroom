@@ -9,6 +9,11 @@ export interface ProductionRuntimeEnvironment {
   ALLOW_DEMO_GENERATION?: string;
   ALLOW_ROLE_OVERRIDE?: string;
   APP_ENV?: string;
+  CLERK_JWKS_URL?: string;
+  CLERK_JWT_AUDIENCE?: string;
+  CLERK_JWT_ISSUER?: string;
+  CLERK_SECRET_KEY?: string;
+  CLERK_WEBHOOK_SECRET?: string;
   CLOUDFLARE_ENV?: string;
   CORS_ALLOWED_ORIGINS?: string;
   DATABASE_PRODUCT_DATABASE_NAME?: string;
@@ -20,6 +25,7 @@ export interface ProductionRuntimeEnvironment {
   ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS?: string;
   ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS?: string;
   ENTERPRISE_AI_WORKER_TENANTS?: string;
+  ENTERPRISE_AUTH_PROVIDER?: string;
   ENTERPRISE_INTEGRATION_ALLOWED_HOSTS?: string;
   ENTERPRISE_METRICS_ACCESS_TOKEN?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
@@ -124,6 +130,21 @@ export function isProductionHttpsUrl(value: string | undefined): boolean {
 function positiveInteger(value: string | undefined): boolean {
   const parsed = Number(value?.trim() ?? "");
   return Number.isInteger(parsed) && parsed > 0;
+}
+
+function productionUrlWithProtocol(value: string | undefined, protocol: "https:"): boolean {
+  try {
+    const parsed = new URL(value?.trim() ?? "");
+    return (
+      parsed.protocol === protocol &&
+      !parsed.username &&
+      !parsed.password &&
+      !parsed.search &&
+      !parsed.hash
+    );
+  } catch {
+    return false;
+  }
 }
 
 function requirement(input: Omit<ProductionRuntimeRequirement, "pass"> & {
@@ -333,6 +354,68 @@ export function classifyProductionRuntime(
       category: "auth",
       env,
       key: "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
+      required
+    }),
+    exactValueRequirement({
+      category: "auth",
+      env,
+      expected: "clerk",
+      key: "ENTERPRISE_AUTH_PROVIDER",
+      message: "ENTERPRISE_AUTH_PROVIDER must be clerk in production.",
+      required
+    }),
+    requirement({
+      category: "auth",
+      details: {
+        issuer: env.CLERK_JWT_ISSUER
+      },
+      message: "CLERK_JWT_ISSUER must be an HTTPS Clerk issuer in production.",
+      name: "clerk_jwt_issuer-https",
+      pass: productionUrlWithProtocol(env.CLERK_JWT_ISSUER, "https:"),
+      required
+    }),
+    requirement({
+      category: "auth",
+      details: {
+        jwksUrl: env.CLERK_JWKS_URL
+      },
+      message: "CLERK_JWKS_URL must be an HTTPS JWKS endpoint in production.",
+      name: "clerk_jwks_url-https",
+      pass: productionUrlWithProtocol(env.CLERK_JWKS_URL, "https:"),
+      required
+    }),
+    requiredValueRequirement({
+      category: "auth",
+      env,
+      key: "CLERK_JWT_AUDIENCE",
+      required
+    }),
+    requirement({
+      category: "auth",
+      details: {
+        clerkJwtAudience: env.CLERK_JWT_AUDIENCE,
+        enterpriseSessionAudience: env.ENTERPRISE_SESSION_TOKEN_AUDIENCE
+      },
+      message:
+        "CLERK_JWT_AUDIENCE must match ENTERPRISE_SESSION_TOKEN_AUDIENCE in production.",
+      name: "clerk_jwt_audience-product-bound",
+      pass:
+        productionEnvValue(env, "CLERK_JWT_AUDIENCE") ===
+        productionEnvValue(env, "ENTERPRISE_SESSION_TOKEN_AUDIENCE"),
+      required
+    }),
+    requiredValueRequirement({
+      category: "auth",
+      env,
+      key: "CLERK_SECRET_KEY",
+      minLength: 24,
+      required
+    }),
+    requiredValueRequirement({
+      category: "auth",
+      env,
+      key: "CLERK_WEBHOOK_SECRET",
+      minLength: 24,
       required
     }),
     enabledRequirement({

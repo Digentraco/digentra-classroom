@@ -544,6 +544,22 @@ Production deployments must satisfy `.env.production.example`:
 - `ENTERPRISE_SESSION_TOKEN_AUDIENCE=digentra-classroom-api` so Classroom
   session proofs cannot be replayed against a different Digentra product/API
   backed by a separate production database
+- `ENTERPRISE_AUTH_PROVIDER=clerk`
+- `CLERK_JWT_ISSUER` is the HTTPS Clerk issuer for the Digentra Classroom Clerk
+  application
+- `CLERK_JWKS_URL` is the HTTPS JWKS endpoint for that Clerk issuer; do not use
+  raw database or secret-manager URLs in Worker public vars
+- `CLERK_JWT_AUDIENCE=digentra-classroom-api` and must match
+  `ENTERPRISE_SESSION_TOKEN_AUDIENCE`
+- `CLERK_SECRET_KEY=<set-in-secret-manager>` and
+  `CLERK_WEBHOOK_SECRET=<set-in-secret-manager>` are server-side secrets only
+- `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` is the live Clerk publishable key for web
+  and native clients; production builds must use `pk_live_...`, never a
+  `pk_test_...` key
+- Clerk JWT verification is an external identity proof only. Production routes
+  must still exchange it for a Digentra enterprise session, store the exact
+  issued session proof hash in `enterprise_sessions`, and require PostgreSQL
+  session authority plus tenant/RLS checks on every protected route.
 - `REQUIRE_ENTERPRISE_SSO_JWT=true`
 - `REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM=true`
 - `ENTERPRISE_SSO_JWT_ISSUER` is the HTTPS issuer for the connected IdP

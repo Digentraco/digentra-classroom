@@ -13,6 +13,7 @@ vi.mock("@react-native-async-storage/async-storage", () => ({
 }));
 
 const productionApiBaseUrl = "https://api.classroom.digentra.co";
+const productionClerkPublishableKey = "pk_live_digentra_classroom_1234567890";
 const productionSsoHandoffUrl = "https://sso.classroom.digentra.co/start";
 
 function resource(id = "resource_history_test"): GeneratedResource {
@@ -68,6 +69,7 @@ describe("resource history storage", () => {
   it("purges plaintext resource history instead of using AsyncStorage setItem in production builds", async () => {
     const storage = await loadStorage({
       EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
+      EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: productionClerkPublishableKey,
       EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: productionSsoHandoffUrl,
       NODE_ENV: "production"
     });

@@ -5,6 +5,7 @@ const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, "wi
 const originalDocumentDescriptor = Object.getOwnPropertyDescriptor(globalThis, "document");
 const originalNodeEnv = process.env.NODE_ENV;
 const originalExpoPublicApiBaseUrl = process.env.EXPO_PUBLIC_API_BASE_URL;
+const originalExpoPublicClerkPublishableKey = process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
 const originalExpoPublicMobileAppVariant = process.env.EXPO_PUBLIC_MOBILE_APP_VARIANT;
 const originalExpoPublicSessionKeychainService =
   process.env.EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE;
@@ -85,6 +86,7 @@ function restoreDocument() {
 function enableProductionRuntimeConfig() {
   process.env.NODE_ENV = "production";
   process.env.EXPO_PUBLIC_API_BASE_URL = "https://api.classroom.digentra.co";
+  process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY = "pk_live_digentra_classroom_1234567890";
   process.env.EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE =
     productionSessionKeychainService;
   process.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL = "https://sso.classroom.digentra.co/start";
@@ -104,6 +106,11 @@ describe("enterprise API runtime", () => {
       delete process.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL;
     } else {
       process.env.EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL = originalExpoPublicSsoHandoffUrl;
+    }
+    if (originalExpoPublicClerkPublishableKey === undefined) {
+      delete process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY;
+    } else {
+      process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY = originalExpoPublicClerkPublishableKey;
     }
     if (originalExpoPublicMobileAppVariant === undefined) {
       delete process.env.EXPO_PUBLIC_MOBILE_APP_VARIANT;

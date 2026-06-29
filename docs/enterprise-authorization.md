@@ -25,6 +25,19 @@ material. Browser fetches use `credentials=include`; native mobile can continue
 to send the signed session proof in the `x-digentra-session-token` header after
 SecureStore restore.
 
+Production external identity is Clerk-first. Clerk session JWTs are verified
+against the configured HTTPS issuer, JWKS endpoint, and
+`CLERK_JWT_AUDIENCE=digentra-classroom-api`, then exchanged for a Digentra
+Classroom enterprise session. Clerk proves who the user is; PostgreSQL remains
+the runtime authority for whether that user may act in this product, tenant,
+role, and session. The exchange must persist the exact issued Digentra session
+proof hash in `enterprise_sessions`, and route auth must still require the
+PostgreSQL-backed signed session before tenant/RLS-scoped work starts. Clerk
+organization or custom claims may map to a tenant, but they must never override
+the server-side tenant/session row or bypass RLS. Web clients use the HttpOnly
+session cookie after exchange; mobile clients may store only the Digentra
+session proof in the approved keychain service.
+
 `/api/generate-resource` requires `resource.generate` before model work starts.
 Successful generation records AI safety governance before returning the
 resource, so generated content is tied to the actor and audit trail.
