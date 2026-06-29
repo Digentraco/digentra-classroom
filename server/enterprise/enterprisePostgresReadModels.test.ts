@@ -11,6 +11,7 @@ import {
   mapEnterpriseUser,
   mapIntegration,
   mapInvitation,
+  mapPolicyDecision,
   mapResource,
   mapSession,
   mapStudentSubmission,
@@ -2785,42 +2786,131 @@ describe("PostgreSQL governance hydration source authority", () => {
     ).toThrow("PostgreSQL enterprise AI safety resource authority is required");
   });
 
-  it("does not use JSON policy fallback payloads in PostgreSQL governance hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
+  it("hydrates policy decisions from PostgreSQL actor and context authority", () => {
+    const decision = mapPolicyDecision(
+      {
+        id: "00000000-0000-4000-8000-000000000110",
+        external_key: "policy_decision_pg_authority",
+        actor_user_id: "00000000-0000-4000-8000-000000000111",
+        actor_external_key: "actor_pg_authority",
+        actor_name: "Actor PG Authority",
+        action: "resource.generate",
+        effect: "require_approval",
+        reasons: ["Teacher review is required"],
+        context: {
+          allowed: false,
+          entityId: "resource_pg_authority",
+          entityType: "resource",
+          legacyActorId: "stale_legacy_actor",
+          legacyDecision: {
+            actorId: "stale_nested_actor",
+            actorName: "Stale Nested Actor",
+            entityType: "workspace",
+            id: "stale_nested_decision"
+          },
+          requestId: "request_pg_authority",
+          requiresApproval: true,
+          ruleIds: ["rule_pg_authority"]
+        },
+        created_at: "2026-01-03T00:00:00.000Z"
+      } as never,
+      "tenant_pg_authority"
     );
 
-    expect(source).not.toContain("baseDecision");
-    expect(source).not.toContain("basePolicyDecisions");
-    expect(source).not.toContain("...legacyDecision");
-    expect(source).not.toContain("row.external_key ?? context.legacyId ?? legacyDecision.id ?? row.id");
-    expect(source).not.toContain("const legacyDecision = asRecord(context.legacyDecision)");
-    expect(source).not.toContain("optionalString(legacyDecision.requestId)");
-    expect(source).not.toContain("row.actor_external_key ?? legacyDecision.actorId");
-    expect(source).not.toContain("row.actor_name ?? context.actorName ?? legacyDecision.actorName");
-    expect(source).toContain("if (!optionalString(row.actor_user_id))");
-    expect(source).toContain("optionalString(metadata.legacyActorId)");
-    expect(source).toContain("optionalString(legacyDecisionContext.actorId)");
-    expect(source).not.toContain("context.entityType ?? legacyDecision.entityType");
-    expect(source).not.toContain("optionalString(legacyDecision.entityId)");
-    expect(source).toContain("mapPolicyDecision(row, tenantRow.external_key)");
-    expect(source).toContain("action: resolvePostgresPolicyActionAuthority(row.action)");
-    expect(source).toContain("decisions.actor_user_id::text AS actor_user_id");
-    expect(source).toContain(
-      "const policyDecisionActorAuthority = resolvePostgresPolicyDecisionActorAuthority(row)"
-    );
-    expect(source).toContain("id: resolvePostgresReferenceAuthority(");
-    expect(source).toContain("row.external_key ?? row.id");
-    expect(source).toContain("actorId: policyDecisionActorAuthority.id");
-    expect(source).toContain("actorName: policyDecisionActorAuthority.name");
-    expect(source).toContain("requestId: optionalString(context.requestId)");
-    expect(source).toContain("entityType: resolvePostgresPolicyEntityTypeAuthority(context.entityType)");
-    expect(source).toContain("entityId: optionalString(context.entityId)");
-    expect(source).toContain("effect,");
-    expect(source).toContain("allowed,");
-    expect(source).toContain("requiresApproval,");
-    expect(source).toContain("reasons: resolvePostgresStringArrayAuthority(");
+    expect(decision).toEqual({
+      id: "policy_decision_pg_authority",
+      tenantId: "tenant_pg_authority",
+      requestId: "request_pg_authority",
+      action: "resource.generate",
+      effect: "require_approval",
+      allowed: false,
+      requiresApproval: true,
+      actorId: "actor_pg_authority",
+      actorName: "Actor PG Authority",
+      entityType: "resource",
+      entityId: "resource_pg_authority",
+      ruleIds: ["rule_pg_authority"],
+      reasons: ["Teacher review is required"],
+      createdAt: "2026-01-03T00:00:00.000Z"
+    });
+    expect(JSON.stringify(decision)).not.toContain("stale_legacy_actor");
+    expect(JSON.stringify(decision)).not.toContain("stale_nested_actor");
+    expect(JSON.stringify(decision)).not.toContain("Stale Nested Actor");
+
+    expect(() =>
+      mapPolicyDecision(
+        {
+          id: "00000000-0000-4000-8000-000000000112",
+          external_key: "policy_decision_missing_actor_name",
+          actor_user_id: "00000000-0000-4000-8000-000000000111",
+          actor_external_key: "actor_pg_authority",
+          actor_name: null,
+          action: "resource.generate",
+          effect: "require_approval",
+          reasons: ["Teacher review is required"],
+          context: {
+            allowed: false,
+            entityId: "resource_pg_authority",
+            entityType: "resource",
+            requestId: "request_pg_authority",
+            requiresApproval: true,
+            ruleIds: ["rule_pg_authority"]
+          },
+          created_at: "2026-01-03T00:00:00.000Z"
+        } as never,
+        "tenant_pg_authority"
+      )
+    ).toThrow("PostgreSQL enterprise policy decision actor name authority is required");
+
+    expect(() =>
+      mapPolicyDecision(
+        {
+          id: "00000000-0000-4000-8000-000000000113",
+          external_key: "policy_decision_conflicting_allowed",
+          actor_user_id: "00000000-0000-4000-8000-000000000111",
+          actor_external_key: "actor_pg_authority",
+          actor_name: "Actor PG Authority",
+          action: "resource.generate",
+          effect: "allow",
+          reasons: ["Generation allowed"],
+          context: {
+            allowed: false,
+            entityId: "resource_pg_authority",
+            entityType: "resource",
+            requestId: "request_pg_authority",
+            requiresApproval: false,
+            ruleIds: ["rule_pg_authority"]
+          },
+          created_at: "2026-01-03T00:00:00.000Z"
+        } as never,
+        "tenant_pg_authority"
+      )
+    ).toThrow("PostgreSQL enterprise policy decision allowed authority conflicts");
+
+    expect(() =>
+      mapPolicyDecision(
+        {
+          id: "00000000-0000-4000-8000-000000000114",
+          external_key: "policy_decision_missing_reasons",
+          actor_user_id: "00000000-0000-4000-8000-000000000111",
+          actor_external_key: "actor_pg_authority",
+          actor_name: "Actor PG Authority",
+          action: "resource.generate",
+          effect: "block",
+          reasons: [],
+          context: {
+            allowed: false,
+            entityId: "resource_pg_authority",
+            entityType: "resource",
+            requestId: "request_pg_authority",
+            requiresApproval: false,
+            ruleIds: ["rule_pg_authority"]
+          },
+          created_at: "2026-01-03T00:00:00.000Z"
+        } as never,
+        "tenant_pg_authority"
+      )
+    ).toThrow("PostgreSQL enterprise policy decision reasons authority is required");
   });
 
   it("does not use JSON compliance-policy fallback payloads in PostgreSQL governance hydration", () => {

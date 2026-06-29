@@ -2525,7 +2525,7 @@ export function mapAiSafetyEvaluation(
   };
 }
 
-function mapPolicyDecision(
+export function mapPolicyDecision(
   row: PolicyDecisionRow,
   tenantExternalKey: string
 ): PolicyDecision {
