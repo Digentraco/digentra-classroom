@@ -13677,6 +13677,18 @@ context compaction.
   `npm run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`, and
   `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL assignment read-model authority verification
+  from source-token evidence to executable mapper behavior in `a0ca57b`.
+  `enterprisePostgresReadModels.test.ts` now maps a PostgreSQL assignment row
+  with a stale `legacyAssignment` JSON payload and proves PostgreSQL
+  scalar/settings authority wins for title, status, delivery status, due date,
+  visibility, completion rate, organization unit, resource type, LMS fields,
+  and policy/approval metadata while stale JSON values remain absent from the
+  hydrated assignment. Verification before ledger logging:
+  `enterprisePostgresReadModels.test.ts` passed 180/180, full
+  `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Hardened formal production runbook evidence in `340eb2e`.
   Added `docs/enterprise-production-runbooks.json` with the
   `digentra-enterprise-production-runbooks-v1` schema for production deploy,
