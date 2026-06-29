@@ -2339,7 +2339,7 @@ export function mapAssignment(
   };
 }
 
-function mapStudentSubmission(
+export function mapStudentSubmission(
   row: StudentSubmissionRow,
   tenantExternalKey: string
 ): StudentSubmission {

@@ -10,6 +10,7 @@ import {
   mapInvitation,
   mapResource,
   mapSession,
+  mapStudentSubmission,
   mapStudentAccount,
   mapTeacherSeat,
   mapTemplate,
@@ -2228,23 +2229,131 @@ describe("PostgreSQL audit-log hydration source authority", () => {
 });
 
 describe("PostgreSQL submission hydration source authority", () => {
-  it("does not use placeholder or feedback fallback names in PostgreSQL submission hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
+  it("hydrates submissions from PostgreSQL relationship/name authority without placeholder fallbacks", () => {
+    const submission = mapStudentSubmission(
+      {
+        id: "00000000-0000-4000-8000-000000000070",
+        external_key: "submission_pg_authority",
+        assignment_external_key: "assignment_pg_authority",
+        assignment_settings: {
+          classroomId: "classroom_pg_authority"
+        },
+        student_external_key: "student_pg_authority",
+        student_name: "Student PG Authority",
+        reviewed_by_external_key: "reviewer_pg_authority",
+        reviewed_by_name: "Reviewer PG Authority",
+        status: "reviewed",
+        response: {
+          responseText: "PostgreSQL response text"
+        },
+        feedback: {
+          feedback: "PostgreSQL reviewed feedback",
+          maxScore: 10,
+          masteryBand: "proficient",
+          reviewedByName: "Stale Feedback Reviewer",
+          rubricScores: [
+            {
+              criterionId: "criterion_pg_authority",
+              score: 4,
+              maxScore: 5
+            }
+          ],
+          score: 8
+        },
+        submitted_at: "2026-06-02T01:00:00.000Z",
+        reviewed_at: "2026-06-03T01:00:00.000Z",
+        created_at: "2026-06-01T01:00:00.000Z",
+        updated_at: "2026-06-03T01:00:00.000Z"
+      } as never,
+      "tenant_northview"
     );
 
-    expect(source).not.toContain("studentName: row.student_name ?? \"Unknown student\"");
-    expect(source).not.toContain("optionalString(feedback.reviewedByName)");
-    expect(source).toContain("const studentNameAuthority = resolvePostgresTextAuthority(");
-    expect(source).toContain(
-      "const reviewerNameAuthority = resolvePostgresConditionalTextAuthority("
-    );
-    expect(source).toContain(
-      "WHERE submissions.tenant_id = $1 AND submissions.deleted_at IS NULL"
-    );
-    expect(source).toContain("studentName: studentNameAuthority");
-    expect(source).toContain("reviewedByName: reviewerNameAuthority");
+    expect(submission).toMatchObject({
+      id: "submission_pg_authority",
+      tenantId: "tenant_northview",
+      assignmentId: "assignment_pg_authority",
+      studentId: "student_pg_authority",
+      studentName: "Student PG Authority",
+      classroomId: "classroom_pg_authority",
+      status: "reviewed",
+      responseText: "PostgreSQL response text",
+      submittedAt: "2026-06-02T01:00:00.000Z",
+      reviewedAt: "2026-06-03T01:00:00.000Z",
+      reviewedById: "reviewer_pg_authority",
+      reviewedByName: "Reviewer PG Authority",
+      score: 8,
+      maxScore: 10,
+      masteryBand: "proficient",
+      feedback: "PostgreSQL reviewed feedback",
+      rubricScores: [
+        {
+          criterionId: "criterion_pg_authority",
+          maxScore: 5,
+          score: 4
+        }
+      ]
+    });
+    expect(submission.reviewedByName).not.toBe("Stale Feedback Reviewer");
+    expect(() =>
+      mapStudentSubmission(
+        {
+          id: "00000000-0000-4000-8000-000000000071",
+          external_key: "submission_missing_student_name",
+          assignment_external_key: "assignment_pg_authority",
+          assignment_settings: {
+            classroomId: "classroom_pg_authority"
+          },
+          student_external_key: "student_pg_authority",
+          student_name: null,
+          reviewed_by_external_key: "reviewer_pg_authority",
+          reviewed_by_name: "Reviewer PG Authority",
+          status: "reviewed",
+          response: {
+            responseText: "PostgreSQL response text"
+          },
+          feedback: {
+            maxScore: 10,
+            reviewedByName: "Stale Feedback Reviewer",
+            score: 8
+          },
+          submitted_at: "2026-06-02T01:00:00.000Z",
+          reviewed_at: "2026-06-03T01:00:00.000Z",
+          created_at: "2026-06-01T01:00:00.000Z",
+          updated_at: "2026-06-03T01:00:00.000Z"
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise submission student name authority is required");
+    expect(() =>
+      mapStudentSubmission(
+        {
+          id: "00000000-0000-4000-8000-000000000072",
+          external_key: "submission_missing_reviewer_name",
+          assignment_external_key: "assignment_pg_authority",
+          assignment_settings: {
+            classroomId: "classroom_pg_authority"
+          },
+          student_external_key: "student_pg_authority",
+          student_name: "Student PG Authority",
+          reviewed_by_external_key: "reviewer_pg_authority",
+          reviewed_by_name: null,
+          status: "reviewed",
+          response: {
+            responseText: "PostgreSQL response text"
+          },
+          feedback: {
+            maxScore: 10,
+            reviewedByName: "Stale Feedback Reviewer",
+            score: 8
+          },
+          submitted_at: "2026-06-02T01:00:00.000Z",
+          reviewed_at: "2026-06-03T01:00:00.000Z",
+          created_at: "2026-06-01T01:00:00.000Z",
+          updated_at: "2026-06-03T01:00:00.000Z"
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise submission reviewer name authority is required");
   });
 
   it("fails closed when a cross-tenant submission relationship fixture loses assignment, student, or reviewer authority", () => {
