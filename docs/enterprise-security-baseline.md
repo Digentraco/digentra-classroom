@@ -1,6 +1,6 @@
 # Enterprise Delivery Ledger and Security Baseline
 
-Last reviewed: 2026-06-25.
+Last reviewed: 2026-06-30.
 
 This document is the living enterprise source of truth for Digentra Classroom.
 When a future Codex context starts cold, read this file after `git status` and
@@ -69,6 +69,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `3abb02d` | Database completion contract plan behavior evidence | Replaced the database completion contract test's direct `readFileSync`/`source.toContain` self-inspection with imported runner-plan evidence. The completion verifier now exports the behavior-test groups, package-script gates, local-PostgreSQL gate, named high-risk behavior tests, required production artifacts, and structured source-contract inputs that `main()` uses, so the unit test validates the actual runner configuration instead of searching verifier source text. Focused completion-contract test passed 5/5, full unit passed 3352/3352, typecheck, lint, audit, and diff-check passed without touching local or remote PostgreSQL. |
 | `03f2803` | PostgreSQL relationship read-query behavior evidence | Replaced the remaining read-model source-file relationship join checks with executable query-capture behavior. The test now calls the actual tenant-scoped PostgreSQL read functions with a fake client, captures the SQL they execute, proves required tenant and lifecycle guards are present for organization/user/actor relationships, and scans every executed current relationship join for tenant scope plus soft-delete scope except explicitly historical actor joins. |
 | `c1ff662` | PostgreSQL operational read-model behavior evidence | Replaced operational singleton/collection source-token checks with executable authority behavior. The test now iterates the production operational singleton and collection definitions, proves every singleton object and every collection array hydrates from PostgreSQL operational-record authority, and proves missing or malformed singleton/collection authority fails closed instead of spreading the JSON base snapshot or operational patch fallback. |
 | `ac14a66` | PostgreSQL compliance policy read-model behavior evidence | Replaced the compliance-policy governance read-model source-token check with executable authority behavior. The test now proves valid operational compliance policies pass through PostgreSQL authority, while empty policy sets, missing policy action, or malformed organization-unit scopes fail closed instead of hydrating from base snapshot fallback policy payloads. |

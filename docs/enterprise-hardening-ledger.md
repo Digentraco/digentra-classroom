@@ -13939,3 +13939,21 @@ context compaction.
   `npm run test:unit` passed 3394/3394, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, `npm run verify:enterprise-security-baseline`,
   `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
+
+- 2026-06-30: Promoted the database completion contract test away from
+  source-file self-inspection in `3abb02d`. The completion verifier now exports
+  the behavior-test groups, package-script evidence gates, local-PostgreSQL UI
+  gate, named high-risk regression tests, required production artifacts, and
+  structured source-contract inputs that `main()` uses. The contract test imports
+  that runner plan directly and validates database/auth/session/API/UI/
+  Cloudflare/observability/AI evidence coverage without `readFileSync` or
+  `source.toContain` checks. The required artifact gate was also tightened to
+  include migrations `110` through `113` and `wrangler.api.jsonc`, so the
+  completion verifier cannot silently omit the latest grant/index/webhook and
+  Cloudflare Worker deployment artifacts. Verification before ledger logging:
+  focused `enterpriseDatabaseCompletionContract.test.ts` passed 5/5, full
+  `npm run test:unit` passed 3352/3352, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed. Full
+  `npm run verify:enterprise-database-completion` was intentionally not run in
+  this local-safe slice because it can execute local PostgreSQL and UI E2E gates;
+  no local or remote PostgreSQL database was touched.
