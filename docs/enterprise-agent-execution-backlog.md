@@ -1,0 +1,113 @@
+# Enterprise Agent Execution Backlog
+
+Generated on 2026-06-30 after the five read-only agent audits. This file is
+the working order for the next enterprise hardening passes. When context is
+reset, resume from the first unchecked P0 item in this file, then update the
+status and commit the change.
+
+Recent completed slice:
+
+- `969c685 test: require clerk auth in production config`
+  - Production config now requires `ENTERPRISE_AUTH_PROVIDER=clerk`.
+  - Clerk issuer, JWKS, JWT audience, server secret, webhook secret, and live
+    publishable key are required by production gates.
+  - Clerk JWT is external identity proof only; PostgreSQL
+    `enterprise_sessions` remains runtime session authority.
+  - Verified with `npm run verify:enterprise-production-config`,
+    `npm run test:unit`, `npm run typecheck`, `npm run lint`, and
+    `git diff --check`.
+
+## Execution Order
+
+Do not pull later work ahead of earlier P0 items unless it directly unblocks the
+current item. The order is based on launch risk and dependency shape.
+
+| Order | Priority | Owner Agent | Workstream | Status | Done Criteria | Verification |
+|---:|---|---|---|---|---|---|
+| 1 | P0 | Arendt | Live managed PostgreSQL authority | Not started | Fresh remote/live DB readiness evidence is current, SSL-verified, role-isolated, and not local fallback. Completion report is green under the same database authority. | `npm run db:verify:live`, `npm run verify:enterprise-database-completion` |
+| 2 | P0 | Arendt | Database backup/restore and production release evidence | Not started | Encrypted backup, restore drill, checksum parity, tenant sample integrity, app smoke, and RTO/RPO evidence are fresh and promotion-critical gates pass. | `npm run db:backup:encrypted`, `npm run db:restore-drill -- --require-encrypted-backup`, `npm run db:archive-ops-evidence`, `npm run verify:enterprise:production-release` |
+| 3 | P0 | Sagan | Protected Cloudflare production deployment proof | Not started | Protected deploy evidence uses real Cloudflare Worker version/status/route data; synthetic production version ids are forbidden. | `npm run verify:cloudflare-protected-deployment`, `npm run verify:cloudflare-live-edge-evidence:env` |
+| 4 | P0 | Sagan | Live edge, staging Hyperdrive, Queue/DLQ resources | Not started | DNS/TLS/WAF/HSTS/active Worker version/rollback evidence is live; staging Hyperdrive exists; Queue and DLQ resources are created and bound in staging/prod. | `npm run verify:cloudflare-hyperdrive-live`, Worker queue live smoke, `wrangler check` |
+| 5 | P0 | Fermat | Worker cutover matrix and Express production retirement | Not started | Route migration matrix is current; read/write routes are enabled domain-by-domain in Worker; Node Express is local/dev-only or explicitly non-production. | `npm run verify:cloudflare-api-worker`, `npm run smoke:cloudflare-edge-preview`, live Worker route E2E |
+| 6 | P0 | Fermat | Worker app-level rate limit and auth negative evidence | Not started | Worker routes enforce tenant/user/session/route quotas and reject spoofed, expired, revoked, and cross-tenant credentials at runtime. | Worker 429 tests, `npm run verify:enterprise-route-auth`, `npm run smoke:enterprise-route-auth-boundary`, session authority live evidence |
+| 7 | P0 | Planck | Frontend production auth gate and snapshot authority | Not started | Production UI does not render protected tenant data before verified API/session hydration; local/mock snapshot fallback cannot become verified in production. | New production auth-gate E2E, `npm run verify:enterprise-frontend-auth-gating` |
+| 8 | P0 | Ramanujan | Runtime security headers and Cloudflare verifier behavior gates | Not started | HTTP security headers and Cloudflare Worker/deployment contracts execute real runtime tests instead of passing on source-token presence. | `npm run verify:enterprise-http-security-headers`, `npm run verify:cloudflare-api-worker`, `npm run verify:cloudflare-deployment` |
+| 9 | P1 | Fermat | Central API validation, idempotency, platform outbox | Not started | All mutating routes have body/query/params validation, idempotency policy, and transaction-bound outbox records or explicit exemptions. | Supertest/Worker bad-input tests, `npm run verify:enterprise-idempotency-keys` |
+| 10 | P1 | Fermat | AI sync generate failover and allow-list DTO redaction | Not started | Synchronous generation follows governed failover or fails closed; credential/session/webhook/provider DTOs return allow-listed fields only. | AI failover tests, `npm run verify:enterprise-live-response-redaction` |
+| 11 | P1 | Planck | Native mobile runtime and store evidence | Not started | iOS/Android smoke covers SSO handoff, SecureStore restore/clear, HTTPS enforcement, offline posture, signed checksum, and store build evidence. | Native smoke or EAS evidence, `npm run verify:mobile-release`, `npm run verify:enterprise-runtime-e2e-evidence:env` |
+| 12 | P1 | Sagan/Ramanujan | Static/live evidence separation and source-theater cleanup | Not started | Production release reports clearly distinguish static wiring from promotion-critical current-env/live evidence; source contracts are reduced to wiring-only checks. | `npm run verify:enterprise:production-release`, `npm run verify:enterprise-database-completion` |
+| 13 | P1 | Arendt | Remote RLS/grant drift and PostgreSQL-authoritative fallback closure | Not started | Remote forced RLS, tenant isolation, backup/app least privilege, credential isolation, and no production file fallback are proven live. | `npm run db:verify:live`, credential isolation live evidence verifier |
+| 14 | P2 | Fermat/Sagan | Worker monolith split after parity | Not started | Hono routers are split by domain without route inventory drift or auth/validation regressions. | Route inventory snapshot, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint` |
+| 15 | P2 | Arendt | Migration/history and Postgres major-version policy | Not started | Duplicate historical migrations are documented without mutating applied history; target Postgres major policy is explicit across local, CI, and managed DB. | `npm run db:verify`, migration verifier tests, restore drill |
+
+## Agent Report Summaries
+
+### Arendt: Database
+
+Primary launch blockers:
+
+- Live PostgreSQL gate is stale or red. The old readiness report showed
+  `requireLive:false`, skipped live checks, and an outdated migration count.
+- Database completion was red because the Postgres UI read-model smoke lacked
+  `DATABASE_URL`.
+- Production release evidence remained red, including DB live, restore,
+  dependency audit, signed artifact, and live evidence gates.
+- Backup/restore must be refreshed with real encrypted drill evidence.
+- Local PostgreSQL must remain regression-only; managed remote DB must be the
+  release authority.
+
+### Fermat: Backend/API/Auth/AI
+
+Primary launch blockers:
+
+- Worker cutover is incomplete and Express still represents a second possible
+  production runtime.
+- Worker-side application rate limiting is not proven.
+- Runtime auth is improved, but route-level negative proof is still incomplete
+  for spoofed headers, expired/revoked tokens, and cross-tenant access.
+- API validation, idempotency, platform outbox, sync generation failover, and
+  response DTO allow-listing remain P1 hardening items.
+
+### Planck: Frontend/Mobile
+
+Primary launch blockers:
+
+- Production-mode route guard is not yet proven by E2E.
+- Snapshot authority must fail closed in production and never treat local/mock
+  fallback as verified.
+- UI verifier source-token checks must become behavior-driven.
+- Native iOS/Android runtime evidence and store evidence are still required for
+  launch.
+
+### Sagan: Cloudflare/SecOps
+
+Primary launch blockers:
+
+- Protected deploy evidence must prove real Cloudflare version/route promotion,
+  not synthetic ids.
+- Live edge evidence must prove DNS, TLS, WAF, HSTS, Worker version, rollback,
+  and response headers.
+- Staging Hyperdrive is missing, so production DB path is not rehearsed.
+- Queue/DLQ remote resources need real Cloudflare creation and binding proof.
+- Protected workflow should run the production release gate, not a weaker local
+  verify path.
+
+### Ramanujan: Test/Evidence
+
+Primary launch blockers:
+
+- HTTP security headers contract is source-token based instead of asserting
+  real runtime responses.
+- Cloudflare API Worker contract checks some test source fragments instead of
+  running the Worker test suite.
+- Cloudflare deployment contract contains source-only smoke/edge assertions that
+  should consume real preview/live output.
+- Static wiring evidence must be labeled separately from promotion-critical
+  current-env/live evidence.
+
+## Next Cursor
+
+Start with Order 1: refresh live managed PostgreSQL evidence and completion
+status. Do not start Worker monolith splitting, UI cleanup, or P2 migration
+policy until live DB and release-critical Cloudflare evidence are no longer
+blocking the launch path.
