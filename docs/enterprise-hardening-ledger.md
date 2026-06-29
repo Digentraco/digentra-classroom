@@ -13616,6 +13616,20 @@ context compaction.
   `npm run lint`, `npm audit --audit-level=moderate`, and `git diff --check`
   passed.
 
+- 2026-06-29: Promoted learning PostgreSQL mirror verification from
+  source-token evidence to executable behavior evidence in `d43716a`.
+  `enterprisePostgresLearningWrites.test.ts` now captures the actual
+  `PoolClient` calls and proves missing student submissions are soft-deleted
+  through `UPDATE enterprise_student_submissions ... SET deleted_at = now()`
+  without hard-delete SQL, `mirrorEnterpriseLearningStateToPostgres()` carries
+  the active transaction client into identity, governance, operational, and
+  learning projections, and runtime generated-resource persistence writes only
+  the narrow audit/resource/evaluation records without replaying full mirrors or
+  loading file-state. Verification before ledger logging:
+  `enterprisePostgresLearningWrites.test.ts` passed 6/6, full
+  `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Hardened formal production runbook evidence in `340eb2e`.
   Added `docs/enterprise-production-runbooks.json` with the
   `digentra-enterprise-production-runbooks-v1` schema for production deploy,
