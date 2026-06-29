@@ -13562,3 +13562,18 @@ context compaction.
   `npm run test:unit` passed 3384/3384, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, `npm run verify:enterprise-security-baseline`,
   `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
+
+- 2026-06-29: Hardened P1-11 production database parity in `2f2d50b`. Local CI
+  PostgreSQL remains a regression-only service, while
+  `verify:enterprise-production-database-parity` now parses the protected
+  workflow and fails if production database release evidence or Cloudflare
+  protected deployment uses localhost, disables PostgreSQL TLS verification,
+  drops managed production database secret refs, attaches a local Postgres
+  service, skips role-drill requirements, omits production DB release commands,
+  or deploys without the `production-database-release-evidence` artifact
+  handoff. Verification before ledger logging:
+  `productionDatabaseParityWorkflowPolicy.test.ts` passed 5/5,
+  `npm run verify:enterprise-production-database-parity` passed 1/1, full
+  `npm run test:unit` passed 3389/3389, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
