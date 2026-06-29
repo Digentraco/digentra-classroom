@@ -49,17 +49,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 6,
-  movedRoutes: 135,
+  missingWriteRoutes: 5,
+  movedRoutes: 136,
   total: 141,
-  workerDeclarations: 139,
-  workerEffectiveRoutes: 142,
+  workerDeclarations: 140,
+  workerEffectiveRoutes: 143,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 67,
+    POST: 68,
     PUT: 3
   }
 };
@@ -146,6 +146,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/classrooms",
   "POST /api/enterprise/curriculum/standards",
   "POST /api/enterprise/organization-units",
+  "POST /api/enterprise/roster/imports",
   "POST /api/enterprise/roster/sync-jobs",
   "POST /api/enterprise/roster/sync-jobs/:id/run",
   "POST /api/enterprise/students",
@@ -217,7 +218,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/auth/accept-invitation",
   "POST /api/enterprise/auth/sso-session",
   "POST /api/enterprise/renewal/readiness-hardening",
-  "POST /api/enterprise/roster/imports",
   "POST /api/generate-resource"
 ];
 
@@ -558,6 +558,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL",
+    "ENABLE_WORKER_ROSTER_IMPORT_WRITE_MODEL",
     "ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL",
     "ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL",
     "ENABLE_WORKER_ROSTER_SYNC_JOB_RUN_WRITE_MODEL",
@@ -699,6 +700,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_CLASSROOM_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_ROSTER_IMPORT_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ROSTER_SYNC_JOB_RUN_WRITE_MODEL !== "false"
@@ -1409,6 +1411,10 @@ function checkApiWorkerSource(source) {
     "worker_invitation_revoke_write_model_route_disabled",
     "invitation.revoked",
     "invitation_revoke_unavailable",
+    "ENABLE_WORKER_ROSTER_IMPORT_WRITE_MODEL",
+    "runRosterImportInPostgres",
+    "rosterImportRunForIdempotencyForUpdateSql",
+    "worker_roster_import_write_model_route_disabled",
     "ENABLE_WORKER_ROSTER_SYNC_JOB_RUN_WRITE_MODEL",
     "rosterSyncJobRunOrganizationUnitsSql",
     "rosterSyncJobRunStaffSql",
@@ -2873,6 +2879,17 @@ function checkApiWorkerTests(source) {
     "updates Worker policy violation statuses through Hyperdrive with sealed audit",
     "rolls back Worker policy violation status updates when operational persistence fails",
     "simulated policy violation status operational update failure",
+    "ENABLE_WORKER_ROSTER_IMPORT_WRITE_MODEL",
+    "worker_roster_import_write_model_route_disabled",
+    "roster.import.idempotent_replay",
+    "roster_import_unavailable",
+    "keeps Worker roster imports disabled by default in production config",
+    "rejects invalid Worker roster import bodies before opening PostgreSQL",
+    "applies Worker roster imports through PostgreSQL with entity writes and sealed audit",
+    "blocks Worker roster imports without entity writes when validation fails",
+    "replays idempotent Worker roster imports without duplicate entity writes",
+    "rolls back Worker roster imports when operational persistence fails",
+    "simulated roster import operational update failure",
     "ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL",
     "worker_roster_import_issue_status_write_model_route_disabled",
     "roster.import_issue.updated",

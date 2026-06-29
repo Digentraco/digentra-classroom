@@ -32,6 +32,46 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-29: Migrated the direct roster import route into the Cloudflare/Hono
+  API Worker. `POST /api/enterprise/roster/imports` is production-disabled by
+  `ENABLE_WORKER_ROSTER_IMPORT_WRITE_MODEL=false`, refuses tenant-data
+  Hyperdrive cache, rejects oversized, non-JSON, unknown-field, invalid
+  `source`/`mode`, unsafe idempotency key, empty import, malformed teacher,
+  classroom, student, email, role, subject, and identifier bodies before
+  PostgreSQL, validates the presented session token hash against PostgreSQL
+  `enterprise_sessions`, requires `roster.manage`, and writes only through
+  `env.HYPERDRIVE.connectionString`.
+
+  The Worker path sets tenant RLS context inside one serializable PostgreSQL
+  transaction, checks direct-import idempotency by locking any matching
+  `roster_import_run` operational record with `payload->>'idempotencyKey'`, and
+  returns `roster.import.idempotent_replay` audit evidence without duplicating
+  roster entities when the payload hash matches. New imports read organization
+  units, staff, classrooms, students, active assignment counts, and
+  `plan_usage_snapshot` from PostgreSQL authority; apply mode writes teacher,
+  classroom, student, role, and classroom-count rows only after validation
+  passes; blocked imports write only digest-sealed `roster_import_run`, issue,
+  and roster-import notification records; every durable path appends sealed
+  roster import audit evidence and commits before snapshot hydration. Entity,
+  operational, audit, malformed-authority, replay-conflict, or persistence
+  failures roll back without JSON fallback or leaking Hyperdrive connection
+  strings, session material, or payload secrets. Verification before docs
+  logging: focused `npx vitest run cloudflare/api-worker.test.ts -t "Worker
+  roster imports"` passed 5/5 with unrelated tests skipped; focused `npx
+  vitest run cloudflare/api-worker.test.ts -t "admin notification status|risk
+  remediation|roster sync job"` passed 18/18; full `npx vitest run
+  cloudflare/api-worker.test.ts` passed 864/864; `npx tsc --noEmit --pretty
+  false --project tsconfig.json` passed; and `npm run
+  verify:cloudflare-api-worker -- --json` passed 7/7 with 141 canonical routes,
+  141 server-source routes, zero server/contract drift, 140 Worker
+  declarations, 143 effective Worker routes, 136 Express-equivalent routes
+  moved, 68 moved POST routes, and 5 missing write routes. Remaining Worker
+  write migration routes are `POST
+  /api/enterprise/adoption/readiness-hardening`, `POST
+  /api/enterprise/auth/accept-invitation`, `POST
+  /api/enterprise/auth/sso-session`, `POST
+  /api/enterprise/renewal/readiness-hardening`, and `POST /api/generate-resource`.
+
 - 2026-06-29: Migrated the roster sync job run route into the
   Cloudflare/Hono API Worker. `POST
   /api/enterprise/roster/sync-jobs/:id/run` is production-disabled by

@@ -504,8 +504,35 @@ operational records, appends sealed `roster.import.*` and `roster.sync.run`
 audit evidence, and hydrates the canonical PostgreSQL snapshot only after
 commit. Validation ordering treats duplicate teacher emails and duplicate
 classroom names inside the same import as blocking errors rather than existing
-record warnings. The current local contract reports 6 remaining write routes
-after this migration.
+record warnings. The local contract reported 6 remaining write routes after
+this migration.
+
+The `POST /api/enterprise/roster/imports` Worker write slice follows the same
+disabled-by-default production posture with
+`ENABLE_WORKER_ROSTER_IMPORT_WRITE_MODEL=false`. When enabled for reviewed
+preview traffic, it rejects unsafe tenant-data Hyperdrive caching, missing
+tenant authority, oversized/non-JSON/unknown-field bodies, empty imports,
+invalid source or mode values, unsafe idempotency keys, malformed roster rows,
+missing PostgreSQL session authority, missing `roster.manage`, replay payload
+hash conflicts, validation errors, capacity breaches, and
+entity/operational/audit persistence failures before durable success.
+
+The PostgreSQL transaction sets tenant RLS context, validates the session-token
+hash against `enterprise_sessions`, locks matching `roster_import_run`
+idempotency records with `FOR UPDATE`, and returns a
+`roster.import.idempotent_replay` audit entry without creating duplicate
+teacher/classroom/student rows when a matching idempotency payload is found.
+For new imports it reads organization units, staff, classrooms, students,
+active assignment counts, and `plan_usage_snapshot` from PostgreSQL; applies
+teacher/classroom/student/role/classroom-count writes only after validation
+passes; writes digest-sealed `roster_import_run`, issue, and roster-import
+notification operational records; appends sealed `roster.import.*` audit
+evidence; and hydrates the canonical PostgreSQL snapshot only after commit.
+Blocked imports are committed business outcomes and do not write roster entity
+rows. Persistence, malformed authority, replay conflict, snapshot, or rollback
+failures do not fall back to JSON or leak Hyperdrive connection strings,
+session material, or payload secrets. The current local contract reports 5
+remaining write routes after this migration.
 
 The `POST /api/enterprise/implementation/activate` Worker write slice follows
 the same disabled-by-default production posture with

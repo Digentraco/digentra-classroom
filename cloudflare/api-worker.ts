@@ -133,6 +133,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_TENANT_PLAN_WRITE_MODEL?: string;
   ENABLE_WORKER_USER_ROLES_WRITE_MODEL?: string;
   ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL?: string;
+  ENABLE_WORKER_ROSTER_IMPORT_WRITE_MODEL?: string;
   ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL?: string;
   ENABLE_WORKER_ROSTER_SYNC_JOB_RUN_WRITE_MODEL?: string;
@@ -303,6 +304,7 @@ type ApiWorkerConfig = {
   tenantPlanWriteModelEnabled: boolean;
   userRolesWriteModelEnabled: boolean;
   workspaceModeWriteModelEnabled: boolean;
+  rosterImportWriteModelEnabled: boolean;
   rosterImportIssueStatusWriteModelEnabled: boolean;
   rosterSyncJobWriteModelEnabled: boolean;
   rosterSyncJobRunWriteModelEnabled: boolean;
@@ -3478,6 +3480,12 @@ type RosterImportIssueOperationalRow = OperationalRecordDigestRow & {
   updated_at: Date | string | null;
 };
 
+type RosterImportRunOperationalRow = OperationalRecordDigestRow & {
+  status: string | null;
+  title: string | null;
+  updated_at: Date | string | null;
+};
+
 type RosterSyncJobOperationalRow = OperationalRecordDigestRow & {
   status: string | null;
   title: string | null;
@@ -3752,7 +3760,7 @@ type WorkerRosterImportIssueStatusInput = {
   status: Exclude<WorkerRosterImportIssueStatus, "open">;
 };
 
-type WorkerRosterImportSource = "sis" | "csv";
+type WorkerRosterImportSource = "sis" | "csv" | "manual";
 type WorkerRosterImportMode = "dry_run" | "apply";
 type WorkerRosterImportRole = EnterpriseRole | "reviewer";
 type WorkerRosterImportRunStatus = "validated" | "applied" | "blocked";
@@ -3784,6 +3792,11 @@ type WorkerRosterSyncPayload = {
   classrooms: WorkerRosterImportClassroomRow[];
   students: WorkerRosterImportStudentRow[];
   teachers: WorkerRosterImportTeacherRow[];
+};
+type WorkerRosterImportInput = WorkerRosterSyncPayload & {
+  idempotencyKey?: string;
+  mode: WorkerRosterImportMode;
+  source: WorkerRosterImportSource;
 };
 type WorkerRosterSyncJob = {
   enabled: boolean;
@@ -3825,6 +3838,8 @@ type WorkerRosterImportRun = {
   appliedAt?: string;
   createdAt: string;
   id: string;
+  idempotencyKey?: string;
+  idempotentReplayOf?: string;
   issues: WorkerRosterImportIssue[];
   mode: WorkerRosterImportMode;
   payloadHash: string;
@@ -4392,6 +4407,7 @@ const workerClassroomSubjects = new Set([
   "general"
 ]);
 const rosterSyncSources = new Set<WorkerRosterImportSource>(["sis", "csv"]);
+const rosterImportSources = new Set<WorkerRosterImportSource>(["sis", "csv", "manual"]);
 const rosterSyncModes = new Set<WorkerRosterImportMode>(["dry_run", "apply"]);
 const rosterSyncImportRoles = new Set<WorkerRosterImportRole>([
   "owner",
@@ -8163,6 +8179,18 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
+const rosterImportRunForIdempotencyForUpdateSql = `
+SELECT records.external_key, records.record_type, records.status, records.title,
+  records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
+FROM enterprise_operational_records records
+WHERE records.tenant_id = $1
+  AND records.record_type = 'roster_import_run'
+  AND records.payload->>'idempotencyKey' = $2
+  AND records.deleted_at IS NULL
+ORDER BY records.occurred_at DESC NULLS LAST, records.updated_at DESC, records.external_key DESC
+LIMIT 1
+FOR UPDATE OF records
+`;
 const rosterSyncJobForUpdateSql = `
 SELECT records.external_key, records.record_type, records.status, records.title,
   records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
@@ -9922,6 +9950,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_WORKSPACE_MODE_WRITE_MODEL,
       false
     ),
+    rosterImportWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_ROSTER_IMPORT_WRITE_MODEL,
+      false
+    ),
     rosterImportIssueStatusWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL,
       false
@@ -11045,6 +11077,14 @@ const rosterSyncJobBodyKeys = new Set([
   "samplePayload",
   "source"
 ]);
+const rosterImportBodyKeys = new Set([
+  "classrooms",
+  "idempotencyKey",
+  "mode",
+  "source",
+  "students",
+  "teachers"
+]);
 const rosterSyncPayloadKeys = new Set(["classrooms", "students", "teachers"]);
 const rosterSyncTeacherKeys = new Set(["email", "name", "organizationUnitId", "roles"]);
 const rosterSyncClassroomKeys = new Set([
@@ -11111,6 +11151,20 @@ function rosterSyncSource(value: unknown): WorkerRosterImportSource {
   throw new WorkerAuthorizationError(400, "invalid_request_body");
 }
 
+function rosterImportSource(value: unknown): WorkerRosterImportSource {
+  if (value === undefined || value === null || value === "") {
+    return "manual";
+  }
+
+  const candidate = nonEmptyString(value);
+
+  if (candidate && rosterImportSources.has(candidate as WorkerRosterImportSource)) {
+    return candidate as WorkerRosterImportSource;
+  }
+
+  throw new WorkerAuthorizationError(400, "invalid_request_body");
+}
+
 function rosterSyncMode(value: unknown): WorkerRosterImportMode {
   const candidate = nonEmptyString(value);
 
@@ -11119,6 +11173,28 @@ function rosterSyncMode(value: unknown): WorkerRosterImportMode {
   }
 
   throw new WorkerAuthorizationError(400, "invalid_request_body");
+}
+
+function rosterImportMode(value: unknown): WorkerRosterImportMode {
+  if (value === undefined || value === null || value === "") {
+    return "dry_run";
+  }
+
+  return rosterSyncMode(value);
+}
+
+function rosterImportIdempotencyKey(value: unknown): string | undefined {
+  if (value === undefined || value === null || value === "") {
+    return undefined;
+  }
+
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || candidate.length < 8 || candidate.length > 120) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  return candidate;
 }
 
 function rosterSyncTeacherRoles(value: unknown): WorkerRosterImportRole[] | undefined {
@@ -11255,6 +11331,67 @@ function assertRosterSyncPayloadAllowed(
   ) {
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
+}
+
+function assertRosterImportPayloadAllowed(input: WorkerRosterImportInput): void {
+  if (
+    input.teachers.length === 0 &&
+    input.classrooms.length === 0 &&
+    input.students.length === 0
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+}
+
+async function rosterImportInputFromRequest(
+  request: Request
+): Promise<WorkerRosterImportInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 65_536) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 65_536) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  assertRosterSyncAllowedKeys(parsed, rosterImportBodyKeys);
+
+  const input: WorkerRosterImportInput = {
+    classrooms: rosterSyncRows(parsed.classrooms, rosterSyncClassroomRow),
+    ...(rosterImportIdempotencyKey(parsed.idempotencyKey)
+      ? { idempotencyKey: rosterImportIdempotencyKey(parsed.idempotencyKey) }
+      : {}),
+    mode: rosterImportMode(parsed.mode),
+    source: rosterImportSource(parsed.source),
+    students: rosterSyncRows(parsed.students, rosterSyncStudentRow),
+    teachers: rosterSyncRows(parsed.teachers, rosterSyncTeacherRow)
+  };
+
+  assertRosterImportPayloadAllowed(input);
+
+  return input;
 }
 
 async function rosterSyncJobInputFromRequest(
@@ -24348,6 +24485,164 @@ function rosterImportIssueAuditMetadata(
   };
 }
 
+function rosterImportRunInvalidPayload(): Error {
+  return new Error("invalid_roster_import_run_operational_payload");
+}
+
+function storedRosterImportSource(value: unknown): WorkerRosterImportSource {
+  const candidate = nonEmptyString(value);
+
+  if (candidate && rosterImportSources.has(candidate as WorkerRosterImportSource)) {
+    return candidate as WorkerRosterImportSource;
+  }
+
+  throw rosterImportRunInvalidPayload();
+}
+
+function storedRosterImportMode(value: unknown): WorkerRosterImportMode {
+  const candidate = nonEmptyString(value);
+
+  if (candidate && rosterSyncModes.has(candidate as WorkerRosterImportMode)) {
+    return candidate as WorkerRosterImportMode;
+  }
+
+  throw rosterImportRunInvalidPayload();
+}
+
+function storedRosterImportStatus(value: unknown, fallback: unknown): WorkerRosterImportRunStatus {
+  const candidate = nonEmptyString(value) ?? nonEmptyString(fallback);
+
+  if (
+    candidate &&
+    (candidate === "applied" || candidate === "blocked" || candidate === "validated")
+  ) {
+    return candidate;
+  }
+
+  throw rosterImportRunInvalidPayload();
+}
+
+function storedRosterImportSummary(value: unknown): WorkerRosterImportSummary {
+  if (!isRecord(value)) {
+    throw rosterImportRunInvalidPayload();
+  }
+
+  return {
+    classroomsSkipped: requiredNonNegativeInteger(value.classroomsSkipped, "roster_import_run_summary"),
+    classroomsToCreate: requiredNonNegativeInteger(value.classroomsToCreate, "roster_import_run_summary"),
+    conflicts: requiredNonNegativeInteger(value.conflicts, "roster_import_run_summary"),
+    errors: requiredNonNegativeInteger(value.errors, "roster_import_run_summary"),
+    studentsSkipped: requiredNonNegativeInteger(value.studentsSkipped, "roster_import_run_summary"),
+    studentsToCreate: requiredNonNegativeInteger(value.studentsToCreate, "roster_import_run_summary"),
+    teachersSkipped: requiredNonNegativeInteger(value.teachersSkipped, "roster_import_run_summary"),
+    teachersToCreate: requiredNonNegativeInteger(value.teachersToCreate, "roster_import_run_summary"),
+    warnings: requiredNonNegativeInteger(value.warnings, "roster_import_run_summary")
+  };
+}
+
+function storedRosterImportIssues(value: unknown): WorkerRosterImportIssue[] {
+  if (!Array.isArray(value) || value.length > 1_500) {
+    throw rosterImportRunInvalidPayload();
+  }
+
+  try {
+    return value.map((issue) => {
+      if (!isRecord(issue)) {
+        throw rosterImportRunInvalidPayload();
+      }
+
+      return rosterImportIssueDetailFromPayload(issue);
+    });
+  } catch {
+    throw rosterImportRunInvalidPayload();
+  }
+}
+
+function assertStoredRosterImportRunLifecycle(input: {
+  issues: WorkerRosterImportIssue[];
+  run: WorkerRosterImportRun;
+}): void {
+  const errors = input.issues.filter((issue) => issue.level === "error").length;
+  const warnings = input.issues.filter((issue) => issue.level === "warning").length;
+
+  if (
+    input.run.summary.errors !== errors ||
+    input.run.summary.warnings !== warnings ||
+    input.run.summary.conflicts !==
+      input.issues.filter((issue) => /already exists|duplicate/i.test(issue.message)).length ||
+    (input.run.status === "applied" &&
+      (input.run.mode !== "apply" || !input.run.appliedAt || input.run.summary.errors > 0)) ||
+    (input.run.status === "validated" &&
+      (input.run.mode !== "dry_run" || input.run.appliedAt || input.run.summary.errors > 0)) ||
+    (input.run.status === "blocked" &&
+      (input.run.appliedAt || input.run.summary.errors === 0))
+  ) {
+    throw rosterImportRunInvalidPayload();
+  }
+}
+
+async function rosterImportRunFromOperationalRow(input: {
+  row: RosterImportRunOperationalRow;
+  tenantExternalKey: string;
+}): Promise<WorkerRosterImportRun> {
+  await assertOperationalRecordPayloadDigest(input.row);
+
+  if (input.row.record_type !== "roster_import_run" || !isRecord(input.row.payload)) {
+    throw rosterImportRunInvalidPayload();
+  }
+
+  const payload = input.row.payload;
+  const id = requiredRosterSyncJobText(payload.id);
+  const tenantId = requiredRosterSyncJobText(payload.tenantId);
+  const status = storedRosterImportStatus(payload.status, input.row.status);
+  const createdAt = isoTimestamp(payload.createdAt);
+  const appliedAt = isoTimestamp(payload.appliedAt);
+  const issues = storedRosterImportIssues(payload.issues);
+  const idempotencyKey = nonEmptyString(payload.idempotencyKey);
+  const idempotentReplayOf = nonEmptyString(payload.idempotentReplayOf);
+
+  if (
+    (idempotencyKey && (idempotencyKey.length < 8 || idempotencyKey.length > 120)) ||
+    (idempotentReplayOf && idempotentReplayOf.length > 160)
+  ) {
+    throw rosterImportRunInvalidPayload();
+  }
+
+  const run: WorkerRosterImportRun = {
+    ...(appliedAt ? { appliedAt } : {}),
+    createdAt: createdAt ?? "",
+    id,
+    ...(idempotencyKey ? { idempotencyKey } : {}),
+    ...(idempotentReplayOf ? { idempotentReplayOf } : {}),
+    issues,
+    mode: storedRosterImportMode(payload.mode),
+    payloadHash: requiredRosterSyncJobText(payload.payloadHash, 180),
+    requestedById: requiredRosterSyncJobText(payload.requestedById),
+    requestedByName: requiredRosterSyncJobText(payload.requestedByName),
+    source: storedRosterImportSource(payload.source),
+    status,
+    summary: storedRosterImportSummary(payload.summary),
+    tenantId
+  };
+
+  if (
+    id !== input.row.external_key ||
+    tenantId !== input.tenantExternalKey ||
+    !createdAt ||
+    (appliedAt && Date.parse(appliedAt) < Date.parse(createdAt)) ||
+    (input.row.status && input.row.status !== status)
+  ) {
+    throw rosterImportRunInvalidPayload();
+  }
+
+  assertStoredRosterImportRunLifecycle({
+    issues,
+    run
+  });
+
+  return run;
+}
+
 function rosterSyncJobInvalidPayload(): Error {
   return new Error("invalid_roster_sync_job_operational_payload");
 }
@@ -24894,6 +25189,31 @@ async function workerRosterImportPayloadHash(input: {
   }))}`;
 }
 
+async function workerRosterDirectImportPayloadHash(
+  input: WorkerRosterImportInput
+): Promise<string> {
+  return `sha256:${await sha256Hex(canonicalWorkerJson({
+    classrooms: input.classrooms,
+    idempotencyKey: input.idempotencyKey,
+    mode: input.mode,
+    source: input.source,
+    students: input.students,
+    teachers: input.teachers
+  }))}`;
+}
+
+function workerRosterPayloadHashMatches(input: {
+  actual: string;
+  expected: string;
+}): boolean {
+  const actual = input.actual.trim();
+  const expected = input.expected.trim();
+
+  return actual === expected ||
+    actual === expected.replace(/^sha256:/, "") ||
+    `sha256:${actual}` === expected;
+}
+
 async function generatedWorkerRosterImportRunExternalKey(input: {
   jobId: string;
   now: Date;
@@ -25016,7 +25336,7 @@ function workerRosterImportAuditMetadata(
     classroomsToCreate: importRun.summary.classroomsToCreate,
     conflicts: importRun.summary.conflicts,
     errors: importRun.summary.errors,
-    idempotencyKey: null,
+    idempotencyKey: importRun.idempotencyKey ?? null,
     mode: importRun.mode,
     payloadHash: importRun.payloadHash,
     source: importRun.source,
@@ -25042,22 +25362,27 @@ function workerRosterSyncRunAuditMetadata(
 }
 
 function workerRosterNotificationForImportRun(input: {
+  entityId?: string;
+  entityType?: "roster_import" | "roster_sync";
   importRun: WorkerRosterImportRun;
   now: string;
-  syncRunId: string;
+  syncRunId?: string;
 }): WorkerAdminNotification | undefined {
   if (!input.importRun.summary.errors && !input.importRun.summary.warnings) {
     return undefined;
   }
 
   const hasErrors = input.importRun.summary.errors > 0;
+  const entityType = input.entityType ?? "roster_sync";
+  const entityId = input.entityId ?? input.syncRunId ?? input.importRun.id;
+  const category = entityType === "roster_sync" ? "roster_sync" : "roster_import";
 
   return {
-    category: "roster_sync",
+    category,
     createdAt: input.now,
-    entityId: input.syncRunId,
-    entityType: "roster_sync",
-    id: `notification_roster_sync_${input.syncRunId.replace(/[^a-zA-Z0-9_]/g, "_")}`.slice(0, 120),
+    entityId,
+    entityType,
+    id: `notification_${category}_${entityId.replace(/[^a-zA-Z0-9_]/g, "_")}`.slice(0, 120),
     message: hasErrors
       ? `${input.importRun.summary.errors} error(s) blocked ${input.importRun.source.toUpperCase()} roster ${input.importRun.mode}.`
       : `${input.importRun.summary.warnings} warning(s) were found in ${input.importRun.source.toUpperCase()} roster ${input.importRun.mode}.`,
@@ -25144,6 +25469,36 @@ function assertWorkerRosterCapacity(input: {
   }
 
   return issues;
+}
+
+async function workerRosterDirectImportJob(input: {
+  now: Date;
+  requestBody: WorkerRosterImportInput;
+  tenantExternalKey: string;
+}): Promise<WorkerRosterSyncJob> {
+  const digest = await sha256Hex([
+    input.tenantExternalKey,
+    input.requestBody.idempotencyKey ?? "",
+    input.now.toISOString(),
+    crypto.randomUUID()
+  ].join(":"));
+
+  return {
+    enabled: true,
+    frequency: "manual",
+    id: `direct_roster_import_${digest.slice(0, 32)}`,
+    mode: input.requestBody.mode,
+    providerName: `${input.requestBody.source.toUpperCase()} roster import`,
+    samplePayload: {
+      classrooms: input.requestBody.classrooms,
+      students: input.requestBody.students,
+      teachers: input.requestBody.teachers
+    },
+    source: input.requestBody.source,
+    status: "scheduled",
+    tenantId: input.tenantExternalKey,
+    updatedAt: input.now.toISOString()
+  };
 }
 
 async function prepareWorkerRosterSyncJobRun(input: {
@@ -39288,6 +39643,413 @@ async function runRosterSyncJobInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "roster_sync_job_run_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function writeWorkerRosterImportedEntities(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  classroomsToCreate: WorkerRosterImportedClassroom[];
+  importRun: WorkerRosterImportRun;
+  metadataSource: string;
+  now: string;
+  studentsToCreate: WorkerRosterImportedStudent[];
+  teachersToCreate: WorkerRosterImportedTeacher[];
+  tenantUuid: string;
+}): Promise<void> {
+  for (const teacher of input.teachersToCreate) {
+    const teacherMetadata = {
+      importRunId: input.importRun.id,
+      legacyId: teacher.externalKey,
+      ...(teacher.organizationUnitExternalKey
+        ? { organizationUnitId: teacher.organizationUnitExternalKey }
+        : {}),
+      source: input.metadataSource
+    };
+
+    assertNoOutboxSecretFields(
+      teacherMetadata,
+      () => new WorkerAuthorizationError(409, "roster_import_teacher_metadata_invalid")
+    );
+
+    const teacherResult = await input.client.query(teacherSeatUserInsertSql, [
+      teacher.uuid,
+      input.tenantUuid,
+      teacher.organizationUnitUuid ?? null,
+      teacher.externalKey,
+      teacher.email,
+      teacher.name,
+      teacherMetadata,
+      input.now
+    ]);
+    const insertedTeacher = teacherResult.rows[0];
+
+    if (!insertedTeacher || insertedTeacher.external_key !== teacher.externalKey) {
+      throw new WorkerAuthorizationError(409, "roster_import_teacher_not_persisted");
+    }
+
+    const insertRolesResult = await input.client.query(userRolesInsertSql, [
+      input.tenantUuid,
+      teacher.uuid,
+      input.authority.userUuid === teacher.uuid ? null : input.authority.userUuid,
+      input.now,
+      teacher.roles
+    ]);
+    const persistedRoles = insertRolesResult.rows.map(userRoleFromRow);
+
+    if (
+      persistedRoles.length !== teacher.roles.length ||
+      persistedRoles.some((role, index) => role !== teacher.roles[index])
+    ) {
+      throw new WorkerAuthorizationError(409, "roster_import_teacher_roles_not_persisted");
+    }
+  }
+
+  for (const classroom of input.classroomsToCreate) {
+    const classroomMetadata = {
+      importRunId: input.importRun.id,
+      legacyId: classroom.externalKey,
+      ...(classroom.organizationUnitExternalKey
+        ? { organizationUnitId: classroom.organizationUnitExternalKey }
+        : {}),
+      source: input.metadataSource,
+      teacherId: classroom.teacherExternalKey
+    };
+
+    assertNoOutboxSecretFields(
+      classroomMetadata,
+      () => new WorkerAuthorizationError(409, "roster_import_classroom_metadata_invalid")
+    );
+
+    const insertClassroomResult = await input.client.query(classroomCreateInsertSql, [
+      classroom.uuid,
+      input.tenantUuid,
+      classroom.organizationUnitUuid ?? null,
+      classroom.teacherUuid,
+      classroom.externalKey,
+      classroom.name,
+      classroom.gradeLevel,
+      classroom.studentCount,
+      classroom.subjectFocus,
+      classroomMetadata,
+      input.now
+    ]);
+    const insertedClassroom = insertClassroomResult.rows[0];
+
+    if (
+      !insertedClassroom ||
+      insertedClassroom.external_key !== classroom.externalKey ||
+      requiredNonNegativeInteger(
+        insertedClassroom.student_count,
+        "roster_import_classroom_student_count"
+      ) !== classroom.studentCount
+    ) {
+      throw new WorkerAuthorizationError(409, "roster_import_classroom_not_persisted");
+    }
+  }
+
+  for (const student of input.studentsToCreate) {
+    const studentMetadata = {
+      activeAssignments: student.activeAssignments,
+      classroomId: student.classroomExternalKey,
+      gradeLevel: student.gradeLevel,
+      importRunId: input.importRun.id,
+      legacyId: student.externalKey,
+      ...(student.organizationUnitExternalKey
+        ? { organizationUnitId: student.organizationUnitExternalKey }
+        : {}),
+      source: input.metadataSource
+    };
+
+    assertNoOutboxSecretFields(
+      studentMetadata,
+      () => new WorkerAuthorizationError(409, "roster_import_student_metadata_invalid")
+    );
+
+    const studentResult = await input.client.query(studentUserInsertSql, [
+      student.uuid,
+      input.tenantUuid,
+      student.organizationUnitUuid ?? null,
+      student.externalKey,
+      student.name,
+      studentMetadata,
+      input.now
+    ]);
+    const insertedStudent = studentResult.rows[0];
+
+    if (!insertedStudent || insertedStudent.external_key !== student.externalKey) {
+      throw new WorkerAuthorizationError(409, "roster_import_student_not_persisted");
+    }
+
+    const insertRolesResult = await input.client.query(userRolesInsertSql, [
+      input.tenantUuid,
+      student.uuid,
+      input.authority.userUuid === student.uuid ? null : input.authority.userUuid,
+      input.now,
+      ["student"]
+    ]);
+    const persistedRoles = insertRolesResult.rows.map(userRoleFromRow);
+
+    if (persistedRoles.length !== 1 || persistedRoles[0] !== "student") {
+      throw new WorkerAuthorizationError(409, "roster_import_student_role_not_persisted");
+    }
+
+    const classroomUpdateResult = await input.client.query(studentClassroomCountUpdateSql, [
+      input.tenantUuid,
+      student.classroomUuid,
+      input.now
+    ]);
+    const updatedClassroom = classroomUpdateResult.rows[0];
+
+    if (!updatedClassroom || updatedClassroom.external_key !== student.classroomExternalKey) {
+      throw new WorkerAuthorizationError(409, "roster_import_student_classroom_not_persisted");
+    }
+  }
+}
+
+async function runRosterImportInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerRosterImportInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerRosterImportRun> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    await assertWorkerPermission({
+      client,
+      permission: "roster.manage",
+      roles: authority.roles,
+      tenantUuid
+    });
+
+    const payloadHash = await workerRosterDirectImportPayloadHash(input.requestBody);
+    const occurredAt = input.now.toISOString();
+
+    if (input.requestBody.idempotencyKey) {
+      const replayResult = await client.query(rosterImportRunForIdempotencyForUpdateSql, [
+        tenantUuid,
+        input.requestBody.idempotencyKey
+      ]);
+      const existingRun = replayResult.rows[0]
+        ? await rosterImportRunFromOperationalRow({
+            row: replayResult.rows[0] as RosterImportRunOperationalRow,
+            tenantExternalKey: input.tenantExternalKey
+          })
+        : undefined;
+
+      if (existingRun) {
+        if (!workerRosterPayloadHashMatches({ actual: existingRun.payloadHash, expected: payloadHash })) {
+          throw new WorkerAuthorizationError(
+            409,
+            "roster_import_idempotency_key_conflict"
+          );
+        }
+
+        const replayRun: WorkerRosterImportRun = {
+          ...existingRun,
+          idempotentReplayOf: existingRun.id
+        };
+
+        await appendWorkerAuditLogEntry({
+          action: "roster.import.idempotent_replay",
+          authority,
+          client,
+          createdAt: input.now,
+          entityId: existingRun.id,
+          entityType: "roster_import",
+          metadata: {
+            idempotencyKey: input.requestBody.idempotencyKey,
+            payloadHash,
+            replayedImportRunId: existingRun.id,
+            status: existingRun.status
+          },
+          request: input.request,
+          requestId: input.requestId,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        });
+
+        await client.query("COMMIT");
+        inTransaction = false;
+
+        return replayRun;
+      }
+    }
+
+    const organizationUnitResult = await client.query(rosterSyncJobRunOrganizationUnitsSql, [
+      tenantUuid
+    ]);
+    const staffResult = await client.query(rosterSyncJobRunStaffSql, [tenantUuid]);
+    const classroomResult = await client.query(rosterSyncJobRunClassroomsSql, [tenantUuid]);
+    const studentResult = await client.query(rosterSyncJobRunStudentsSql, [tenantUuid]);
+    const activeAssignmentResult = await client.query(rosterSyncJobRunActiveAssignmentsSql, [
+      tenantUuid
+    ]);
+    const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
+
+    if (!planUsageResult.rows[0]) {
+      throw new WorkerAuthorizationError(503, "plan_usage_authority_missing");
+    }
+
+    const job = await workerRosterDirectImportJob({
+      now: input.now,
+      requestBody: input.requestBody,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const prepared = await prepareWorkerRosterSyncJobRun({
+      activeAssignmentRows: activeAssignmentResult.rows,
+      authority,
+      classroomRows: classroomResult.rows,
+      job,
+      now: input.now,
+      organizationUnitRows: organizationUnitResult.rows,
+      planUsage: await planUsageFromRow(
+        usageOperationalRecordRowFromQueryRow(
+          planUsageResult.rows[0],
+          "plan_usage_snapshot"
+        ),
+        input.tenantExternalKey
+      ),
+      staffRows: staffResult.rows,
+      studentRows: studentResult.rows,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const importRun: WorkerRosterImportRun = {
+      ...prepared.importRun,
+      ...(input.requestBody.idempotencyKey
+        ? { idempotencyKey: input.requestBody.idempotencyKey }
+        : {}),
+      payloadHash
+    };
+    const notification = workerRosterNotificationForImportRun({
+      entityId: importRun.id,
+      entityType: "roster_import",
+      importRun,
+      now: occurredAt
+    });
+
+    if (importRun.status === "applied") {
+      await writeWorkerRosterImportedEntities({
+        authority,
+        client,
+        classroomsToCreate: prepared.classroomsToCreate,
+        importRun,
+        metadataSource: "worker.roster_import",
+        now: occurredAt,
+        studentsToCreate: prepared.studentsToCreate,
+        teachersToCreate: prepared.teachersToCreate,
+        tenantUuid
+      });
+    }
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerRosterImportRunRecordWrite({
+        importRun,
+        occurredAt
+      }),
+      tenantUuid
+    });
+
+    for (const issue of prepared.issueQueueItems) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerRosterImportIssueRecordWrite({
+          issue,
+          occurredAt
+        }),
+        tenantUuid
+      });
+    }
+
+    if (notification) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerAdminNotificationRecordWrite({
+          notification,
+          occurredAt
+        }),
+        tenantUuid
+      });
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: importRun.status === "applied"
+        ? "roster.import.applied"
+        : importRun.status === "blocked"
+          ? "roster.import.blocked"
+          : "roster.import.validated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: importRun.id,
+      entityType: "roster_import",
+      metadata: workerRosterImportAuditMetadata(importRun),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return importRun;
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "roster_import_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "roster_import_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -72291,6 +73053,115 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "policy_violation_acknowledge_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/roster/imports", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.rosterImportWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_roster_import_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await rosterImportInputFromRequest(c.req.raw);
+      const importRun = await runRosterImportInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          importRun,
+          snapshot,
+          success: true
+        },
+        requestBody.mode === "apply" &&
+          importRun.status === "applied" &&
+          !importRun.idempotentReplayOf
+          ? 201
+          : 200
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "roster_import_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "roster_import_unavailable",
           requestId,
           success: false
         },
