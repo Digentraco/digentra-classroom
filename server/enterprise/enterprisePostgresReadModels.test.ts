@@ -4,6 +4,7 @@ import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterprise
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import {
   mapAssignment,
+  mapClassroom,
   mapInvitation,
   mapResource,
   mapSession,
@@ -1996,21 +1997,48 @@ describe("PostgreSQL invitation hydration source authority", () => {
 });
 
 describe("PostgreSQL classroom hydration source authority", () => {
-  it("does not use empty teacher fallback payloads in PostgreSQL classroom hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
+  it("hydrates classrooms from PostgreSQL teacher authority without empty teacher fallbacks", () => {
+    const classroom = mapClassroom(
+      {
+        id: "00000000-0000-4000-8000-000000000040",
+        external_key: "classroom_pg_authority",
+        organization_unit_external_key: "ou_pg_authority",
+        teacher_user_id: "00000000-0000-4000-8000-000000000041",
+        teacher_external_key: "teacher_pg_authority",
+        name: "PostgreSQL Classroom Authority",
+        grade_level: "Grade 6",
+        student_count: 28,
+        subject_focus: ["science", "math"]
+      } as never,
+      "tenant_northview"
     );
 
-    expect(source).not.toContain("teacherId: row.teacher_external_key ?? \"\"");
-    expect(source).toContain("teachers.id::text AS teacher_user_id");
-    expect(source).toContain("LEFT JOIN enterprise_users teachers");
-    expect(source).toContain("AND teachers.tenant_id = classrooms.tenant_id");
-    expect(source).toContain("AND teachers.deleted_at IS NULL");
-    expect(source).toContain(
-      "const classroomTeacherAuthority = resolvePostgresClassroomTeacherAuthority(row)"
-    );
-    expect(source).toContain("teacherId: classroomTeacherAuthority");
+    expect(classroom).toMatchObject({
+      id: "classroom_pg_authority",
+      tenantId: "tenant_northview",
+      name: "PostgreSQL Classroom Authority",
+      gradeLevel: "Grade 6",
+      organizationUnitId: "ou_pg_authority",
+      teacherId: "teacher_pg_authority",
+      studentCount: 28,
+      subjectFocus: ["science", "math"]
+    });
+    expect(() =>
+      mapClassroom(
+        {
+          id: "00000000-0000-4000-8000-000000000042",
+          external_key: "classroom_missing_teacher",
+          organization_unit_external_key: "ou_pg_authority",
+          teacher_user_id: null,
+          teacher_external_key: null,
+          name: "Classroom Missing Teacher",
+          grade_level: "Grade 6",
+          student_count: 28,
+          subject_focus: ["science"]
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise classroom teacher authority is required");
   });
 
   it("fails closed when a cross-tenant classroom teacher fixture loses teacher authority", () => {

@@ -2026,7 +2026,7 @@ export function mapSession(row: SessionRow, tenantExternalKey: string): Enterpri
   };
 }
 
-function mapClassroom(row: ClassroomRow, tenantExternalKey: string): ClassroomGroup {
+export function mapClassroom(row: ClassroomRow, tenantExternalKey: string): ClassroomGroup {
   const classroomTeacherAuthority = resolvePostgresClassroomTeacherAuthority(row);
 
   return {
