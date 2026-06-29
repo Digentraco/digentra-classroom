@@ -59,6 +59,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-sso-live-evidence:env",
   "npm run verify:enterprise-session-authority-live-evidence",
   "npm run verify:enterprise-session-authority-live-evidence:env",
+  "npm run verify:enterprise-production-database-parity",
   "npm run verify:enterprise-database-credential-isolation-live-evidence",
   "npm run verify:enterprise-database-credential-isolation-live-evidence:env",
   "npm run verify:enterprise-live-response-redaction",
@@ -154,6 +155,8 @@ const docRequiredTokens = [
   "Database and data plane",
   "Database promotion evidence gate",
   "database promotion evidence packet",
+  "Production database parity",
+  "managed PostgreSQL secrets, verified TLS, and role-isolated evidence",
   "Database runtime readiness",
   "PostgreSQL database credential isolation live evidence",
   "Database readiness response redaction",
@@ -326,6 +329,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-session-authority-live-evidence:env",
     "node scripts/verify/enterprise-session-authority-live-evidence-contract.mjs --current-env"
+  ],
+  [
+    "verify:enterprise-production-database-parity",
+    "node scripts/verify/enterprise-production-database-parity-contract.mjs"
   ],
   [
     "verify:enterprise-database-credential-isolation-live-evidence",
@@ -889,6 +896,19 @@ async function main() {
         readiness.includes("verify:enterprise-session-authority-live-evidence:env") &&
         readiness.includes("enterprise-session-authority-live-evidence") &&
         readiness.includes("enterprise-session-authority-live-evidence-env")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-production-database-parity",
+    "Production readiness gate runs the production managed-PostgreSQL parity contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-production-database-parity") &&
+        readiness.includes("enterprise-production-database-parity")
     ),
     {
       path: readinessPath

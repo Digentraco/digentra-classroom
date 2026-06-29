@@ -283,6 +283,12 @@ const baseChecks = [
     title: "Enterprise PostgreSQL session authority live evidence contract"
   },
   {
+    command: ["run", "verify:enterprise-production-database-parity"],
+    name: "enterprise-production-database-parity",
+    required: true,
+    title: "Enterprise production database managed-PostgreSQL parity contract"
+  },
+  {
     command: ["run", "verify:enterprise-database-credential-isolation-live-evidence"],
     name: "enterprise-database-credential-isolation-live-evidence",
     required: true,

@@ -914,6 +914,7 @@ These commands are the current enterprise release gates:
   PostgreSQL session authority live evidence must prove token-hash runtime auth,
   external-key authority, same-tenant joins, deleted-user fail-closed behavior,
   forced RLS, and zero drift without storing raw session material.
+- `npm run verify:enterprise-production-database-parity`
 - `npm run verify:enterprise-database-credential-isolation-live-evidence`
 - `npm run verify:enterprise-database-credential-isolation-live-evidence:env`
   against the actual PostgreSQL role-drill credential before production
@@ -972,6 +973,10 @@ These commands are the current enterprise release gates:
 Frontend verified-session route gating is a required web/mobile release
 boundary: protected enterprise routes render auth-required state until the
 store snapshot authority is verified by successful enterprise hydration.
+
+Production database parity is a required release boundary: protected production
+jobs must use managed PostgreSQL secrets, verified TLS, and role-isolated evidence
+instead of localhost CI PostgreSQL service output.
 
 ## OWASP Baseline
 
