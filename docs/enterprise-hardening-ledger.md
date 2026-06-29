@@ -13582,6 +13582,22 @@ context compaction.
   refused to run `--require-postgres --prepare-postgres` without an explicit
   database target.
 
+- 2026-06-29: Promoted operational mirror client evidence away from source-token
+  checks in `8804dd3`. `server/enterprise/enterprisePostgresOperationalRecords.test.ts`
+  no longer reads `enterprisePostgresOperationalRecords.ts` source text to prove
+  nested mirror client wiring. The suite now calls
+  `mirrorEnterpriseOperationalStateToPostgres()` with a captured transaction
+  client, mocks only the governance projector, verifies governance receives the
+  exact active client, and proves the operational projector writes
+  `enterprise_operational_records` plus tenant RLS context through that same
+  captured client. This keeps the C3 mirror-atomicity evidence tied to runtime
+  behavior instead of symbol presence. Verification before ledger logging:
+  `npm exec -- vitest run
+  server/enterprise/enterprisePostgresOperationalRecords.test.ts --reporter=dot`
+  passed 15/15, full `npm run test:unit` passed 3408/3408, `npm run
+  typecheck`, `npm run lint`, `npm audit --audit-level=moderate`, and `git diff
+  --check` passed.
+
 - 2026-06-29: Hardened formal production runbook evidence in `340eb2e`.
   Added `docs/enterprise-production-runbooks.json` with the
   `digentra-enterprise-production-runbooks-v1` schema for production deploy,
