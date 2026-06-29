@@ -2166,7 +2166,7 @@ function mapResource(row: ResourceRow): GeneratedResource {
   };
 }
 
-function mapTemplate(
+export function mapTemplate(
   row: TemplateRow,
   tenantExternalKey: string
 ): TemplateLibraryItem {

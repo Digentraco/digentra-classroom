@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import {
+  mapTemplate,
   resolvePostgresAccessReviewReviewerAuthority,
   resolvePostgresAiModelProviderAuthority,
   resolvePostgresAiSafetyRequesterAuthority,
@@ -1193,21 +1194,119 @@ describe("resolvePostgresOptionalStringArrayAuthority", () => {
 
 describe("resolvePostgresTemplateResourceTypeAuthority", () => {
   it("keeps full template resource optional while requiring scalar template authorities", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
+    const baseTemplateRow = {
+      id: "00000000-0000-4000-8000-000000000001",
+      external_key: "template_pg_authority",
+      owner_external_key: "teacher_001",
+      owner_name: "Teacher Owner",
+      name: "PostgreSQL Template Authority",
+      visibility: "school",
+      lifecycle_status: "published",
+      current_version: 3,
+      governance: {
+        governanceStatus: "school_safe",
+        tags: ["science", "reviewed"]
+      },
+      created_at: "2026-06-01T00:00:00.000Z",
+      updated_at: "2026-06-02T00:00:00.000Z"
+    };
+    const scalarOnlyTemplate = mapTemplate(
+      {
+        ...baseTemplateRow,
+        template: {
+          gradeBand: "Grade 6",
+          resourceType: "quiz",
+          subject: "science",
+          usageCount: 2
+        }
+      } as never,
+      "tenant_northview"
+    );
+    const resourceBackedTemplate = mapTemplate(
+      {
+        ...baseTemplateRow,
+        external_key: "template_resource_authority",
+        template: {
+          usageCount: 1,
+          resource: {
+            id: "resource_template_authority",
+            title: "Resource-backed Template",
+            gradeLevel: "Grade 7",
+            subject: "science",
+            resourceType: "Quiz",
+            sections: [],
+            createdAt: "2026-06-01T00:00:00.000Z",
+            input: {
+              colorMode: "color",
+              detailLevel: "standard",
+              difficulty: "medium",
+              gradeLevel: "Grade 7",
+              includeAnswerKey: true,
+              questionCount: 8,
+              resourceType: "quiz",
+              subject: "science",
+              topic: "Ecosystems",
+              visualStyle: "clean"
+            }
+          }
+        }
+      } as never,
+      "tenant_northview"
     );
 
-    expect(source).toContain("const templateResourceAuthority = storedTemplate.resource");
-    expect(source).toContain(
-      "storedTemplate.resourceType ?? templateResourceAuthority?.input?.resourceType"
-    );
-    expect(source).toContain(
-      "storedTemplate.subject ?? templateResourceAuthority?.input?.subject"
-    );
-    expect(source).toContain(
-      "storedTemplate.gradeBand ?? templateResourceAuthority?.gradeLevel"
-    );
+    expect(scalarOnlyTemplate).toMatchObject({
+      gradeBand: "Grade 6",
+      resource: undefined,
+      resourceType: "quiz",
+      subject: "science",
+      tenantId: "tenant_northview",
+      usageCount: 2
+    });
+    expect(resourceBackedTemplate).toMatchObject({
+      gradeBand: "Grade 7",
+      resourceType: "quiz",
+      subject: "science",
+      tenantId: "tenant_northview",
+      usageCount: 1
+    });
+    expect(resourceBackedTemplate.resource?.id).toBe("resource_template_authority");
+    expect(() =>
+      mapTemplate(
+        {
+          ...baseTemplateRow,
+          template: {
+            usageCount: 1
+          }
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise template resource type authority is required");
+    expect(() =>
+      mapTemplate(
+        {
+          ...baseTemplateRow,
+          template: {
+            gradeBand: "Grade 6",
+            resourceType: "quiz",
+            usageCount: 1
+          }
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise template subject authority is required");
+    expect(() =>
+      mapTemplate(
+        {
+          ...baseTemplateRow,
+          template: {
+            resourceType: "quiz",
+            subject: "science",
+            usageCount: 1
+          }
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise template grade band authority is required");
   });
 
   it("uses PostgreSQL template resource type authority values", () => {
