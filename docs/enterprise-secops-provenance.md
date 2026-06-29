@@ -124,9 +124,10 @@ When `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true`, `APP_ENV=production`,
 must point to a local `work/*.json` manifest.
 
 The manifest schema is `digentra-signed-deployment-artifacts-v1`. It must cover
-API server, web bundle, Cloudflare Worker, iOS mobile, Android mobile, and
-database migration bundle artifacts. Each artifact must carry a SHA-256 digest,
-build command, size, artifact URI, and a verified GitHub artifact attestation
+the Cloudflare API Worker, web bundle, Cloudflare edge Worker, iOS mobile,
+Android mobile, and database migration bundle artifacts. Each artifact must
+carry a SHA-256 digest, build command, size, artifact URI, and a verified GitHub
+artifact attestation
 with `actions/attest@v4`, issuer `https://token.actions.githubusercontent.com`,
 SLSA provenance predicate, matching source repository/workflow, matching subject
 digest, a local attestation bundle path, and `gh attestation verify` evidence.
@@ -145,27 +146,34 @@ policy is green, and the dry-run log proves a Cloudflare Worker dry-run without
 secret material.
 
 The enterprise readiness workflow has a least-privilege signed-artifacts job
-with `contents: read`, `id-token: write`, and `attestations: write`; it runs API
-Worker contract evidence, signs `work/enterprise-signed-artifacts-report.json`
-through `actions/attest@v4`, then verifies the resulting GitHub/Sigstore attestation via
+with `contents: read`, `id-token: write`, and `attestations: write`; the
+signed-artifacts job itself runs API Worker contract evidence, Cloudflare API
+Worker dry-run evidence, and Hyperdrive production config evidence before it
+signs `work/enterprise-signed-artifacts-report.json` through
+`actions/attest@v4`, then verifies the resulting GitHub/Sigstore attestation via
 `gh attestation verify` bound to the repository, GitHub OIDC issuer, and SLSA
 provenance predicate. The job preserves both
 `work/enterprise-signed-artifacts-report.json` and
 `work/enterprise-signed-artifacts-report-attestation.json` under
-`enterprise-signed-artifact-reports`. The local verifier skips manifest
-validation only for non-production local runs where no evidence path is
-configured. Production profiles must fail closed rather than shipping unsigned
-or unverifiable deployment artifacts.
+`enterprise-signed-artifact-reports`. The verifier scopes this workflow check to
+the `signed-artifacts` job so protected deployment tokens cannot mask missing
+signed-artifact evidence production. The local verifier skips manifest validation
+only for non-production local runs where no evidence path is configured.
+Production profiles must fail closed rather than shipping unsigned or
+unverifiable deployment artifacts.
 
 The protected `cloudflare-production` release path sets
 `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true` and
 `ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH=work/enterprise-signed-artifacts-evidence.json`,
-then runs the API artifact verifier, Docker image build, required image scan,
-and `npm run verify:enterprise-signed-artifacts` before the broader
-release gate or Cloudflare deployment evidence builder can claim a signed
-artifact. If the manifest is absent, stale, unsigned, missing a required
-artifact kind, or contains secret-like material, the protected release job stops
-before promotion evidence is generated.
+then downloads the `enterprise-signed-artifact-reports` artifact bundle into
+`work/` before running `npm run verify:enterprise-signed-artifacts`. The
+protected release job also re-runs the Cloudflare API Worker, Hyperdrive, and
+dry-run evidence before validating the signed manifest, so a stale or absent
+manifest cannot be replaced by source-token workflow wiring. If the manifest is
+absent, stale, unsigned, missing a required artifact kind, missing the
+Cloudflare API Worker security evidence, or contains secret-like material, the
+protected release job stops before the broader release gate or Cloudflare
+deployment evidence builder can claim a signed artifact.
 
 ## Cloudflare Protected Deployment Evidence
 

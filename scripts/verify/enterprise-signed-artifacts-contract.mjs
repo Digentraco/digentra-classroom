@@ -45,6 +45,8 @@ const requiredWorkflowTokens = [
   "work/cloudflare-api-worker-dry-run.log"
 ];
 const protectedReleaseJobName = "cloudflare-protected-deployment:";
+const protectedReleaseEvidenceDownloadStep =
+  "Download signed artifact evidence manifest";
 const protectedReleaseSignedArtifactGateStep =
   "Run enterprise signed artifact gate with production evidence";
 const protectedReleaseGateStep = "Run enterprise release gate";
@@ -56,6 +58,10 @@ const requiredProtectedReleaseWorkflowTokens = [
   "npm run verify:cloudflare-api-worker",
   "npm run verify:cloudflare-hyperdrive-live",
   "npm run deploy:cloudflare-api:dry-run",
+  protectedReleaseEvidenceDownloadStep,
+  "uses: actions/download-artifact@v4",
+  "name: enterprise-signed-artifact-reports",
+  "path: work",
   protectedReleaseSignedArtifactGateStep,
   "npm run verify:enterprise-signed-artifacts",
   protectedReleaseGateStep,
@@ -365,6 +371,27 @@ function commandRedirectsToPath(command, outputPath) {
   );
 }
 
+function workflowJobBody(workflow, jobName) {
+  if (!nonEmptyString(workflow) || !nonEmptyString(jobName)) {
+    return "";
+  }
+
+  const jobHeaderPattern = new RegExp(`\\n  ${jobName.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")}:`);
+  const match = workflow.match(jobHeaderPattern);
+  const start = match?.index ?? (workflow.startsWith(`  ${jobName}:`) ? 0 : -1);
+
+  if (start < 0) {
+    return "";
+  }
+
+  const jobBody = workflow.slice(start);
+  const nextJobMatch = jobBody.slice(1).match(/\n  [A-Za-z0-9_-]+:/u);
+
+  return nextJobMatch?.index === undefined
+    ? jobBody
+    : jobBody.slice(0, nextJobMatch.index + 1);
+}
+
 export function enterpriseSignedArtifactsRequired(env = process.env) {
   return (
     envFlagEnabled(env.REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS) ||
@@ -379,7 +406,8 @@ export function enterpriseSignedArtifactsRequired(env = process.env) {
 }
 
 export function validateSignedArtifactWorkflow(workflow) {
-  const missing = requiredWorkflowTokens.filter((token) => !workflow?.includes(token));
+  const signedArtifactsJob = workflowJobBody(workflow, "signed-artifacts");
+  const missing = requiredWorkflowTokens.filter((token) => !signedArtifactsJob.includes(token));
 
   return {
     missing,
@@ -405,10 +433,14 @@ export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
     protectedJob.indexOf(`- name: ${protectedReleaseSignedArtifactGateStep}`);
   const releaseGateIndex = protectedJob.indexOf(`- name: ${protectedReleaseGateStep}`);
   const evidenceBuildIndex = protectedJob.indexOf(`- name: ${protectedReleaseEvidenceBuildStep}`);
+  const evidenceDownloadIndex =
+    protectedJob.indexOf(`- name: ${protectedReleaseEvidenceDownloadStep}`);
   const apiWorkerContractIndex =
     protectedJob.indexOf("- name: Validate Cloudflare API Worker production contract");
   const apiWorkerDryRunIndex =
     protectedJob.indexOf("- name: Run Cloudflare API Worker production dry-run");
+  const signedArtifactEvidenceDownloadStepBody =
+    stepBody(protectedJob, protectedReleaseEvidenceDownloadStep);
   const signedArtifactGateStepBody = stepBody(protectedJob, protectedReleaseSignedArtifactGateStep);
   const missing = requiredProtectedReleaseWorkflowTokens.filter((token) => !protectedJob.includes(token));
   const orderViolations = [];
@@ -431,6 +463,14 @@ export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
 
   if (
     signedArtifactGateIndex < 0 ||
+    evidenceDownloadIndex < 0 ||
+    evidenceDownloadIndex > signedArtifactGateIndex
+  ) {
+    orderViolations.push("signed_artifact_evidence_must_be_downloaded_before_gate");
+  }
+
+  if (
+    signedArtifactGateIndex < 0 ||
     apiWorkerContractIndex < 0 ||
     apiWorkerDryRunIndex < 0 ||
     apiWorkerContractIndex > signedArtifactGateIndex ||
@@ -445,6 +485,14 @@ export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
     apiWorkerDryRunIndex < apiWorkerContractIndex
   ) {
     orderViolations.push("cloudflare_api_worker_contract_must_run_before_dry_run");
+  }
+
+  if (
+    !signedArtifactEvidenceDownloadStepBody?.includes("uses: actions/download-artifact@v4") ||
+    !signedArtifactEvidenceDownloadStepBody?.includes("name: enterprise-signed-artifact-reports") ||
+    !signedArtifactEvidenceDownloadStepBody?.includes("path: work")
+  ) {
+    missing.push("protected_release_signed_artifact_evidence_download_step");
   }
 
   if (!signedArtifactGateStepBody?.includes("npm run verify:enterprise-signed-artifacts")) {

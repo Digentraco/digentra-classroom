@@ -426,6 +426,12 @@ jobs:
       - name: Validate Cloudflare API Worker contract
         run: npm run verify:cloudflare-api-worker
 
+      - name: Run Cloudflare API Worker signed-artifact dry-run
+        run: npm run deploy:cloudflare-api:dry-run | tee work/cloudflare-api-worker-dry-run.log
+
+      - name: Verify Cloudflare Hyperdrive signed-artifact config
+        run: npm run verify:cloudflare-hyperdrive-live
+
       - name: Run enterprise signed artifact gate
         run: npm run verify:enterprise-signed-artifacts
 
@@ -457,6 +463,8 @@ jobs:
             work/enterprise-signed-artifacts-report-attestation.json
             work/enterprise-signed-artifacts-evidence.json
             work/cloudflare-api-worker-contract-report.json
+            work/cloudflare-hyperdrive-live-report.json
+            work/cloudflare-api-worker-dry-run.log
           if-no-files-found: warn
 
   session-authority-live-evidence:
@@ -839,6 +847,12 @@ jobs:
 
       - name: Verify Cloudflare Hyperdrive production config
         run: npm run verify:cloudflare-hyperdrive-live
+
+      - name: Download signed artifact evidence manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: enterprise-signed-artifact-reports
+          path: work
 
       - name: Run enterprise signed artifact gate with production evidence
         run: npm run verify:enterprise-signed-artifacts

@@ -815,12 +815,12 @@ describe("enterprise signed deployment artifact contract", () => {
 
   it("requires CI to attest the signed artifact report with GitHub OIDC permissions", () => {
     const validWorkflow = `
-permissions:
-  contents: read
-  id-token: write
-  attestations: write
 jobs:
   signed-artifacts:
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - run: npm run verify:cloudflare-api-worker
       - run: npm run verify:cloudflare-hyperdrive-live
@@ -897,6 +897,11 @@ jobs:
         run: npm run verify:cloudflare-hyperdrive-live
       - name: Run Cloudflare API Worker production dry-run
         run: npm run deploy:cloudflare-api:dry-run
+      - name: Download signed artifact evidence manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: enterprise-signed-artifact-reports
+          path: work
       - name: Run enterprise signed artifact gate with production evidence
         run: npm run verify:enterprise-signed-artifacts
       - name: Run enterprise release gate
@@ -925,10 +930,13 @@ jobs:
     ).toMatchObject({
       missing: expect.arrayContaining([
         "REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: \"true\"",
+        "Download signed artifact evidence manifest",
+        "protected_release_signed_artifact_evidence_download_step",
         "Run enterprise signed artifact gate with production evidence",
         "protected_release_signed_artifact_gate_run_command"
       ]),
       orderViolations: expect.arrayContaining([
+        "signed_artifact_evidence_must_be_downloaded_before_gate",
         "signed_artifact_gate_must_run_before_release_gate",
         "signed_artifact_gate_must_run_before_cloudflare_evidence_claim"
       ]),

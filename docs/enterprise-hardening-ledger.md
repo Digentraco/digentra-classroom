@@ -13470,3 +13470,20 @@ context compaction.
   `ERR_EMPTY_RESPONSE`, `ERR_CONNECTION_RESET`, `ERR_CONNECTION_REFUSED`, and
   `ERR_NETWORK_IO_SUSPENDED`; response assertions, tenant-header checks,
   screenshot evidence, and console/error filtering remain unchanged.
+
+- 2026-06-29: Hardened protected release signed-artifact evidence handoff. The
+  Cloudflare production job now downloads the `enterprise-signed-artifact-reports`
+  bundle into `work/` before running `npm run verify:enterprise-signed-artifacts`,
+  and `validateSignedArtifactProtectedReleaseWorkflow()` fails if that download
+  step is missing, ordered after the signed-artifact gate, or not pinned to
+  `actions/download-artifact@v4` with `path: work`. This keeps protected
+  releases from claiming signed artifacts from workflow token presence alone;
+  the remaining live closure is a real protected workflow run that produces or
+  fetches the signed manifest plus GitHub/Sigstore verification outputs.
+
+  The signed-artifact workflow verifier now scopes CI token checks to the
+  `signed-artifacts` job instead of the whole workflow, and that job now
+  produces its own Cloudflare API Worker dry-run and Hyperdrive config reports
+  before attesting the signed-artifact report. This prevents protected
+  deployment job tokens from masking missing artifact-signing evidence in the
+  dedicated signing job.
