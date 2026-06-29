@@ -35,7 +35,6 @@ BEGIN
         ('enterprise_assignments', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),
         ('enterprise_audit_log', ARRAY['SELECT', 'INSERT']::TEXT[]),
         ('enterprise_classrooms', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),
-        ('enterprise_idp_directory_webhook_secrets', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),
         ('enterprise_integrations', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),
         ('enterprise_invitations', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),
         ('enterprise_media_assets', ARRAY['SELECT', 'INSERT', 'UPDATE']::TEXT[]),

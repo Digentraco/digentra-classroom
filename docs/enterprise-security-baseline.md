@@ -925,9 +925,6 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-database-promotion-evidence`
 - `npm run verify:enterprise-db`
 - `npm run verify:enterprise-api-lifecycle`
-- `npm run verify:enterprise-node-api-artifact`
-- `npm run verify:enterprise-digitalocean-node-api-hosting`
-- `npm run scan:api:image`
 - `npm run verify:enterprise-secops-provenance`
 - `npm run verify:enterprise-sast-sarif`
 - `npm run scan:security`
@@ -937,6 +934,9 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-continuity-ledger`
 - `npm run smoke:cloudflare-edge-preview`
 - `npm run verify:cloudflare-deployment`
+- `npm run verify:cloudflare-api-worker`
+- `npm run verify:cloudflare-hyperdrive-live`
+- `npm run deploy:cloudflare-api:dry-run`
 - `npm run verify:cloudflare-protected-deployment`
 - `npm run verify:cloudflare-live-edge-evidence`
 - `npm run verify:cloudflare-live-edge-evidence:env` against the actual

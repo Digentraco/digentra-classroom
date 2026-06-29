@@ -13418,3 +13418,55 @@ context compaction.
   and `npm run verify:cloudflare-api-worker -- --json` passed 7/7 and reported
   `missingWrites: 8`. Final typecheck, lint, audit, and diff gates are recorded
   in the commit closeout for this slice.
+
+- 2026-06-29: Hardened PostgreSQL smoke-test TLS configuration so non-local
+  database URLs cannot disable TLS or use `rejectUnauthorized: false`.
+  `scripts/smoke/postgres-client-config.mjs` now requires a trusted
+  `DATABASE_CA_CERT` or `DATABASE_SSL_CA_CERT` for remote PostgreSQL hosts,
+  normalizes escaped PEM newlines, keeps the existing local PostgreSQL
+  development exemption, and preserves the legacy `DATABASE_SSL_CA_CERT` name
+  used by production workflows.
+
+- 2026-06-29: Added a database migration executable-SQL uniqueness gate to catch
+  comment-only duplicate migrations. The immutable historical pair
+  `111_runtime_role_grant_drift_reconciliation.sql` and
+  `112_runtime_role_grant_restore_drill_reconciliation.sql` remains documented
+  as a known applied duplicate to avoid checksum drift in existing databases;
+  new duplicate executable migration bodies now fail the static database
+  readiness verifier instead of passing through checksum-only checks.
+
+- 2026-06-29: Reconciled live migration checksum drift for
+  `106_runtime_role_least_privilege_grants.sql`. DigitalOcean had already
+  applied checksum `20391a26...` on 2026-06-25 before a later commit added
+  `enterprise_idp_directory_webhook_secrets` to that historical migration.
+  The historical file now matches the applied checksum again, and migration
+  `113_idp_directory_webhook_secret_authority.sql` remains the forward
+  authority for creating and granting the IdP webhook secret table.
+
+- 2026-06-29: Reconciled the historical runtime-role grant migrations after
+  the IdP webhook secret grant was incorrectly backfilled into applied files.
+  `111_runtime_role_grant_drift_reconciliation.sql` and
+  `112_runtime_role_grant_restore_drill_reconciliation.sql` now keep their
+  original executable grant matrices, while
+  `113_idp_directory_webhook_secret_authority.sql` remains the forward grant
+  source for `enterprise_idp_directory_webhook_secrets`. The live DigitalOcean
+  `enterprise_schema_migrations` row for `111_runtime_role_grant_drift_reconciliation.sql`
+  was guarded-reconciled from the orphaned checksum `d2605351...` to the
+  canonical repo checksum `7a6b812e...` only after confirming the row was not
+  dirty and the local file hash matched the canonical migration.
+
+- 2026-06-29: Hardened the PostgreSQL UI read-model smoke against transient
+  Expo dev-server empty responses observed inside the full database completion
+  gate. `scripts/e2e/enterprise-ui-read-model-smoke.mjs` now retries only
+  `ERR_EMPTY_RESPONSE`, `ERR_CONNECTION_RESET`, and `ERR_CONNECTION_REFUSED`
+  navigations with six bounded attempts and increasing backoff, still fails
+  immediately on non-transient route errors, and keeps endpoint/text/screenshot
+  assertions unchanged.
+
+- 2026-06-29: Hardened the session/tenant operation UI sweep against transient
+  Chromium navigation suspension observed inside the full database completion
+  gate. `scripts/e2e/enterprise-session-tenant-operation-sweep.mjs` now routes
+  every E2E page navigation through a bounded retry helper that only retries
+  `ERR_EMPTY_RESPONSE`, `ERR_CONNECTION_RESET`, `ERR_CONNECTION_REFUSED`, and
+  `ERR_NETWORK_IO_SUSPENDED`; response assertions, tenant-header checks,
+  screenshot evidence, and console/error filtering remain unchanged.

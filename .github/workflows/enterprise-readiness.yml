@@ -7,10 +7,6 @@ on:
         description: Type true to run the protected Cloudflare production deployment evidence job.
         required: true
         default: "false"
-      confirm_digitalocean_production:
-        description: Type true to build, scan, and deploy the Node API to DigitalOcean App Platform.
-        required: true
-        default: "false"
       change_ticket:
         description: Reviewed CHG ticket for the Cloudflare production deployment.
         required: true
@@ -427,28 +423,8 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Install Trivy CLI
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y wget gnupg
-          wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
-          echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" | sudo tee /etc/apt/sources.list.d/trivy.list
-          sudo apt-get update
-          sudo apt-get install -y trivy
-
-      - name: Build production Node API Docker image
-        run: npm run docker:api:build
-
-      - name: Scan production Node API Docker image
-        env:
-          REQUIRE_API_IMAGE_VULNERABILITY_SCAN: "true"
-        run: npm run scan:api:image
-
-      - name: Build production Node API artifact evidence
-        run: npm run verify:enterprise-node-api-artifact
-
-      - name: Verify DigitalOcean Node API hosting contract
-        run: npm run verify:enterprise-digitalocean-node-api-hosting
+      - name: Validate Cloudflare API Worker contract
+        run: npm run verify:cloudflare-api-worker
 
       - name: Run enterprise signed artifact gate
         run: npm run verify:enterprise-signed-artifacts
@@ -480,19 +456,12 @@ jobs:
             work/enterprise-signed-artifacts-report.json
             work/enterprise-signed-artifacts-report-attestation.json
             work/enterprise-signed-artifacts-evidence.json
-            work/enterprise-node-api-artifact-report.json
-            work/digitalocean-node-api-hosting-report.json
-            .do/app.yaml
-            work/deployment-artifacts/api_server.artifact.json
-            work/deployment-artifacts/api_server.image-policy.json
-            work/deployment-artifacts/api_server.sbom.json
-            work/deployment-artifacts/api_server.vulnerability-scan.json
-            work/deployment-artifacts/api_server.vulnerability-scan.raw.json
+            work/cloudflare-api-worker-contract-report.json
           if-no-files-found: warn
 
   session-authority-live-evidence:
     name: PostgreSQL session authority live evidence
-    if: github.event_name == 'workflow_dispatch' && (inputs.confirm_cloudflare_production == 'true' || inputs.confirm_digitalocean_production == 'true')
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_cloudflare_production == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: cloudflare-production
@@ -539,7 +508,7 @@ jobs:
 
   database-credential-isolation-live-evidence:
     name: PostgreSQL database credential isolation live evidence
-    if: github.event_name == 'workflow_dispatch' && (inputs.confirm_cloudflare_production == 'true' || inputs.confirm_digitalocean_production == 'true')
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_cloudflare_production == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     environment: cloudflare-production
@@ -594,7 +563,7 @@ jobs:
 
   production-database-release-evidence:
     name: Production PostgreSQL release evidence
-    if: github.event_name == 'workflow_dispatch' && (inputs.confirm_cloudflare_production == 'true' || inputs.confirm_digitalocean_production == 'true')
+    if: github.event_name == 'workflow_dispatch' && inputs.confirm_cloudflare_production == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     environment: database-production
@@ -701,265 +670,6 @@ jobs:
           path: |
             work/*.json
             work/**/*.json
-          if-no-files-found: warn
-
-  digitalocean-node-api-production-deployment:
-    name: DigitalOcean Node API production deployment
-    if: github.event_name == 'workflow_dispatch' && inputs.confirm_digitalocean_production == 'true'
-    needs:
-      - signed-artifacts
-      - production-database-release-evidence
-      - session-authority-live-evidence
-      - database-credential-isolation-live-evidence
-    runs-on: ubuntu-latest
-    timeout-minutes: 25
-    environment: digitalocean-production
-    permissions:
-      contents: read
-      packages: write
-    env:
-      AI_DEFAULT_IMAGE_PROVIDER: openai
-      AI_DEFAULT_MEDIA_PROVIDER: fal
-      AI_DEFAULT_MODEL3D_PROVIDER: fal
-      AI_DEFAULT_MULTIMODAL_PROVIDER: fal
-      AI_DEFAULT_TEXT_PROVIDER: google
-      AI_DEFAULT_VIDEO_PROVIDER: fal
-      AI_PROVIDER_BULKHEAD_MAX_CONCURRENT: "20"
-      AI_PROVIDER_CIRCUIT_FAILURE_THRESHOLD: "5"
-      AI_PROVIDER_CIRCUIT_OPEN_MS: "30000"
-      AI_PROVIDER_CIRCUIT_WINDOW_MS: "60000"
-      AI_PROVIDER_FAILOVER_ENABLED: "true"
-      AI_PROVIDER_FAILOVER_MAX_ATTEMPTS: "2"
-      AI_PROVIDER_ORDER: google,openai,fal
-      AI_PROVIDER_RETRY_BACKOFF_MS: "250"
-      AI_PROVIDER_RETRY_MAX_ATTEMPTS: "2"
-      AI_PROVIDER_TIMEOUT_MS: "60000"
-      APP_ENV: production
-      CLOUDFLARE_ENV: production
-      CLOUDFLARE_LIVE_EDGE_EVIDENCE_PATH: work/cloudflare-live-edge-evidence.json
-      CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json
-      CORS_ALLOWED_ORIGINS: ${{ vars.DIGENTRA_CLASSROOM_CORS_ALLOWED_ORIGINS }}
-      DATABASE_BACKUP_ENCRYPTION_KEY: ${{ secrets.PRODUCTION_DATABASE_BACKUP_ENCRYPTION_KEY }}
-      DATABASE_BACKUP_RETENTION_DAYS: "35"
-      DATABASE_BACKUP_URL: ${{ secrets.PRODUCTION_DATABASE_BACKUP_URL }}
-      DATABASE_MIGRATION_URL: ${{ secrets.PRODUCTION_DATABASE_MIGRATION_URL }}
-      DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES: "60"
-      DATABASE_PITR_ENABLED: "true"
-      DATABASE_PITR_RPO_MINUTES: "15"
-      DATABASE_PITR_RTO_MINUTES: "30"
-      DATABASE_PRODUCT_DATABASE_NAME: digentra_classroom
-      DATABASE_RESTORE_ADMIN_URL: ${{ secrets.PRODUCTION_DATABASE_RESTORE_ADMIN_URL }}
-      DATABASE_RESTORE_DRILL_CADENCE_DAYS: "30"
-      DATABASE_RESTORE_URL: ${{ secrets.PRODUCTION_DATABASE_RESTORE_URL }}
-      DATABASE_ROLE_DRILL_URL: ${{ secrets.PRODUCTION_DATABASE_ROLE_DRILL_URL }}
-      DATABASE_SSL: "true"
-      DATABASE_SSL_CA_CERT: ${{ secrets.PRODUCTION_DATABASE_SSL_CA_CERT }}
-      DATABASE_SSL_REJECT_UNAUTHORIZED: "true"
-      DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
-      DATABASE_WAL_ARCHIVE_ENABLED: "true"
-      DB_BACKUP_ROLE: digentra_backup
-      DB_CONNECTION_TIMEOUT_MS: "5000"
-      DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS: "60000"
-      DB_IDLE_TIMEOUT_MS: "30000"
-      DB_LOCK_TIMEOUT_MS: "5000"
-      DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS: "60000"
-      DB_MIGRATION_LOCK_TIMEOUT_MS: "5000"
-      DB_MIGRATION_ROLE: digentra_migrator
-      DB_MIGRATION_STATEMENT_TIMEOUT_MS: "300000"
-      DB_OWNER_ROLE: digentra_owner
-      DB_POOL_MAX: "20"
-      DB_RESTORE_ROLE: digentra_restore
-      DB_RUNTIME_ROLE: digentra_app
-      DB_STATEMENT_TIMEOUT_MS: "30000"
-      DEPLOYMENT_TARGET: cloudflare-production
-      ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET: ${{ secrets.ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET }}
-      ENTERPRISE_AI_OUTBOX_WEBHOOK_URL: ${{ vars.ENTERPRISE_AI_OUTBOX_WEBHOOK_URL }}
-      ENTERPRISE_AI_WORKER_ENABLED: "true"
-      ENTERPRISE_AI_WORKER_INTERVAL_MS: "15000"
-      ENTERPRISE_AI_WORKER_JOB_LIMIT: "25"
-      ENTERPRISE_AI_WORKER_OUTBOX_LIMIT: "50"
-      ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS: "true"
-      ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS: "60"
-      ENTERPRISE_AI_WORKER_STALE_PROCESSING_SECONDS: "300"
-      ENTERPRISE_AI_WORKER_TENANTS: ${{ vars.ENTERPRISE_AI_WORKER_TENANTS }}
-      ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE_PATH: work/enterprise-database-credential-isolation-evidence.json
-      ENTERPRISE_INTEGRATION_ALLOWED_HOSTS: ${{ vars.ENTERPRISE_INTEGRATION_ALLOWED_HOSTS }}
-      ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE_PATH: work/enterprise-live-response-redaction-evidence.json
-      ENTERPRISE_METRICS_ACCESS_TOKEN: ${{ secrets.ENTERPRISE_METRICS_ACCESS_TOKEN }}
-      ENTERPRISE_OBSERVABILITY_EVIDENCE_PATH: work/enterprise-observability-evidence.json
-      ENTERPRISE_RUNTIME_E2E_EVIDENCE_PATH: work/enterprise-runtime-e2e-evidence.json
-      ENTERPRISE_RUNTIME_TENANT_ID: ${{ vars.ENTERPRISE_RUNTIME_TENANT_ID }}
-      ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE_PATH: work/enterprise-session-authority-live-evidence.json
-      ENTERPRISE_SESSION_TOKEN_AUDIENCE: digentra-classroom-api
-      ENTERPRISE_SESSION_TOKEN_SECRET: ${{ secrets.ENTERPRISE_SESSION_TOKEN_SECRET }}
-      ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: work/enterprise-signed-artifacts-evidence.json
-      ENTERPRISE_SSO_JWKS_JSON: ${{ secrets.ENTERPRISE_SSO_JWKS_JSON }}
-      ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS: RS256
-      ENTERPRISE_SSO_JWT_AUDIENCE: ${{ vars.ENTERPRISE_SSO_JWT_AUDIENCE }}
-      ENTERPRISE_SSO_JWT_ISSUER: ${{ vars.ENTERPRISE_SSO_JWT_ISSUER }}
-      ENTERPRISE_SSO_JWT_PUBLIC_KEY: ${{ secrets.ENTERPRISE_SSO_JWT_PUBLIC_KEY }}
-      ENTERPRISE_SSO_JWT_TENANT_CLAIM: digentra_tenant_id
-      ENTERPRISE_SSO_LIVE_EVIDENCE_JWT: ${{ secrets.ENTERPRISE_SSO_LIVE_EVIDENCE_JWT }}
-      ENTERPRISE_SSO_LIVE_EVIDENCE_TENANT_ID: ${{ vars.ENTERPRISE_SSO_LIVE_EVIDENCE_TENANT_ID }}
-      ENTERPRISE_STATE_BACKEND: postgres
-      EXPO_PUBLIC_API_BASE_URL: ${{ vars.DIGENTRA_CLASSROOM_API_BASE_URL }}
-      FAL_KEY: ${{ secrets.FAL_KEY }}
-      FAL_MODEL3D_MODEL: fal-ai/hunyuan3d-v21
-      FAL_MULTIMODAL_MODEL: fal-ai/any-llm
-      FAL_VIDEO_MODEL: fal-ai/veo3
-      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-      GEMINI_TEXT_MODEL: gemini-3.5-flash
-      LAUNCH_SLA_MONITOR_TIMEOUT_MS: "45000"
-      MOBILE_RELEASE_CHANNEL: production
-      NODE_ENV: production
-      OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-      OPENAI_IMAGE_MODEL: gpt-image-2
-      OPENAI_MODEL: gpt-5.4
-      RATE_LIMIT_STORE: postgres
-      REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE: "true"
-      REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: "true"
-      REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS: "true"
-      REQUIRE_DB_ROLE_DRILL: "true"
-      REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE: "true"
-      REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE: "true"
-      REQUIRE_ENTERPRISE_OBSERVABILITY_EVIDENCE: "true"
-      REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE: "true"
-      REQUIRE_ENTERPRISE_SESSION: "true"
-      REQUIRE_ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE: "true"
-      REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: "true"
-      REQUIRE_ENTERPRISE_SSO_JWT: "true"
-      REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM: "true"
-      REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE: "true"
-      REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH: "true"
-      REQUIRE_SIGNED_ENTERPRISE_SESSION: "true"
-      REQUIRE_TENANT_HEADER: "true"
-
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "22"
-          cache: npm
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Set up Go for scanner CLIs
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.26"
-
-      - name: Install enterprise security scanner CLIs
-        run: bash scripts/ci/install-security-scanners.sh
-
-      - name: Install Trivy CLI
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y wget gnupg
-          wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
-          echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" | sudo tee /etc/apt/sources.list.d/trivy.list
-          sudo apt-get update
-          sudo apt-get install -y trivy
-
-      - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push production API image
-        id: push-api-image
-        uses: docker/build-push-action@v6.5.0
-        with:
-          context: .
-          file: Dockerfile.api
-          target: production
-          push: true
-          tags: ghcr.io/${{ github.repository }}/api:${{ github.sha }}
-
-      - name: Scan pushed production API image digest
-        env:
-          REQUIRE_API_IMAGE_VULNERABILITY_SCAN: "true"
-        run: API_IMAGE_REF="ghcr.io/${{ github.repository }}/api@${{ steps.push-api-image.outputs.digest }}" npm run scan:api:image
-
-      - name: Build production Node API artifact evidence
-        run: npm run verify:enterprise-node-api-artifact
-
-      - name: Verify DigitalOcean Node API hosting contract
-        run: npm run verify:enterprise-digitalocean-node-api-hosting
-
-      - name: Run production current-env config gate
-        run: npm run verify:enterprise-production-config:env
-
-      - name: Deploy Node API to DigitalOcean App Platform
-        id: deploy-digitalocean-api
-        uses: digitalocean/app_action/deploy@v2
-        env:
-          DIGITALOCEAN_REGION: ${{ vars.DIGITALOCEAN_REGION || 'nyc' }}
-          DIGITALOCEAN_API_INSTANCE_SIZE_SLUG: ${{ vars.DIGITALOCEAN_API_INSTANCE_SIZE_SLUG || 'apps-s-1vcpu-1gb' }}
-          DIGENTRA_API_GHCR_REGISTRY: ${{ github.repository_owner }}
-          DIGENTRA_API_GHCR_REPOSITORY: ${{ github.event.repository.name }}/api
-          DIGENTRA_API_IMAGE_DIGEST: ${{ steps.push-api-image.outputs.digest }}
-          GHCR_CREDENTIALS: "${{ vars.GHCR_READ_USERNAME }}:${{ secrets.GHCR_READ_TOKEN }}"
-          DIGENTRA_CLASSROOM_API_BASE_URL: ${{ vars.DIGENTRA_CLASSROOM_API_BASE_URL }}
-          DIGENTRA_CLASSROOM_APP_ORIGIN: ${{ vars.DIGENTRA_CLASSROOM_APP_ORIGIN }}
-          DIGENTRA_CLASSROOM_ADMIN_ORIGIN: ${{ vars.DIGENTRA_CLASSROOM_ADMIN_ORIGIN }}
-          DIGENTRA_CLASSROOM_CORS_ALLOWED_ORIGINS: ${{ vars.DIGENTRA_CLASSROOM_CORS_ALLOWED_ORIGINS }}
-          ENTERPRISE_RUNTIME_TENANT_ID: ${{ vars.ENTERPRISE_RUNTIME_TENANT_ID }}
-          ENTERPRISE_EVIDENCE_TENANT_ID: ${{ vars.ENTERPRISE_EVIDENCE_TENANT_ID }}
-          ENTERPRISE_INTEGRATION_ALLOWED_HOSTS: ${{ vars.ENTERPRISE_INTEGRATION_ALLOWED_HOSTS }}
-          ENTERPRISE_AI_OUTBOX_WEBHOOK_URL: ${{ vars.ENTERPRISE_AI_OUTBOX_WEBHOOK_URL }}
-          ENTERPRISE_AI_WORKER_TENANTS: ${{ vars.ENTERPRISE_AI_WORKER_TENANTS }}
-          ENTERPRISE_SSO_JWT_ISSUER: ${{ vars.ENTERPRISE_SSO_JWT_ISSUER }}
-          PRODUCTION_DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
-          PRODUCTION_DATABASE_MIGRATION_URL: ${{ secrets.PRODUCTION_DATABASE_MIGRATION_URL }}
-          PRODUCTION_DATABASE_BACKUP_URL: ${{ secrets.PRODUCTION_DATABASE_BACKUP_URL }}
-          PRODUCTION_DATABASE_RESTORE_URL: ${{ secrets.PRODUCTION_DATABASE_RESTORE_URL }}
-          PRODUCTION_DATABASE_RESTORE_ADMIN_URL: ${{ secrets.PRODUCTION_DATABASE_RESTORE_ADMIN_URL }}
-          PRODUCTION_DATABASE_ROLE_DRILL_URL: ${{ secrets.PRODUCTION_DATABASE_ROLE_DRILL_URL }}
-          PRODUCTION_DATABASE_BACKUP_ENCRYPTION_KEY: ${{ secrets.PRODUCTION_DATABASE_BACKUP_ENCRYPTION_KEY }}
-          PRODUCTION_DATABASE_SSL_CA_CERT: ${{ secrets.PRODUCTION_DATABASE_SSL_CA_CERT }}
-          ENTERPRISE_SESSION_TOKEN_SECRET: ${{ secrets.ENTERPRISE_SESSION_TOKEN_SECRET }}
-          ENTERPRISE_METRICS_ACCESS_TOKEN: ${{ secrets.ENTERPRISE_METRICS_ACCESS_TOKEN }}
-          ENTERPRISE_SSO_JWT_PUBLIC_KEY: ${{ secrets.ENTERPRISE_SSO_JWT_PUBLIC_KEY }}
-          ENTERPRISE_SSO_JWKS_JSON: ${{ secrets.ENTERPRISE_SSO_JWKS_JSON }}
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
-          FAL_KEY: ${{ secrets.FAL_KEY }}
-          ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET: ${{ secrets.ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET }}
-        with:
-          token: ${{ secrets.DIGITALOCEAN_ACCESS_TOKEN }}
-          app_spec_location: .do/app.yaml
-          print_build_logs: "true"
-          print_deploy_logs: "true"
-
-      - name: Capture DigitalOcean deployment output
-        if: always()
-        run: |
-          mkdir -p work
-          cat > work/digitalocean-node-api-deployment.json <<'JSON'
-          ${{ steps.deploy-digitalocean-api.outputs.app }}
-          JSON
-
-      - name: Upload DigitalOcean Node API deployment evidence
-        if: always()
-        uses: actions/upload-artifact@v4
-        with:
-          name: digitalocean-node-api-deployment-evidence
-          path: |
-            .do/app.yaml
-            work/digitalocean-node-api-hosting-report.json
-            work/digitalocean-node-api-deployment.json
-            work/enterprise-node-api-artifact-report.json
-            work/deployment-artifacts/api_server.artifact.json
-            work/deployment-artifacts/api_server.image-policy.json
-            work/deployment-artifacts/api_server.sbom.json
-            work/deployment-artifacts/api_server.vulnerability-scan.json
-            work/deployment-artifacts/api_server.vulnerability-scan.raw.json
           if-no-files-found: warn
 
   cloudflare-protected-deployment:
@@ -1121,28 +831,14 @@ jobs:
       - name: Install enterprise security scanner CLIs
         run: bash scripts/ci/install-security-scanners.sh
 
-      - name: Install Trivy CLI
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y wget gnupg
-          wget -qO - https://aquasecurity.github.io/trivy-repo/deb/public.key | gpg --dearmor | sudo tee /usr/share/keyrings/trivy.gpg > /dev/null
-          echo "deb [signed-by=/usr/share/keyrings/trivy.gpg] https://aquasecurity.github.io/trivy-repo/deb generic main" | sudo tee /etc/apt/sources.list.d/trivy.list
-          sudo apt-get update
-          sudo apt-get install -y trivy
+      - name: Validate Cloudflare API Worker production contract
+        run: npm run verify:cloudflare-api-worker
 
-      - name: Build production Node API Docker image
-        run: npm run docker:api:build
+      - name: Run Cloudflare API Worker production dry-run
+        run: npm run deploy:cloudflare-api:dry-run | tee work/cloudflare-api-worker-dry-run.log
 
-      - name: Scan production Node API Docker image
-        env:
-          REQUIRE_API_IMAGE_VULNERABILITY_SCAN: "true"
-        run: npm run scan:api:image
-
-      - name: Build production Node API artifact evidence
-        run: npm run verify:enterprise-node-api-artifact
-
-      - name: Verify DigitalOcean Node API hosting contract
-        run: npm run verify:enterprise-digitalocean-node-api-hosting
+      - name: Verify Cloudflare Hyperdrive production config
+        run: npm run verify:cloudflare-hyperdrive-live
 
       - name: Run enterprise signed artifact gate with production evidence
         run: npm run verify:enterprise-signed-artifacts
@@ -1159,17 +855,8 @@ jobs:
       - name: Validate Cloudflare edge deployment contract
         run: npm run verify:cloudflare-deployment
 
-      - name: Validate Cloudflare API Worker production contract
-        run: npm run verify:cloudflare-api-worker
-
       - name: Run Wrangler production dry-run
         run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run | tee work/cloudflare-wrangler-dry-run.log
-
-      - name: Run Cloudflare API Worker production dry-run
-        run: npm run deploy:cloudflare-api:dry-run | tee work/cloudflare-api-worker-dry-run.log
-
-      - name: Verify Cloudflare Hyperdrive production config
-        run: npm run verify:cloudflare-hyperdrive-live
 
       - name: Capture Cloudflare deployment status
         run: npx wrangler@latest deployments status --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-deployment-status.json
@@ -1194,12 +881,4 @@ jobs:
             work/cloudflare-api-worker-contract-report.json
             work/cloudflare-hyperdrive-live-report.json
             work/cloudflare-api-worker-dry-run.log
-            work/enterprise-node-api-artifact-report.json
-            work/digitalocean-node-api-hosting-report.json
-            .do/app.yaml
-            work/deployment-artifacts/api_server.artifact.json
-            work/deployment-artifacts/api_server.image-policy.json
-            work/deployment-artifacts/api_server.sbom.json
-            work/deployment-artifacts/api_server.vulnerability-scan.json
-            work/deployment-artifacts/api_server.vulnerability-scan.raw.json
           if-no-files-found: warn

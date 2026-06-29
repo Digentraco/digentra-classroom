@@ -14,7 +14,7 @@ const maxFutureSkewMinutes = 5;
 const maxEvidenceAgeHours = 48;
 const maxEvidenceValidityDays = 14;
 const requiredArtifactKinds = [
-  "api_server",
+  "cloudflare_api_worker",
   "web_bundle",
   "cloudflare_worker",
   "mobile_ios",
@@ -34,22 +34,15 @@ const requiredWorkflowTokens = [
   "--predicate-type https://slsa.dev/provenance/v1",
   "--signer-workflow \"github.com/$GITHUB_REPOSITORY/.github/workflows/enterprise-readiness.yml\"",
   "--format=json > work/enterprise-signed-artifacts-report-attestation.json",
-  "sudo apt-get install -y trivy",
-  "npm run verify:enterprise-node-api-artifact",
-  "npm run verify:enterprise-digitalocean-node-api-hosting",
-  "npm run docker:api:build",
-  "REQUIRE_API_IMAGE_VULNERABILITY_SCAN: \"true\"",
-  "npm run scan:api:image",
+  "npm run verify:cloudflare-api-worker",
+  "npm run verify:cloudflare-hyperdrive-live",
+  "npm run deploy:cloudflare-api:dry-run",
   "enterprise-signed-artifact-reports",
   "work/enterprise-signed-artifacts-report.json",
   "work/enterprise-signed-artifacts-report-attestation.json",
-  "work/enterprise-node-api-artifact-report.json",
-  "work/digitalocean-node-api-hosting-report.json",
-  ".do/app.yaml",
-  "work/deployment-artifacts/api_server.artifact.json",
-  "work/deployment-artifacts/api_server.image-policy.json",
-  "work/deployment-artifacts/api_server.sbom.json",
-  "work/deployment-artifacts/api_server.vulnerability-scan.json"
+  "work/cloudflare-api-worker-contract-report.json",
+  "work/cloudflare-hyperdrive-live-report.json",
+  "work/cloudflare-api-worker-dry-run.log"
 ];
 const protectedReleaseJobName = "cloudflare-protected-deployment:";
 const protectedReleaseSignedArtifactGateStep =
@@ -60,12 +53,9 @@ const requiredProtectedReleaseWorkflowTokens = [
   protectedReleaseJobName,
   "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: work/enterprise-signed-artifacts-evidence.json",
   "REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: \"true\"",
-  "sudo apt-get install -y trivy",
-  "npm run verify:enterprise-node-api-artifact",
-  "npm run verify:enterprise-digitalocean-node-api-hosting",
-  "npm run docker:api:build",
-  "REQUIRE_API_IMAGE_VULNERABILITY_SCAN: \"true\"",
-  "npm run scan:api:image",
+  "npm run verify:cloudflare-api-worker",
+  "npm run verify:cloudflare-hyperdrive-live",
+  "npm run deploy:cloudflare-api:dry-run",
   protectedReleaseSignedArtifactGateStep,
   "npm run verify:enterprise-signed-artifacts",
   protectedReleaseGateStep,
@@ -77,11 +67,10 @@ const requiredSourceReports = [
   "work/enterprise-sast-sarif-report.json",
   "work/enterprise-continuity-ledger-report.json"
 ];
-const requiredApiServerSecurityEvidencePaths = [
-  "nodeArtifactReportPath",
-  "sbomPath",
-  "imagePolicyPath",
-  "vulnerabilityScanPath"
+const requiredCloudflareApiWorkerSecurityEvidencePaths = [
+  "apiWorkerContractReportPath",
+  "apiWorkerDryRunLogPath",
+  "hyperdriveLiveReportPath"
 ];
 const secretValuePatterns = [
   /\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b/u,
@@ -194,7 +183,7 @@ function isEvidencePath(value, { allowBundle = false } = {}) {
 
   const normalized = value.replaceAll("\\", "/");
   const allowedExtensions = allowBundle
-    ? [".json", ".bundle", ".intoto.jsonl"]
+    ? [".json", ".bundle", ".intoto.jsonl", ".log", ".txt"]
     : [".json", ".md", ".sarif"];
 
   return (
@@ -416,10 +405,10 @@ export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
     protectedJob.indexOf(`- name: ${protectedReleaseSignedArtifactGateStep}`);
   const releaseGateIndex = protectedJob.indexOf(`- name: ${protectedReleaseGateStep}`);
   const evidenceBuildIndex = protectedJob.indexOf(`- name: ${protectedReleaseEvidenceBuildStep}`);
-  const apiArtifactEvidenceIndex =
-    protectedJob.indexOf("- name: Build production Node API artifact evidence");
-  const apiImageScanIndex =
-    protectedJob.indexOf("- name: Scan production Node API Docker image");
+  const apiWorkerContractIndex =
+    protectedJob.indexOf("- name: Validate Cloudflare API Worker production contract");
+  const apiWorkerDryRunIndex =
+    protectedJob.indexOf("- name: Run Cloudflare API Worker production dry-run");
   const signedArtifactGateStepBody = stepBody(protectedJob, protectedReleaseSignedArtifactGateStep);
   const missing = requiredProtectedReleaseWorkflowTokens.filter((token) => !protectedJob.includes(token));
   const orderViolations = [];
@@ -442,20 +431,20 @@ export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
 
   if (
     signedArtifactGateIndex < 0 ||
-    apiArtifactEvidenceIndex < 0 ||
-    apiImageScanIndex < 0 ||
-    apiArtifactEvidenceIndex > signedArtifactGateIndex ||
-    apiImageScanIndex > signedArtifactGateIndex
+    apiWorkerContractIndex < 0 ||
+    apiWorkerDryRunIndex < 0 ||
+    apiWorkerContractIndex > signedArtifactGateIndex ||
+    apiWorkerDryRunIndex > signedArtifactGateIndex
   ) {
-    orderViolations.push("api_artifact_and_image_scan_must_run_before_signed_artifact_gate");
+    orderViolations.push("cloudflare_api_worker_evidence_must_run_before_signed_artifact_gate");
   }
 
   if (
-    apiArtifactEvidenceIndex >= 0 &&
-    apiImageScanIndex >= 0 &&
-    apiImageScanIndex > apiArtifactEvidenceIndex
+    apiWorkerContractIndex >= 0 &&
+    apiWorkerDryRunIndex >= 0 &&
+    apiWorkerDryRunIndex < apiWorkerContractIndex
   ) {
-    orderViolations.push("api_image_scan_must_run_before_api_artifact_evidence_claim");
+    orderViolations.push("cloudflare_api_worker_contract_must_run_before_dry_run");
   }
 
   if (!signedArtifactGateStepBody?.includes("npm run verify:enterprise-signed-artifacts")) {
@@ -613,22 +602,22 @@ function validateArtifact(artifact, manifest, violations, seen, now) {
     violations.push("signed_artifact_attestation_verification_result_path_required");
   }
 
-  if (artifact.kind === "api_server") {
-    validateApiServerArtifactSecurityEvidence(artifact, violations);
+  if (artifact.kind === "cloudflare_api_worker") {
+    validateCloudflareApiWorkerArtifactSecurityEvidence(artifact, violations);
   }
 }
 
-function validateApiServerArtifactSecurityEvidence(artifact, violations) {
+function validateCloudflareApiWorkerArtifactSecurityEvidence(artifact, violations) {
   const securityEvidence = artifact.securityEvidence;
 
   if (!isRecord(securityEvidence)) {
-    violations.push("signed_artifact_api_server_security_evidence_required");
+    violations.push("signed_artifact_cloudflare_api_worker_security_evidence_required");
     return;
   }
 
-  for (const field of requiredApiServerSecurityEvidencePaths) {
-    if (!isEvidencePath(securityEvidence[field])) {
-      violations.push("signed_artifact_api_server_security_evidence_required");
+  for (const field of requiredCloudflareApiWorkerSecurityEvidencePaths) {
+    if (!isEvidencePath(securityEvidence[field], { allowBundle: field.endsWith("LogPath") })) {
+      violations.push("signed_artifact_cloudflare_api_worker_security_evidence_required");
     }
   }
 }
@@ -1193,7 +1182,7 @@ export async function validateSignedArtifactLocalArtifactIntegrity(manifest, opt
     checks.push(check);
   }
 
-  const apiSecurityEvidence = await validateApiServerSecurityEvidenceLocalIntegrity(
+  const apiSecurityEvidence = await validateCloudflareApiWorkerSecurityEvidenceLocalIntegrity(
     manifest,
     rootDirForArtifacts
   );
@@ -1207,60 +1196,57 @@ export async function validateSignedArtifactLocalArtifactIntegrity(manifest, opt
   };
 }
 
-function validateNodeApiArtifactReportPayload(payload) {
+function validateCloudflareApiWorkerContractPayload(payload) {
   return Boolean(
     isRecord(payload) &&
       payload.ok === true &&
-      isRecord(payload.artifacts) &&
-      payload.artifacts.apiSbomPath === "work/deployment-artifacts/api_server.sbom.json" &&
-      payload.artifacts.apiImagePolicyPath === "work/deployment-artifacts/api_server.image-policy.json" &&
-      payload.artifacts.apiVulnerabilityScanPath ===
-        "work/deployment-artifacts/api_server.vulnerability-scan.json"
+      isRecord(payload.summary) &&
+      payload.summary.failed === 0 &&
+      Number.isInteger(payload.summary.total) &&
+      payload.summary.total > 0 &&
+      Array.isArray(payload.checks) &&
+      payload.checks.some((check) => check?.name === "cloudflare-api-worker-route-inventory") &&
+      payload.checks.every((check) => check?.status === "passed")
   );
 }
 
-function validateApiServerSbomPayload(payload) {
+function validateCloudflareHyperdriveLivePayload(payload) {
   return Boolean(
     isRecord(payload) &&
-      payload.schema === "digentra-node-api-sbom-v1" &&
-      payload.artifactKind === "api_server" &&
-      hasSha256(payload.lockfile?.sha256) &&
-      Number.isInteger(payload.productionComponentCount) &&
-      payload.productionComponentCount > 0 &&
-      Array.isArray(payload.missingRequiredRuntimeDependencies) &&
-      payload.missingRequiredRuntimeDependencies.length === 0
-  );
-}
-
-function validateApiServerImagePolicyPayload(payload) {
-  return Boolean(
-    isRecord(payload) &&
-      payload.schema === "digentra-node-api-image-policy-v1" &&
       payload.ok === true &&
-      payload.dockerfilePath === "Dockerfile.api" &&
-      Array.isArray(payload.violations) &&
-      payload.violations.length === 0
+      isRecord(payload.summary) &&
+      payload.summary.failed === 0 &&
+      Number.isInteger(payload.summary.total) &&
+      payload.summary.total > 0 &&
+      Array.isArray(payload.checks) &&
+      payload.checks.some((check) => check?.name === "cloudflare-hyperdrive-live-config") &&
+      payload.checks.every((check) => check?.status === "passed")
   );
 }
 
-function validateApiServerVulnerabilityScanPayload(payload) {
-  const scanner = payload?.scanner ?? payload?.summary?.scanner;
-
-  return Boolean(
-    isRecord(payload) &&
-      payload.schema === "digentra-node-api-vulnerability-scan-v1" &&
-      payload.ok === true &&
-      ["trivy", "grype"].includes(scanner) &&
-      payload.summary?.critical === 0 &&
-      payload.summary?.high === 0
-  );
+function validateCloudflareApiWorkerDryRunLogPayload(payload) {
+  return typeof payload === "string" &&
+    /dry-?run/iu.test(payload) &&
+    /wrangler|cloudflare/iu.test(payload) &&
+    !secretValuePatterns.some((pattern) => pattern.test(payload));
 }
 
-async function validateApiServerSecurityEvidenceLocalIntegrity(manifest, rootDirForArtifacts) {
+async function readEvidencePayload(filePath) {
+  if (filePath.endsWith(".log") || filePath.endsWith(".txt")) {
+    return fs.readFile(filePath, "utf8");
+  }
+
+  return readJson(filePath);
+}
+
+async function validateCloudflareApiWorkerSecurityEvidenceLocalIntegrity(
+  manifest,
+  rootDirForArtifacts
+) {
   const checks = [];
   const violations = [];
   const apiArtifact = Array.isArray(manifest?.artifacts)
-    ? manifest.artifacts.find((artifact) => artifact?.kind === "api_server")
+    ? manifest.artifacts.find((artifact) => artifact?.kind === "cloudflare_api_worker")
     : undefined;
 
   if (!isRecord(apiArtifact?.securityEvidence)) {
@@ -1271,21 +1257,17 @@ async function validateApiServerSecurityEvidenceLocalIntegrity(manifest, rootDir
   }
 
   const validators = {
-    imagePolicyPath: {
-      validate: validateApiServerImagePolicyPayload,
-      violation: "signed_artifact_api_server_image_policy_invalid"
+    apiWorkerContractReportPath: {
+      validate: validateCloudflareApiWorkerContractPayload,
+      violation: "signed_artifact_cloudflare_api_worker_contract_report_invalid"
     },
-    nodeArtifactReportPath: {
-      validate: validateNodeApiArtifactReportPayload,
-      violation: "signed_artifact_api_server_artifact_report_invalid"
+    apiWorkerDryRunLogPath: {
+      validate: validateCloudflareApiWorkerDryRunLogPayload,
+      violation: "signed_artifact_cloudflare_api_worker_dry_run_log_invalid"
     },
-    sbomPath: {
-      validate: validateApiServerSbomPayload,
-      violation: "signed_artifact_api_server_sbom_invalid"
-    },
-    vulnerabilityScanPath: {
-      validate: validateApiServerVulnerabilityScanPayload,
-      violation: "signed_artifact_api_server_vulnerability_scan_invalid"
+    hyperdriveLiveReportPath: {
+      validate: validateCloudflareHyperdriveLivePayload,
+      violation: "signed_artifact_cloudflare_api_worker_hyperdrive_report_invalid"
     }
   };
 
@@ -1298,8 +1280,8 @@ async function validateApiServerSecurityEvidenceLocalIntegrity(manifest, rootDir
       status: "failed"
     };
 
-    if (!isEvidencePath(evidencePath)) {
-      violations.push("signed_artifact_api_server_security_evidence_required");
+    if (!isEvidencePath(evidencePath, { allowBundle: field.endsWith("LogPath") })) {
+      violations.push("signed_artifact_cloudflare_api_worker_security_evidence_required");
       checks.push(check);
       continue;
     }
@@ -1307,13 +1289,13 @@ async function validateApiServerSecurityEvidenceLocalIntegrity(manifest, rootDir
     const resolvedEvidencePath = resolveWorkArtifactPath(rootDirForArtifacts, evidencePath);
 
     if (!resolvedEvidencePath) {
-      violations.push("signed_artifact_api_server_security_evidence_required");
+      violations.push("signed_artifact_cloudflare_api_worker_security_evidence_required");
       checks.push(check);
       continue;
     }
 
     try {
-      const payload = await readJson(resolvedEvidencePath);
+      const payload = await readEvidencePayload(resolvedEvidencePath);
       check.status = validator.validate(payload) ? "passed" : "failed";
 
       if (check.status === "failed") {

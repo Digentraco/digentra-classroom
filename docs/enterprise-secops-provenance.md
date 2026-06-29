@@ -136,18 +136,18 @@ manifest. The referenced attestation bundle must also exist and be non-empty.
 For OCI artifact URIs, the digest embedded in the URI must match the manifest
 artifact digest.
 
-The `api_server` artifact has an additional security-evidence contract. Its
-manifest entry must reference the production node artifact report, API SBOM,
-image policy evidence, and Trivy/Grype vulnerability scan evidence under
-`work/`. Local integrity validation opens those files and rejects API release
-evidence unless the SBOM is lockfile-derived, the image policy is green, and the
-image scan reports zero high and zero critical findings.
+The `cloudflare_api_worker` artifact has an additional security-evidence
+contract. Its manifest entry must reference the API Worker contract report,
+Hyperdrive live report, and API Worker dry-run log under `work/`. Local
+integrity validation opens those files and rejects API release evidence unless
+the Worker route/binding contract is green, Hyperdrive production cache/TLS/user
+policy is green, and the dry-run log proves a Cloudflare Worker dry-run without
+secret material.
 
 The enterprise readiness workflow has a least-privilege signed-artifacts job
 with `contents: read`, `id-token: write`, and `attestations: write`; it runs API
-artifact evidence, builds the production Docker image, scans it with Trivy, runs
-the verifier, signs `work/enterprise-signed-artifacts-report.json` through
-`actions/attest@v4`, then verifies the resulting GitHub/Sigstore attestation via
+Worker contract evidence, signs `work/enterprise-signed-artifacts-report.json`
+through `actions/attest@v4`, then verifies the resulting GitHub/Sigstore attestation via
 `gh attestation verify` bound to the repository, GitHub OIDC issuer, and SLSA
 provenance predicate. The job preserves both
 `work/enterprise-signed-artifacts-report.json` and

@@ -26,6 +26,28 @@ function env(overrides: DatabaseRuntimeConfigEnv = {}): NodeJS.ProcessEnv & Data
   } as NodeJS.ProcessEnv & DatabaseRuntimeConfigEnv;
 }
 
+const validTestCaCertificate = [
+  "-----BEGIN CERTIFICATE-----",
+  "MIIDFzCCAf+gAwIBAgIUB+idC+9JSkegAltofhXf15AqRqEwDQYJKoZIhvcNAQEL",
+  "BQAwGzEZMBcGA1UEAwwQRGlnZW50cmEgVGVzdCBDQTAeFw0yNjA2MjkwOTU2NTVa",
+  "Fw0zNjA2MjYwOTU2NTVaMBsxGTAXBgNVBAMMEERpZ2VudHJhIFRlc3QgQ0EwggEi",
+  "MA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQCmu9V8Sk5Wl7Hz28ZZ8F4TfQMI",
+  "jc4exqtUyDZaZ9YKpsoy0Sbckai9Eu1s/PW8a1E7pi+w/7b/uDZi5+vUy1mpx+7j",
+  "Gp/QTLLKbGdh+gFD/6qXLnkpenG7GnrLgTdtOX6zm36r6HkjxBcvknbwH5xzEJl2",
+  "WhiKMQWanYZi0UJT+BOSNaKCLNQ6vsetXX/oYhiVCFBQlO0CxDuCy5X6XrGz7RFi",
+  "JdVngejWDHY3nE0/F546uNyaYszwFrUb+S/TAOOZ2CbLjbY1cFJNTvvrVty3Epcn",
+  "bIenT4wUpSOj8yTJN1HXhKKGj47w5g6XmAaxWH7eQRLnPNmwdGuMmHJsMmrxAgMB",
+  "AAGjUzBRMB0GA1UdDgQWBBRwEaF2eB0Kjq5JnVzGdIbil/hfejAfBgNVHSMEGDAW",
+  "gBRwEaF2eB0Kjq5JnVzGdIbil/hfejAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3",
+  "DQEBCwUAA4IBAQCHOWI4YQfjcWfGn0dq43udGjPD9G+O1T/YekcrmPu1gp5FsTJd",
+  "waraTcVKB7JHngLe90e3DSZzO+b5DZjX1NxM5y5jsG10k8EWog/rk8zfDOFTtCBY",
+  "CoNXOVcG+MxNJSpakyefDFyuHn+qLJqpok+bC6GxIOd73icUyKVF4I7bGI9w2Smn",
+  "YMrD24wsK+YZMRak0lsjVcCusgl1ODyl7dLVOScidM3x4XGuj6iU9aDj679DOUTw",
+  "VVynj4asRCyn4kdm1k6dgPnHYVc0/As4xZfZNVommBePfCt0BLrkJKZz+fOHNlck",
+  "7GoSFkZx6SBkPQuQsiPmfvBJJbbsoHt6/Qlj",
+  "-----END CERTIFICATE-----"
+].join("\n");
+
 describe("database runtime configuration role isolation", () => {
   it("accepts distinct runtime, migration, backup, restore, and owner roles", () => {
     expect(loadDatabaseRuntimeConfig(env()).databaseUrl).toContain("digentra_app");
@@ -38,14 +60,25 @@ describe("database runtime configuration role isolation", () => {
     const config = loadDatabaseRuntimeConfig(
       env({
         DATABASE_SSL: "true",
-        DATABASE_SSL_CA_CERT: "-----BEGIN CERTIFICATE-----\\ntrusted-ca\\n-----END CERTIFICATE-----"
+        DATABASE_SSL_CA_CERT: validTestCaCertificate.replace(/\n/g, "\\n")
       })
     );
 
     expect(config.ssl).toEqual({
-      ca: "-----BEGIN CERTIFICATE-----\ntrusted-ca\n-----END CERTIFICATE-----",
+      ca: validTestCaCertificate,
       rejectUnauthorized: true
     });
+  });
+
+  it("rejects malformed PostgreSQL CA certificate material", () => {
+    expect(() =>
+      loadDatabaseRuntimeConfig(
+        env({
+          DATABASE_SSL: "true",
+          DATABASE_SSL_CA_CERT: "Certificate\\n-----BEGIN CERTIFICATE-----\\nbroken\\n-----END CERTIFICATE-----"
+        })
+      )
+    ).toThrow(/DATABASE_SSL_CA_CERT contains an invalid PEM certificate/);
   });
 
   it("rejects DATABASE_URL when it authenticates as the backup role", () => {

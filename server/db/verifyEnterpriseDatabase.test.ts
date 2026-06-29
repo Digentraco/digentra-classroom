@@ -37,6 +37,18 @@ describe("enterprise database readiness verifier", () => {
         expect.objectContaining({ name: "migration-checksums", status: "passed" }),
         expect.objectContaining({
           details: expect.objectContaining({
+            knownHistoricalDuplicates: expect.arrayContaining([
+              [
+                "111_runtime_role_grant_drift_reconciliation.sql",
+                "112_runtime_role_grant_restore_drill_reconciliation.sql"
+              ]
+            ])
+          }),
+          name: "migration-executable-sql-uniqueness",
+          status: "passed"
+        }),
+        expect.objectContaining({
+          details: expect.objectContaining({
             advisoryLock: true,
             dirtyStateTracking: true,
             failClosedDirtyHistory: true,

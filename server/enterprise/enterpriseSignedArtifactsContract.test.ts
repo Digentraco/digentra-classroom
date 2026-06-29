@@ -13,7 +13,7 @@ import {
 
 const now = "2026-06-20T12:00:00.000Z";
 const artifactKinds = [
-  "api_server",
+  "cloudflare_api_worker",
   "web_bundle",
   "cloudflare_worker",
   "mobile_ios",
@@ -119,14 +119,12 @@ function validSignedArtifactEvidence() {
         byteSize: 1024 + index,
         id: `artifact_${kind}`,
         kind,
-        ...(kind === "api_server"
+        ...(kind === "cloudflare_api_worker"
           ? {
               securityEvidence: {
-                imagePolicyPath: "work/deployment-artifacts/api_server.image-policy.json",
-                nodeArtifactReportPath: "work/enterprise-node-api-artifact-report.json",
-                sbomPath: "work/deployment-artifacts/api_server.sbom.json",
-                vulnerabilityScanPath:
-                  "work/deployment-artifacts/api_server.vulnerability-scan.json"
+                apiWorkerContractReportPath: "work/cloudflare-api-worker-contract-report.json",
+                apiWorkerDryRunLogPath: "work/cloudflare-api-worker-dry-run.log",
+                hyperdriveLiveReportPath: "work/cloudflare-hyperdrive-live-report.json"
               }
             }
           : {}),
@@ -222,64 +220,57 @@ async function writeLocalSignedArtifactFixture(
       verificationResultForArtifact(manifest, artifact)
     );
 
-    if (artifact.kind === "api_server") {
-      await writeApiServerSecurityEvidenceFixture(rootDir);
+    if (artifact.kind === "cloudflare_api_worker") {
+      await writeCloudflareApiWorkerSecurityEvidenceFixture(rootDir);
     }
   }
 }
 
-async function writeApiServerSecurityEvidenceFixture(rootDir: string) {
+async function writeCloudflareApiWorkerSecurityEvidenceFixture(rootDir: string) {
   await writeFixtureFile(
     rootDir,
-    "work/deployment-artifacts/api_server.sbom.json",
+    "work/cloudflare-api-worker-contract-report.json",
     JSON.stringify({
-      artifactKind: "api_server",
-      lockfile: {
-        path: "package-lock.json",
-        sha256: sha256("a")
-      },
-      missingRequiredRuntimeDependencies: [],
-      productionComponentCount: 42,
-      schema: "digentra-node-api-sbom-v1"
-    }, null, 2)
-  );
-  await writeFixtureFile(
-    rootDir,
-    "work/deployment-artifacts/api_server.image-policy.json",
-    JSON.stringify({
-      dockerfilePath: "Dockerfile.api",
+      checks: [
+        {
+          name: "cloudflare-api-worker-route-inventory",
+          status: "passed"
+        },
+        {
+          name: "cloudflare-api-package-scripts",
+          status: "passed"
+        }
+      ],
       ok: true,
-      schema: "digentra-node-api-image-policy-v1",
-      violations: []
-    }, null, 2)
-  );
-  await writeFixtureFile(
-    rootDir,
-    "work/deployment-artifacts/api_server.vulnerability-scan.json",
-    JSON.stringify({
-      ok: true,
-      scanner: "trivy",
-      schema: "digentra-node-api-vulnerability-scan-v1",
       summary: {
-        critical: 0,
-        high: 0,
-        scanner: "trivy",
-        total: 0
+        failed: 0,
+        passed: 2,
+        total: 2
       }
     }, null, 2)
   );
   await writeFixtureFile(
     rootDir,
-    "work/enterprise-node-api-artifact-report.json",
+    "work/cloudflare-hyperdrive-live-report.json",
     JSON.stringify({
-      artifacts: {
-        apiImagePolicyPath: "work/deployment-artifacts/api_server.image-policy.json",
-        apiSbomPath: "work/deployment-artifacts/api_server.sbom.json",
-        apiVulnerabilityScanPath:
-          "work/deployment-artifacts/api_server.vulnerability-scan.json"
-      },
-      ok: true
+      checks: [
+        {
+          name: "cloudflare-hyperdrive-live-config",
+          status: "passed"
+        }
+      ],
+      ok: true,
+      summary: {
+        failed: 0,
+        passed: 1,
+        total: 1
+      }
     }, null, 2)
+  );
+  await writeFixtureFile(
+    rootDir,
+    "work/cloudflare-api-worker-dry-run.log",
+    "wrangler cloudflare api worker dry-run completed"
   );
 }
 
@@ -373,11 +364,13 @@ describe("enterprise signed deployment artifact contract", () => {
     );
   });
 
-  it("requires API server artifacts to carry SBOM, image policy, scanner, and runtime report evidence", () => {
+  it("requires Cloudflare API Worker artifacts to carry worker, Hyperdrive, and dry-run evidence", () => {
     const manifest = validSignedArtifactEvidence();
-    const apiArtifact = manifest.artifacts.find((artifact) => artifact.kind === "api_server");
+    const apiArtifact = manifest.artifacts.find((artifact) =>
+      artifact.kind === "cloudflare_api_worker"
+    );
 
-    delete (apiArtifact?.securityEvidence as Record<string, unknown>).vulnerabilityScanPath;
+    delete (apiArtifact?.securityEvidence as Record<string, unknown>).hyperdriveLiveReportPath;
 
     const validation = validateSignedArtifactEvidenceManifest(
       manifest,
@@ -386,11 +379,11 @@ describe("enterprise signed deployment artifact contract", () => {
 
     expect(validation.valid).toBe(false);
     expect(validation.violations).toContain(
-      "signed_artifact_api_server_security_evidence_required"
+      "signed_artifact_cloudflare_api_worker_security_evidence_required"
     );
   });
 
-  it("rejects API server signed artifact evidence when vulnerability scan evidence is absent or skipped", async () => {
+  it("rejects Cloudflare API Worker signed artifact evidence when dry-run proof is absent or skipped", async () => {
     const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
     tempRoots.push(rootDir);
     const manifest = validSignedArtifactEvidence();
@@ -398,17 +391,8 @@ describe("enterprise signed deployment artifact contract", () => {
 
     await writeFixtureFile(
       rootDir,
-      "work/deployment-artifacts/api_server.vulnerability-scan.json",
-      JSON.stringify({
-        ok: false,
-        scanner: "none",
-        schema: "digentra-node-api-vulnerability-scan-v1",
-        summary: {
-          critical: undefined,
-          high: undefined,
-          scanner: "none"
-        }
-      }, null, 2)
+      "work/cloudflare-api-worker-dry-run.log",
+      "cloudflare api worker deploy skipped"
     );
 
     const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
@@ -418,7 +402,7 @@ describe("enterprise signed deployment artifact contract", () => {
 
     expect(validation.valid).toBe(false);
     expect(validation.violations).toContain(
-      "signed_artifact_api_server_vulnerability_scan_invalid"
+      "signed_artifact_cloudflare_api_worker_dry_run_log_invalid"
     );
   });
 
@@ -431,7 +415,7 @@ describe("enterprise signed deployment artifact contract", () => {
     manifest.artifacts[0].attestation.verificationCommand = verificationCommandForArtifact(
       manifest.artifacts[0].artifactUri,
       manifest.ci.repository,
-      "work/attestations/api_server.unreviewed-verifier-output.json"
+      "work/attestations/cloudflare_api_worker.unreviewed-verifier-output.json"
     );
 
     const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
@@ -838,13 +822,9 @@ permissions:
 jobs:
   signed-artifacts:
     steps:
-      - run: sudo apt-get install -y trivy
-      - run: npm run docker:api:build
-      - env:
-          REQUIRE_API_IMAGE_VULNERABILITY_SCAN: "true"
-        run: npm run scan:api:image
-      - run: npm run verify:enterprise-node-api-artifact
-      - run: npm run verify:enterprise-digitalocean-node-api-hosting
+      - run: npm run verify:cloudflare-api-worker
+      - run: npm run verify:cloudflare-hyperdrive-live
+      - run: npm run deploy:cloudflare-api:dry-run
       - run: npm run verify:enterprise-signed-artifacts
       - uses: actions/attest@v4
         with:
@@ -862,13 +842,9 @@ jobs:
           path: |
             work/enterprise-signed-artifacts-report.json
             work/enterprise-signed-artifacts-report-attestation.json
-            work/enterprise-node-api-artifact-report.json
-            work/digitalocean-node-api-hosting-report.json
-            .do/app.yaml
-            work/deployment-artifacts/api_server.artifact.json
-            work/deployment-artifacts/api_server.image-policy.json
-            work/deployment-artifacts/api_server.sbom.json
-            work/deployment-artifacts/api_server.vulnerability-scan.json
+            work/cloudflare-api-worker-contract-report.json
+            work/cloudflare-hyperdrive-live-report.json
+            work/cloudflare-api-worker-dry-run.log
 `;
 
     expect(validateSignedArtifactWorkflow(validWorkflow)).toEqual({
@@ -915,18 +891,12 @@ jobs:
       ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: work/enterprise-signed-artifacts-evidence.json
       REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS: "true"
     steps:
-      - name: Install Trivy CLI
-        run: sudo apt-get install -y trivy
-      - name: Build production Node API Docker image
-        run: npm run docker:api:build
-      - name: Scan production Node API Docker image
-        env:
-          REQUIRE_API_IMAGE_VULNERABILITY_SCAN: "true"
-        run: npm run scan:api:image
-      - name: Build production Node API artifact evidence
-        run: npm run verify:enterprise-node-api-artifact
-      - name: Verify DigitalOcean Node API hosting contract
-        run: npm run verify:enterprise-digitalocean-node-api-hosting
+      - name: Validate Cloudflare API Worker production contract
+        run: npm run verify:cloudflare-api-worker
+      - name: Verify Cloudflare Hyperdrive production config
+        run: npm run verify:cloudflare-hyperdrive-live
+      - name: Run Cloudflare API Worker production dry-run
+        run: npm run deploy:cloudflare-api:dry-run
       - name: Run enterprise signed artifact gate with production evidence
         run: npm run verify:enterprise-signed-artifacts
       - name: Run enterprise release gate

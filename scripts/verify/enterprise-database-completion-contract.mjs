@@ -399,9 +399,9 @@ const sourceContracts = [
           "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
           "\"verify:enterprise-database-credential-isolation-live-evidence\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs\"",
           "\"verify:enterprise-database-credential-isolation-live-evidence:env\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs --current-env\"",
-          "\"scan:api:image\": \"node scripts/verify/scan-node-api-image.mjs\"",
           "\"verify:enterprise-api-lifecycle\": \"node scripts/verify/enterprise-api-lifecycle-contract.mjs\"",
-          "\"verify:enterprise-node-api-artifact\": \"node scripts/verify/enterprise-node-api-artifact-contract.mjs\"",
+          "\"verify:cloudflare-api-worker\": \"node scripts/verify/cloudflare-api-worker-contract.mjs\"",
+          "\"deploy:cloudflare-api:dry-run\": \"CLOUDFLARE_ENV=production wrangler deploy --dry-run --config wrangler.api.jsonc --env production\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
           "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
         ]
@@ -9700,7 +9700,7 @@ async function main() {
   const enterpriseHttpSecurityHeadersRun = runPackageScript("verify:enterprise-http-security-headers");
   const enterpriseObservabilityPrivacyRun = runPackageScript("verify:enterprise-observability-privacy");
   const enterpriseObservabilityEvidenceRun = runPackageScript("verify:enterprise-observability-evidence");
-  const enterpriseNodeApiArtifactRun = runPackageScript("verify:enterprise-node-api-artifact");
+  const cloudflareApiWorkerRun = runPackageScript("verify:cloudflare-api-worker");
   const enterpriseAiProviderResilienceRun = runPackageScript("verify:enterprise-ai-provider-resilience");
   const enterpriseAiWorkerRun = runPackageScript("verify:enterprise-ai-worker");
   const enterpriseAiProviderObservabilityRun = runPackageScript("verify:enterprise-ai-provider-observability");
@@ -10529,14 +10529,14 @@ async function main() {
   );
   pushResult(
     results,
-    "database-completion-enterprise-node-api-artifact",
-    "Database completion contract executes the production Node API artifact verifier with real TypeScript build evidence",
-    enterpriseNodeApiArtifactRun.exitCode === 0 &&
-      !enterpriseNodeApiArtifactRun.signal &&
-      !enterpriseNodeApiArtifactRun.error,
+    "database-completion-cloudflare-api-worker",
+    "Database completion contract executes the Cloudflare API Worker contract so production API coverage stays Hono/Hyperdrive-authoritative",
+    cloudflareApiWorkerRun.exitCode === 0 &&
+      !cloudflareApiWorkerRun.signal &&
+      !cloudflareApiWorkerRun.error,
     {
-      ...enterpriseNodeApiArtifactRun,
-      requiredScript: "verify:enterprise-node-api-artifact"
+      ...cloudflareApiWorkerRun,
+      requiredScript: "verify:cloudflare-api-worker"
     }
   );
   pushResult(

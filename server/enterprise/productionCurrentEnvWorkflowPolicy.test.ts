@@ -26,7 +26,6 @@ describe("production current-env workflow policy", () => {
       "production-current-env-secret-manager-workflow-guard"
     );
     expect(productionCurrentEnvWorkflowJobs).toEqual([
-      "digitalocean-node-api-production-deployment",
       "cloudflare-protected-deployment"
     ]);
     expect(validation).toMatchObject({
@@ -50,7 +49,6 @@ describe("production current-env workflow policy", () => {
     expect(validation.valid).toBe(false);
     expect(validation.missingSecretMappings).toEqual(
       expect.arrayContaining([
-        "digitalocean-node-api-production-deployment:DATABASE_URL->secrets.PRODUCTION_DATABASE_URL",
         "cloudflare-protected-deployment:DATABASE_URL->secrets.PRODUCTION_DATABASE_URL"
       ])
     );
@@ -66,7 +64,7 @@ describe("production current-env workflow policy", () => {
 
     expect(validation.valid).toBe(false);
     expect(validation.missingCurrentEnvSteps).toContain(
-      "digitalocean-node-api-production-deployment"
+      "cloudflare-protected-deployment"
     );
   });
 });

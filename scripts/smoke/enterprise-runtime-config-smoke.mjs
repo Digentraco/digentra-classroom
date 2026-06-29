@@ -15,7 +15,7 @@ const metricsAccessToken = "smoke_metrics_token_12345678901234567890";
 
 function runProductionBootFailure() {
   return new Promise((resolve, reject) => {
-    const child = spawn(npmCommand, ["run", "server:once"], {
+    const child = spawn(npmCommand, ["run", "legacy:api:once"], {
       cwd: rootDir,
       env: {
         ...process.env,

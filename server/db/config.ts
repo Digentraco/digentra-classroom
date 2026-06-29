@@ -1,3 +1,4 @@
+import { X509Certificate } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 export interface DatabaseRuntimeConfigEnv {
@@ -7,6 +8,8 @@ export interface DatabaseRuntimeConfigEnv {
   DATABASE_RESTORE_ADMIN_URL?: string;
   DATABASE_RESTORE_URL?: string;
   DATABASE_ROLE_DRILL_URL?: string;
+  DATABASE_CA_CERT?: string;
+  DATABASE_CA_CERT_PATH?: string;
   DATABASE_SSL_CA_CERT?: string;
   DATABASE_SSL_CA_CERT_PATH?: string;
   DATABASE_URL?: string;
@@ -69,27 +72,61 @@ function normalizeCertificate(value: string): string {
   return value.replace(/\\n/g, "\n");
 }
 
+function validateCertificateBundle(value: string, source: string, errors: string[]): string | undefined {
+  const certificateMatches = value.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g);
+
+  if (!certificateMatches?.length) {
+    errors.push(`${source} must contain at least one PEM encoded certificate.`);
+    return undefined;
+  }
+
+  for (const certificate of certificateMatches) {
+    try {
+      new X509Certificate(certificate);
+    } catch (error) {
+      errors.push(
+        `${source} contains an invalid PEM certificate: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+      return undefined;
+    }
+  }
+
+  return value;
+}
+
 function parseSslCaCertificate(
   env: DatabaseRuntimeConfigEnv,
   errors: string[]
 ): string | undefined {
-  const inlineCertificate = env.DATABASE_SSL_CA_CERT?.trim();
+  const inlineCertificate =
+    env.DATABASE_CA_CERT?.trim() || env.DATABASE_SSL_CA_CERT?.trim();
 
   if (inlineCertificate) {
-    return normalizeCertificate(inlineCertificate);
+    return validateCertificateBundle(
+      normalizeCertificate(inlineCertificate),
+      env.DATABASE_CA_CERT?.trim() ? "DATABASE_CA_CERT" : "DATABASE_SSL_CA_CERT",
+      errors
+    );
   }
 
-  const certificatePath = env.DATABASE_SSL_CA_CERT_PATH?.trim();
+  const certificatePath =
+    env.DATABASE_CA_CERT_PATH?.trim() || env.DATABASE_SSL_CA_CERT_PATH?.trim();
 
   if (!certificatePath) {
     return undefined;
   }
 
   try {
-    return readFileSync(certificatePath, "utf8");
+    return validateCertificateBundle(
+      readFileSync(certificatePath, "utf8"),
+      env.DATABASE_CA_CERT_PATH?.trim() ? "DATABASE_CA_CERT_PATH" : "DATABASE_SSL_CA_CERT_PATH",
+      errors
+    );
   } catch (error) {
     errors.push(
-      `DATABASE_SSL_CA_CERT_PATH could not be read: ${
+      `${env.DATABASE_CA_CERT_PATH?.trim() ? "DATABASE_CA_CERT_PATH" : "DATABASE_SSL_CA_CERT_PATH"} could not be read: ${
         error instanceof Error ? error.message : String(error)
       }`
     );

@@ -128,7 +128,7 @@ export async function startEnterpriseApi({
   const shouldInjectStateFile = requestedBackend !== "postgres";
   const resolvedStateFile =
     stateFile ?? path.join(rootDir, "work", `${label}-${Date.now()}-${port}.json`);
-  const serverProcess = spawn(npmCommand, ["run", "server:once"], {
+  const serverProcess = spawn(npmCommand, ["run", "legacy:api:once"], {
     cwd: rootDir,
     detached: process.platform !== "win32",
     env: {

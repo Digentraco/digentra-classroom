@@ -309,6 +309,40 @@ function partitionExpectedSessionConsole(messages) {
   };
 }
 
+function isTransientNavigationError(error) {
+  const message = error instanceof Error ? error.message : String(error);
+
+  return [
+    "net::ERR_CONNECTION_REFUSED",
+    "net::ERR_CONNECTION_RESET",
+    "net::ERR_EMPTY_RESPONSE",
+    "net::ERR_NETWORK_IO_SUSPENDED"
+  ].some((needle) => message.includes(needle));
+}
+
+async function gotoEnterprisePage(page, url, { attempts = 4, timeout = 45_000 } = {}) {
+  let lastError;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      return await page.goto(url, {
+        waitUntil: "networkidle",
+        timeout
+      });
+    } catch (error) {
+      lastError = error;
+
+      if (!isTransientNavigationError(error) || attempt === attempts) {
+        throw error;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, attempt * 1000));
+    }
+  }
+
+  throw lastError;
+}
+
 function e2eJsonHeaders(route, headers = {}) {
   const normalizedHeaders = { ...headers };
   const requestOrigin = route.request().headers().origin ?? "http://127.0.0.1";
@@ -409,7 +443,7 @@ async function runSessionBootstrapRecovery(browser, origin) {
   );
 
   try {
-    await page.goto(`${origin}/school?qa=${qaTag}`, { waitUntil: "networkidle", timeout: 45_000 });
+    await gotoEnterprisePage(page, `${origin}/school?qa=${qaTag}`);
     const bodyText = await waitForBodyText(page, [
       "School Console",
       "Progress & Intervention",
@@ -495,10 +529,7 @@ async function runProductionSsoHandoffScreen(browser, origin) {
   });
 
   try {
-    await page.goto(`${origin}/school?qa=${qaTag}&auth=sso-handoff`, {
-      waitUntil: "networkidle",
-      timeout: 45_000
-    });
+    await gotoEnterprisePage(page, `${origin}/school?qa=${qaTag}&auth=sso-handoff`);
     const bodyText = await waitForBodyText(page, [
       "Production SSO Handoff Required",
       "Production SSO provider handoff",
@@ -579,10 +610,10 @@ async function runMobileExpiredSessionRecoveryHandoff(browser, origin) {
   });
 
   try {
-    await page.goto(`${origin}/workspace?qa=${qaTag}&auth=mobile-expired-session`, {
-      waitUntil: "networkidle",
-      timeout: 45_000
-    });
+    await gotoEnterprisePage(
+      page,
+      `${origin}/workspace?qa=${qaTag}&auth=mobile-expired-session`
+    );
     const bodyText = await waitForBodyText(page, [
       "Production SSO Handoff Required",
       "Enterprise session expired or is missing. Sign in again through SSO before retrying this workspace action. Request ID: req_mobile_expired_session.",
@@ -654,12 +685,9 @@ async function runProductionSsoCallbackAndTenantPersistence(browser, origin, api
   });
 
   try {
-    await page.goto(
+    await gotoEnterprisePage(
+      page,
       `${origin}/sso-callback?request_id=req_sso_callback&tenant_id=${tenantId}&actor_id=${callbackActorId}&session_id=${session.id}&id_token=${encodeURIComponent(callbackIdToken)}`,
-      {
-        waitUntil: "networkidle",
-        timeout: 45_000
-      }
     );
     let callbackBodyText;
 
@@ -708,10 +736,7 @@ async function runProductionSsoCallbackAndTenantPersistence(browser, origin, api
     await continueButton.waitFor({ state: "visible", timeout: 15_000 });
     await continueButton.click();
     await page.waitForURL(/\/workspace/u, { timeout: 15_000 });
-    await page.goto(`${origin}/workspace?qa=${qaTag}&account=picker`, {
-      waitUntil: "networkidle",
-      timeout: 45_000
-    });
+    await gotoEnterprisePage(page, `${origin}/workspace?qa=${qaTag}&account=picker`);
     const bodyText = await waitForBodyText(page, [
       "Multi-tenant account picker",
       "Persisted account",
@@ -773,12 +798,9 @@ async function runProductionSsoStepUpAndAccessReviewHandoff(browser, origin) {
   );
 
   try {
-    await page.goto(
+    await gotoEnterprisePage(
+      page,
       `${origin}/sso-callback?error=mfa_required&error_description=raw_otp_token_should_not_render&request_id=req_mfa_recovery&tenant_id=${tenantId}&actor_id=${actorId}`,
-      {
-        waitUntil: "networkidle",
-        timeout: 45_000
-      }
     );
     const stepUpBodyText = await waitForBodyText(page, [
       "Production SSO Step-up Required",
@@ -792,12 +814,9 @@ async function runProductionSsoStepUpAndAccessReviewHandoff(browser, origin) {
       throw new Error("Raw IdP MFA error description rendered in the SSO callback UI.");
     }
 
-    await page.goto(
+    await gotoEnterprisePage(
+      page,
       `${origin}/sso-callback?error=access_review_required&error_description=raw_group_claim_should_not_render&request_id=req_access_review&tenant_id=${tenantId}&actor_id=${actorId}`,
-      {
-        waitUntil: "networkidle",
-        timeout: 45_000
-      }
     );
     const accessReviewCallbackText = await waitForBodyText(page, [
       "Production SSO Access Review Required",
@@ -928,12 +947,9 @@ async function runPolicyExceptionExpiryReviewHandoff(browser, origin) {
   });
 
   try {
-    await page.goto(
+    await gotoEnterprisePage(
+      page,
       `${origin}/sso-callback?error=access_review_required&error_description=raw_exception_payload_should_not_render&request_id=req_policy_exception_expiry&tenant_id=${tenantId}&actor_id=${actorId}`,
-      {
-        waitUntil: "networkidle",
-        timeout: 45_000
-      }
     );
     const accessReviewCallbackText = await waitForBodyText(page, [
       "Production SSO Access Review Required",
@@ -1017,10 +1033,7 @@ async function runCrossTenantDenialUx(browser, origin) {
   });
 
   try {
-    await page.goto(`${origin}/school?qa=${qaTag}&tenant=denied`, {
-      waitUntil: "networkidle",
-      timeout: 45_000
-    });
+    await gotoEnterprisePage(page, `${origin}/school?qa=${qaTag}&tenant=denied`);
     const bodyText = await waitForBodyText(page, [
       "Enterprise Sync Issue",
       "Access denied for this tenant workspace",
@@ -1067,7 +1080,7 @@ async function runTenantScopedWorkspaceSwitch(browser, origin) {
   );
 
   try {
-    await page.goto(`${origin}/workspace?qa=${qaTag}`, { waitUntil: "networkidle", timeout: 45_000 });
+    await gotoEnterprisePage(page, `${origin}/workspace?qa=${qaTag}`);
     await waitForBodyText(page, [
       "Enterprise Workspace",
       "Teacher Mode",
@@ -1091,10 +1104,7 @@ async function runTenantScopedWorkspaceSwitch(browser, origin) {
       "tenant-scoped school workspace switch"
     );
 
-    await page.goto(`${origin}/workspace?qa=${qaTag}&return=teacher`, {
-      waitUntil: "networkidle",
-      timeout: 45_000
-    });
+    await gotoEnterprisePage(page, `${origin}/workspace?qa=${qaTag}&return=teacher`);
     const teacherButton = page.getByRole("button", { name: /Teacher Mode/i }).first();
     await teacherButton.waitFor({ state: "visible", timeout: 15_000 });
     await teacherButton.click();
@@ -1110,10 +1120,7 @@ async function runTenantScopedWorkspaceSwitch(browser, origin) {
       "tenant-scoped teacher workspace switch"
     );
 
-    await page.goto(`${origin}/workspace?qa=${qaTag}&audit=after-switch`, {
-      waitUntil: "networkidle",
-      timeout: 45_000
-    });
+    await gotoEnterprisePage(page, `${origin}/workspace?qa=${qaTag}&audit=after-switch`);
     const bodyText = await waitForBodyText(page, [
       "Tenant switch audit trail",
       "Last switch",
@@ -1165,10 +1172,7 @@ async function runTimeoutPolicyTuning(browser, origin) {
   );
 
   try {
-    await page.goto(`${origin}/admin-center?qa=${qaTag}&policy=timeout`, {
-      waitUntil: "networkidle",
-      timeout: 45_000
-    });
+    await gotoEnterprisePage(page, `${origin}/admin-center?qa=${qaTag}&policy=timeout`);
     await waitForBodyText(page, [
       "Admin Command Center",
       "Launch Work Order Queue",
@@ -1243,10 +1247,7 @@ async function runLongOperationCancellation(browser, origin) {
   });
 
   try {
-    await page.goto(`${origin}/admin-center?qa=${qaTag}&operation=cancel`, {
-      waitUntil: "networkidle",
-      timeout: 45_000
-    });
+    await gotoEnterprisePage(page, `${origin}/admin-center?qa=${qaTag}&operation=cancel`);
     await waitForBodyText(page, [
       "Admin Command Center",
       "Enterprise Trust Evidence",
@@ -1309,10 +1310,7 @@ async function runLongOperationState(browser, origin) {
   });
 
   try {
-    await page.goto(`${origin}/admin-center?qa=${qaTag}`, {
-      waitUntil: "networkidle",
-      timeout: 45_000
-    });
+    await gotoEnterprisePage(page, `${origin}/admin-center?qa=${qaTag}`);
     await waitForBodyText(page, [
       "Admin Command Center",
       "Enterprise Trust Evidence",

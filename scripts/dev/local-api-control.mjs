@@ -228,7 +228,7 @@ async function start() {
   mkdirSync(path.dirname(pidFile), { recursive: true });
 
   const logFd = openSync(logFile, "a");
-  const child = spawn("npm", ["run", "server:once"], {
+  const child = spawn("npm", ["run", "legacy:api:once"], {
     cwd: projectRoot,
     detached: true,
     env: {

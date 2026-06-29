@@ -99,9 +99,6 @@ const docRequiredTokens = [
   "npm run verify:enterprise-database-completion",
   "npm run verify:enterprise-database-promotion-evidence",
   "npm run verify:enterprise-db",
-  "npm run verify:enterprise-node-api-artifact",
-  "npm run verify:enterprise-digitalocean-node-api-hosting",
-  "npm run scan:api:image",
   "npm run scan:security",
   "npm run verify:enterprise-secops-provenance",
   "npm run verify:enterprise-sast-sarif",
@@ -111,6 +108,9 @@ const docRequiredTokens = [
   "npm run verify:enterprise-continuity-ledger",
   "npm run smoke:cloudflare-edge-preview",
   "npm run verify:cloudflare-deployment",
+  "npm run verify:cloudflare-api-worker",
+  "npm run verify:cloudflare-hyperdrive-live",
+  "npm run deploy:cloudflare-api:dry-run",
   "npm run verify:cloudflare-protected-deployment",
   "npm run verify:cloudflare-live-edge-evidence",
   "npm run verify:cloudflare-live-edge-evidence:env",
@@ -268,32 +268,8 @@ const docRequiredTokens = [
 
 const packageRequiredScripts = new Map([
   [
-    "build:api",
-    "npm run typecheck && node scripts/build/build-api.mjs"
-  ],
-  [
-    "start:api",
-    "node dist/server/api/generate-resource.js"
-  ],
-  [
-    "docker:api:build",
-    "docker build -f Dockerfile.api --target production -t digentra-classroom-api:local ."
-  ],
-  [
-    "scan:api:image",
-    "node scripts/verify/scan-node-api-image.mjs"
-  ],
-  [
     "scan:security",
     "node scripts/verify/enterprise-security-scanner-cli-contract.mjs"
-  ],
-  [
-    "verify:enterprise-node-api-artifact",
-    "node scripts/verify/enterprise-node-api-artifact-contract.mjs"
-  ],
-  [
-    "verify:enterprise-digitalocean-node-api-hosting",
-    "node scripts/verify/enterprise-digitalocean-node-api-hosting-contract.mjs"
   ],
   [
     "smoke:enterprise",
@@ -302,6 +278,18 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-api-lifecycle",
     "node scripts/verify/enterprise-api-lifecycle-contract.mjs"
+  ],
+  [
+    "verify:cloudflare-api-worker",
+    "node scripts/verify/cloudflare-api-worker-contract.mjs"
+  ],
+  [
+    "verify:cloudflare-hyperdrive-live",
+    "node scripts/verify/cloudflare-hyperdrive-live-contract.mjs"
+  ],
+  [
+    "deploy:cloudflare-api:dry-run",
+    "CLOUDFLARE_ENV=production wrangler deploy --dry-run --config wrangler.api.jsonc --env production"
   ],
   [
     "verify:enterprise-route-auth",
@@ -751,8 +739,6 @@ async function main() {
   {
     const productionDatabaseReleaseIndex =
       enterpriseReadinessWorkflow?.indexOf("production-database-release-evidence:") ?? -1;
-    const digitalOceanDeployIndex =
-      enterpriseReadinessWorkflow?.indexOf("digitalocean-node-api-production-deployment:") ?? -1;
     const cloudflareDeployIndex =
       enterpriseReadinessWorkflow?.indexOf("cloudflare-protected-deployment:") ?? -1;
 
@@ -762,7 +748,6 @@ async function main() {
       "Protected production deploy jobs require live production PostgreSQL readiness, backup, restore, archive, and promotion evidence before deploying traffic",
       Boolean(
         productionDatabaseReleaseIndex >= 0 &&
-          digitalOceanDeployIndex > productionDatabaseReleaseIndex &&
           cloudflareDeployIndex > productionDatabaseReleaseIndex &&
           enterpriseReadinessWorkflow?.includes("environment: database-production") &&
           enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_URL") &&
@@ -781,7 +766,6 @@ async function main() {
       ),
       {
         cloudflareDeployIndex,
-        digitalOceanDeployIndex,
         path: enterpriseReadinessWorkflowPath,
         productionDatabaseReleaseIndex
       }

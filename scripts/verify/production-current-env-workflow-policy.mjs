@@ -4,7 +4,6 @@ export const productionCurrentEnvWorkflowCheckName =
   "production-current-env-secret-manager-workflow-guard";
 
 export const productionCurrentEnvWorkflowJobs = [
-  "digitalocean-node-api-production-deployment",
   "cloudflare-protected-deployment"
 ];
 

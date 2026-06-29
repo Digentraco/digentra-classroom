@@ -269,6 +269,38 @@ async function waitForBodyText(page, assertions, timeoutMs = 15_000) {
   );
 }
 
+async function gotoReadModelPage(page, url, attempts = 6) {
+  let lastError;
+
+  for (let attempt = 1; attempt <= attempts; attempt += 1) {
+    try {
+      const response = await page.goto(url, { waitUntil: "domcontentloaded", timeout: 45_000 });
+
+      if (response && response.status() >= 500) {
+        throw new Error(`Read-model smoke route returned HTTP ${response.status()} for ${url}.`);
+      }
+
+      await page.waitForLoadState("networkidle", { timeout: 15_000 }).catch(() => undefined);
+      return;
+    } catch (error) {
+      lastError = error;
+      const message = error instanceof Error ? error.message : String(error);
+      const transientDevServerError =
+        message.includes("ERR_EMPTY_RESPONSE") ||
+        message.includes("ERR_CONNECTION_RESET") ||
+        message.includes("ERR_CONNECTION_REFUSED");
+
+      if (!transientDevServerError || attempt === attempts) {
+        throw error;
+      }
+
+      await new Promise((resolve) => setTimeout(resolve, attempt * 1_500));
+    }
+  }
+
+  throw lastError;
+}
+
 function enterprisePathFromUrl(responseUrl) {
   const parsed = new URL(responseUrl);
   return parsed.pathname;
@@ -323,7 +355,7 @@ async function validatePage({
   });
 
   try {
-    await page.goto(url, { waitUntil: "networkidle", timeout: 45_000 });
+    await gotoReadModelPage(page, url);
     const bodyText = await waitForBodyText(page, textAssertions);
 
     await waitForEndpointHits(responses, expectedEndpoints);

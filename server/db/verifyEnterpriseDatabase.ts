@@ -452,6 +452,78 @@ function checkMigrationChecksums(migrations: MigrationFile[]): ReadinessCheck {
   });
 }
 
+const knownHistoricalExecutableDuplicateMigrationGroups = [
+  [
+    "111_runtime_role_grant_drift_reconciliation.sql",
+    "112_runtime_role_grant_restore_drill_reconciliation.sql"
+  ]
+];
+
+function compactExecutableSql(sql: string): string {
+  return sql
+    .replace(/--.*$/gm, "")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+    .toLowerCase();
+}
+
+function executableMigrationFingerprint(migration: MigrationFile): string {
+  return [
+    compactExecutableSql(migration.upSql),
+    compactExecutableSql(migration.downSql ?? "")
+  ].join("\n-- migrate:down --\n");
+}
+
+function sameMigrationGroup(left: string[], right: string[]): boolean {
+  if (left.length !== right.length) {
+    return false;
+  }
+
+  const leftSorted = [...left].sort();
+  const rightSorted = [...right].sort();
+
+  return leftSorted.every((value, index) => value === rightSorted[index]);
+}
+
+function isKnownHistoricalExecutableDuplicate(names: string[]): boolean {
+  return knownHistoricalExecutableDuplicateMigrationGroups.some((group) =>
+    sameMigrationGroup(group, names)
+  );
+}
+
+function checkMigrationExecutableSqlUniqueness(migrations: MigrationFile[]): ReadinessCheck {
+  const groups = new Map<string, string[]>();
+
+  for (const migration of migrations) {
+    const fingerprint = executableMigrationFingerprint(migration);
+
+    if (!fingerprint.trim()) {
+      continue;
+    }
+
+    groups.set(fingerprint, [...(groups.get(fingerprint) ?? []), migration.name]);
+  }
+
+  const duplicateGroups = Array.from(groups.values())
+    .filter((names) => names.length > 1)
+    .map((names) => [...names].sort());
+  const unexpectedDuplicateGroups = duplicateGroups.filter(
+    (names) => !isKnownHistoricalExecutableDuplicate(names)
+  );
+
+  if (unexpectedDuplicateGroups.length) {
+    return failed("migration-executable-sql-uniqueness", {
+      duplicateGroups: unexpectedDuplicateGroups
+    });
+  }
+
+  return passed("migration-executable-sql-uniqueness", {
+    knownHistoricalDuplicates: duplicateGroups.filter(isKnownHistoricalExecutableDuplicate),
+    migrationCount: migrations.length
+  });
+}
+
 async function checkMigrationRunnerFailureSafetyContract(): Promise<ReadinessCheck> {
   const [migrationRunnerSource, runbookSource] = await Promise.all([
     fs.readFile(migrationRunnerPath, "utf8"),
@@ -4052,6 +4124,7 @@ export async function buildStaticDatabaseReadiness(): Promise<StaticDatabaseRead
       checkMigrationOrder(migrations),
       checkMigrationDownSql(migrations),
       checkMigrationChecksums(migrations),
+      checkMigrationExecutableSqlUniqueness(migrations),
       await checkMigrationRunnerFailureSafetyContract(),
       await checkDatabaseOperationsRunbook(migrations),
       await checkProductionRoleBootstrapContract(),

@@ -23,22 +23,22 @@ PostgreSQL as the authoritative system of record.
   `EXPO_PUBLIC_API_BASE_URL` pointing at the API origin.
 - Native iOS and Android releases are governed by
   `docs/enterprise-mobile-release.md`, `app.json`, and `eas.json`.
-- The current API migration target is a Cloudflare API Worker at
-  `cloudflare/api-worker.ts` using Hono. Express/Node remains the legacy origin
-  during the strangler migration; isolated/read-only routes move first, auth
-  moves after read-only parity is proven, and write/transaction-heavy routes
-  move last.
+- The production API runtime is the Cloudflare API Worker at
+  `cloudflare/api-worker.ts` using Hono. Express/Node is now a legacy local
+  harness only; do not treat it as a production origin.
 - Express is not the production API runtime for Workers. Do not wrap the whole
   Express app in an edge adapter as the migration strategy; move endpoints into
-  Worker-native Hono handlers, keep Express as the temporary Node origin, and
-  retire or internalize it only after parity and live evidence are complete.
+  Worker-native Hono handlers, keep Express only for legacy/local regression
+  tests while extracting domain modules, and delete it after parity and live
+  evidence are complete.
 - `wrangler.api.jsonc` is the API Worker deploy contract. Production uses
   Cloudflare Hyperdrive binding `HYPERDRIVE`, `nodejs_compat`, and
   `compatibility_date=2026-06-25`; Worker code reads database connectivity from
   `env.HYPERDRIVE.connectionString` only.
 - Raw `DATABASE_URL`, migration URLs, backup encryption keys, provider keys, and
-  session secrets are forbidden in Worker vars. Keep them in the Node origin or
-  provider secret manager, never in the API Worker environment.
+  session secrets are forbidden in Worker vars. Keep them in provider secret
+  managers, managed database credentials, or runtime-specific secret stores,
+  never in the API Worker environment.
 - The API Worker may carry the non-secret
   `ENTERPRISE_SESSION_TOKEN_AUDIENCE=digentra-classroom-api`, but must not carry
   `ENTERPRISE_SESSION_TOKEN_SECRET`. Tenant-scoped Worker routes authenticate by
@@ -491,7 +491,9 @@ Production deployments must satisfy `.env.production.example`:
   must not be used by runtime application traffic
 - `REQUIRE_DB_ROLE_DRILL=true`
 - `DATABASE_SSL=true`, `DATABASE_SSL_REJECT_UNAUTHORIZED=true`, and
-  `DATABASE_SSL_CA_CERT` supplied by the database provider certificate bundle
+  `DATABASE_SSL_CA_CERT` supplied by the database provider certificate bundle;
+  smoke-test helpers also accept `DATABASE_CA_CERT` as an alias but still fail
+  closed for non-local PostgreSQL hosts without a trusted CA
 - `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`, `DB_OWNER_ROLE`, and
   `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE` are distinct PostgreSQL roles;
   `DATABASE_URL` must authenticate as `DB_RUNTIME_ROLE`,
@@ -639,11 +641,10 @@ Production deployments must satisfy `.env.production.example`:
   with `rate_limit_unavailable` if the quota authority is unavailable.
 - `npm run verify:enterprise-distributed-rate-limit` checks the distributed
   origin rate-limit contract and executes the focused middleware/runtime tests.
-- `npm run verify:enterprise-api-lifecycle` checks the Node API graceful
-  shutdown contract and executes focused lifecycle tests for `SIGTERM`/`SIGINT`
-  readiness drain, HTTP close, PostgreSQL pool drain through `closePostgresPool`,
-  deterministic shutdown timeout, duplicate-signal suppression, and late
-  callback safety.
+- `npm run verify:enterprise-api-lifecycle` checks the legacy local API
+  graceful shutdown contract while that harness exists. Production lifecycle
+  evidence is Cloudflare Worker version promotion/rollback plus managed
+  PostgreSQL readiness evidence.
 - `npm run verify:enterprise-production-config:env` checks the currently loaded
   production environment and rejects placeholder secret values. The protected
   DigitalOcean and Cloudflare production workflow jobs map the required GitHub
@@ -721,21 +722,14 @@ Production deployments must satisfy `.env.production.example`:
   `work/enterprise-signed-artifacts-report.json` and checks the GitHub
   `actions/attest@v4` wiring plus the follow-up `gh attestation verify`
   step that emits `work/enterprise-signed-artifacts-report-attestation.json`.
-  The API server release path also runs `npm run verify:enterprise-api-lifecycle`,
-  `npm run verify:enterprise-node-api-artifact`,
-  `npm run verify:enterprise-digitalocean-node-api-hosting`,
-  `npm run docker:api:build`, and `npm run scan:api:image` so signed evidence
-  includes API SBOM, image policy, runtime artifact manifest, DigitalOcean App
-  Platform hosting policy, and Trivy/Grype image scan evidence before
-  promotion. The selected Node hosting target is DigitalOcean App Platform
-  behind the Cloudflare front door. Production deployment uses `.do/app.yaml`
-  with a prebuilt GHCR image digest, not a mutable tag or source rebuild, and
-  the protected `digitalocean-production` workflow job scans the pushed digest
-  before calling `digitalocean/app_action/deploy@v2`. Both the DigitalOcean
-  API deploy job and the Cloudflare protected deployment job now depend on
-  `production-database-release-evidence`, which runs from the
-  `database-production` environment against secret-manager PostgreSQL URLs
-  before any production traffic deployment is allowed.
+  The API release path now signs `cloudflare_api_worker` evidence instead of a
+  Node container image: `npm run verify:cloudflare-api-worker`,
+  `npm run verify:cloudflare-hyperdrive-live`, and
+  `npm run deploy:cloudflare-api:dry-run` must produce the Worker contract,
+  Hyperdrive, and dry-run evidence before promotion. The protected Cloudflare
+  deployment job depends on `production-database-release-evidence`, which runs
+  from the `database-production` environment against secret-manager PostgreSQL
+  URLs before any production traffic deployment is allowed.
   Production releases must set `REQUIRE_ENTERPRISE_SIGNED_ARTIFACTS=true` and
   `ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH=work/enterprise-signed-artifacts-evidence.json`
   or another reviewed `work/*.json` evidence manifest covering API, web,

@@ -81,7 +81,7 @@ const describeProcessGroup =
   process.platform === "win32" ? describe.skip : describe;
 
 describeProcessGroup("enterprise smoke utility process lifecycle", () => {
-  it("stops the API launcher process group so server:once grandchildren cannot outlive completion gates", async () => {
+  it("stops the legacy API launcher process group so child processes cannot outlive completion gates", async () => {
     const child = spawn(
       process.execPath,
       [
