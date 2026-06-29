@@ -13800,6 +13800,17 @@ context compaction.
   `npm run test:unit` passed 3409/3409, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL compliance-policy read-model authority
+  verification from source-token evidence to executable authority behavior in
+  `ac14a66`. `enterprisePostgresReadModels.test.ts` now proves valid
+  operational compliance policies pass through PostgreSQL authority, while
+  empty policy sets, missing policy action, or malformed organization-unit
+  scopes fail closed instead of hydrating from base snapshot fallback policy
+  payloads. Verification before ledger logging: focused
+  `enterprisePostgresReadModels.test.ts` passed 181/181, full
+  `npm run test:unit` passed 3409/3409, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Promoted PostgreSQL roster read-model authority verification
   from source-token evidence to executable mapper behavior in `75b1fb5`.
   `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
