@@ -957,6 +957,7 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-security-scanner-cli`
 - `npm run verify:enterprise-signed-artifacts`
 - `npm run verify:enterprise-tabletop-incident-drill`
+- `npm run verify:enterprise-production-runbooks`
 - `npm run verify:enterprise-continuity-ledger`
 - `npm run smoke:cloudflare-edge-preview`
 - `npm run verify:cloudflare-deployment`

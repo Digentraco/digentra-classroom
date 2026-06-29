@@ -705,6 +705,15 @@ Production deployments must satisfy `.env.production.example`:
   results, SBOM/dependency evidence, `package-lock.json` digest, artifact provenance,
   GitHub Actions upload wiring, and the security review and incident drill
   checklist in `docs/enterprise-secops-provenance.md`.
+- `npm run verify:enterprise-production-runbooks` writes
+  `work/enterprise-production-runbooks-report.json` and validates
+  `docs/enterprise-production-runbooks.json` for production deploy, rollback,
+  managed PostgreSQL restore, incident response, secret rotation, AI provider
+  outage, and tenant isolation response runbooks. Each runbook must have
+  separated owner roles, current review dates, preflight commands, rollback
+  steps, stop conditions, evidence artifacts under `work/` or `docs/`, customer
+  communication policy, OWASP mappings, and no raw secrets, database URLs,
+  localhost references, or placeholders.
 - `npm run verify:enterprise-sast-sarif` writes
   `work/enterprise-sast-sarif-report.json` and
   `work/enterprise-sast-eslint.sarif`, validates SARIF 2.1.0, ESLint tool

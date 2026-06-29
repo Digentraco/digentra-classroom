@@ -352,6 +352,12 @@ const baseChecks = [
     title: "Enterprise tabletop incident drill and operational evidence"
   },
   {
+    command: ["run", "verify:enterprise-production-runbooks"],
+    name: "enterprise-production-runbooks",
+    required: true,
+    title: "Enterprise production deploy, rollback, restore, incident, secret rotation, AI outage, and tenant isolation runbooks"
+  },
+  {
     command: ["run", "verify:enterprise-production-config"],
     env: staticRuntimeContractEnv,
     name: "enterprise-production-config",

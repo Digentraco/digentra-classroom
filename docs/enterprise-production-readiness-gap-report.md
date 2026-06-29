@@ -108,8 +108,13 @@ These should be scheduled after the P0/P1 foundations are in place.
   gate validates hashed KMS key identity, rotation cadence, custodian MFA
   review, recovery ownership, separation of duties, break-glass review,
   digest-pinned source artifacts, and secret-free metadata.
-- Add formal production runbooks for deploy, rollback, restore, incident,
-  secret rotation, AI provider outage, and tenant isolation response.
+- Code-closed for formal production runbooks: `docs/enterprise-production-runbooks.json`
+  now defines deploy, rollback, managed PostgreSQL restore, incident response,
+  secret rotation, AI provider outage, and tenant isolation response runbooks,
+  and `verify:enterprise-production-runbooks` validates owner separation,
+  review cadence, preflight commands, rollback steps, stop conditions,
+  evidence artifacts, communication policy, OWASP mappings, and secret-free
+  metadata before production readiness can pass.
 
 ## Implementation Order
 

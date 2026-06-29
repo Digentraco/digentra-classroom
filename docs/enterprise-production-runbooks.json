@@ -1,0 +1,507 @@
+{
+  "schema": "digentra-enterprise-production-runbooks-v1",
+  "lastReviewedAt": "2026-06-29T12:00:00.000Z",
+  "nextReviewDueAt": "2026-09-27T12:00:00.000Z",
+  "changeControl": {
+    "approvalRequired": true,
+    "minimumApproverRoles": [
+      "engineering-owner",
+      "security-owner",
+      "operations-owner"
+    ],
+    "ticketPrefix": "RUNBOOK"
+  },
+  "runbooks": [
+    {
+      "id": "production-deploy",
+      "title": "Cloudflare Production Deployment",
+      "ownerRole": "operations-owner",
+      "backupOwnerRole": "engineering-owner",
+      "severity": "sev2",
+      "reviewCadenceDays": 90,
+      "lastReviewedAt": "2026-06-29T12:00:00.000Z",
+      "nextReviewDueAt": "2026-09-27T12:00:00.000Z",
+      "triggers": [
+        "Approved protected production release",
+        "Cloudflare Worker version promotion",
+        "Mobile or web runtime release requiring API promotion"
+      ],
+      "preflightChecks": [
+        {
+          "name": "protected-release-gate",
+          "command": "npm run verify:enterprise:production-release"
+        },
+        {
+          "name": "signed-artifacts",
+          "command": "npm run verify:enterprise-signed-artifacts"
+        },
+        {
+          "name": "database-release-evidence",
+          "command": "npm run verify:enterprise-database-promotion-evidence"
+        },
+        {
+          "name": "cloudflare-dry-run",
+          "command": "npm run deploy:cloudflare-api:dry-run"
+        }
+      ],
+      "steps": [
+        {
+          "name": "verify-current-env",
+          "command": "npm run verify:enterprise-production-config:env"
+        },
+        {
+          "name": "collect-live-edge",
+          "command": "npm run cloudflare:live-edge:evidence:collect"
+        },
+        {
+          "name": "verify-protected-deployment",
+          "command": "npm run verify:cloudflare-protected-deployment"
+        },
+        {
+          "name": "verify-runtime-e2e",
+          "command": "npm run verify:enterprise-runtime-e2e-evidence:env"
+        }
+      ],
+      "rollbackSteps": [
+        {
+          "name": "promote-previous-worker-version",
+          "command": "wrangler versions deploy --config wrangler.api.jsonc --env production <previous-worker-version-id>"
+        },
+        {
+          "name": "verify-post-rollback-edge",
+          "command": "npm run verify:cloudflare-live-edge-evidence:env"
+        }
+      ],
+      "stopConditions": [
+        "Protected release gate fails",
+        "Signed artifact attestation is absent",
+        "Database promotion evidence is stale",
+        "Cloudflare live edge evidence fails"
+      ],
+      "evidenceArtifacts": [
+        "work/enterprise-production-readiness-report.json",
+        "work/enterprise-signed-artifacts-report.json",
+        "work/cloudflare-protected-deployment-report.json",
+        "work/cloudflare-live-edge-evidence-report.json"
+      ],
+      "communicationPlan": {
+        "internalChannel": "incident-response",
+        "customerStatusPage": true,
+        "executiveUpdateRequired": true
+      },
+      "owaspMappings": [
+        "OWASP API1:2023 - Broken Object Level Authorization",
+        "OWASP CICD-SEC-1 - Insufficient Flow Control Mechanisms"
+      ]
+    },
+    {
+      "id": "production-rollback",
+      "title": "Protected Production Rollback",
+      "ownerRole": "operations-owner",
+      "backupOwnerRole": "security-owner",
+      "severity": "sev1",
+      "reviewCadenceDays": 90,
+      "lastReviewedAt": "2026-06-29T12:00:00.000Z",
+      "nextReviewDueAt": "2026-09-27T12:00:00.000Z",
+      "triggers": [
+        "Post-deploy error-rate threshold breach",
+        "Security control regression after promotion",
+        "Tenant-impacting production release incident"
+      ],
+      "preflightChecks": [
+        {
+          "name": "previous-version-known",
+          "command": "npm run verify:cloudflare-protected-deployment"
+        },
+        {
+          "name": "runtime-e2e-current",
+          "command": "npm run verify:enterprise-runtime-e2e-evidence:env"
+        },
+        {
+          "name": "live-edge-current",
+          "command": "npm run verify:cloudflare-live-edge-evidence:env"
+        }
+      ],
+      "steps": [
+        {
+          "name": "freeze-risky-flags",
+          "command": "npm run verify:enterprise-production-config:env"
+        },
+        {
+          "name": "deploy-previous-worker",
+          "command": "wrangler versions deploy --config wrangler.api.jsonc --env production <previous-worker-version-id>"
+        },
+        {
+          "name": "verify-rollback-evidence",
+          "command": "npm run verify:cloudflare-protected-deployment"
+        }
+      ],
+      "rollbackSteps": [
+        {
+          "name": "forward-fix-after-rollback",
+          "command": "npm run verify:enterprise:production-release"
+        }
+      ],
+      "stopConditions": [
+        "Previous Worker version id is missing",
+        "Database migration is not backward-compatible",
+        "Post-rollback smoke fails"
+      ],
+      "evidenceArtifacts": [
+        "work/cloudflare-protected-deployment-evidence.json",
+        "work/cloudflare-protected-deployment-report.json",
+        "work/enterprise-runtime-e2e-evidence-report.json"
+      ],
+      "communicationPlan": {
+        "internalChannel": "incident-response",
+        "customerStatusPage": true,
+        "executiveUpdateRequired": true
+      },
+      "owaspMappings": [
+        "OWASP A10:2025 - Mishandling of Exceptional Conditions",
+        "OWASP CICD-SEC-2 - Inadequate Identity and Access Management"
+      ]
+    },
+    {
+      "id": "database-restore",
+      "title": "Managed PostgreSQL Restore",
+      "ownerRole": "database-owner",
+      "backupOwnerRole": "security-owner",
+      "severity": "sev1",
+      "reviewCadenceDays": 90,
+      "lastReviewedAt": "2026-06-29T12:00:00.000Z",
+      "nextReviewDueAt": "2026-09-27T12:00:00.000Z",
+      "triggers": [
+        "Data corruption confirmed",
+        "Provider PITR restore requested",
+        "Encrypted logical backup restore drill failure"
+      ],
+      "preflightChecks": [
+        {
+          "name": "provider-recovery",
+          "command": "npm run verify:enterprise-database-provider-recovery-evidence"
+        },
+        {
+          "name": "backup-key-custody",
+          "command": "npm run verify:enterprise-backup-key-custody:env"
+        },
+        {
+          "name": "credential-isolation",
+          "command": "npm run verify:enterprise-database-credential-isolation-live-evidence:env"
+        }
+      ],
+      "steps": [
+        {
+          "name": "run-encrypted-restore-drill",
+          "command": "npm run db:restore-drill -- --require-encrypted-backup"
+        },
+        {
+          "name": "archive-operations-evidence",
+          "command": "npm run db:archive-ops-evidence"
+        },
+        {
+          "name": "verify-promotion-evidence",
+          "command": "npm run verify:enterprise-database-promotion-evidence"
+        }
+      ],
+      "rollbackSteps": [
+        {
+          "name": "restore-forward-only-migration-posture",
+          "command": "npm run db:verify:live"
+        }
+      ],
+      "stopConditions": [
+        "Backup key custody evidence is missing",
+        "Restore-admin credential is reused by runtime or backup role",
+        "RTO exceeds DATABASE_PITR_RTO_MINUTES"
+      ],
+      "evidenceArtifacts": [
+        "work/database-restore-drills/latest.manifest.json",
+        "work/enterprise-backup-key-custody-report.json",
+        "work/enterprise-database-provider-recovery-evidence-report.json",
+        "work/enterprise-database-promotion-evidence-report.json"
+      ],
+      "communicationPlan": {
+        "internalChannel": "incident-response",
+        "customerStatusPage": true,
+        "executiveUpdateRequired": true
+      },
+      "owaspMappings": [
+        "OWASP A04:2025 - Insecure Design",
+        "OWASP API3:2023 - Broken Object Property Level Authorization"
+      ]
+    },
+    {
+      "id": "incident-response",
+      "title": "Enterprise Incident Response",
+      "ownerRole": "security-owner",
+      "backupOwnerRole": "operations-owner",
+      "severity": "sev1",
+      "reviewCadenceDays": 90,
+      "lastReviewedAt": "2026-06-29T12:00:00.000Z",
+      "nextReviewDueAt": "2026-09-27T12:00:00.000Z",
+      "triggers": [
+        "SEV1 or SEV2 incident declared",
+        "Suspected tenant data exposure",
+        "Security alert with production impact"
+      ],
+      "preflightChecks": [
+        {
+          "name": "tabletop-current",
+          "command": "npm run verify:enterprise-tabletop-incident-drill"
+        },
+        {
+          "name": "audit-integrity",
+          "command": "npm run smoke:enterprise-audit"
+        },
+        {
+          "name": "secops-provenance",
+          "command": "npm run verify:enterprise-secops-provenance"
+        }
+      ],
+      "steps": [
+        {
+          "name": "open-incident-record",
+          "command": "npm run smoke:enterprise-incident"
+        },
+        {
+          "name": "collect-runtime-evidence",
+          "command": "npm run verify:enterprise-runtime-e2e-evidence:env"
+        },
+        {
+          "name": "verify-live-redaction",
+          "command": "npm run verify:enterprise-live-response-redaction:env"
+        }
+      ],
+      "rollbackSteps": [
+        {
+          "name": "execute-rollback-if-release-related",
+          "command": "npm run verify:cloudflare-protected-deployment"
+        }
+      ],
+      "stopConditions": [
+        "Incident owner is not assigned",
+        "Audit evidence cannot be sealed",
+        "Customer communication owner is absent"
+      ],
+      "evidenceArtifacts": [
+        "docs/enterprise-tabletop-incident-drill.json",
+        "work/enterprise-tabletop-incident-drill-report.json",
+        "work/enterprise-secops-provenance-report.json"
+      ],
+      "communicationPlan": {
+        "internalChannel": "incident-response",
+        "customerStatusPage": true,
+        "executiveUpdateRequired": true
+      },
+      "owaspMappings": [
+        "OWASP A09:2025 - Security Logging and Monitoring Failures",
+        "OWASP CICD-SEC-10 - Insufficient Logging and Visibility"
+      ]
+    },
+    {
+      "id": "secret-rotation",
+      "title": "Production Secret Rotation",
+      "ownerRole": "security-owner",
+      "backupOwnerRole": "engineering-owner",
+      "severity": "sev2",
+      "reviewCadenceDays": 90,
+      "lastReviewedAt": "2026-06-29T12:00:00.000Z",
+      "nextReviewDueAt": "2026-09-27T12:00:00.000Z",
+      "triggers": [
+        "Credential compromise suspected",
+        "Scheduled production secret rotation",
+        "Provider credential owner changed"
+      ],
+      "preflightChecks": [
+        {
+          "name": "production-config-env",
+          "command": "npm run verify:enterprise-production-config:env"
+        },
+        {
+          "name": "provider-credential-rotation",
+          "command": "npm run verify:enterprise-provider-credential-rotation"
+        },
+        {
+          "name": "backup-key-custody",
+          "command": "npm run verify:enterprise-backup-key-custody:env"
+        }
+      ],
+      "steps": [
+        {
+          "name": "rotate-provider-credentials",
+          "command": "npm run verify:enterprise-provider-credential-rotation"
+        },
+        {
+          "name": "verify-current-env-after-rotation",
+          "command": "npm run verify:enterprise-production-config:env"
+        },
+        {
+          "name": "verify-runtime-after-rotation",
+          "command": "npm run verify:enterprise-runtime-e2e-evidence:env"
+        }
+      ],
+      "rollbackSteps": [
+        {
+          "name": "disable-revoked-secret-refs",
+          "command": "npm run verify:enterprise-provider-credential-rotation"
+        }
+      ],
+      "stopConditions": [
+        "Rotated secret is not present in the protected environment",
+        "Credential resolver still accepts revoked secret reference",
+        "Runtime E2E evidence fails after rotation"
+      ],
+      "evidenceArtifacts": [
+        "work/enterprise-production-config-report.json",
+        "work/enterprise-backup-key-custody-report.json",
+        "work/enterprise-runtime-e2e-evidence-report.json"
+      ],
+      "communicationPlan": {
+        "internalChannel": "security-operations",
+        "customerStatusPage": false,
+        "executiveUpdateRequired": false
+      },
+      "owaspMappings": [
+        "OWASP A02:2025 - Cryptographic Failures",
+        "OWASP M1:2024 - Improper Credential Usage"
+      ]
+    },
+    {
+      "id": "ai-provider-outage",
+      "title": "AI Provider Outage",
+      "ownerRole": "ai-operations-owner",
+      "backupOwnerRole": "operations-owner",
+      "severity": "sev2",
+      "reviewCadenceDays": 90,
+      "lastReviewedAt": "2026-06-29T12:00:00.000Z",
+      "nextReviewDueAt": "2026-09-27T12:00:00.000Z",
+      "triggers": [
+        "Gemini text generation outage",
+        "OpenAI image generation outage",
+        "fal.ai media provider outage"
+      ],
+      "preflightChecks": [
+        {
+          "name": "provider-resilience",
+          "command": "npm run verify:enterprise-ai-provider-resilience"
+        },
+        {
+          "name": "ai-worker",
+          "command": "npm run verify:enterprise-ai-worker"
+        },
+        {
+          "name": "ai-observability",
+          "command": "npm run verify:enterprise-ai-provider-observability"
+        }
+      ],
+      "steps": [
+        {
+          "name": "verify-failover",
+          "command": "npm run verify:enterprise-ai-eval-failover"
+        },
+        {
+          "name": "verify-worker-queue",
+          "command": "npm run verify:enterprise-ai-worker"
+        },
+        {
+          "name": "archive-ai-ops-evidence",
+          "command": "npm run db:archive-ai-ops-evidence"
+        }
+      ],
+      "rollbackSteps": [
+        {
+          "name": "restore-provider-order",
+          "command": "npm run verify:enterprise-production-config:env"
+        }
+      ],
+      "stopConditions": [
+        "Fallback provider lacks approved model config",
+        "Budget ledger cannot reserve provider cost",
+        "Outbox dispatcher cannot sign downstream notifications"
+      ],
+      "evidenceArtifacts": [
+        "work/enterprise-ai-ops-evidence-archive-report.json",
+        "work/enterprise-runtime-e2e-evidence-report.json",
+        "work/enterprise-production-config-report.json"
+      ],
+      "communicationPlan": {
+        "internalChannel": "ai-operations",
+        "customerStatusPage": true,
+        "executiveUpdateRequired": false
+      },
+      "owaspMappings": [
+        "OWASP LLM10:2025 - Unbounded Consumption",
+        "OWASP API10:2023 - Unsafe Consumption of APIs"
+      ]
+    },
+    {
+      "id": "tenant-isolation-response",
+      "title": "Tenant Isolation Response",
+      "ownerRole": "security-owner",
+      "backupOwnerRole": "database-owner",
+      "severity": "sev1",
+      "reviewCadenceDays": 90,
+      "lastReviewedAt": "2026-06-29T12:00:00.000Z",
+      "nextReviewDueAt": "2026-09-27T12:00:00.000Z",
+      "triggers": [
+        "Suspected cross-tenant data exposure",
+        "RLS drift or policy regression detected",
+        "Object authorization failure in production"
+      ],
+      "preflightChecks": [
+        {
+          "name": "object-auth",
+          "command": "npm run verify:enterprise-object-auth"
+        },
+        {
+          "name": "route-auth",
+          "command": "npm run verify:enterprise-route-auth"
+        },
+        {
+          "name": "database-credential-isolation",
+          "command": "npm run verify:enterprise-database-credential-isolation-live-evidence:env"
+        }
+      ],
+      "steps": [
+        {
+          "name": "verify-session-authority",
+          "command": "npm run verify:enterprise-session-authority-live-evidence:env"
+        },
+        {
+          "name": "verify-live-redaction",
+          "command": "npm run verify:enterprise-live-response-redaction:env"
+        },
+        {
+          "name": "verify-audit-evidence",
+          "command": "npm run smoke:enterprise-audit"
+        }
+      ],
+      "rollbackSteps": [
+        {
+          "name": "disable-affected-worker-flags",
+          "command": "npm run verify:cloudflare-protected-deployment"
+        }
+      ],
+      "stopConditions": [
+        "Affected tenant scope is unknown",
+        "Session authority evidence is missing",
+        "RLS drift cannot be ruled out"
+      ],
+      "evidenceArtifacts": [
+        "work/enterprise-session-authority-live-evidence-report.json",
+        "work/enterprise-database-credential-isolation-evidence-report.json",
+        "work/enterprise-live-response-redaction-report.json"
+      ],
+      "communicationPlan": {
+        "internalChannel": "incident-response",
+        "customerStatusPage": true,
+        "executiveUpdateRequired": true
+      },
+      "owaspMappings": [
+        "OWASP A01:2025 - Broken Access Control",
+        "OWASP API1:2023 - Broken Object Level Authorization"
+      ]
+    }
+  ]
+}

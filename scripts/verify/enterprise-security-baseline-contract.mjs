@@ -111,6 +111,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-security-scanner-cli",
   "npm run verify:enterprise-signed-artifacts",
   "npm run verify:enterprise-tabletop-incident-drill",
+  "npm run verify:enterprise-production-runbooks",
   "npm run verify:enterprise-continuity-ledger",
   "npm run smoke:cloudflare-edge-preview",
   "npm run verify:cloudflare-deployment",
@@ -572,6 +573,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-tabletop-incident-drill",
     "node scripts/verify/enterprise-tabletop-incident-drill-contract.mjs"
+  ],
+  [
+    "verify:enterprise-production-runbooks",
+    "node scripts/verify/enterprise-production-runbooks-contract.mjs"
   ]
 ]);
 
@@ -1397,6 +1402,20 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-tabletop-incident-drill") &&
         readiness.includes("enterprise-tabletop-incident-drill")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-production-runbooks",
+    "Production readiness gate runs the formal production runbook catalog contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-production-runbooks") &&
+        readiness.includes("enterprise-production-runbooks") &&
+        readiness.includes("Enterprise production deploy, rollback, restore, incident, secret rotation, AI outage, and tenant isolation runbooks")
     ),
     {
       path: readinessPath

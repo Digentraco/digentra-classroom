@@ -100,6 +100,7 @@
     "verify:enterprise-security-scanner-cli": "node scripts/verify/enterprise-security-scanner-cli-contract.mjs",
     "verify:enterprise-signed-artifacts": "node scripts/verify/enterprise-signed-artifacts-contract.mjs",
     "verify:enterprise-tabletop-incident-drill": "node scripts/verify/enterprise-tabletop-incident-drill-contract.mjs",
+    "verify:enterprise-production-runbooks": "node scripts/verify/enterprise-production-runbooks-contract.mjs",
     "verify:enterprise-production-config": "node scripts/verify/enterprise-production-config-contract.mjs",
     "verify:enterprise-production-config:env": "node scripts/verify/enterprise-production-config-contract.mjs --current-env",
     "verify:enterprise-local-postgres-compose": "node scripts/verify/enterprise-local-postgres-compose-contract.mjs",

@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { validateTabletopIncidentDrillManifest } from "./enterprise-tabletop-incident-drill-contract.mjs";
+import { validateProductionRunbooksCatalog } from "./enterprise-production-runbooks-contract.mjs";
 import { validateSastSarifWorkflow } from "./enterprise-sast-sarif-contract.mjs";
 import { validateSignedArtifactWorkflow } from "./enterprise-signed-artifacts-contract.mjs";
 import { validateCloudflareProtectedDeploymentWorkflow } from "./cloudflare-protected-deployment-contract.mjs";
@@ -19,6 +20,7 @@ const baselinePath = path.join(rootDir, "docs", "enterprise-security-baseline.md
 const deploymentPath = path.join(rootDir, "docs", "enterprise-deployment.md");
 const secopsDocPath = path.join(rootDir, "docs", "enterprise-secops-provenance.md");
 const tabletopDrillPath = path.join(rootDir, "docs", "enterprise-tabletop-incident-drill.json");
+const productionRunbooksPath = path.join(rootDir, "docs", "enterprise-production-runbooks.json");
 const sastSarifVerifierPath = path.join(rootDir, "scripts", "verify", "enterprise-sast-sarif-contract.mjs");
 const signedArtifactsVerifierPath = path.join(
   rootDir,
@@ -529,7 +531,8 @@ async function main() {
     baseline,
     deployment,
     secopsDoc,
-    tabletopDrill
+    tabletopDrill,
+    productionRunbooks
   ] = await Promise.all([
     readText(packagePath),
     readText(packageLockPath),
@@ -538,7 +541,8 @@ async function main() {
     readText(baselinePath),
     readText(deploymentPath),
     readText(secopsDocPath),
-    readText(tabletopDrillPath)
+    readText(tabletopDrillPath),
+    readText(productionRunbooksPath)
   ]);
   const results = [];
 
@@ -551,6 +555,7 @@ async function main() {
     ["docs/enterprise-deployment.md", deployment],
     ["docs/enterprise-secops-provenance.md", secopsDoc],
     ["docs/enterprise-tabletop-incident-drill.json", tabletopDrill],
+    ["docs/enterprise-production-runbooks.json", productionRunbooks],
     ["scripts/verify/enterprise-sast-sarif-contract.mjs", await readText(sastSarifVerifierPath)],
     ["scripts/verify/enterprise-signed-artifacts-contract.mjs", await readText(signedArtifactsVerifierPath)],
     [
@@ -862,12 +867,43 @@ async function main() {
     }
   );
 
+  let productionRunbooksValidation = {
+    issues: ["production_runbooks_catalog_unreadable"],
+    status: "invalid"
+  };
+  if (productionRunbooks) {
+    try {
+      productionRunbooksValidation = validateProductionRunbooksCatalog(
+        JSON.parse(productionRunbooks)
+      );
+    } catch (error) {
+      productionRunbooksValidation = {
+        issues: [`production_runbooks_catalog_parse_failed:${error.message}`],
+        status: "invalid"
+      };
+    }
+  }
+
+  pushResult(
+    results,
+    "production-runbooks-operational-evidence",
+    "Production runbooks cover deploy, rollback, restore, incident, secrets, AI outage, and tenant isolation",
+    productionRunbooksValidation.status === "valid",
+    {
+      evidencePath: path.relative(rootDir, productionRunbooksPath),
+      issues: productionRunbooksValidation.issues,
+      requiredRunbookCount: productionRunbooksValidation.requiredRunbookCount,
+      runbookCount: productionRunbooksValidation.runbookCount
+    }
+  );
+
   const baselineMissing = missingTokens(baseline, [
     "npm run verify:enterprise-secops-provenance",
     "npm run verify:enterprise-sast-sarif",
     "npm run scan:security",
     "npm run verify:enterprise-signed-artifacts",
     "npm run verify:cloudflare-protected-deployment",
+    "npm run verify:enterprise-production-runbooks",
     "CI/CD SecOps provenance",
     "SAST/SARIF code scanning",
     "security scanner CLI",
@@ -896,6 +932,8 @@ async function main() {
     "npm run verify:enterprise-signed-artifacts",
     "npm run verify:cloudflare-protected-deployment",
     "npm run verify:enterprise-tabletop-incident-drill",
+    "npm run verify:enterprise-production-runbooks",
+    "npm run verify:enterprise-production-runbooks",
     "enterprise-secops-provenance-report.json",
     "enterprise-sast-sarif-report.json",
     "enterprise-sast-eslint.sarif",
@@ -908,6 +946,7 @@ async function main() {
     "ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH",
     "enterprise-secops-sbom.json",
     "enterprise-tabletop-incident-drill-report.json",
+    "enterprise-production-runbooks-report.json",
     "artifact provenance"
   ]);
 
@@ -952,6 +991,8 @@ async function main() {
     "work/enterprise-signed-artifacts-report.json",
     "work/cloudflare-protected-deployment-report.json",
     "docs/enterprise-tabletop-incident-drill.json",
+    "docs/enterprise-production-runbooks.json",
+    "work/enterprise-production-runbooks-report.json",
     "enterprise_incident",
     "database promotion evidence packet",
     "backup key custody evidence",
