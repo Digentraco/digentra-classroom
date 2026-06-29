@@ -8,6 +8,7 @@ import {
   mapAuditEntry,
   mapClassroom,
   mapEnterpriseUser,
+  mapIntegration,
   mapInvitation,
   mapResource,
   mapSession,
@@ -2546,24 +2547,86 @@ describe("PostgreSQL tenant and root-user hydration source authority", () => {
 });
 
 describe("PostgreSQL integration hydration source authority", () => {
-  it("does not use JSON integration fallback payloads in PostgreSQL integration hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
+  it("hydrates integrations from PostgreSQL row authority without config fallback payloads", () => {
+    const integration = mapIntegration(
+      {
+        id: "00000000-0000-4000-8000-000000000090",
+        external_key: "integration_pg_authority",
+        provider_key: "provider_pg_authority",
+        status: "connected",
+        config: {
+          description: "PostgreSQL LMS integration",
+          id: "stale_config_integration",
+          name: "Google Classroom",
+          status: "connected",
+          unexpectedSecret: "should-not-hydrate"
+        },
+        created_at: "2026-01-01T00:00:00.000Z",
+        updated_at: "2026-01-02T00:00:00.000Z"
+      } as never
     );
 
-    expect(source).not.toContain("baseIntegration");
-    expect(source).not.toContain("baseIntegrations");
-    expect(source).not.toContain("...config");
-    expect(source).toContain("function mapIntegration(row: IntegrationRow): LmsIntegration");
-    expect(source).toContain("const status = resolvePostgresIntegrationStatusAuthority(row.status)");
-    expect(source).toContain("resolvePostgresLmsIntegrationNameAuthority(config.name)");
-    expect(source).toContain(
-      "WHERE tenant_id = $1 AND integration_type = 'lms' AND deleted_at IS NULL"
+    expect(integration).toEqual({
+      id: "integration_pg_authority",
+      name: "Google Classroom",
+      status: "connected",
+      description: "PostgreSQL LMS integration"
+    });
+    expect(JSON.stringify(integration)).not.toContain("stale_config_integration");
+    expect(JSON.stringify(integration)).not.toContain("should-not-hydrate");
+
+    expect(() =>
+      mapIntegration(
+        {
+          id: "00000000-0000-4000-8000-000000000091",
+          external_key: "integration_status_conflict",
+          provider_key: "provider_pg_authority",
+          status: "connected",
+          config: {
+            description: "Status conflict LMS integration",
+            name: "Google Classroom",
+            status: "needs_attention"
+          },
+          created_at: "2026-01-01T00:00:00.000Z",
+          updated_at: "2026-01-02T00:00:00.000Z"
+        } as never
+      )
+    ).toThrow(
+      "PostgreSQL enterprise integration status authority conflicts with config"
     );
-    expect(source).toContain("integrations: integrationRows.map(mapIntegration)");
-    expect(source).toContain(
-      "PostgreSQL enterprise integration status authority conflicts with config for snapshot hydration."
+
+    expect(() =>
+      mapIntegration(
+        {
+          id: "00000000-0000-4000-8000-000000000092",
+          external_key: "integration_missing_name",
+          provider_key: "provider_pg_authority",
+          status: "connected",
+          config: {
+            description: "Missing name LMS integration"
+          },
+          created_at: "2026-01-01T00:00:00.000Z",
+          updated_at: "2026-01-02T00:00:00.000Z"
+        } as never
+      )
+    ).toThrow("PostgreSQL enterprise LMS integration name authority is required");
+
+    expect(() =>
+      mapIntegration(
+        {
+          id: "00000000-0000-4000-8000-000000000093",
+          external_key: "integration_missing_description",
+          provider_key: "provider_pg_authority",
+          status: "connected",
+          config: {
+            name: "Google Classroom"
+          },
+          created_at: "2026-01-01T00:00:00.000Z",
+          updated_at: "2026-01-02T00:00:00.000Z"
+        } as never
+      )
+    ).toThrow(
+      "PostgreSQL enterprise integration description authority is required"
     );
   });
 });

@@ -2445,7 +2445,7 @@ export function mapStudentSubmission(
   };
 }
 
-function mapIntegration(row: IntegrationRow): LmsIntegration {
+export function mapIntegration(row: IntegrationRow): LmsIntegration {
   const config = asRecord(row.config) as Partial<LmsIntegration>;
   const status = resolvePostgresIntegrationStatusAuthority(row.status);
   const configStatus = optionalString(config.status);
