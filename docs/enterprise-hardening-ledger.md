@@ -13577,3 +13577,18 @@ context compaction.
   `npm run test:unit` passed 3389/3389, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, `npm run verify:enterprise-security-baseline`,
   `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
+
+- 2026-06-29: Hardened the local PostgreSQL compose boundary in `9b79b28`.
+  `docker-compose.yml` is now explicitly local-only through the
+  `digentra-classroom-local` project name, `local-dev` profile,
+  `local-development-only` and `production: forbidden` labels, Postgres 18, and
+  `127.0.0.1:5432:5432` binding. `verify:enterprise-local-postgres-compose`
+  parses the compose file and fails if Postgres is exposed beyond localhost,
+  production database/provider secrets are added, app services are introduced,
+  dev-only labels/profile are removed, the local volume is changed, or the
+  Postgres major drifts. Verification before ledger logging:
+  `localPostgresComposeContract.test.ts` passed 5/5,
+  `npm run verify:enterprise-local-postgres-compose` passed 1/1, full
+  `npm run test:unit` passed 3394/3394, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
