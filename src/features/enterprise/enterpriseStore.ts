@@ -9,6 +9,7 @@ import {
   getRuntimeEnterpriseTenantAccountSelection,
   type EnterpriseTenantAccountSelection
 } from "./enterpriseTenantAccountPersistence";
+import type { EnterpriseSnapshotAuthority } from "./enterpriseRouteGuard";
 import {
   AiSafetyEvaluationSummary,
   ApprovalStatus,
@@ -131,6 +132,7 @@ import {
 
 export interface EnterpriseState {
   snapshot: EnterpriseSnapshot;
+  snapshotAuthority: EnterpriseSnapshotAuthority;
   auditLog: AuditLogEntry[];
   auditIntegrity?: AuditIntegrityReport;
   studentAssignments: Assignment[];
@@ -305,6 +307,7 @@ export interface EnterpriseState {
 
 export const useEnterpriseStore = create<EnterpriseState>((set, get) => ({
   snapshot: enterpriseSnapshot,
+  snapshotAuthority: "unverified",
   auditLog: [],
   auditIntegrity: undefined,
   studentAssignments: [],

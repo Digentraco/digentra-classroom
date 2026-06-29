@@ -121,6 +121,12 @@ const baseChecks = [
     title: "Access Control UI destructive-action review, recovery, and screenshot coverage"
   },
   {
+    command: ["run", "verify:enterprise-frontend-auth-gating"],
+    name: "enterprise-frontend-auth-gating",
+    required: true,
+    title: "Enterprise frontend verified-session route gating"
+  },
+  {
     command: ["run", "verify:enterprise-roster-management-ui"],
     name: "enterprise-roster-management-ui",
     required: true,

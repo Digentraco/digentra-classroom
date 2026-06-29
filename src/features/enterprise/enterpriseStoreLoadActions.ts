@@ -96,6 +96,7 @@ export function createEnterpriseStoreLoadActions(
           );
         set({
           snapshot,
+          snapshotAuthority: "verified",
           tenantAccountSelection: tenantAccountSelection ?? restoredTenantAccountSelection,
           mode: snapshot.user.mode,
           hasHydrated: true,
@@ -104,6 +105,7 @@ export function createEnterpriseStoreLoadActions(
       } catch (error) {
         set({
           error: errorMessage(error),
+          snapshotAuthority: "unverified",
           tenantAccountSelection: get().tenantAccountSelection,
           hasHydrated: true,
           isHydrating: false

@@ -68,6 +68,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-runtime-e2e-evidence",
   "npm run verify:enterprise-runtime-e2e-evidence:env",
   "npm run verify:enterprise-access-control-ui",
+  "npm run verify:enterprise-frontend-auth-gating",
   "npm run verify:enterprise-roster-management-ui",
   "npm run verify:enterprise-security-settings-ui",
   "npm run verify:enterprise-assignment-management-ui",
@@ -227,6 +228,8 @@ const docRequiredTokens = [
   "cost anomaly alerts",
   "model policy rollback",
   "Web frontend",
+  "Frontend verified-session route gating",
+  "protected enterprise routes render auth-required state",
   "Web HttpOnly session cookie boundary",
   "__Host-digentra-enterprise-session-token",
   "SameSite=Strict",
@@ -387,6 +390,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-access-control-ui",
     "node scripts/verify/enterprise-access-control-ui-contract.mjs"
+  ],
+  [
+    "verify:enterprise-frontend-auth-gating",
+    "node scripts/verify/enterprise-frontend-auth-gating-contract.mjs"
   ],
   [
     "verify:enterprise-roster-management-ui",
@@ -955,6 +962,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-access-control-ui") &&
         readiness.includes("enterprise-access-control-ui")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-frontend-auth-gating",
+    "Production readiness gate runs the frontend verified-session route gating contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-frontend-auth-gating") &&
+        readiness.includes("enterprise-frontend-auth-gating")
     ),
     {
       path: readinessPath

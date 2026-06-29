@@ -875,6 +875,7 @@ These commands are the current enterprise release gates:
   sign-off
 - `npm run smoke:enterprise-route-auth-boundary`
 - `npm run verify:enterprise-access-control-ui`
+- `npm run verify:enterprise-frontend-auth-gating`
 - `npm run verify:enterprise-roster-management-ui`
 - `npm run verify:enterprise-security-settings-ui`
 - `npm run verify:enterprise-assignment-management-ui`
@@ -966,6 +967,10 @@ These commands are the current enterprise release gates:
 - `DATABASE_URL=postgres://... npm run db:archive-ai-ops-evidence`
 - `DATABASE_URL=postgres://... npm run db:prune-idempotency -- --tenant-id=tenant_prod --dry-run`
 - `npm run verify:enterprise-production-config:env` against the actual loaded production environment before promotion
+
+Frontend verified-session route gating is a required web/mobile release
+boundary: protected enterprise routes render auth-required state until the
+store snapshot authority is verified by successful enterprise hydration.
 
 ## OWASP Baseline
 
