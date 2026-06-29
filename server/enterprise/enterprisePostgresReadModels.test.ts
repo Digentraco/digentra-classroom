@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import {
+  mapAccessReview,
   mapAssignment,
   mapClassroom,
   mapInvitation,
@@ -2054,18 +2055,87 @@ describe("PostgreSQL classroom hydration source authority", () => {
 });
 
 describe("PostgreSQL access-review hydration source authority", () => {
-  it("does not use empty reviewer fallback payloads in PostgreSQL access-review hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
+  it("hydrates access reviews from PostgreSQL reviewer authority without empty reviewer fallbacks", () => {
+    const accessReview = mapAccessReview(
+      {
+        id: "00000000-0000-4000-8000-000000000050",
+        external_key: "access_review_pg_authority",
+        reviewer_user_id: "00000000-0000-4000-8000-000000000051",
+        reviewer_external_key: "reviewer_pg_authority",
+        status: "open",
+        period_start: "2026-06-01T00:00:00.000Z",
+        period_end: "2026-06-30T00:00:00.000Z",
+        reviewer_name: "Reviewer PG Authority",
+        reviewer_roles: ["school_admin"],
+        total_staff_accounts: 12,
+        total_student_accounts: 280,
+        active_sessions: 18,
+        privileged_accounts: 4,
+        deprovisioned_accounts: 1,
+        findings: [
+          {
+            id: "finding_pg_authority",
+            severity: "medium",
+            title: "Dormant privileged account"
+          }
+        ],
+        resolved_finding_count: 0,
+        completion_note: null,
+        completed_at: null,
+        created_at: "2026-06-01T01:00:00.000Z"
+      } as never,
+      "tenant_northview"
     );
 
-    expect(source).not.toContain("reviewerId: row.reviewer_external_key ?? \"\"");
-    expect(source).toContain("reviewers.id::text AS reviewer_user_id");
-    expect(source).toContain(
-      "const accessReviewReviewerAuthority = resolvePostgresAccessReviewReviewerAuthority(row)"
-    );
-    expect(source).toContain("reviewerId: accessReviewReviewerAuthority");
+    expect(accessReview).toMatchObject({
+      id: "access_review_pg_authority",
+      tenantId: "tenant_northview",
+      status: "open",
+      periodStart: "2026-06-01T00:00:00.000Z",
+      periodEnd: "2026-06-30T00:00:00.000Z",
+      reviewerId: "reviewer_pg_authority",
+      reviewerName: "Reviewer PG Authority",
+      reviewerRoles: ["school_admin"],
+      totalStaffAccounts: 12,
+      totalStudentAccounts: 280,
+      activeSessions: 18,
+      privilegedAccounts: 4,
+      deprovisionedAccounts: 1,
+      resolvedFindingCount: 0
+    });
+    expect(accessReview.findings).toEqual([
+      {
+        id: "finding_pg_authority",
+        severity: "medium",
+        title: "Dormant privileged account"
+      }
+    ]);
+    expect(() =>
+      mapAccessReview(
+        {
+          id: "00000000-0000-4000-8000-000000000052",
+          external_key: "access_review_missing_reviewer",
+          reviewer_user_id: null,
+          reviewer_external_key: null,
+          status: "open",
+          period_start: "2026-06-01T00:00:00.000Z",
+          period_end: "2026-06-30T00:00:00.000Z",
+          reviewer_name: "Reviewer PG Authority",
+          reviewer_roles: ["school_admin"],
+          total_staff_accounts: 12,
+          total_student_accounts: 280,
+          active_sessions: 18,
+          privileged_accounts: 4,
+          deprovisioned_accounts: 1,
+          findings: [],
+          resolved_finding_count: null,
+          completion_note: null,
+          completed_at: null,
+          created_at: "2026-06-01T01:00:00.000Z"
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise access-review reviewer authority is required");
   });
 });
 

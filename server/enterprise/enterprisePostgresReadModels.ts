@@ -2065,7 +2065,7 @@ export function mapInvitation(row: InvitationRow, tenantExternalKey: string): En
   };
 }
 
-function mapAccessReview(row: AccessReviewRow, tenantExternalKey: string): AccessReview {
+export function mapAccessReview(row: AccessReviewRow, tenantExternalKey: string): AccessReview {
   const accessReviewReviewerAuthority = resolvePostgresAccessReviewReviewerAuthority(row);
 
   return {
