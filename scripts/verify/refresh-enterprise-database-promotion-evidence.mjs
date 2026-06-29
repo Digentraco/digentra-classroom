@@ -46,6 +46,16 @@ const refreshSteps = [
     name: "AI operations evidence archive"
   },
   {
+    args: ["run", "db:provider-recovery-evidence:write"],
+    command: "npm",
+    name: "database provider recovery evidence materialization"
+  },
+  {
+    args: ["run", "verify:enterprise-database-provider-recovery-evidence"],
+    command: "npm",
+    name: "database provider recovery evidence semantic gate"
+  },
+  {
     args: ["run", "verify:enterprise-database-promotion-evidence"],
     command: "npm",
     name: "promotion evidence semantic gate"

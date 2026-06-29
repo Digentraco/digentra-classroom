@@ -89,6 +89,8 @@ describe("database promotion evidence refresh runner", () => {
       "run db:restore-drill -- --require-encrypted-backup",
       "run db:archive-ops-evidence",
       "run db:archive-ai-ops-evidence",
+      "run db:provider-recovery-evidence:write",
+      "run verify:enterprise-database-provider-recovery-evidence",
       "run verify:enterprise-database-promotion-evidence"
     ]);
     expect(requiredDatabasePromotionEnvKeys).toEqual(
@@ -96,6 +98,7 @@ describe("database promotion evidence refresh runner", () => {
         "DATABASE_URL",
         "DATABASE_MIGRATION_URL",
         "DATABASE_BACKUP_ENCRYPTION_KEY",
+        "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON",
         "DATABASE_RESTORE_ADMIN_URL",
         "REQUIRE_DB_ROLE_DRILL",
         "DB_RUNTIME_ROLE"

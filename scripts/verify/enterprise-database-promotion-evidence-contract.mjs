@@ -31,6 +31,7 @@ const requiredFiles = [
   "scripts/lib/releaseProvenance.d.mts",
   "scripts/lib/databaseProviderRecoveryEvidence.mjs",
   "package.json",
+  "scripts/dev/run-with-env-file.mjs",
   "server/db/verifyEnterpriseDatabase.ts",
   "scripts/db/create-logical-backup.mjs",
   "scripts/db/run-logical-restore-drill.mjs",
@@ -38,6 +39,7 @@ const requiredFiles = [
   "scripts/db/archiveDatabaseOperationsEvidence.ts",
   "scripts/db/archiveAiOperationsEvidence.ts",
   "scripts/verify/enterprise-production-readiness.mjs",
+  "scripts/verify/refresh-enterprise-database-promotion-evidence.mjs",
   "scripts/verify/enterprise-database-provider-recovery-evidence-contract.mjs",
   "scripts/verify/enterprise-database-completion-contract.mjs",
   ".github/workflows/enterprise-readiness.yml",
@@ -151,6 +153,37 @@ const sourceContracts = [
           "provider-recovery-evidence-valid",
           "enterprise-database-provider-recovery-evidence-report.json",
           "buildReleaseProvenance"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/dev/run-with-env-file.mjs",
+    title: "Promotion evidence env runner fails fast when provider recovery evidence is missing",
+    checks: [
+      {
+        name: "database-promotion-env-runner-requires-provider-recovery-json",
+        tokens: [
+          "requiredDatabasePromotionEnvKeys",
+          "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON",
+          "Missing required environment keys for this command"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/verify/refresh-enterprise-database-promotion-evidence.mjs",
+    title: "Promotion evidence refresh materializes provider recovery proof before final approval",
+    checks: [
+      {
+        name: "database-promotion-refresh-provider-recovery-chain",
+        tokens: [
+          "db:provider-recovery-evidence:write",
+          "verify:enterprise-database-provider-recovery-evidence",
+          "verify:enterprise-database-promotion-evidence",
+          "requiredDatabasePromotionEnvKeys",
+          "database provider recovery evidence materialization",
+          "database provider recovery evidence semantic gate"
         ]
       }
     ]
