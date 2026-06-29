@@ -13957,3 +13957,21 @@ context compaction.
   `npm run verify:enterprise-database-completion` was intentionally not run in
   this local-safe slice because it can execute local PostgreSQL and UI E2E gates;
   no local or remote PostgreSQL database was touched.
+
+- 2026-06-30: Promoted distributed rate-limit verifier behavior planning in
+  `f2486ca`. `verify:enterprise-distributed-rate-limit` now exports the exact
+  behavior-test file plan and an import-safe evaluator, while
+  `enterpriseDistributedRateLimitContract.test.ts` injects a runner and proves
+  the verifier hands `rateLimit.test.ts`, `runtimeConfig.test.ts`, and
+  `enterpriseSessionTokens.test.ts` to executable Vitest coverage instead of
+  relying on test-name source-string contracts for signed-session quota scope,
+  spoofed header resistance, PostgreSQL shared counters, production
+  `RATE_LIMIT_STORE=postgres`, and session-token proof behavior. The verifier
+  report now includes `distributed-rate-limit-behavior-test-files` plus the real
+  `distributed-rate-limit-behavior-tests` execution result. Verification before
+  ledger logging: focused contract/rate-limit/runtime/session suite passed
+  28/28, `npm run verify:enterprise-distributed-rate-limit` passed 21/21 with
+  3 behavior files and 27 behavior tests, full `npm run test:unit` passed
+  3353/3353, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed. No local
+  or remote PostgreSQL database was touched.
