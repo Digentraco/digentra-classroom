@@ -1,7 +1,8 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { ZodError } from "zod";
 import {
+  createReportExportSchema,
+  createSsoSessionSchema,
   hardenAiSafetyReadinessSchema,
   reviewStudentSubmissionSchema,
   runIdentityProviderDirectorySyncSchema,
@@ -33,14 +34,44 @@ function expectUnrecognizedKey(
 }
 
 describe("enterprise API schema boundary contracts", () => {
-  it("keeps route object schemas on strict enterprise factories", () => {
-    const schemaSource = readFileSync(new URL("./enterpriseApiSchemas.ts", import.meta.url), "utf8");
-    const aiRouteSource = readFileSync(new URL("./enterpriseAiRoutes.ts", import.meta.url), "utf8");
+  it("keeps base, extended, and session schemas strict at runtime", () => {
+    expectUnrecognizedKey(
+      createReportExportSchema.safeParse({
+        format: "json",
+        reportType: "usage_summary",
+        tenantId: "tenant_other"
+      }),
+      "tenantId"
+    );
 
-    expect(schemaSource.match(/\bz\s*\.\s*object\s*\(/g)).toHaveLength(1);
-    expect(schemaSource).toContain("const enterpriseApiObject");
-    expect(aiRouteSource.match(/\bz\s*\.\s*object\s*\(/g)).toHaveLength(1);
-    expect(aiRouteSource).toContain("const strictAiRouteObject");
+    expectUnrecognizedKey(
+      createSsoSessionSchema.safeParse({
+        email: "teacher@school.example",
+        rawClaims: {
+          id_token: "raw-id-token"
+        }
+      }),
+      "rawClaims"
+    );
+
+    expect(
+      createReportExportSchema.safeParse({
+        format: "csv",
+        periodEnd: "2026-06-30T00:00:00.000Z",
+        periodStart: "2026-06-01T00:00:00.000Z",
+        reportType: "audit_activity"
+      })
+    ).toEqual(
+      expect.objectContaining({
+        data: {
+          format: "csv",
+          periodEnd: "2026-06-30T00:00:00.000Z",
+          periodStart: "2026-06-01T00:00:00.000Z",
+          reportType: "audit_activity"
+        },
+        success: true
+      })
+    );
   });
 
   it("rejects unknown top-level mutation fields instead of silently stripping them", () => {
