@@ -141,7 +141,8 @@ The first database-backed Worker migration slices are
 `POST /api/enterprise/reports/exports`, and
 `POST /api/enterprise/compliance/violations/:id/acknowledge`, and
 `POST /api/enterprise/customer-success/health-review`, and
-`POST /api/enterprise/security/sso-claims/evaluate`.
+`POST /api/enterprise/security/sso-claims/evaluate`, and
+`POST /api/enterprise/roster/sync-jobs/:id/run`.
 They use Hono plus `pg` against
 `env.HYPERDRIVE.connectionString`, open a per-request client, start a
 transaction, set PostgreSQL RLS context with
@@ -425,6 +426,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL=false`, and
 `ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL=false`, and
 `ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL=false`, and
+`ENABLE_WORKER_ROSTER_SYNC_JOB_RUN_WRITE_MODEL=false`, and
 `ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL=false`, and
 `ENABLE_WORKER_AI_BUDGET_READ_MODEL=false` are default production contracts.
 When a flag is enabled for local/staging parity or a reviewed
@@ -484,6 +486,26 @@ before commit. Snapshot hydration happens only after the write commits, and the
 Cloudflare API Worker route inventory gate now compares the canonical contract
 against real non-test `server/api/*.ts` Express declarations so remaining
 write-route counts cannot be hidden by stale contract metadata.
+
+The `POST /api/enterprise/roster/sync-jobs/:id/run` Worker write slice follows
+the same disabled-by-default production posture with
+`ENABLE_WORKER_ROSTER_SYNC_JOB_RUN_WRITE_MODEL=false`. When enabled for reviewed
+preview traffic, it rejects unsafe tenant-data Hyperdrive caching, missing
+tenant authority, invalid path ids, non-empty or malformed request bodies,
+missing PostgreSQL session authority, paused sync jobs, missing plan-usage
+authority, roster validation errors, capacity breaches, and entity/operational
+persistence failures before durable success. The Worker sets tenant RLS context
+inside one serializable transaction, locks the target `roster_sync_job`
+operational record with `FOR UPDATE`, reads organization units, staff,
+classrooms, students, active assignment counts, and `plan_usage_snapshot` from
+PostgreSQL, writes teacher/classroom/student rows only when the import is
+valid, writes digest-sealed roster import/run/job/issue/notification
+operational records, appends sealed `roster.import.*` and `roster.sync.run`
+audit evidence, and hydrates the canonical PostgreSQL snapshot only after
+commit. Validation ordering treats duplicate teacher emails and duplicate
+classroom names inside the same import as blocking errors rather than existing
+record warnings. The current local contract reports 6 remaining write routes
+after this migration.
 
 The `POST /api/enterprise/implementation/activate` Worker write slice follows
 the same disabled-by-default production posture with

@@ -49,17 +49,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 7,
-  movedRoutes: 134,
+  missingWriteRoutes: 6,
+  movedRoutes: 135,
   total: 141,
-  workerDeclarations: 138,
-  workerEffectiveRoutes: 141,
+  workerDeclarations: 139,
+  workerEffectiveRoutes: 142,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 66,
+    POST: 67,
     PUT: 3
   }
 };
@@ -147,6 +147,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/curriculum/standards",
   "POST /api/enterprise/organization-units",
   "POST /api/enterprise/roster/sync-jobs",
+  "POST /api/enterprise/roster/sync-jobs/:id/run",
   "POST /api/enterprise/students",
   "POST /api/enterprise/teacher-seats",
   "POST /api/enterprise/templates",
@@ -217,7 +218,6 @@ const expectedWorkerMissingWriteRoutes = [
   "POST /api/enterprise/auth/sso-session",
   "POST /api/enterprise/renewal/readiness-hardening",
   "POST /api/enterprise/roster/imports",
-  "POST /api/enterprise/roster/sync-jobs/:id/run",
   "POST /api/generate-resource"
 ];
 
@@ -560,6 +560,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL",
     "ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL",
+    "ENABLE_WORKER_ROSTER_SYNC_JOB_RUN_WRITE_MODEL",
     "ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL",
     "ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL",
     "ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL",
@@ -700,6 +701,7 @@ function checkWranglerApiConfig(config) {
     || productionVars.ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ROSTER_IMPORT_ISSUE_STATUS_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ROSTER_SYNC_JOB_WRITE_MODEL !== "false"
+    || productionVars.ENABLE_WORKER_ROSTER_SYNC_JOB_RUN_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_ADMIN_NOTIFICATION_STATUS_WRITE_MODEL !== "false"
     || productionVars.ENABLE_WORKER_CURRICULUM_COVERAGE_READ_MODEL !== "false"
     || productionVars.ENABLE_WORKER_PROGRESS_ANALYTICS_READ_MODEL !== "false"
@@ -1407,6 +1409,17 @@ function checkApiWorkerSource(source) {
     "worker_invitation_revoke_write_model_route_disabled",
     "invitation.revoked",
     "invitation_revoke_unavailable",
+    "ENABLE_WORKER_ROSTER_SYNC_JOB_RUN_WRITE_MODEL",
+    "rosterSyncJobRunOrganizationUnitsSql",
+    "rosterSyncJobRunStaffSql",
+    "rosterSyncJobRunClassroomsSql",
+    "rosterSyncJobRunStudentsSql",
+    "runRosterSyncJobInPostgres",
+    "worker_roster_sync_job_run_write_model_route_disabled",
+    "roster_sync_job_run_write_model_rollback_failed",
+    "roster_sync_job_run_unavailable",
+    "roster.import.applied",
+    "roster.sync.run",
     "ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL",
     "curriculumStandardForUpdateSql",
     "curriculumStandardDuplicateCodeForUpdateSql",
