@@ -13762,6 +13762,18 @@ context compaction.
   `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL integration read-model authority
+  verification from source-token evidence to executable mapper behavior in
+  `bab861b`. `enterprisePostgresReadModels.test.ts` now maps a PostgreSQL LMS
+  integration row and proves integration id/status/name/description hydrate
+  from PostgreSQL row plus validated config authority instead of config
+  fallback payloads. The same test proves unexpected config fields do not
+  hydrate, and status conflicts or missing name/description authority fail
+  closed. Verification before ledger logging: focused
+  `enterprisePostgresReadModels.test.ts` passed 180/180, full
+  `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Promoted PostgreSQL roster read-model authority verification
   from source-token evidence to executable mapper behavior in `75b1fb5`.
   `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
