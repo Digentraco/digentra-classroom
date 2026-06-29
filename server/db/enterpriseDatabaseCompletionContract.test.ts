@@ -1,21 +1,38 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import {
+  databaseCompletionChildTimeoutMs,
+  spawnSyncWithCompletionTimeout
+} from "../../scripts/verify/enterprise-database-completion-contract.mjs";
 
 describe("enterprise database completion contract", () => {
-  it("bounds every child process runner with a fail-fast timeout", () => {
-    const source = readFileSync(
-      new URL("../../scripts/verify/enterprise-database-completion-contract.mjs", import.meta.url),
-      "utf8"
+  it("bounds child process runners with an executable fail-fast timeout", () => {
+    expect(
+      databaseCompletionChildTimeoutMs({
+        ...process.env,
+        ENTERPRISE_DATABASE_COMPLETION_CHILD_TIMEOUT_MS: "45000"
+      })
+    ).toBe(45_000);
+    expect(
+      databaseCompletionChildTimeoutMs({
+        ...process.env,
+        ENTERPRISE_DATABASE_COMPLETION_CHILD_TIMEOUT_MS: "50"
+      })
+    ).toBe(20 * 60 * 1000);
+
+    const { result, timedOut, timeoutMs } = spawnSyncWithCompletionTimeout(
+      process.execPath,
+      ["-e", "setTimeout(() => {}, 1000)"],
+      {
+        encoding: "utf8",
+        env: process.env,
+        timeoutMsForTest: 50
+      }
     );
 
-    expect(source).toContain("databaseCompletionChildTimeoutMs");
-    expect(source).toContain("ENTERPRISE_DATABASE_COMPLETION_CHILD_TIMEOUT_MS");
-    expect(source).toContain("spawnSyncWithCompletionTimeout(command, args");
-    expect(source).toContain("timeout: timeoutMs");
-    expect(source).toContain("killSignal: \"SIGTERM\"");
-    expect(source).toContain("timedOut");
-    expect(source).toContain("pathToFileURL(process.argv[1]");
-    expect(source.match(/spawnSync\(/gu)).toHaveLength(1);
+    expect(timeoutMs).toBe(50);
+    expect(timedOut).toBe(true);
+    expect(result.signal).toBe("SIGTERM");
   });
 
   it("runs the web UI read-model smoke as executable completion evidence", () => {

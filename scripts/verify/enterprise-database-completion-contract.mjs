@@ -9406,10 +9406,14 @@ export function databaseCompletionChildTimeoutMs(env = process.env) {
   return Number.isInteger(parsed) && parsed >= 30_000 ? parsed : 20 * 60 * 1000;
 }
 
-function spawnSyncWithCompletionTimeout(command, args, options) {
-  const timeoutMs = databaseCompletionChildTimeoutMs(options.env);
+export function spawnSyncWithCompletionTimeout(command, args, options) {
+  const { timeoutMsForTest, ...spawnOptions } = options;
+  const timeoutMs =
+    process.env.VITEST && Number.isInteger(timeoutMsForTest) && timeoutMsForTest > 0
+      ? timeoutMsForTest
+      : databaseCompletionChildTimeoutMs(options.env);
   const result = spawnSync(command, args, {
-    ...options,
+    ...spawnOptions,
     killSignal: "SIGTERM",
     timeout: timeoutMs
   });
