@@ -4,6 +4,7 @@ import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterprise
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import {
   mapAssignment,
+  mapInvitation,
   mapResource,
   mapSession,
   mapStudentAccount,
@@ -1895,23 +1896,102 @@ describe("PostgreSQL session hydration source authority", () => {
 });
 
 describe("PostgreSQL invitation hydration source authority", () => {
-  it("does not use JSON invitation metadata fallback payloads in PostgreSQL invitation hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
+  it("hydrates invitations from PostgreSQL inviter authority without metadata fallbacks", () => {
+    const invitation = mapInvitation(
+      {
+        id: "00000000-0000-4000-8000-000000000030",
+        external_key: "invitation_pg_authority",
+        organization_unit_external_key: "ou_pg_authority",
+        invited_by_user_id: "00000000-0000-4000-8000-000000000031",
+        invited_by_external_key: "district_admin_pg_authority",
+        invited_by_name: "District Admin PG Authority",
+        accepted_by_external_key: "teacher_pg_authority",
+        email: "teacher.invited@example.edu",
+        name: "Teacher Invited",
+        roles: ["teacher"],
+        status: "pending",
+        token_preview: "tok_...preview",
+        expires_at: "2026-06-04T00:00:00.000Z",
+        accepted_at: null,
+        revoked_at: null,
+        metadata: {
+          invitedById: "inviter_stale_json",
+          invitedByName: "Unknown user",
+          revokedByName: "Stale Revoker"
+        },
+        created_at: "2026-06-01T00:00:00.000Z"
+      } as never,
+      "tenant_northview"
     );
 
-    expect(source).not.toContain("invitedById: row.invited_by_external_key ?? \"\"");
-    expect(source).not.toContain(
-      "invitedByName: stringFrom(metadata.invitedByName, \"Unknown user\")"
-    );
-    expect(source).toContain("invited_by.id::text AS invited_by_user_id");
-    expect(source).toContain("invited_by.name AS invited_by_name");
-    expect(source).toContain(
-      "const invitationInviterAuthority = resolvePostgresInvitationInviterAuthority(row)"
-    );
-    expect(source).toContain("invitedById: invitationInviterAuthority.id");
-    expect(source).toContain("invitedByName: invitationInviterAuthority.name");
+    expect(invitation).toMatchObject({
+      id: "invitation_pg_authority",
+      tenantId: "tenant_northview",
+      email: "teacher.invited@example.edu",
+      name: "Teacher Invited",
+      roles: ["teacher"],
+      organizationUnitId: "ou_pg_authority",
+      status: "pending",
+      tokenPreview: "tok_...preview",
+      invitedById: "district_admin_pg_authority",
+      invitedByName: "District Admin PG Authority",
+      createdAt: "2026-06-01T00:00:00.000Z",
+      expiresAt: "2026-06-04T00:00:00.000Z",
+      acceptedByUserId: "teacher_pg_authority",
+      revokedByName: "Stale Revoker"
+    });
+    expect(() =>
+      mapInvitation(
+        {
+          id: "00000000-0000-4000-8000-000000000032",
+          external_key: "invitation_missing_inviter",
+          organization_unit_external_key: "ou_pg_authority",
+          invited_by_user_id: null,
+          invited_by_external_key: null,
+          invited_by_name: "District Admin PG Authority",
+          accepted_by_external_key: null,
+          email: "teacher.invited@example.edu",
+          name: "Teacher Invited",
+          roles: ["teacher"],
+          status: "pending",
+          token_preview: "tok_...preview",
+          expires_at: "2026-06-04T00:00:00.000Z",
+          accepted_at: null,
+          revoked_at: null,
+          metadata: {
+            invitedById: "inviter_stale_json"
+          },
+          created_at: "2026-06-01T00:00:00.000Z"
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise invitation inviter authority is required");
+    expect(() =>
+      mapInvitation(
+        {
+          id: "00000000-0000-4000-8000-000000000033",
+          external_key: "invitation_missing_inviter_name",
+          organization_unit_external_key: "ou_pg_authority",
+          invited_by_user_id: "00000000-0000-4000-8000-000000000031",
+          invited_by_external_key: "district_admin_pg_authority",
+          invited_by_name: null,
+          accepted_by_external_key: null,
+          email: "teacher.invited@example.edu",
+          name: "Teacher Invited",
+          roles: ["teacher"],
+          status: "pending",
+          token_preview: "tok_...preview",
+          expires_at: "2026-06-04T00:00:00.000Z",
+          accepted_at: null,
+          revoked_at: null,
+          metadata: {
+            invitedByName: "Unknown user"
+          },
+          created_at: "2026-06-01T00:00:00.000Z"
+        } as never,
+        "tenant_northview"
+      )
+    ).toThrow("PostgreSQL enterprise invitation inviter name authority is required");
   });
 });
 

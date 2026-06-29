@@ -2041,7 +2041,7 @@ function mapClassroom(row: ClassroomRow, tenantExternalKey: string): ClassroomGr
   };
 }
 
-function mapInvitation(row: InvitationRow, tenantExternalKey: string): EnterpriseInvitation {
+export function mapInvitation(row: InvitationRow, tenantExternalKey: string): EnterpriseInvitation {
   const metadata = asRecord(row.metadata);
   const invitationInviterAuthority = resolvePostgresInvitationInviterAuthority(row);
 
