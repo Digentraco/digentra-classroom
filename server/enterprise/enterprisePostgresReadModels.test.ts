@@ -3,6 +3,10 @@ import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import {
+  OPERATIONAL_COLLECTION_DEFINITIONS,
+  OPERATIONAL_SINGLETON_DEFINITIONS
+} from "./enterprisePostgresOperationalRecords";
+import {
   mapAccessReview,
   mapAssignment,
   mapAuditEntry,
@@ -2966,48 +2970,82 @@ describe("PostgreSQL governance hydration source authority", () => {
     ).toThrow("PostgreSQL enterprise compliance policy authority is required");
   });
 
-  it("does not use JSON operational singleton fallback payloads in PostgreSQL hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
-    );
+  it("requires PostgreSQL operational singleton authority for every singleton read-model field", () => {
+    const singletonPatch = Object.fromEntries(
+      OPERATIONAL_SINGLETON_DEFINITIONS.map((definition) => [
+        definition.field,
+        { id: `${String(definition.field)}_pg_authority` }
+      ])
+    ) as Partial<typeof enterpriseSnapshot>;
 
-    expect(source).not.toContain("baseSnapshot.analytics");
-    expect(source).not.toContain("baseSnapshot.customerSuccessPlan");
-    expect(source).not.toContain("baseSnapshot.implementationSummary");
-    expect(source).not.toContain("baseSnapshot.launchReadiness");
-    expect(source).not.toContain("baseSnapshot.planUsage");
-    expect(source).not.toContain("baseSnapshot.tenantHealth");
-    expect(source).toContain(
-      "analytics: resolvePostgresOperationalSingletonAuthority<EnterpriseSnapshot[\"analytics\"]>"
-    );
-    expect(source).toContain(
-      "customerSuccessPlan:"
-    );
-    expect(source).toContain(
-      "resolvePostgresOperationalSingletonAuthority<EnterpriseSnapshot[\"customerSuccessPlan\"]>"
-    );
-    expect(source).toContain(
-      "resolvePostgresOperationalSingletonAuthority<EnterpriseSnapshot[\"tenantHealth\"]>"
-    );
+    for (const definition of OPERATIONAL_SINGLETON_DEFINITIONS) {
+      const authorityName = String(definition.field);
+
+      expect(
+        resolvePostgresOperationalSingletonAuthority<Record<string, unknown>>(
+          singletonPatch,
+          definition.field,
+          authorityName
+        )
+      ).toEqual({ id: `${authorityName}_pg_authority` });
+
+      expect(() =>
+        resolvePostgresOperationalSingletonAuthority(
+          {},
+          definition.field,
+          authorityName
+        )
+      ).toThrow(
+        `PostgreSQL enterprise ${authorityName} operational-record authority is required`
+      );
+
+      expect(() =>
+        resolvePostgresOperationalSingletonAuthority(
+          { [definition.field]: [] } as Partial<typeof enterpriseSnapshot>,
+          definition.field,
+          authorityName
+        )
+      ).toThrow(
+        `PostgreSQL enterprise ${authorityName} operational-record authority is required`
+      );
+    }
   });
 
-  it("does not spread the JSON base snapshot into PostgreSQL hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
-    );
+  it("requires PostgreSQL operational collection authority for every collection read-model field", () => {
+    const collectionPatch = Object.fromEntries(
+      OPERATIONAL_COLLECTION_DEFINITIONS.map((definition) => [
+        definition.field,
+        [{ id: `${String(definition.field)}_pg_authority` }]
+      ])
+    ) as Partial<typeof enterpriseSnapshot>;
 
-    expect(source).not.toContain("...baseSnapshot");
-    expect(source).not.toContain("...operationalSnapshotPatch");
-    expect(source).not.toContain("baseSnapshot.rolePermissions");
-    expect(source).toContain(
-      "const operationalCollections = resolvePostgresOperationalCollectionAuthorities("
-    );
-    expect(source).toContain("...operationalCollections");
-    expect(source).toContain(
-      "rolePermissions: resolvePostgresRolePermissionsAuthority("
-    );
+    const collections = resolvePostgresOperationalCollectionAuthorities(collectionPatch) as
+      Record<string, unknown>;
+
+    for (const definition of OPERATIONAL_COLLECTION_DEFINITIONS) {
+      const field = String(definition.field);
+
+      expect(collections[field]).toEqual([{ id: `${field}_pg_authority` }]);
+
+      const missingPatch = { ...collectionPatch } as Record<string, unknown>;
+      delete missingPatch[field];
+      expect(() =>
+        resolvePostgresOperationalCollectionAuthorities(
+          missingPatch as Partial<typeof enterpriseSnapshot>
+        )
+      ).toThrow(
+        `PostgreSQL enterprise ${field} operational-record collection authority is required`
+      );
+
+      expect(() =>
+        resolvePostgresOperationalCollectionAuthorities({
+          ...collectionPatch,
+          [field]: {}
+        } as Partial<typeof enterpriseSnapshot>)
+      ).toThrow(
+        `PostgreSQL enterprise ${field} operational-record collection authority is required`
+      );
+    }
   });
 });
 
