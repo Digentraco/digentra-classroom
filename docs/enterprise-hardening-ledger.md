@@ -13725,6 +13725,18 @@ context compaction.
   `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL audit read-model authority verification
+  from source-token evidence to executable mapper behavior in `7803bbe`.
+  `enterprisePostgresReadModels.test.ts` now maps a PostgreSQL audit row with
+  stale legacy actor/id metadata and proves PostgreSQL audit external key,
+  tenant key, actor authority, request/entity/hash fields, and safe scalar
+  metadata hydrate from row authority. The same test proves a missing
+  PostgreSQL actor name fails closed instead of reconstructing the actor from
+  metadata fallbacks. Verification before ledger logging: focused
+  `enterprisePostgresReadModels.test.ts` passed 180/180, full
+  `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Promoted PostgreSQL roster read-model authority verification
   from source-token evidence to executable mapper behavior in `75b1fb5`.
   `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
