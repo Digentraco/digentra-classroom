@@ -2470,7 +2470,7 @@ export function mapIntegration(row: IntegrationRow): LmsIntegration {
   };
 }
 
-function mapAiSafetyEvaluation(
+export function mapAiSafetyEvaluation(
   row: AiSafetyEvaluationRow,
   tenantExternalKey: string
 ): AiSafetyEvaluation {

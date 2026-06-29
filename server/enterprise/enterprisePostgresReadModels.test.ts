@@ -6,6 +6,7 @@ import {
   mapAccessReview,
   mapAssignment,
   mapAuditEntry,
+  mapAiSafetyEvaluation,
   mapClassroom,
   mapEnterpriseUser,
   mapIntegration,
@@ -2632,26 +2633,167 @@ describe("PostgreSQL integration hydration source authority", () => {
 });
 
 describe("PostgreSQL governance hydration source authority", () => {
-  it("does not use JSON AI-safety/policy fallback payloads in PostgreSQL governance hydration", () => {
+  it("hydrates AI safety evaluations from PostgreSQL requester and output authority", () => {
+    const evaluation = mapAiSafetyEvaluation(
+      {
+        id: "00000000-0000-4000-8000-000000000100",
+        external_key: "ai_eval_pg_authority",
+        requested_by_user_id: "00000000-0000-4000-8000-000000000101",
+        requested_by_external_key: "teacher_pg_authority",
+        requested_by_name: "Teacher PG Authority",
+        provider_key: "google",
+        model_id: "gemini-3.5-flash",
+        external_request_id: "external_request_pg_authority",
+        prompt_hash: "prompt_hash_pg_authority",
+        input: {
+          sourceTopic: "Input source fallback should not win"
+        },
+        output: {
+          flags: [
+            {
+              code: "privacy",
+              message: "Requires teacher review",
+              severity: "warning"
+            }
+          ],
+          generatedById: "stale_output_teacher",
+          generatedByName: "Stale Output Teacher",
+          gradeLevel: "Grade 8",
+          inputFingerprint: "output_fingerprint_pg_authority",
+          promptPolicyVersion: "policy-v2026.06",
+          resourceId: "resource_pg_authority",
+          resourceTitle: "PostgreSQL AI Safety Resource",
+          resourceType: "lesson",
+          riskLevel: "medium",
+          subject: "Mathematics",
+          sourceTopic: "PostgreSQL output source topic",
+          status: "needs_review",
+          teacherReviewRequired: true
+        },
+        metadata: {
+          aiSafetyEvaluationId: "stale_metadata_eval",
+          resourceId: "stale_metadata_resource",
+          resourceTitle: "Stale Metadata Resource"
+        },
+        created_at: "2026-01-01T00:00:00.000Z",
+        completed_at: "2026-01-02T00:00:00.000Z"
+      } as never,
+      "tenant_pg_authority"
+    );
+
+    expect(evaluation).toMatchObject({
+      id: "ai_eval_pg_authority",
+      tenantId: "tenant_pg_authority",
+      resourceId: "resource_pg_authority",
+      resourceTitle: "PostgreSQL AI Safety Resource",
+      resourceType: "lesson",
+      subject: "Mathematics",
+      gradeLevel: "Grade 8",
+      status: "needs_review",
+      riskLevel: "medium",
+      teacherReviewRequired: true,
+      checkedAt: "2026-01-02T00:00:00.000Z",
+      generatedById: "teacher_pg_authority",
+      generatedByName: "Teacher PG Authority",
+      modelProvider: "google",
+      promptPolicyVersion: "policy-v2026.06",
+      inputFingerprint: "output_fingerprint_pg_authority",
+      sourceTopic: "PostgreSQL output source topic"
+    });
+    expect(evaluation.flags).toEqual([
+      {
+        code: "privacy",
+        message: "Requires teacher review",
+        severity: "warning"
+      }
+    ]);
+    expect(JSON.stringify(evaluation)).not.toContain("stale_output_teacher");
+    expect(JSON.stringify(evaluation)).not.toContain("Stale Output Teacher");
+    expect(JSON.stringify(evaluation)).not.toContain("stale_metadata_resource");
+
+    expect(() =>
+      mapAiSafetyEvaluation(
+        {
+          id: "00000000-0000-4000-8000-000000000102",
+          external_key: "ai_eval_missing_requester_name",
+          requested_by_user_id: "00000000-0000-4000-8000-000000000101",
+          requested_by_external_key: "teacher_pg_authority",
+          requested_by_name: null,
+          provider_key: "google",
+          model_id: "gemini-3.5-flash",
+          external_request_id: "external_request_pg_authority",
+          prompt_hash: "prompt_hash_pg_authority",
+          input: {
+            sourceTopic: "PostgreSQL input topic"
+          },
+          output: {
+            flags: [],
+            gradeLevel: "Grade 8",
+            promptPolicyVersion: "policy-v2026.06",
+            resourceId: "resource_pg_authority",
+            resourceTitle: "PostgreSQL AI Safety Resource",
+            resourceType: "lesson",
+            riskLevel: "medium",
+            subject: "Mathematics",
+            sourceTopic: "PostgreSQL output source topic",
+            status: "needs_review",
+            teacherReviewRequired: true
+          },
+          metadata: {},
+          created_at: "2026-01-01T00:00:00.000Z",
+          completed_at: "2026-01-02T00:00:00.000Z"
+        } as never,
+        "tenant_pg_authority"
+      )
+    ).toThrow("PostgreSQL enterprise AI safety requester name authority is required");
+
+    expect(() =>
+      mapAiSafetyEvaluation(
+        {
+          id: "00000000-0000-4000-8000-000000000103",
+          external_key: "ai_eval_missing_resource",
+          requested_by_user_id: "00000000-0000-4000-8000-000000000101",
+          requested_by_external_key: "teacher_pg_authority",
+          requested_by_name: "Teacher PG Authority",
+          provider_key: "google",
+          model_id: "gemini-3.5-flash",
+          external_request_id: "external_request_pg_authority",
+          prompt_hash: "prompt_hash_pg_authority",
+          input: {
+            sourceTopic: "PostgreSQL input topic"
+          },
+          output: {
+            flags: [],
+            gradeLevel: "Grade 8",
+            promptPolicyVersion: "policy-v2026.06",
+            resourceTitle: "PostgreSQL AI Safety Resource",
+            resourceType: "lesson",
+            riskLevel: "medium",
+            subject: "Mathematics",
+            sourceTopic: "PostgreSQL output source topic",
+            status: "needs_review",
+            teacherReviewRequired: true
+          },
+          metadata: {
+            resourceId: "stale_metadata_resource"
+          },
+          created_at: "2026-01-01T00:00:00.000Z",
+          completed_at: "2026-01-02T00:00:00.000Z"
+        } as never,
+        "tenant_pg_authority"
+      )
+    ).toThrow("PostgreSQL enterprise AI safety resource authority is required");
+  });
+
+  it("does not use JSON policy fallback payloads in PostgreSQL governance hydration", () => {
     const source = readFileSync(
       new URL("./enterprisePostgresReadModels.ts", import.meta.url),
       "utf8"
     );
 
-    expect(source).not.toContain("baseEvaluation");
     expect(source).not.toContain("baseDecision");
-    expect(source).not.toContain("baseAiSafetyEvaluations");
     expect(source).not.toContain("basePolicyDecisions");
-    expect(source).not.toContain("...output");
     expect(source).not.toContain("...legacyDecision");
-    expect(source).not.toContain(
-      "row.external_key ?? metadata.aiSafetyEvaluationId ?? row.external_request_id ?? row.id"
-    );
-    expect(source).not.toContain("optionalString(row.requested_by_external_key) ??");
-    expect(source).not.toContain("optionalString(output.generatedById)");
-    expect(source).not.toContain("optionalString(output.generatedByName)");
-    expect(source).not.toContain("output.resourceId ?? metadata.resourceId");
-    expect(source).not.toContain("output.resourceTitle ?? metadata.resourceTitle");
     expect(source).not.toContain("row.external_key ?? context.legacyId ?? legacyDecision.id ?? row.id");
     expect(source).not.toContain("const legacyDecision = asRecord(context.legacyDecision)");
     expect(source).not.toContain("optionalString(legacyDecision.requestId)");
@@ -2662,18 +2804,7 @@ describe("PostgreSQL governance hydration source authority", () => {
     expect(source).toContain("optionalString(legacyDecisionContext.actorId)");
     expect(source).not.toContain("context.entityType ?? legacyDecision.entityType");
     expect(source).not.toContain("optionalString(legacyDecision.entityId)");
-    expect(source).toContain("mapAiSafetyEvaluation(row, tenantRow.external_key)");
     expect(source).toContain("mapPolicyDecision(row, tenantRow.external_key)");
-    expect(source).toContain("jobs.requested_by_user_id::text AS requested_by_user_id");
-    expect(source).toContain("const requesterAuthority = resolvePostgresAiSafetyRequesterAuthority(row)");
-    expect(source).toContain("generatedById: requesterAuthority.id");
-    expect(source).toContain("generatedByName: requesterAuthority.name");
-    expect(source).toContain("resourceId: resolvePostgresReferenceAuthority(");
-    expect(source).toContain("output.resourceId,");
-    expect(source).toContain("resourceTitle: resolvePostgresTextAuthority(");
-    expect(source).toContain("output.resourceTitle,");
-    expect(source).toContain("status: resolvePostgresAiSafetyStatusAuthority(output.status)");
-    expect(source).toContain("flags: resolvePostgresAiSafetyFlagsAuthority(output.flags)");
     expect(source).toContain("action: resolvePostgresPolicyActionAuthority(row.action)");
     expect(source).toContain("decisions.actor_user_id::text AS actor_user_id");
     expect(source).toContain(
