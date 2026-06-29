@@ -1,6 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { readFileSync } from "fs";
 import type { PoolClient } from "pg";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EnterpriseSnapshot } from "../../src/features/enterprise/types";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import {
@@ -9,11 +8,18 @@ import {
   assertOperationalSnapshotMirrorPayloads,
   buildEnterpriseOperationalSnapshotPatch,
   countOperationalRecords,
+  mirrorEnterpriseOperationalStateToPostgres,
   operationalRecordPayloadDigest,
   operationalRecordPayloadIntegrityVersion,
   syncEnterpriseOperationalRecordsSnapshotToPostgres,
   type OperationalRecordRow
 } from "./enterprisePostgresOperationalRecords";
+
+const mirrorGovernanceStateToPostgres = vi.hoisted(() => vi.fn(async () => undefined));
+
+vi.mock("./enterprisePostgresGovernanceWrites", () => ({
+  mirrorEnterpriseGovernanceStateToPostgres: mirrorGovernanceStateToPostgres
+}));
 
 function sealedOperationalRecord(row: Omit<OperationalRecordRow, "payload_integrity_version" | "payload_sha256">): OperationalRecordRow {
   return {
@@ -45,17 +51,29 @@ function createCapturingOperationalClient() {
   return { client, queries };
 }
 
-describe("enterprise operational PostgreSQL records", () => {
-  it("passes the active transaction client to nested governance and operational projections", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresOperationalRecords.ts", import.meta.url),
-      "utf8"
-    );
+function sqlIncludes(query: { sql: string }, fragment: string): boolean {
+  return query.sql.replace(/\s+/g, " ").includes(fragment.replace(/\s+/g, " "));
+}
 
-    expect(source).toContain("mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog, client)");
-    expect(source).toContain("syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot, client)");
-    expect(source).not.toContain("mirrorEnterpriseGovernanceStateToPostgres(snapshot, auditLog);");
-    expect(source).not.toContain("syncEnterpriseOperationalRecordsSnapshotToPostgres(snapshot);");
+beforeEach(() => {
+  mirrorGovernanceStateToPostgres.mockClear();
+});
+
+describe("enterprise operational PostgreSQL records", () => {
+  it("passes the active transaction client to nested governance and operational projections", async () => {
+    const snapshot = cloneSnapshot();
+    const { client, queries } = createCapturingOperationalClient();
+
+    await mirrorEnterpriseOperationalStateToPostgres(snapshot, [], client);
+
+    expect(mirrorGovernanceStateToPostgres).toHaveBeenCalledOnce();
+    expect(mirrorGovernanceStateToPostgres).toHaveBeenCalledWith(snapshot, [], client);
+    expect(queries.some((query) =>
+      sqlIncludes(query, "INSERT INTO enterprise_operational_records")
+    )).toBe(true);
+    expect(queries.some((query) =>
+      sqlIncludes(query, "SELECT set_config('app.tenant_id', $1, true)")
+    )).toBe(true);
   });
 
   it("counts operational collection and singleton records", () => {
