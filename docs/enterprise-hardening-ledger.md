@@ -13702,6 +13702,17 @@ context compaction.
   `npm run lint`, `npm audit --audit-level=moderate`, and `git diff --check`
   passed.
 
+- 2026-06-29: Promoted PostgreSQL classroom read-model authority verification
+  from source-token evidence to executable mapper behavior in `38ba473`.
+  `enterprisePostgresReadModels.test.ts` now maps a PostgreSQL classroom row
+  and proves PostgreSQL teacher authority wins for `teacherId` while
+  tenant/organization-unit classroom fields remain preserved. The same test
+  proves missing PostgreSQL teacher identity fails closed instead of hydrating
+  an empty teacher fallback. Verification before ledger logging: focused
+  `enterprisePostgresReadModels.test.ts` passed 180/180, full
+  `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Promoted PostgreSQL roster read-model authority verification
   from source-token evidence to executable mapper behavior in `75b1fb5`.
   `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
