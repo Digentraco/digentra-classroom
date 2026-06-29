@@ -13598,6 +13598,24 @@ context compaction.
   typecheck`, `npm run lint`, `npm audit --audit-level=moderate`, and `git diff
   --check` passed.
 
+- 2026-06-29: Promoted governance mirror evidence away from source-token checks
+  in `2ea72ef`. `server/enterprise/enterprisePostgresGovernanceWrites.test.ts`
+  no longer reads `enterprisePostgresGovernanceWrites.ts` source text to prove
+  integration soft-delete posture or nested identity/governance client wiring.
+  The suite now runs `syncEnterpriseGovernanceSnapshotToPostgres()` against a
+  captured client to prove missing integrations produce a soft-delete
+  `UPDATE enterprise_integrations ... SET deleted_at = now()` without hard
+  delete SQL, and runs `mirrorEnterpriseGovernanceStateToPostgres()` with a
+  mocked identity projector to prove the exact active client reaches identity
+  mirroring while governance writes tenant RLS context and integration rows
+  through the same client. This keeps C3 mirror wiring and H2/H4 governance
+  persistence evidence tied to executable behavior instead of symbol presence.
+  Verification before ledger logging: `npm exec -- vitest run
+  server/enterprise/enterprisePostgresGovernanceWrites.test.ts --reporter=dot`
+  passed 8/8, full `npm run test:unit` passed 3408/3408, `npm run typecheck`,
+  `npm run lint`, `npm audit --audit-level=moderate`, and `git diff --check`
+  passed.
+
 - 2026-06-29: Hardened formal production runbook evidence in `340eb2e`.
   Added `docs/enterprise-production-runbooks.json` with the
   `digentra-enterprise-production-runbooks-v1` schema for production deploy,
