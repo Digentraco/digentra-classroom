@@ -49,17 +49,17 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 2,
-  movedRoutes: 139,
+  missingWriteRoutes: 1,
+  movedRoutes: 140,
   total: 141,
-  workerDeclarations: 143,
-  workerEffectiveRoutes: 146,
+  workerDeclarations: 144,
+  workerEffectiveRoutes: 147,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 71,
+    POST: 72,
     PUT: 3
   }
 };
@@ -141,6 +141,7 @@ const expectedWorkerApiRoutes = [
   "POST /api/enterprise/implementation/launch-readiness-hardening",
   "POST /api/enterprise/implementation/launch-approval-hardening",
   "POST /api/enterprise/adoption/readiness-hardening",
+  "POST /api/enterprise/renewal/readiness-hardening",
   "POST /api/enterprise/implementation/launch-approval/work-orders",
   "POST /api/enterprise/reports/exports",
   "POST /api/enterprise/customer-success/health-review",
@@ -217,7 +218,6 @@ const expectedWorkerOnlyRoutes = [
 ];
 
 const expectedWorkerMissingWriteRoutes = [
-  "POST /api/enterprise/renewal/readiness-hardening",
   "POST /api/generate-resource"
 ];
 
@@ -547,6 +547,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_APPROVAL_HARDENING_WRITE_MODEL",
     "ENABLE_WORKER_ADOPTION_READINESS_HARDENING_WRITE_MODEL",
+    "ENABLE_WORKER_RENEWAL_READINESS_HARDENING_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_MONITOR_WRITE_MODEL",
     "ENABLE_WORKER_LAUNCH_WORK_ORDER_SLA_REVIEW_WRITE_MODEL",

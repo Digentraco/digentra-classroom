@@ -130,6 +130,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_ADOPTION_READINESS_HARDENING_WRITE_MODEL?: string;
+  ENABLE_WORKER_RENEWAL_READINESS_HARDENING_WRITE_MODEL?: string;
   ENABLE_WORKER_REPORT_EXPORT_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL?: string;
   ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL?: string;
@@ -314,6 +315,7 @@ type ApiWorkerConfig = {
   reviewTaskQueueReadModelEnabled: boolean;
   renewalEvidenceReadModelEnabled: boolean;
   adoptionReadinessHardeningWriteModelEnabled: boolean;
+  renewalReadinessHardeningWriteModelEnabled: boolean;
   reportExportCreateWriteModelEnabled: boolean;
   rolePermissionsWriteModelEnabled: boolean;
   securityPolicyWriteModelEnabled: boolean;
@@ -2180,6 +2182,21 @@ type WorkerAdoptionReadinessHardeningResult = {
   procurementReadiness: WorkerLaunchApprovalHardeningResult["procurementReadiness"];
   publishedAssignmentIds: string[];
   skippedAssignmentIds: string[];
+  trustEvidence: WorkerLaunchApprovalHardeningResult["trustEvidence"];
+};
+
+type WorkerRenewalReadinessHardeningInput = WorkerAdoptionReadinessHardeningInput & {
+  completeOpenWorkOrders?: boolean;
+  exportFormat?: EnterpriseReportFormat;
+};
+
+type WorkerRenewalReadinessHardeningResult = {
+  adoptionReadiness: WorkerAdoptionReadinessHardeningResult;
+  completedMilestoneIds: string[];
+  completedWorkOrderIds: string[];
+  procurementReadiness: WorkerLaunchApprovalHardeningResult["procurementReadiness"];
+  renewalEvidence: WorkerRenewalEvidencePacket;
+  reportExportIds: string[];
   trustEvidence: WorkerLaunchApprovalHardeningResult["trustEvidence"];
 };
 
@@ -10213,6 +10230,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       env.ENABLE_WORKER_ADOPTION_READINESS_HARDENING_WRITE_MODEL,
       false
     ),
+    renewalReadinessHardeningWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_RENEWAL_READINESS_HARDENING_WRITE_MODEL,
+      false
+    ),
     reportExportCreateWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_REPORT_EXPORT_CREATE_WRITE_MODEL,
       false
@@ -14093,6 +14114,119 @@ async function adoptionReadinessHardeningInputFromRequest(
     ...(typeof parsed.completeTeacherEnablement === "boolean"
       ? { completeTeacherEnablement: parsed.completeTeacherEnablement }
       : {}),
+    ...(integrationId ? { lmsIntegrationId: integrationId } : {}),
+    ...(note ? { note } : {}),
+    ...(typeof parsed.publishAssignments === "boolean"
+      ? { publishAssignments: parsed.publishAssignments }
+      : {}),
+    ...(typeof parsed.syncAssignmentsToLms === "boolean"
+      ? { syncAssignmentsToLms: parsed.syncAssignmentsToLms }
+      : {})
+  };
+}
+
+async function renewalReadinessHardeningInputFromRequest(
+  request: Request
+): Promise<WorkerRenewalReadinessHardeningInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) =>
+      key !== "note" &&
+      key !== "activateBilling" &&
+      key !== "acknowledgeWarnings" &&
+      key !== "acknowledgeCriticalRisks" &&
+      key !== "publishAssignments" &&
+      key !== "completeTeacherEnablement" &&
+      key !== "syncAssignmentsToLms" &&
+      key !== "lmsIntegrationId" &&
+      key !== "completeOpenWorkOrders" &&
+      key !== "exportFormat"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  assertNoOutboxSecretFields(
+    parsed,
+    () => new WorkerAuthorizationError(400, "invalid_request_body")
+  );
+
+  for (const key of [
+    "activateBilling",
+    "acknowledgeWarnings",
+    "acknowledgeCriticalRisks",
+    "publishAssignments",
+    "completeTeacherEnablement",
+    "syncAssignmentsToLms",
+    "completeOpenWorkOrders"
+  ]) {
+    if (parsed[key] !== undefined && typeof parsed[key] !== "boolean") {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+  }
+
+  if (
+    parsed.exportFormat !== undefined &&
+    parsed.exportFormat !== "json" &&
+    parsed.exportFormat !== "csv"
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const integrationId = nonEmptyString(parsed.lmsIntegrationId);
+
+  if (
+    parsed.lmsIntegrationId !== undefined &&
+    (!integrationId || !workerPathParamPattern.test(integrationId))
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const note = launchWorkOrderUpdateSafeText(parsed.note, 800);
+
+  return {
+    ...(typeof parsed.activateBilling === "boolean"
+      ? { activateBilling: parsed.activateBilling }
+      : {}),
+    ...(typeof parsed.acknowledgeCriticalRisks === "boolean"
+      ? { acknowledgeCriticalRisks: parsed.acknowledgeCriticalRisks }
+      : {}),
+    ...(typeof parsed.acknowledgeWarnings === "boolean"
+      ? { acknowledgeWarnings: parsed.acknowledgeWarnings }
+      : {}),
+    ...(typeof parsed.completeOpenWorkOrders === "boolean"
+      ? { completeOpenWorkOrders: parsed.completeOpenWorkOrders }
+      : {}),
+    ...(typeof parsed.completeTeacherEnablement === "boolean"
+      ? { completeTeacherEnablement: parsed.completeTeacherEnablement }
+      : {}),
+    ...(parsed.exportFormat ? { exportFormat: parsed.exportFormat as EnterpriseReportFormat } : {}),
     ...(integrationId ? { lmsIntegrationId: integrationId } : {}),
     ...(note ? { note } : {}),
     ...(typeof parsed.publishAssignments === "boolean"
@@ -50401,6 +50535,137 @@ async function hardenLaunchApprovalInPostgres(input: {
   }
 }
 
+async function hardenAdoptionReadinessInTransaction(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAdoptionReadinessHardeningInput;
+  requestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<WorkerAdoptionReadinessHardeningResult> {
+  const note = defaultWorkerAdoptionReadinessNote({
+    authority: input.authority,
+    requestBody: input.requestBody
+  });
+  const launchApproval = await hardenLaunchApprovalInTransaction({
+    authority: input.authority,
+    client: input.client,
+    now: input.now,
+    request: input.request,
+    requestBody: input.requestBody,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+  const completedMilestoneIds = await completeAdoptionReadinessMilestonesInTransaction({
+    authority: input.authority,
+    client: input.client,
+    note,
+    now: input.now,
+    request: input.request,
+    requestBody: input.requestBody,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+  const assignmentReadiness = await publishAdoptionReadinessAssignmentsInTransaction({
+    authority: input.authority,
+    client: input.client,
+    note,
+    now: input.now,
+    request: input.request,
+    requestBody: input.requestBody,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+  let lmsReadiness: WorkerLmsReadinessHardeningResult | undefined;
+
+  if (input.requestBody.syncAssignmentsToLms !== false) {
+    const shouldAttemptLmsReadiness = input.requestBody.lmsIntegrationId
+      ? true
+      : Boolean((await input.client.query(templateAssignmentConnectedLmsIntegrationSql, [
+          input.tenantUuid
+        ])).rows[0]);
+
+    if (shouldAttemptLmsReadiness) {
+      lmsReadiness = await hardenLmsReadinessInTransaction({
+        authority: input.authority,
+        client: input.client,
+        now: input.now,
+        request: input.request,
+        requestBody: {
+          completeChecklist: true,
+          ...(input.requestBody.lmsIntegrationId
+            ? { integrationId: input.requestBody.lmsIntegrationId }
+            : {}),
+          note,
+          retryFailedRuns: true,
+          syncDeliveredAssignments: true
+        },
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid: input.tenantUuid
+      });
+    }
+  }
+
+  const adoptionAuditEntry = await appendWorkerAuditLogEntry({
+    action: "adoption.readiness_hardened",
+    authority: input.authority,
+    client: input.client,
+    createdAt: input.now,
+    entityId: input.tenantExternalKey,
+    entityType: "enterprise",
+    metadata: adoptionReadinessHardenedAuditMetadata({
+      completedMilestoneIds,
+      lmsReadiness,
+      note,
+      publishedAssignmentIds: assignmentReadiness.publishedAssignmentIds,
+      skippedAssignmentIds: assignmentReadiness.skippedAssignmentIds
+    }),
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+  const tenantProfileResult = await input.client.query(launchEvidenceTenantProfileSql, [
+    input.tenantUuid
+  ]);
+  const tenantProfile = launchEvidenceTenantProfileFromRow(
+    tenantProfileResult.rows[0],
+    input.tenantExternalKey
+  );
+  const launchEvidence = await readWorkerLaunchEvidencePacketInTransaction({
+    auditEntries: [adoptionAuditEntry],
+    client: input.client,
+    generatedAt: input.now.toISOString(),
+    readiness: launchApproval.launchEvidence.launchReadiness,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantProfile,
+    tenantUuid: input.tenantUuid
+  });
+  const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+    authority: input.authority,
+    client: input.client,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+
+  return {
+    completedMilestoneIds,
+    launchApproval,
+    launchEvidence,
+    ...(lmsReadiness ? { lmsReadiness } : {}),
+    procurementReadiness: evidencePackets.procurementReadiness,
+    publishedAssignmentIds: assignmentReadiness.publishedAssignmentIds,
+    skippedAssignmentIds: assignmentReadiness.skippedAssignmentIds,
+    trustEvidence: evidencePackets.trustEvidence
+  };
+}
+
 async function hardenAdoptionReadinessInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -50582,6 +50847,813 @@ async function hardenAdoptionReadinessInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "adoption_readiness_hardening_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+function defaultWorkerRenewalReadinessNote(input: {
+  authority: WorkerSessionAuthority;
+  requestBody: WorkerRenewalReadinessHardeningInput;
+}): string {
+  return input.requestBody.note?.trim() ||
+    `Renewal evidence readiness hardened by ${input.authority.userName}.`;
+}
+
+function workerRenewalReportExportTypes(): EnterpriseReportType[] {
+  return [
+    "renewal_evidence",
+    "procurement_readiness",
+    "trust_evidence"
+  ];
+}
+
+async function createReportExportInTransaction(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerReportExportCreateInput;
+  requestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<WorkerReportExport> {
+  await assertWorkerPermission({
+    client: input.client,
+    permission: "reports.export",
+    roles: input.authority.roles,
+    tenantUuid: input.tenantUuid
+  });
+
+  const period = workerReportExportPeriod({
+    now: input.now,
+    requestBody: input.requestBody
+  });
+  const metrics = await readWorkerReportExportMetrics({
+    client: input.client,
+    periodEnd: period.periodEnd,
+    periodStart: period.periodStart,
+    reportType: input.requestBody.reportType,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+  const occurredAt = input.now.toISOString();
+  const reportExport = buildWorkerReportExport({
+    authority: input.authority,
+    id: generatedWorkerReportExportExternalKey(),
+    metrics,
+    now: occurredAt,
+    periodEnd: period.periodEnd,
+    periodStart: period.periodStart,
+    requestBody: input.requestBody,
+    tenantExternalKey: input.tenantExternalKey
+  });
+
+  await upsertWorkerOperationalRecord({
+    client: input.client,
+    record: workerReportExportRecordWrite({
+      occurredAt,
+      reportExport
+    }),
+    tenantUuid: input.tenantUuid
+  });
+  await appendWorkerAuditLogEntry({
+    action: "report.export.completed",
+    authority: input.authority,
+    client: input.client,
+    createdAt: input.now,
+    entityId: reportExport.id,
+    entityType: "report_export",
+    metadata: reportExportCompletedAuditMetadata(reportExport),
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+  await appendWorkerAuditLogEntry({
+    action: "report.export.requested",
+    authority: input.authority,
+    client: input.client,
+    createdAt: input.now,
+    entityId: reportExport.id,
+    entityType: "report_export",
+    metadata: reportExportRequestedAuditMetadata(reportExport),
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+
+  return reportExport;
+}
+
+async function reviewTenantHealthInTransaction(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<{
+  adminNotification?: WorkerAdminNotification;
+  tenantHealth: WorkerTenantHealthScore;
+}> {
+  await assertWorkerPermission({
+    client: input.client,
+    permission: "implementation.manage",
+    roles: input.authority.roles,
+    tenantUuid: input.tenantUuid
+  });
+
+  const tenantHealthResult = await input.client.query(tenantHealthForUpdateSql, [
+    input.tenantUuid
+  ]);
+  const existingRow = tenantHealthResult.rows[0] as UsageOperationalRecordRow | undefined;
+
+  if (!existingRow) {
+    throw new WorkerAuthorizationError(404, "tenant_health_not_found");
+  }
+
+  const existingHealth = await tenantHealthFromRowForUpdate(
+    existingRow,
+    input.tenantExternalKey
+  );
+  const nowIso = input.now.toISOString();
+  const reviewedHealth = applyWorkerTenantHealthReview({
+    actorName: input.authority.userName,
+    now: nowIso,
+    tenantHealth: existingHealth
+  });
+  const adminNotification = await workerTenantHealthReviewNotification({
+    now: nowIso,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantHealth: reviewedHealth
+  });
+
+  await upsertWorkerOperationalRecord({
+    client: input.client,
+    record: tenantHealthRecordWrite({
+      occurredAt: nowIso,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantHealth: reviewedHealth
+    }),
+    tenantUuid: input.tenantUuid
+  });
+
+  if (adminNotification) {
+    await upsertWorkerOperationalRecord({
+      client: input.client,
+      record: workerAdminNotificationRecordWrite({
+        notification: adminNotification,
+        occurredAt: nowIso
+      }),
+      tenantUuid: input.tenantUuid
+    });
+  }
+
+  await appendWorkerAuditLogEntry({
+    action: "tenant.health.reviewed",
+    authority: input.authority,
+    client: input.client,
+    createdAt: input.now,
+    entityId: input.tenantExternalKey,
+    entityType: "tenant_health",
+    metadata: tenantHealthReviewAuditMetadata(reviewedHealth),
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+
+  return {
+    ...(adminNotification ? { adminNotification } : {}),
+    tenantHealth: reviewedHealth
+  };
+}
+
+async function completeRenewalMilestoneInTransaction(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  note: string;
+  now: Date;
+  request: Request;
+  requestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<string[]> {
+  await assertWorkerPermission({
+    client: input.client,
+    permission: "implementation.manage",
+    roles: input.authority.roles,
+    tenantUuid: input.tenantUuid
+  });
+
+  const planResult = await input.client.query(customerSuccessPlanForUpdateSql, [
+    input.tenantUuid
+  ]);
+  const existingRow = planResult.rows[0] as UsageOperationalRecordRow | undefined;
+
+  if (!existingRow) {
+    throw new WorkerAuthorizationError(404, "customer_success_plan_not_found");
+  }
+
+  const existingPlan = await customerSuccessPlanFromRowForUpdate(
+    existingRow,
+    input.tenantExternalKey
+  );
+  const existingMilestone = existingPlan.milestones.find(
+    (milestone) => milestone.id === "success_renewal_packet"
+  );
+
+  if (!existingMilestone || existingMilestone.status === "completed") {
+    return [];
+  }
+
+  const nowIso = input.now.toISOString();
+  const updatedMilestone = applyWorkerCustomerSuccessMilestoneUpdate({
+    milestone: existingMilestone,
+    now: nowIso,
+    request: {
+      id: existingMilestone.id,
+      note: input.note,
+      status: "completed"
+    }
+  });
+  const updatedPlan: WorkerCustomerSuccessPlan = {
+    ...existingPlan,
+    milestones: existingPlan.milestones.map((milestone) =>
+      milestone.id === updatedMilestone.id ? updatedMilestone : milestone
+    ),
+    updatedAt: nowIso
+  };
+
+  await upsertWorkerOperationalRecord({
+    client: input.client,
+    record: customerSuccessMilestoneRecordWrite({
+      externalKey: existingRow.external_key,
+      occurredAt: nowIso,
+      plan: updatedPlan,
+      status: existingRow.status,
+      title: existingRow.title
+    }),
+    tenantUuid: input.tenantUuid
+  });
+  await appendWorkerAuditLogEntry({
+    action: "success.milestone.updated",
+    authority: input.authority,
+    client: input.client,
+    createdAt: input.now,
+    entityId: updatedMilestone.id,
+    entityType: "success_plan",
+    metadata: {
+      ...customerSuccessMilestoneUpdatedAuditMetadata({
+        previousMilestone: existingMilestone,
+        request: {
+          id: existingMilestone.id,
+          note: input.note,
+          status: "completed"
+        },
+        updatedMilestone
+      }),
+      hardening: true
+    },
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+
+  return [updatedMilestone.id];
+}
+
+async function completeRenewalOpenWorkOrdersInTransaction(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  note: string;
+  now: Date;
+  request: Request;
+  requestBody: WorkerRenewalReadinessHardeningInput;
+  requestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<string[]> {
+  if (input.requestBody.completeOpenWorkOrders === false) {
+    return [];
+  }
+
+  await assertWorkerPermission({
+    client: input.client,
+    permission: "implementation.manage",
+    roles: input.authority.roles,
+    tenantUuid: input.tenantUuid
+  });
+
+  const organizationUnitResult = await input.client.query(launchWorkOrderOrganizationUnitsSql, [
+    input.tenantUuid
+  ]);
+  const organizationUnits = organizationUnitResult.rows.map(workerOrganizationUnitFromRow);
+  const workOrderResult = await input.client.query(launchWorkOrderSlaReviewForUpdateSql, [
+    input.tenantUuid
+  ]);
+  const nowIso = input.now.toISOString();
+  const completedWorkOrderIds: string[] = [];
+
+  for (const row of workOrderResult.rows) {
+    const workOrderRow = row as LaunchWorkOrderRow & {
+      organization_unit_uuid?: string | null;
+    };
+    const workOrder = launchWorkOrderFromRow(
+      launchWorkOrderRowFromQueryRow(workOrderRow),
+      input.tenantExternalKey
+    );
+
+    if (
+      workOrder.status === "completed" ||
+      !isLaunchWorkOrderVisibleToAuthority({
+        authority: input.authority,
+        organizationUnits,
+        workOrder
+      })
+    ) {
+      continue;
+    }
+
+    const requestBody: WorkerLaunchWorkOrderUpdateInput = {
+      note: input.note,
+      status: "completed"
+    };
+    const organizationUnitUuid = await resolveLaunchWorkOrderOrganizationUnitUuid({
+      client: input.client,
+      existingOrganizationUnitUuid: workOrderRow.organization_unit_uuid,
+      organizationUnitId: workOrder.organizationUnitId,
+      tenantUuid: input.tenantUuid
+    });
+    const shouldResolvePolicyViolation = Boolean(workOrder.sourcePolicyViolationId);
+    let resolvedPolicyViolation: WorkerPolicyViolation | undefined;
+
+    if (shouldResolvePolicyViolation && workOrder.sourcePolicyViolationId) {
+      const violationResult = await input.client.query(policyViolationForStatusForUpdateSql, [
+        input.tenantUuid,
+        workOrder.sourcePolicyViolationId
+      ]);
+      const existingRow = violationResult.rows[0] as UsageOperationalRecordRow | undefined;
+      const linkedViolation = existingRow
+        ? await policyViolationFromRow(existingRow, input.tenantExternalKey)
+        : undefined;
+
+      if (!linkedViolation) {
+        throw new WorkerAuthorizationError(409, "launch_work_order_policy_violation_not_found");
+      }
+
+      if (linkedViolation.status !== "resolved") {
+        resolvedPolicyViolation = {
+          ...linkedViolation,
+          resolutionNote: `${input.note} Remediated through renewal readiness work order ${workOrder.id}.`,
+          resolvedAt: nowIso,
+          resolvedBy: input.authority.userName,
+          status: "resolved"
+        };
+      }
+    }
+
+    const updatedWorkOrder = applyWorkerLaunchWorkOrderUpdate({
+      authority: input.authority,
+      now: nowIso,
+      requestBody,
+      workOrder
+    });
+
+    await upsertWorkerOperationalRecord({
+      client: input.client,
+      organizationUnitUuid,
+      record: workerLaunchWorkOrderRecordWrite({
+        occurredAt: nowIso,
+        workOrder: updatedWorkOrder
+      }),
+      tenantUuid: input.tenantUuid
+    });
+
+    if (resolvedPolicyViolation) {
+      await upsertWorkerOperationalRecord({
+        client: input.client,
+        record: workerPolicyViolationRecordWrite({
+          occurredAt: nowIso,
+          violation: resolvedPolicyViolation
+        }),
+        tenantUuid: input.tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "policy.violation.resolved",
+        authority: input.authority,
+        client: input.client,
+        createdAt: input.now,
+        entityId: resolvedPolicyViolation.id,
+        entityType: "policy_violation",
+        metadata: {
+          resolutionNote: resolvedPolicyViolation.resolutionNote ?? null,
+          sourceWorkOrderId: workOrder.id,
+          status: "resolved"
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid: input.tenantUuid
+      });
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "launch.work_order.updated",
+      authority: input.authority,
+      client: input.client,
+      createdAt: input.now,
+      entityId: updatedWorkOrder.id,
+      entityType: "launch_work_order",
+      metadata: {
+        ...launchWorkOrderUpdatedAuditMetadata({
+          requestBody,
+          workOrder
+        }),
+        hardening: true
+      },
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid: input.tenantUuid
+    });
+    completedWorkOrderIds.push(updatedWorkOrder.id);
+  }
+
+  return completedWorkOrderIds;
+}
+
+async function readRenewalEvidenceInTransaction(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  generatedAt: Date;
+  periodEnd: string;
+  periodStart: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<WorkerRenewalEvidencePacket> {
+  await assertWorkerPermission({
+    client: input.client,
+    permission: "reports.export",
+    roles: input.authority.roles,
+    tenantUuid: input.tenantUuid
+  });
+
+  const periodValues = [input.tenantUuid, input.periodStart, input.periodEnd] as const;
+  const tenantProfileResult = await input.client.query(riskRegisterTenantProfileSql, [
+    input.tenantUuid
+  ]);
+  const launchPolicyResult = await input.client.query(launchOperationsPolicyReadModelSql, [
+    input.tenantUuid
+  ]);
+  const readinessResult = await input.client.query(implementationReadinessReadModelSql, [
+    input.tenantUuid
+  ]);
+  const analyticsResult = await input.client.query(analyticsReadModelSql, [input.tenantUuid]);
+  const planUsageResult = await input.client.query(usageReportPlanUsageSql, [input.tenantUuid]);
+  const auditCountResult = await input.client.query(usageReportAuditCountSql, periodValues);
+  const actionActivityResult = await input.client.query(
+    usageReportAuditActionActivitySql,
+    periodValues
+  );
+  const roleActivityResult = await input.client.query(
+    usageReportAuditRoleActivitySql,
+    periodValues
+  );
+  const recentAuditResult = await input.client.query(usageReportRecentAuditSql, periodValues);
+  const blockedPlanEventsCountResult = await input.client.query(
+    usageReportBlockedPlanEventsCountSql,
+    periodValues
+  );
+  const planLimitResult = await input.client.query(
+    usageReportRecentPlanLimitEventsSql,
+    periodValues
+  );
+  const openPolicyViolationsCountResult = await input.client.query(
+    usageReportOpenPolicyViolationsCountSql,
+    periodValues
+  );
+  const policyViolationResult = await input.client.query(
+    usageReportRecentPolicyViolationsSql,
+    periodValues
+  );
+  const operationalResult = await input.client.query(riskRegisterOperationalReadModelSql, [
+    input.tenantUuid,
+    [...renewalEvidenceOperationalRecordTypes]
+  ]);
+  const launchWorkOrderResult = await input.client.query(launchWorkOrderQueueReadModelSql, [
+    input.tenantUuid
+  ]);
+  const customerSuccessPlanResult = await input.client.query(renewalEvidenceCustomerSuccessPlanSql, [
+    input.tenantUuid
+  ]);
+  const auditIntegrityResult = await input.client.query(auditLogIntegrityReadModelSql, [
+    input.tenantUuid
+  ]);
+  const aiSafetyResult = await input.client.query(aiSafetyEvaluationsReadModelSql, [
+    input.tenantUuid
+  ]);
+  const operationalRows = await riskRegisterVerifiedOperationalRows(
+    operationalResult.rows,
+    input.tenantExternalKey
+  );
+  const readiness = await implementationReadinessFromRow(
+    readinessResult.rows[0]
+      ? implementationReadinessRowFromQueryRow(readinessResult.rows[0])
+      : undefined
+  );
+  const usageReport = await usageReportFromRows({
+    actionActivityRows: actionActivityResult.rows,
+    analyticsRow: analyticsResult.rows[0],
+    auditCountRow: auditCountResult.rows[0],
+    blockedPlanEventsCountRow: blockedPlanEventsCountResult.rows[0],
+    openPolicyViolationsCountRow: openPolicyViolationsCountResult.rows[0],
+    periodEnd: input.periodEnd,
+    periodStart: input.periodStart,
+    planLimitRows: planLimitResult.rows,
+    planUsageRow: planUsageResult.rows[0],
+    policyViolationRows: policyViolationResult.rows,
+    recentAuditRows: recentAuditResult.rows,
+    roleActivityRows: roleActivityResult.rows,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  const launchWorkOrders = launchWorkOrderResult.rows.map((row) =>
+    launchWorkOrderFromRow(row as LaunchWorkOrderRow, input.tenantExternalKey)
+  );
+  const policyViolations = await Promise.all(
+    operationalRows
+      .filter((row) => row.record_type === "policy_violation")
+      .map((row) => policyViolationFromRow(row, input.tenantExternalKey))
+  );
+  const auditLog = auditLogEntriesFromRows(
+    auditIntegrityResult.rows,
+    input.tenantExternalKey
+  );
+  const auditIntegrity = await buildAuditIntegrityReportFromRows(
+    auditIntegrityResult.rows,
+    input.tenantExternalKey
+  );
+  const tenantProfile = riskRegisterTenantProfileFromRow(
+    tenantProfileResult.rows[0],
+    input.tenantExternalKey
+  );
+  const riskRegister = await buildWorkerRiskRegister({
+    aiSafetyEvaluations: aiSafetyResult.rows.map((row) =>
+      aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
+    ),
+    generatedAt: input.generatedAt.toISOString(),
+    operationalRows,
+    policy: launchOperationsPolicyFromRow(launchPolicyResult.rows[0]),
+    tenantExternalKey: input.tenantExternalKey,
+    tenantProfile
+  });
+  const customerSuccessPlan = await customerSuccessPlanFromRow(
+    usageOperationalRecordRowFromQueryRow(
+      customerSuccessPlanResult.rows[0] ?? {},
+      "customer_success_plan"
+    ),
+    input.tenantExternalKey
+  );
+
+  return buildWorkerRenewalEvidencePacket({
+    auditIntegrity,
+    auditLog,
+    customerSuccessPlan,
+    generatedAt: input.generatedAt.toISOString(),
+    launchReadiness: readiness,
+    policyRemediationEvidence: buildWorkerPolicyRemediationEvidence(
+      policyViolations,
+      launchWorkOrders
+    ),
+    riskRegister,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantProfile,
+    usageReport
+  });
+}
+
+function renewalReadinessHardenedAuditMetadata(input: {
+  completedMilestoneIds: string[];
+  completedWorkOrderIds: string[];
+  exportFormat: EnterpriseReportFormat;
+  note: string;
+  reportExportIds: string[];
+}): Record<string, string | number> {
+  return {
+    completedMilestones: input.completedMilestoneIds.length,
+    completedWorkOrders: input.completedWorkOrderIds.length,
+    exportFormat: input.exportFormat,
+    note: input.note,
+    reportExports: input.reportExportIds.length
+  };
+}
+
+async function hardenRenewalReadinessInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerRenewalReadinessHardeningInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerRenewalReadinessHardeningResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    const note = defaultWorkerRenewalReadinessNote({
+      authority,
+      requestBody: input.requestBody
+    });
+    const exportFormat = input.requestBody.exportFormat ?? "json";
+    const adoptionReadiness = await hardenAdoptionReadinessInTransaction({
+      authority,
+      client,
+      now: input.now,
+      request: input.request,
+      requestBody: {
+        ...(typeof input.requestBody.acknowledgeCriticalRisks === "boolean"
+          ? { acknowledgeCriticalRisks: input.requestBody.acknowledgeCriticalRisks }
+          : {}),
+        ...(typeof input.requestBody.acknowledgeWarnings === "boolean"
+          ? { acknowledgeWarnings: input.requestBody.acknowledgeWarnings }
+          : {}),
+        ...(typeof input.requestBody.activateBilling === "boolean"
+          ? { activateBilling: input.requestBody.activateBilling }
+          : {}),
+        completeTeacherEnablement: input.requestBody.completeTeacherEnablement ?? true,
+        ...(input.requestBody.lmsIntegrationId
+          ? { lmsIntegrationId: input.requestBody.lmsIntegrationId }
+          : {}),
+        note,
+        publishAssignments: input.requestBody.publishAssignments ?? true,
+        ...(typeof input.requestBody.syncAssignmentsToLms === "boolean"
+          ? { syncAssignmentsToLms: input.requestBody.syncAssignmentsToLms }
+          : {})
+      },
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const completedWorkOrderIds = await completeRenewalOpenWorkOrdersInTransaction({
+      authority,
+      client,
+      note,
+      now: input.now,
+      request: input.request,
+      requestBody: input.requestBody,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const completedMilestoneIds = await completeRenewalMilestoneInTransaction({
+      authority,
+      client,
+      note,
+      now: input.now,
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await reviewTenantHealthInTransaction({
+      authority,
+      client,
+      now: input.now,
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    const reportExports: WorkerReportExport[] = [];
+
+    for (const reportType of workerRenewalReportExportTypes()) {
+      reportExports.push(await createReportExportInTransaction({
+        authority,
+        client,
+        now: input.now,
+        request: input.request,
+        requestBody: {
+          format: exportFormat,
+          reportType
+        },
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      }));
+    }
+
+    const reportExportIds = reportExports.map((reportExport) => reportExport.id);
+    await appendWorkerAuditLogEntry({
+      action: "renewal.readiness_hardened",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.tenantExternalKey,
+      entityType: "enterprise",
+      metadata: renewalReadinessHardenedAuditMetadata({
+        completedMilestoneIds,
+        completedWorkOrderIds,
+        exportFormat,
+        note,
+        reportExportIds
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    const renewalPeriod = workerReportExportPeriod({
+      now: input.now,
+      requestBody: {
+        format: exportFormat,
+        reportType: "renewal_evidence"
+      }
+    });
+    const renewalEvidence = await readRenewalEvidenceInTransaction({
+      authority,
+      client,
+      generatedAt: input.now,
+      periodEnd: renewalPeriod.periodEnd,
+      periodStart: renewalPeriod.periodStart,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+      authority,
+      client,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      adoptionReadiness,
+      completedMilestoneIds,
+      completedWorkOrderIds,
+      procurementReadiness: evidencePackets.procurementReadiness,
+      renewalEvidence,
+      reportExportIds,
+      trustEvidence: evidencePackets.trustEvidence
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "renewal_readiness_hardening_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "renewal_readiness_hardening_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -69569,6 +70641,110 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "adoption_readiness_hardening_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/renewal/readiness-hardening", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.renewalReadinessHardeningWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_renewal_readiness_hardening_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await renewalReadinessHardeningInputFromRequest(c.req.raw);
+      const result = await hardenRenewalReadinessInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          ...result,
+          snapshot
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "renewal_readiness_hardening_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "renewal_readiness_hardening_unavailable",
           requestId,
           success: false
         },

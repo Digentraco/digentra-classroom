@@ -32,6 +32,38 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-29: Migrated `POST /api/enterprise/renewal/readiness-hardening`
+  into the Cloudflare/Hono API Worker behind
+  `ENABLE_WORKER_RENEWAL_READINESS_HARDENING_WRITE_MODEL=false`. The route is
+  production-disabled by default in every `wrangler.api.jsonc` environment,
+  refuses tenant-data Hyperdrive query caching, requires tenant header plus
+  Hyperdrive binding, rejects oversized, non-JSON, unknown-field, malformed LMS
+  id, invalid export format, boolean drift, and secret-like payload fields before
+  PostgreSQL, and writes only through `env.HYPERDRIVE.connectionString`.
+
+  The Worker path validates the presented PostgreSQL session authority, sets
+  tenant RLS context inside one serializable PostgreSQL transaction, runs the
+  adoption-readiness hardening sub-flow with renewal defaults, completes open
+  launch work orders unless explicitly disabled, completes the
+  `success_renewal_packet` customer-success milestone, reviews tenant health,
+  creates renewal, procurement, and trust report exports, appends sealed
+  `renewal.readiness_hardened` evidence, builds the renewal evidence packet from
+  PostgreSQL read models, and commits before snapshot hydration. Report export,
+  work-order, milestone, tenant-health, audit, authorization, session-authority,
+  malformed-state, or evidence-read failures roll back without JSON fallback or
+  connection-string leakage. Route inventory after this slice: Express API 141
+  total (`GET` 44, write 97); Worker/Hono declarations 144 total; Worker
+  effective routes 147 total; Express-equivalent routes moved 140 total (`GET`
+  44, write 96); Express remaining 1 write route: `POST /api/generate-resource`.
+  Verification before docs logging: focused `npx vitest run
+  cloudflare/api-worker.test.ts --testNamePattern "renewal readiness"` passed
+  3/3; full `npx vitest run cloudflare/api-worker.test.ts` passed 882/882;
+  repo-wide `npm test` passed 398 files and 3337 tests; `npm run
+  verify:cloudflare-api-worker -- --json` passed 7/7 and reported
+  `missingWrites: 1`; `npm run typecheck -- --pretty false` passed; `npm run
+  lint -- --max-warnings=0` passed; `npm audit --audit-level=moderate` reported
+  0 vulnerabilities; and `git diff --check` passed.
+
 - 2026-06-29: Migrated `POST /api/enterprise/adoption/readiness-hardening`
   into the Cloudflare/Hono API Worker behind
   `ENABLE_WORKER_ADOPTION_READINESS_HARDENING_WRITE_MODEL=false`. The route is

@@ -74,6 +74,7 @@ const env = {
   ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_APPROVAL_HARDENING_WRITE_MODEL: "false",
   ENABLE_WORKER_ADOPTION_READINESS_HARDENING_WRITE_MODEL: "false",
+  ENABLE_WORKER_RENEWAL_READINESS_HARDENING_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL: "false",
   ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL: "false",
@@ -2189,6 +2190,21 @@ function adoptionReadinessHardeningPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_ADOPTION_READINESS_HARDENING_WRITE_MODEL: "true",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
+function renewalReadinessHardeningPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_RENEWAL_READINESS_HARDENING_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_RENEWAL_READINESS_HARDENING_WRITE_MODEL: "true",
     ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
     ...overrides
   } as ApiWorkerBindings;
@@ -5583,6 +5599,37 @@ function completedLaunchRemediationWorkOrderRow(): QueryResultRow {
     status: "completed",
     title: "Complete critical risk remediation evidence",
     updated_at: new Date("2026-06-25T13:45:00.000Z")
+  };
+}
+
+function openRenewalEvidenceWorkOrderRow(): QueryResultRow {
+  return {
+    ...snapshotLaunchWorkOrderOperationalRow({
+      externalKey: "launch_work_order_renewal_packet",
+      payload: {
+        category: "policy_remediation",
+        createdAt: "2026-06-25T09:15:00.000Z",
+        description: "Attach procurement and trust evidence to the renewal packet.",
+        dueAt: "2026-06-28T09:15:00.000Z",
+        id: "launch_work_order_renewal_packet",
+        organizationUnitId: "org_district_northview",
+        organizationUnitName: "Northview District",
+        ownerName: "Northview Admin",
+        ownerUserId: "user_admin",
+        priority: "high",
+        status: "open",
+        tenantId: "tenant_northview",
+        title: "Complete renewal evidence packet",
+        updatedAt: "2026-06-25T09:15:00.000Z"
+      },
+      status: "open"
+    }),
+    organization_unit_external_key: "org_district_northview",
+    organization_unit_name: "Northview District",
+    organization_unit_uuid: legacyIdToUuid(
+      "enterprise_organization_unit",
+      "org_district_northview"
+    )
   };
 }
 
@@ -42298,6 +42345,449 @@ describe("Cloudflare API Worker", () => {
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker renewal readiness hardening disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/renewal/readiness-hardening", {
+        body: JSON.stringify({
+          note: "Finalize renewal readiness."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_renewal_readiness_hardening_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("hardens Worker renewal readiness through one PostgreSQL transaction", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T21:00:00.000Z";
+    const activeTenantRow = {
+      billing_status: "active",
+      external_key: "tenant_northview",
+      name: "Northview District",
+      settings: {
+        billing: {
+          renewalAt: "2026-08-01T00:00:00.000Z"
+        },
+        securityPolicy: {
+          allowedEmailDomains: ["northview.edu"],
+          dataRetentionDays: 730,
+          defaultTemplateVisibility: "school",
+          legalHoldEnabled: false,
+          requireApprovalBeforeSharing: true
+        },
+        sso: {
+          enforcedForStaff: true,
+          provider: "google",
+          status: "connected"
+        }
+      },
+      status: "active"
+    };
+    const renewalPlan = customerSuccessPlanOperationalRow({
+      payload: {
+        goals: ["Launch safely", "Prepare renewal evidence"],
+        lifecycleStage: "renewal",
+        milestones: [
+          {
+            dueAt: "2026-06-30T00:00:00.000Z",
+            id: "success_launch_gate",
+            ownerRole: "owner",
+            status: "blocked",
+            title: "Launch gate",
+            updatedAt: "2026-06-25T10:00:00.000Z"
+          },
+          {
+            dueAt: "2026-07-05T00:00:00.000Z",
+            id: "success_teacher_enablement",
+            ownerRole: "school_admin",
+            status: "blocked",
+            title: "Teacher enablement",
+            updatedAt: "2026-06-25T10:00:00.000Z"
+          },
+          {
+            dueAt: "2026-07-15T00:00:00.000Z",
+            id: "success_renewal_packet",
+            ownerRole: "owner",
+            status: "blocked",
+            title: "Prepare renewal evidence packet",
+            updatedAt: "2026-06-25T10:00:00.000Z"
+          }
+        ],
+        ownerName: "Northview Success",
+        tenantId: "tenant_northview",
+        updatedAt: "2026-06-25T10:00:00.000Z"
+      }
+    });
+    const renewalEvidencePlan = sealedUsageOperationalRow({
+      externalKey: "customer_success_plan",
+      payload: {
+        goals: ["Renewal evidence ready"],
+        lifecycleStage: "renewal",
+        milestones: [
+          {
+            completedAt: now,
+            dueAt: "2026-07-15T00:00:00.000Z",
+            id: "success_renewal_packet",
+            ownerRole: "owner",
+            status: "completed",
+            title: "Prepare renewal evidence packet",
+            updatedAt: now
+          }
+        ],
+        ownerName: "Northview Success",
+        tenantId: "tenant_northview",
+        updatedAt: now
+      },
+      recordType: "customer_success_plan",
+      status: "active",
+      title: "Customer success plan"
+    });
+    const auditRow = sealedAuditRow({
+      action: "renewal.readiness_hardened",
+      createdAt: now,
+      entityId: "tenant_northview",
+      entityType: "enterprise",
+      externalKey: "audit_renewal_readiness_hardened",
+      previousHash: "GENESIS"
+    });
+    const writerClient = fakePostgresClient({
+      adoptionReadinessAssignmentRows: [adoptionReadinessAssignmentRow()],
+      aiSafetyEvaluationRows: [],
+      analyticsRows: [
+        sealedAnalyticsRow({
+          payload: snapshotAnalyticsPayload()
+        })
+      ],
+      auditLogRows: [auditRow],
+      customerSuccessPlanRows: [renewalPlan],
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: {
+            blockers: 0,
+            checks: [
+              {
+                blocking: true,
+                category: "tenant_setup",
+                evidence: "All required steps complete",
+                id: "required_checklist",
+                message: "Required implementation steps are complete.",
+                status: "passed",
+                title: "Required rollout checklist"
+              }
+            ],
+            completedRequiredSteps: 8,
+            generatedAt: "2026-06-25T12:00:00.000Z",
+            ready: true,
+            requiredSteps: 8,
+            tenantId: "tenant_northview",
+            warnings: 0
+          },
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      latestAuditHashRows: [{ hash: "previous_renewal_readiness_hash" }],
+      launchEvidenceOperationalRows: [],
+      launchEvidenceTenantProfileRows: [activeTenantRow],
+      launchReadinessChecklistRows: [snapshotImplementationChecklistOperationalRow()],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      launchWorkOrderRows: [
+        openRenewalEvidenceWorkOrderRow(),
+        completedLaunchRemediationWorkOrderRow()
+      ],
+      procurementAuditRows: [auditRow],
+      procurementIdentityCountRows: [
+        {
+          active_sessions: 3,
+          active_students: 420,
+          active_teachers: 20,
+          completed_access_reviews: 1,
+          deprovisioned_teachers: 0,
+          revoked_sessions: 1
+        }
+      ],
+      procurementOperationalRows: [],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      renewalEvidenceCustomerSuccessPlanRows: [renewalEvidencePlan],
+      renewalEvidenceOperationalRows: [],
+      riskRegisterTenantProfileRows: [activeTenantRow],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })],
+      templateAssignmentClassroomRows: [templateAssignmentClassroomRow()],
+      tenantHealthRows: [tenantHealthOperationalRow()],
+      tenantPlanRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          id: expectedTenantUuid,
+          plan: "school",
+          settings: {
+            billingEmail: "billing@northview.edu",
+            renewalAt: "2026-12-31T00:00:00.000Z",
+            seatLimit: 25,
+            studentLimit: 500
+          },
+          updated_at: new Date("2026-06-25T09:00:00.000Z")
+        }
+      ],
+      tenantSecurityPolicyRows: [
+        {
+          settings: {
+            securityPolicy: {
+              allowStudentSelfAccess: false,
+              allowedEmailDomains: ["northview.edu"],
+              dataRetentionDays: 730,
+              defaultTemplateVisibility: "school",
+              legalHoldEnabled: false,
+              requireApprovalBeforeSharing: true,
+              updatedAt: "2026-06-25T09:00:00.000Z"
+            }
+          }
+        }
+      ],
+      usageReportAuditActionActivityRows: [{ count: 1, label: "renewal.readiness_hardened" }],
+      usageReportAuditCountRows: [{ audit_events: 1 }],
+      usageReportAuditRoleActivityRows: [{ count: 1, label: "owner" }],
+      usageReportBlockedPlanEventsCountRows: [{ blocked_plan_events: 0 }],
+      usageReportPlanUsageRows: [snapshotPlanUsageOperationalRow()],
+      usageReportPolicyViolationCountRows: [{ open_policy_violations: 0 }],
+      usageReportRecentAuditRows: [auditRow]
+    });
+    const snapshotClient = fakePostgresClient(snapshotResponseRows(sessionProof));
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/renewal/readiness-hardening", {
+        body: JSON.stringify({
+          acknowledgeCriticalRisks: true,
+          acknowledgeWarnings: true,
+          exportFormat: "csv",
+          note: "Finalize renewal readiness evidence.",
+          syncAssignmentsToLms: false
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-renewal-readiness-hardening",
+          "X-Digentra-Request-Id": "req_renewal_readiness_hardening_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      renewalReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        adoptionReadiness: {
+          completedMilestoneIds: string[];
+          publishedAssignmentIds: string[];
+        };
+        completedMilestoneIds: string[];
+        completedWorkOrderIds: string[];
+        renewalEvidence: { tenantId: string };
+        reportExportIds: string[];
+        snapshot: { tenant: { id: string } };
+      };
+      success: boolean;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const auditActions = writerCalls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
+      .map((call) => call.values?.[5]);
+    const operationalRecordTypes = writerCalls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_operational_records"))
+      .map((call) => call.values?.[3]);
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.result.adoptionReadiness.completedMilestoneIds).toEqual([
+      "success_launch_gate",
+      "success_teacher_enablement"
+    ]);
+    expect(body.result.adoptionReadiness.publishedAssignmentIds).toEqual(["assignment_eco_001"]);
+    expect(body.result.completedMilestoneIds).toEqual(["success_renewal_packet"]);
+    expect(body.result.completedWorkOrderIds).toEqual(["launch_work_order_renewal_packet"]);
+    expect(body.result.reportExportIds).toHaveLength(3);
+    expect(body.result.renewalEvidence).toMatchObject({
+      tenantId: "tenant_northview"
+    });
+    expect(body.result.snapshot).toMatchObject({
+      tenant: {
+        id: "tenant_northview"
+      }
+    });
+    expect(writerCalls[0]).toEqual({
+      text: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+      values: undefined
+    });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerSql).toContain("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(writerSql.some((statement) =>
+      statement.includes("record_type = 'launch_work_order'") &&
+      statement.includes("FOR UPDATE OF records")
+    )).toBe(true);
+    expect(writerSql.some((statement) =>
+      statement.includes("INSERT INTO enterprise_resources")
+    )).toBe(true);
+    expect(operationalRecordTypes).toEqual(expect.arrayContaining([
+      "customer_success_plan",
+      "launch_work_order",
+      "report_export",
+      "tenant_health"
+    ]));
+    expect(operationalRecordTypes.filter((recordType) => recordType === "report_export")).toHaveLength(3);
+    expect(auditActions).toEqual(expect.arrayContaining([
+      "adoption.readiness_hardened",
+      "launch.work_order.updated",
+      "success.milestone.updated",
+      "tenant.health.reviewed",
+      "report.export.completed",
+      "report.export.requested",
+      "renewal.readiness_hardened"
+    ]));
+    expect(createPostgresClient).toHaveBeenCalledTimes(2);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker renewal readiness hardening when report export persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      adoptionReadinessAssignmentRows: [adoptionReadinessAssignmentRow()],
+      auditLogRows: [],
+      customerSuccessPlanRows: [customerSuccessPlanOperationalRow({
+        payload: {
+          goals: ["Renewal evidence ready"],
+          lifecycleStage: "renewal",
+          milestones: [
+            {
+              dueAt: "2026-07-15T00:00:00.000Z",
+              id: "success_renewal_packet",
+              ownerRole: "owner",
+              status: "blocked",
+              title: "Prepare renewal evidence packet",
+              updatedAt: "2026-06-25T10:00:00.000Z"
+            }
+          ],
+          ownerName: "Northview Success",
+          tenantId: "tenant_northview",
+          updatedAt: "2026-06-25T10:00:00.000Z"
+        }
+      })],
+      failReportExportCreateOperationalInsert: true,
+      latestAuditHashRows: [{ hash: "previous_renewal_readiness_failure_hash" }],
+      launchEvidenceOperationalRows: [],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {},
+          status: "active"
+        }
+      ],
+      launchReadinessChecklistRows: [snapshotImplementationChecklistOperationalRow()],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      launchWorkOrderRows: [completedLaunchRemediationWorkOrderRow()],
+      procurementAuditRows: [],
+      procurementIdentityCountRows: [
+        {
+          active_sessions: 1,
+          active_students: 100,
+          active_teachers: 8,
+          completed_access_reviews: 1,
+          deprovisioned_teachers: 0,
+          revoked_sessions: 0
+        }
+      ],
+      procurementOperationalRows: [],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })],
+      templateAssignmentClassroomRows: [templateAssignmentClassroomRow()],
+      tenantHealthRows: [tenantHealthOperationalRow()]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T21:05:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/renewal/readiness-hardening", {
+        body: JSON.stringify({
+          completeOpenWorkOrders: false,
+          publishAssignments: false,
+          syncAssignmentsToLms: false
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_renewal_readiness_hardening_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      renewalReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "renewal_readiness_hardening_unavailable",
+      requestId: "req_renewal_readiness_hardening_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) =>
+      statement.includes("INSERT INTO enterprise_operational_records") &&
+      statement.includes("record_type")
+    )).toBe(true);
     expect(createPostgresClient).toHaveBeenCalledTimes(1);
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
