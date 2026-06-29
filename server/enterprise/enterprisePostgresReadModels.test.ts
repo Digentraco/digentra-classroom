@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import {
+  mapResource,
   mapTemplate,
   resolvePostgresAccessReviewReviewerAuthority,
   resolvePostgresAiModelProviderAuthority,
@@ -1394,25 +1395,58 @@ describe("resolvePostgresStudentAccountStatusAuthority", () => {
 
 describe("PostgreSQL assignment hydration source authority", () => {
   it("does not use JSON resource content payloads over PostgreSQL resource authority", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
-    );
+    const resource = mapResource({
+      id: "00000000-0000-4000-8000-000000000001",
+      external_key: "resource_pg_authority",
+      title: "PostgreSQL Title Authority",
+      resource_type: "quiz",
+      subject: "science",
+      grade_level: "Grade 6",
+      input: {
+        gradeLevel: "Grade stale input",
+        resourceType: "worksheet",
+        subject: "history",
+        topic: "Input topic"
+      },
+      content: {
+        createdAt: "2099-01-01T00:00:00.000Z",
+        gradeLevel: "Grade stale content",
+        id: "resource_stale_content",
+        resourceType: "worksheet",
+        subject: "history",
+        title: "Stale Content Title",
+        sections: [
+          {
+            heading: "Trusted content body remains allowed."
+          }
+        ]
+      },
+      governance: {
+        status: "cleared"
+      },
+      created_at: "2026-06-01T00:00:00.000Z",
+      updated_at: "2026-06-02T00:00:00.000Z"
+    } as never);
 
-    expect(source).not.toContain("subject: stringFrom(content.subject, row.subject)");
-    expect(source).not.toContain("resourceType: stringFrom(content.resourceType, row.resource_type)");
-    expect(source).not.toContain("createdAt: stringFrom(content.createdAt, isoFrom(row.created_at))");
-    expect(source).not.toContain("resourceType: stringFrom(input.resourceType, row.resource_type)");
-    expect(source).not.toContain("subject: stringFrom(input.subject, row.subject)");
-    expect(source).not.toContain("id: row.external_key ?? stringFrom(content.id, row.id)");
-    expect(source).toContain("const resourceSubjectAuthority = resolvePostgresResourceSubjectAuthority(row.subject)");
-    expect(source).toContain("const resourceTypeAuthority = resolvePostgresResourceTypeAuthority(row.resource_type)");
-    expect(source).toContain("id: row.external_key ?? row.id");
-    expect(source).toContain("title: resourceTitleAuthority");
-    expect(source).toContain("gradeLevel: resourceGradeLevelAuthority");
-    expect(source).toContain("subject: resourceSubjectAuthority");
-    expect(source).toContain("resourceType: resourceTypeAuthority");
-    expect(source).toContain("createdAt: resourceCreatedAtAuthority");
+    expect(resource).toMatchObject({
+      id: "resource_pg_authority",
+      title: "PostgreSQL Title Authority",
+      gradeLevel: "Grade 6",
+      subject: "science",
+      resourceType: "quiz",
+      createdAt: "2026-06-01T00:00:00.000Z",
+      input: expect.objectContaining({
+        gradeLevel: "Grade 6",
+        resourceType: "quiz",
+        subject: "science",
+        topic: "Input topic"
+      })
+    });
+    expect(resource.sections).toEqual([
+      {
+        heading: "Trusted content body remains allowed."
+      }
+    ]);
   });
 
   it("does not spread JSON assignment fallback payloads into PostgreSQL assignment hydration", () => {

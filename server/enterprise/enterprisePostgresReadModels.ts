@@ -2113,7 +2113,7 @@ function fallbackResourceInput(
   };
 }
 
-function mapResource(row: ResourceRow): GeneratedResource {
+export function mapResource(row: ResourceRow): GeneratedResource {
   const content = asRecord(row.content) as Partial<GeneratedResource>;
   const input = {
     ...asRecord(row.input),
