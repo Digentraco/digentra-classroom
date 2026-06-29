@@ -129,6 +129,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL?: string;
   ENABLE_WORKER_REVIEW_TASK_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL?: string;
+  ENABLE_WORKER_ADOPTION_READINESS_HARDENING_WRITE_MODEL?: string;
   ENABLE_WORKER_REPORT_EXPORT_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_ROLE_PERMISSIONS_WRITE_MODEL?: string;
   ENABLE_WORKER_SECURITY_POLICY_WRITE_MODEL?: string;
@@ -312,6 +313,7 @@ type ApiWorkerConfig = {
   ssoClaimsEvaluationWriteModelEnabled: boolean;
   reviewTaskQueueReadModelEnabled: boolean;
   renewalEvidenceReadModelEnabled: boolean;
+  adoptionReadinessHardeningWriteModelEnabled: boolean;
   reportExportCreateWriteModelEnabled: boolean;
   rolePermissionsWriteModelEnabled: boolean;
   securityPolicyWriteModelEnabled: boolean;
@@ -2161,6 +2163,24 @@ type WorkerLaunchApprovalHardeningResult = WorkerLaunchReadinessHardeningResult 
   launchEvidence: WorkerLaunchEvidencePacket;
   ownerSignedOff: boolean;
   tenantActivated: boolean;
+};
+
+type WorkerAdoptionReadinessHardeningInput = WorkerLaunchApprovalHardeningInput & {
+  completeTeacherEnablement?: boolean;
+  lmsIntegrationId?: string;
+  publishAssignments?: boolean;
+  syncAssignmentsToLms?: boolean;
+};
+
+type WorkerAdoptionReadinessHardeningResult = {
+  completedMilestoneIds: string[];
+  launchApproval: WorkerLaunchApprovalHardeningResult;
+  launchEvidence: WorkerLaunchEvidencePacket;
+  lmsReadiness?: WorkerLmsReadinessHardeningResult;
+  procurementReadiness: WorkerLaunchApprovalHardeningResult["procurementReadiness"];
+  publishedAssignmentIds: string[];
+  skippedAssignmentIds: string[];
+  trustEvidence: WorkerLaunchApprovalHardeningResult["trustEvidence"];
 };
 
 type WorkerLaunchApprovalWorkOrdersInput = {
@@ -9256,6 +9276,55 @@ WHERE tenant_id = $1
   AND deleted_at IS NULL
 RETURNING external_key, status, delivery_status, settings
 `;
+const adoptionReadinessAssignmentsForUpdateSql = `
+SELECT assignments.id::text AS assignment_uuid,
+  assignments.external_key,
+  assignments.title,
+  assignments.status,
+  assignments.delivery_status,
+  assignments.due_at,
+  assignments.settings,
+  assignments.created_at,
+  org.external_key AS organization_unit_external_key,
+  resources.external_key AS resource_external_key,
+  resources.title AS resource_title,
+  resources.resource_type AS resource_type,
+  resources.subject AS resource_subject,
+  resources.grade_level AS resource_grade_level,
+  resources.input AS resource_input,
+  resources.content AS resource_content,
+  resources.governance AS resource_governance,
+  resources.created_at AS resource_created_at
+FROM enterprise_assignments assignments
+LEFT JOIN enterprise_organization_units org
+  ON org.id = assignments.organization_unit_id
+  AND org.tenant_id = assignments.tenant_id
+  AND org.deleted_at IS NULL
+LEFT JOIN enterprise_resources resources
+  ON resources.id = assignments.resource_id
+  AND resources.tenant_id = assignments.tenant_id
+  AND resources.deleted_at IS NULL
+WHERE assignments.tenant_id = $1
+  AND assignments.deleted_at IS NULL
+  AND assignments.status <> 'closed'
+  AND assignments.delivery_status NOT IN ('delivered', 'closed')
+  AND COALESCE((assignments.settings->>'studentVisible')::boolean, false) = false
+ORDER BY assignments.created_at ASC, assignments.external_key ASC
+FOR UPDATE OF assignments
+`;
+const adoptionReadinessAssignmentUpdateSql = `
+UPDATE enterprise_assignments
+SET resource_id = COALESCE($3::uuid, resource_id),
+  status = $4,
+  delivery_status = $5,
+  due_at = $6::timestamptz,
+  settings = $7::jsonb,
+  updated_at = $8::timestamptz
+WHERE tenant_id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+RETURNING external_key, status, delivery_status, due_at, settings
+`;
 const assignmentLmsSyncAssignmentForUpdateSql = assignmentDeliveryAssignmentForUpdateSql;
 const assignmentLmsSyncUpdateSql = assignmentDeliveryUpdateSql;
 const lmsReadinessAssignmentsForUpdateSql = `
@@ -10138,6 +10207,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     renewalEvidenceReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_RENEWAL_EVIDENCE_READ_MODEL,
+      false
+    ),
+    adoptionReadinessHardeningWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_ADOPTION_READINESS_HARDENING_WRITE_MODEL,
       false
     ),
     reportExportCreateWriteModelEnabled: boolEnabled(
@@ -13930,6 +14003,104 @@ async function launchApprovalHardeningInputFromRequest(
       ? { acknowledgeWarnings: parsed.acknowledgeWarnings }
       : {}),
     ...(note ? { note } : {})
+  };
+}
+
+async function adoptionReadinessHardeningInputFromRequest(
+  request: Request
+): Promise<WorkerAdoptionReadinessHardeningInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 4096) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) =>
+      key !== "note" &&
+      key !== "activateBilling" &&
+      key !== "acknowledgeWarnings" &&
+      key !== "acknowledgeCriticalRisks" &&
+      key !== "publishAssignments" &&
+      key !== "completeTeacherEnablement" &&
+      key !== "syncAssignmentsToLms" &&
+      key !== "lmsIntegrationId"
+    )
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  assertNoOutboxSecretFields(
+    parsed,
+    () => new WorkerAuthorizationError(400, "invalid_request_body")
+  );
+
+  for (const key of [
+    "activateBilling",
+    "acknowledgeWarnings",
+    "acknowledgeCriticalRisks",
+    "publishAssignments",
+    "completeTeacherEnablement",
+    "syncAssignmentsToLms"
+  ]) {
+    if (parsed[key] !== undefined && typeof parsed[key] !== "boolean") {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+  }
+
+  const integrationId = nonEmptyString(parsed.lmsIntegrationId);
+
+  if (
+    parsed.lmsIntegrationId !== undefined &&
+    (!integrationId || !workerPathParamPattern.test(integrationId))
+  ) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const note = launchWorkOrderUpdateSafeText(parsed.note, 800);
+
+  return {
+    ...(typeof parsed.activateBilling === "boolean"
+      ? { activateBilling: parsed.activateBilling }
+      : {}),
+    ...(typeof parsed.acknowledgeCriticalRisks === "boolean"
+      ? { acknowledgeCriticalRisks: parsed.acknowledgeCriticalRisks }
+      : {}),
+    ...(typeof parsed.acknowledgeWarnings === "boolean"
+      ? { acknowledgeWarnings: parsed.acknowledgeWarnings }
+      : {}),
+    ...(typeof parsed.completeTeacherEnablement === "boolean"
+      ? { completeTeacherEnablement: parsed.completeTeacherEnablement }
+      : {}),
+    ...(integrationId ? { lmsIntegrationId: integrationId } : {}),
+    ...(note ? { note } : {}),
+    ...(typeof parsed.publishAssignments === "boolean"
+      ? { publishAssignments: parsed.publishAssignments }
+      : {}),
+    ...(typeof parsed.syncAssignmentsToLms === "boolean"
+      ? { syncAssignmentsToLms: parsed.syncAssignmentsToLms }
+      : {})
   };
 }
 
@@ -36459,6 +36630,646 @@ function assignmentDeliveryAuditMetadata(input: {
   };
 }
 
+const adoptionAssignmentDueExtensionMs = 7 * 24 * 60 * 60 * 1000;
+
+function defaultWorkerAdoptionReadinessNote(input: {
+  authority: WorkerSessionAuthority;
+  requestBody: WorkerAdoptionReadinessHardeningInput;
+}): string {
+  return input.requestBody.note?.trim() ||
+    `Adoption readiness hardened by ${input.authority.userName}; launch handoff, teacher enablement, classroom delivery, and LMS readiness were reconciled.`;
+}
+
+function workerAdoptionReadinessMilestoneIds(
+  input: WorkerAdoptionReadinessHardeningInput
+): Set<string> {
+  return new Set([
+    "success_launch_gate",
+    ...(input.completeTeacherEnablement === false ? [] : ["success_teacher_enablement"])
+  ]);
+}
+
+function workerAdoptionAssignmentDueAt(input: {
+  assignment: Pick<WorkerStudentAssignment, "dueAt">;
+  now: Date;
+}): string {
+  const dueAtMs = Date.parse(input.assignment.dueAt);
+  const nowMs = input.now.getTime();
+
+  if (Number.isFinite(dueAtMs) && dueAtMs >= nowMs) {
+    return input.assignment.dueAt;
+  }
+
+  return new Date(nowMs + adoptionAssignmentDueExtensionMs).toISOString();
+}
+
+function workerResourceTypeLabel(resourceType: string): string {
+  return resourceType
+    .split("_")
+    .filter(Boolean)
+    .map((word) => `${word.slice(0, 1).toUpperCase()}${word.slice(1)}`)
+    .join(" ") || "Worksheet";
+}
+
+function workerAdoptionResourceType(assignment: WorkerStudentAssignment): string {
+  const normalized = String(assignment.resourceType || "worksheet").toLowerCase();
+
+  return approvalSubmissionResourceTypes.has(normalized) ? normalized : "worksheet";
+}
+
+function workerAdoptionResourceSubject(classroom: WorkerTemplateAssignmentClassroom): string {
+  const normalized = (classroom.subjectFocus?.[0] ?? "general")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+
+  return approvalSubmissionSubjects.has(normalized) ? normalized : "general";
+}
+
+function buildWorkerAdoptionAssignmentResource(input: {
+  assignment: WorkerStudentAssignment;
+  classroom: WorkerTemplateAssignmentClassroom;
+  now: string;
+}): GeneratedResource {
+  const resourceType = workerAdoptionResourceType(input.assignment);
+  const subject = workerAdoptionResourceSubject(input.classroom);
+  const gradeLevel = input.classroom.gradeLevel ?? "Adult / General";
+  const resourceTypeLabel = workerResourceTypeLabel(resourceType);
+
+  return {
+    answerKey: [],
+    createdAt: input.now,
+    gradeLevel,
+    governance: {
+      checkedAt: input.now,
+      copyrightNotice: "No copyrighted source text was reproduced for this adoption handoff.",
+      evaluationId: `${input.assignment.id}_adoption_eval`,
+      flags: [],
+      modelProvider: "digentra-worker-adoption-hardening",
+      provenance: {
+        inputFingerprint: `${input.assignment.id}_adoption`,
+        promptPolicyVersion: "digentra-resource-policy-2026-06",
+        source: "structured_prompt"
+      },
+      riskLevel: "low",
+      safetyNotice: "Generated classroom material should be reviewed by a teacher before use.",
+      status: "cleared",
+      teacherReviewRequired: false
+    },
+    id: `${input.assignment.id}_adoption_resource`,
+    input: {
+      colorMode: "black_white",
+      detailLevel: "standard",
+      difficulty: "easy",
+      gradeLevel,
+      includeAnswerKey: true,
+      questionCount: 5,
+      resourceType,
+      subject,
+      topic: input.assignment.title,
+      visualStyle: "clean"
+    },
+    questions: [],
+    resourceType: resourceTypeLabel,
+    sections: [
+      {
+        body: `This ${resourceTypeLabel.toLowerCase()} was prepared for the enterprise adoption handoff.`,
+        heading: "Launch Activity"
+      }
+    ],
+    studentInstructions: "Complete the activity and be ready to discuss your answers in class.",
+    subject,
+    subtitle: `${gradeLevel} ${resourceTypeLabel}`,
+    teacherNote: "Teacher note: Review this launch handoff resource before classroom use.",
+    title: input.assignment.title,
+    vocabulary: []
+  };
+}
+
+async function completeAdoptionReadinessMilestonesInTransaction(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  note: string;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAdoptionReadinessHardeningInput;
+  requestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<string[]> {
+  const planResult = await input.client.query(customerSuccessPlanForUpdateSql, [
+    input.tenantUuid
+  ]);
+  const existingRow = planResult.rows[0] as UsageOperationalRecordRow | undefined;
+
+  if (!existingRow) {
+    throw new WorkerAuthorizationError(404, "customer_success_plan_not_found");
+  }
+
+  const targetMilestoneIds = workerAdoptionReadinessMilestoneIds(input.requestBody);
+  const existingPlan = await customerSuccessPlanFromRowForUpdate(
+    existingRow,
+    input.tenantExternalKey
+  );
+  const nowIso = input.now.toISOString();
+  const completedMilestoneIds: string[] = [];
+  const updatedMilestones = existingPlan.milestones.map((milestone) => {
+    if (!targetMilestoneIds.has(milestone.id) || milestone.status === "completed") {
+      return milestone;
+    }
+
+    const updatedMilestone = applyWorkerCustomerSuccessMilestoneUpdate({
+      milestone,
+      now: nowIso,
+      request: {
+        id: milestone.id,
+        note: input.note,
+        status: "completed"
+      }
+    });
+    completedMilestoneIds.push(updatedMilestone.id);
+
+    return updatedMilestone;
+  });
+
+  if (!completedMilestoneIds.length) {
+    return completedMilestoneIds;
+  }
+
+  const updatedMilestoneById = new Map(
+    updatedMilestones.map((milestone) => [milestone.id, milestone])
+  );
+  const updatedPlan: WorkerCustomerSuccessPlan = {
+    ...existingPlan,
+    milestones: updatedMilestones,
+    updatedAt: nowIso
+  };
+
+  await upsertWorkerOperationalRecord({
+    client: input.client,
+    record: customerSuccessMilestoneRecordWrite({
+      externalKey: existingRow.external_key,
+      occurredAt: nowIso,
+      plan: updatedPlan,
+      status: existingRow.status,
+      title: existingRow.title
+    }),
+    tenantUuid: input.tenantUuid
+  });
+
+  for (const milestoneId of completedMilestoneIds) {
+    const previousMilestone = existingPlan.milestones.find((milestone) => milestone.id === milestoneId);
+    const updatedMilestone = updatedMilestoneById.get(milestoneId);
+
+    if (!previousMilestone || !updatedMilestone) {
+      throw new Error("adoption_milestone_update_invariant_failed");
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "success.milestone.updated",
+      authority: input.authority,
+      client: input.client,
+      createdAt: input.now,
+      entityId: updatedMilestone.id,
+      entityType: "success_plan",
+      metadata: {
+        ...customerSuccessMilestoneUpdatedAuditMetadata({
+          previousMilestone,
+          request: {
+            id: previousMilestone.id,
+            note: input.note,
+            status: "completed"
+          },
+          updatedMilestone
+        }),
+        hardening: true
+      },
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid: input.tenantUuid
+    });
+  }
+
+  return completedMilestoneIds;
+}
+
+async function adoptionReadinessSecurityPolicyInTransaction(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<WorkerTemplateAssignmentSecurityPolicy> {
+  const policyResult = await input.client.query(tenantSecurityPolicyForUpdateSql, [
+    input.tenantUuid,
+    input.tenantExternalKey
+  ]);
+  const policyRow = policyResult.rows[0];
+
+  if (!policyRow) {
+    throw new WorkerAuthorizationError(404, "tenant_security_policy_not_found");
+  }
+
+  const currentPolicy = tenantSecurityPolicyFromRow(policyRow);
+
+  if (currentPolicy.allowStudentSelfAccess) {
+    return templateAssignmentSecurityPolicy(currentPolicy);
+  }
+
+  const nextPolicy: TenantSecurityPolicy = {
+    ...currentPolicy,
+    allowStudentSelfAccess: true,
+    updatedAt: input.now.toISOString()
+  };
+  const updateResult = await input.client.query(tenantSecurityPolicyUpdateSql, [
+    input.tenantUuid,
+    nextPolicy,
+    input.tenantExternalKey
+  ]);
+
+  if (!updateResult.rows[0]) {
+    throw new Error("adoption_security_policy_update_failed");
+  }
+
+  await appendWorkerAuditLogEntry({
+    action: "tenant.security.updated",
+    authority: input.authority,
+    client: input.client,
+    createdAt: input.now,
+    entityId: input.tenantExternalKey,
+    entityType: "security_policy",
+    metadata: {
+      ...tenantSecurityPolicyUpdatedAuditMetadata(nextPolicy),
+      hardening: true
+    },
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+
+  return templateAssignmentSecurityPolicy(nextPolicy);
+}
+
+async function adoptionReadinessResourceForAssignmentInTransaction(input: {
+  assignment: WorkerStudentAssignment;
+  authority: WorkerSessionAuthority;
+  classroom: WorkerTemplateAssignmentClassroom;
+  client: PostgresClientLike;
+  now: Date;
+  tenantUuid: string;
+}): Promise<{ resource: GeneratedResource; resourceUuid?: string }> {
+  if (input.assignment.resource) {
+    return {
+      resource: input.assignment.resource
+    };
+  }
+
+  const nowIso = input.now.toISOString();
+  const resource = buildWorkerAdoptionAssignmentResource({
+    assignment: input.assignment,
+    classroom: input.classroom,
+    now: nowIso
+  });
+  const resourceUuid = await workerLegacyIdToUuid("enterprise_resource", resource.id);
+  const insertResult = await input.client.query(templateAssignmentResourceInsertSql, [
+    resourceUuid,
+    input.tenantUuid,
+    resource.id,
+    input.authority.userUuid,
+    "adoption_handoff_resource_template",
+    resource.title,
+    templateAssignmentResourceType(resource),
+    templateAssignmentSubject(resource),
+    resource.gradeLevel,
+    templateAssignmentResourceInput(resource),
+    templateAssignmentResourceContent({
+      assignmentId: input.assignment.id,
+      resource
+    }),
+    resource.governance ?? {},
+    nowIso
+  ]);
+
+  if (!insertResult.rows[0]) {
+    throw new Error("adoption_assignment_resource_upsert_failed");
+  }
+
+  return {
+    resource,
+    resourceUuid
+  };
+}
+
+function prepareWorkerAdoptionAssignment(input: {
+  assignment: WorkerStudentAssignment;
+  classroom: WorkerTemplateAssignmentClassroom;
+  connectedLmsIntegration?: WorkerLmsIntegration;
+  now: Date;
+  resource: GeneratedResource;
+  securityPolicy: WorkerTemplateAssignmentSecurityPolicy;
+}): WorkerStudentAssignment {
+  const preparedAssignment: WorkerStudentAssignment = {
+    ...input.assignment,
+    approvalStatus: "approved",
+    dueAt: workerAdoptionAssignmentDueAt({
+      assignment: input.assignment,
+      now: input.now
+    }),
+    resource: input.resource,
+    studentVisible: false
+  };
+  const readiness = assignmentDeliveryReadiness({
+    assignment: preparedAssignment,
+    classroom: input.classroom,
+    connectedLmsIntegration: input.connectedLmsIntegration,
+    securityPolicy: input.securityPolicy
+  });
+
+  return {
+    ...preparedAssignment,
+    deliveryReadiness: readiness,
+    deliveryStatus:
+      readiness.status === "delivered"
+        ? "ready"
+        : readiness.status
+  };
+}
+
+function adoptionAssignmentPreparationChanged(input: {
+  assignment: WorkerStudentAssignment;
+  preparedAssignment: WorkerStudentAssignment;
+}): boolean {
+  return (
+    !input.assignment.resource ||
+    nonEmptyString(input.assignment.approvalStatus) !== "approved" ||
+    input.assignment.dueAt !== input.preparedAssignment.dueAt ||
+    input.assignment.deliveryStatus !== input.preparedAssignment.deliveryStatus
+  );
+}
+
+function adoptionAssignmentPreparedAuditMetadata(input: {
+  assignment: WorkerStudentAssignment;
+  note: string;
+  preparedAssignment: WorkerStudentAssignment;
+}): Record<string, string | boolean | null> {
+  return {
+    approvalStatus: nonEmptyString(input.preparedAssignment.approvalStatus) ?? "approved",
+    dueAt: input.preparedAssignment.dueAt,
+    note: input.note,
+    previousApprovalStatus: nonEmptyString(input.assignment.approvalStatus) ?? null,
+    previousDueAt: input.assignment.dueAt,
+    resourceId: input.preparedAssignment.resource?.id ?? null
+  };
+}
+
+async function persistAdoptionAssignmentInTransaction(input: {
+  assignmentRow: QueryResultRow;
+  client: PostgresClientLike;
+  resourceUuid?: string;
+  tenantUuid: string;
+  updatedAssignment: WorkerStudentAssignment;
+  updatedAt: string;
+}): Promise<void> {
+  const updateResult = await input.client.query(adoptionReadinessAssignmentUpdateSql, [
+    input.tenantUuid,
+    input.updatedAssignment.id,
+    input.resourceUuid ?? null,
+    input.updatedAssignment.status,
+    input.updatedAssignment.deliveryStatus,
+    input.updatedAssignment.dueAt,
+    assignmentDeliverySettings({
+      assignment: input.updatedAssignment,
+      row: input.assignmentRow
+    }),
+    input.updatedAt
+  ]);
+
+  if (!updateResult.rows[0]) {
+    throw new Error("adoption_assignment_update_failed");
+  }
+}
+
+async function publishAdoptionReadinessAssignmentsInTransaction(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  note: string;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAdoptionReadinessHardeningInput;
+  requestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<{
+  publishedAssignmentIds: string[];
+  skippedAssignmentIds: string[];
+}> {
+  const publishedAssignmentIds: string[] = [];
+  const skippedAssignmentIds: string[] = [];
+
+  if (input.requestBody.publishAssignments === false) {
+    return {
+      publishedAssignmentIds,
+      skippedAssignmentIds
+    };
+  }
+
+  await assertWorkerPermission({
+    client: input.client,
+    permission: "assignment.create",
+    roles: input.authority.roles,
+    tenantUuid: input.tenantUuid
+  });
+
+  const securityPolicy = await adoptionReadinessSecurityPolicyInTransaction({
+    authority: input.authority,
+    client: input.client,
+    now: input.now,
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+  const connectedLmsResult = await input.client.query(templateAssignmentConnectedLmsIntegrationSql, [
+    input.tenantUuid
+  ]);
+  const connectedLmsIntegration = connectedLmsResult.rows[0]
+    ? templateAssignmentLmsIntegrationFromRow(connectedLmsResult.rows[0])
+    : undefined;
+  const assignmentResult = await input.client.query(adoptionReadinessAssignmentsForUpdateSql, [
+    input.tenantUuid
+  ]);
+  const nowIso = input.now.toISOString();
+
+  for (const assignmentRow of assignmentResult.rows) {
+    const assignment = assignmentDeliveryAssignmentFromRow({
+      row: assignmentRow,
+      tenantExternalKey: input.tenantExternalKey
+    });
+    const classroomResult = await input.client.query(templateAssignmentClassroomForUpdateSql, [
+      input.tenantUuid,
+      assignment.classroomId
+    ]);
+    const classroomRow = classroomResult.rows[0];
+
+    if (!classroomRow) {
+      throw assignmentDeliveryPayloadError(404, "classroom_not_found");
+    }
+
+    const classroom = templateAssignmentClassroomFromRow(classroomRow);
+    assertAssignmentDeliveryActorScope({
+      authority: input.authority,
+      classroom
+    });
+    const { resource, resourceUuid } = await adoptionReadinessResourceForAssignmentInTransaction({
+      assignment,
+      authority: input.authority,
+      classroom,
+      client: input.client,
+      now: input.now,
+      tenantUuid: input.tenantUuid
+    });
+    const preparedAssignment = prepareWorkerAdoptionAssignment({
+      assignment,
+      classroom,
+      connectedLmsIntegration,
+      now: input.now,
+      resource,
+      securityPolicy
+    });
+    let publishedAssignment: WorkerStudentAssignment | undefined;
+    let policyDecision: PolicyDecision | undefined;
+
+    try {
+      policyDecision = assignmentDeliveryPolicyDecision({
+        assignment: preparedAssignment,
+        authority: input.authority,
+        classroom,
+        now: input.now,
+        securityPolicy,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      await insertWorkerPolicyDecision({
+        authority: input.authority,
+        client: input.client,
+        decision: policyDecision,
+        tenantUuid: input.tenantUuid
+      });
+
+      if (!policyDecision.allowed) {
+        skippedAssignmentIds.push(assignment.id);
+      } else {
+        publishedAssignment = assignmentDeliveryApplyAction({
+          action: "publish",
+          assignment: preparedAssignment,
+          classroom,
+          connectedLmsIntegration,
+          note: input.note,
+          now: nowIso,
+          policyDecisionId: policyDecision.id,
+          securityPolicy
+        });
+        assertAssignmentDeliveryActionAllowed({
+          action: "publish",
+          assignment: preparedAssignment,
+          readiness: publishedAssignment.deliveryReadiness as WorkerAssignmentDeliveryReadiness
+        });
+      }
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError && error.status === 409) {
+        skippedAssignmentIds.push(assignment.id);
+      } else {
+        throw error;
+      }
+    }
+
+    const updatedAssignment = publishedAssignment ?? preparedAssignment;
+
+    await persistAdoptionAssignmentInTransaction({
+      assignmentRow,
+      client: input.client,
+      resourceUuid,
+      tenantUuid: input.tenantUuid,
+      updatedAssignment,
+      updatedAt: nowIso
+    });
+
+    if (
+      adoptionAssignmentPreparationChanged({
+        assignment,
+        preparedAssignment
+      })
+    ) {
+      await appendWorkerAuditLogEntry({
+        action: "assignment.adoption_prepared",
+        authority: input.authority,
+        client: input.client,
+        createdAt: input.now,
+        entityId: assignment.id,
+        entityType: "assignment",
+        metadata: adoptionAssignmentPreparedAuditMetadata({
+          assignment,
+          note: input.note,
+          preparedAssignment
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid: input.tenantUuid
+      });
+    }
+
+    if (publishedAssignment) {
+      await appendWorkerAuditLogEntry({
+        action: "assignment.delivery.updated",
+        authority: input.authority,
+        client: input.client,
+        createdAt: input.now,
+        entityId: assignment.id,
+        entityType: "assignment",
+        metadata: assignmentDeliveryAuditMetadata({
+          action: "publish",
+          deliveryStatus: publishedAssignment.deliveryStatus,
+          note: input.note,
+          policyDecisionId: policyDecision?.id,
+          studentVisible: publishedAssignment.studentVisible
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid: input.tenantUuid
+      });
+      publishedAssignmentIds.push(assignment.id);
+    }
+  }
+
+  return {
+    publishedAssignmentIds,
+    skippedAssignmentIds: Array.from(new Set(skippedAssignmentIds))
+  };
+}
+
+function adoptionReadinessHardenedAuditMetadata(input: {
+  completedMilestoneIds: string[];
+  lmsReadiness?: WorkerLmsReadinessHardeningResult;
+  note: string;
+  publishedAssignmentIds: string[];
+  skippedAssignmentIds: string[];
+}): Record<string, string | number | boolean | null> {
+  return {
+    completedMilestones: input.completedMilestoneIds.length,
+    lmsSyncedAssignments: input.lmsReadiness?.syncedAssignmentIds.length ?? 0,
+    lmsSyncAttempted: Boolean(input.lmsReadiness),
+    note: input.note,
+    publishedAssignments: input.publishedAssignmentIds.length,
+    skippedAssignments: input.skippedAssignmentIds.length
+  };
+}
+
 async function createAssignmentSubmissionInPostgres(input: {
   assignmentId: string;
   audience: string;
@@ -38033,6 +38844,195 @@ async function syncWorkerLmsReadinessAssignmentInTransaction(input: {
   return updatedAssignment.id;
 }
 
+async function hardenLmsReadinessInTransaction(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerLmsReadinessHardeningInput;
+  requestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<WorkerLmsReadinessHardeningResult> {
+  const { authority, client, tenantUuid } = input;
+
+  await assertWorkerPermission({
+    client,
+    permission: "implementation.manage",
+    roles: authority.roles,
+    tenantUuid
+  });
+
+  if (!canManageAllLaunchWorkOrdersForAuthority(authority)) {
+    throw assignmentLmsSyncPayloadError(403, "lms_readiness_hardening_scope_denied");
+  }
+
+  if (
+    input.requestBody.retryFailedRuns !== false ||
+    input.requestBody.syncDeliveredAssignments !== false
+  ) {
+    await assertWorkerPermission({
+      client,
+      permission: "assignment.lms_sync",
+      roles: authority.roles,
+      tenantUuid
+    });
+  }
+
+  const integration = await workerLmsReadinessIntegration({
+    client,
+    requestBody: input.requestBody,
+    tenantUuid
+  });
+  const nowIso = input.now.toISOString();
+  const note = input.requestBody.note?.trim() || defaultWorkerLmsReadinessNote(authority);
+  const retriedRunIds: string[] = [];
+
+  if (input.requestBody.retryFailedRuns !== false) {
+    const retryResult = await client.query(lmsReadinessRetryableRunsForUpdateSql, [
+      tenantUuid
+    ]);
+
+    for (const row of retryResult.rows) {
+      retriedRunIds.push(
+        await retryWorkerLmsReadinessRunInTransaction({
+          authority,
+          client,
+          integration,
+          now: input.now,
+          request: input.request,
+          requestId: input.requestId,
+          row: lmsSyncRunOperationalRowFromQueryRow(row),
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        })
+      );
+    }
+  }
+
+  const syncedAssignmentIds: string[] = [];
+
+  if (input.requestBody.syncDeliveredAssignments !== false) {
+    const assignmentResult = await client.query(lmsReadinessAssignmentsForUpdateSql, [
+      tenantUuid
+    ]);
+
+    for (const assignmentRow of assignmentResult.rows) {
+      const syncedAssignmentId = await syncWorkerLmsReadinessAssignmentInTransaction({
+        assignmentRow,
+        authority,
+        client,
+        integration,
+        now: input.now,
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      if (syncedAssignmentId) {
+        syncedAssignmentIds.push(syncedAssignmentId);
+      }
+    }
+  }
+
+  const completedChecklistItemIds: string[] = [];
+
+  if (input.requestBody.completeChecklist !== false) {
+    const checklistResult = await client.query(launchReadinessChecklistItemsForUpdateSql, [
+      tenantUuid
+    ]);
+    const checklistItems = await Promise.all(
+      checklistResult.rows.map((row) =>
+        implementationChecklistItemFromOperationalRow({
+          row: row as ImplementationChecklistOperationalRow,
+          tenantExternalKey: input.tenantExternalKey
+        })
+      )
+    );
+
+    for (const existingItem of checklistItems.filter((item) =>
+      item.category === "lms" && item.status !== "completed"
+    )) {
+      const item = applyWorkerImplementationChecklistStatusUpdate({
+        item: existingItem,
+        now: nowIso,
+        request: {
+          status: "completed"
+        }
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerImplementationChecklistRecordWrite({
+          item,
+          occurredAt: nowIso
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "implementation.step.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: item.id,
+        entityType: "implementation_step",
+        metadata: {
+          ...implementationChecklistAuditMetadata(existingItem, { status: "completed" }),
+          hardening: true
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      completedChecklistItemIds.push(item.id);
+    }
+  }
+
+  const lmsSyncQueue = await readWorkerLmsSyncQueueInTransaction({
+    client,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid
+  });
+  const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+    authority,
+    client,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid
+  });
+
+  await appendWorkerAuditLogEntry({
+    action: "lms.readiness_hardened",
+    authority,
+    client,
+    createdAt: input.now,
+    entityId: input.tenantExternalKey,
+    entityType: "enterprise",
+    metadata: lmsReadinessHardenedAuditMetadata({
+      completedChecklistItemIds,
+      integration,
+      note,
+      retriedRunIds,
+      syncedAssignmentIds
+    }),
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid
+  });
+
+
+  return {
+    completedChecklistItemIds,
+    integrationId: integration.id,
+    lmsSyncQueue,
+    retriedRunIds,
+    syncedAssignmentIds,
+    ...evidencePackets
+  };
+}
+
 async function hardenLmsReadinessInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -38072,167 +39072,12 @@ async function hardenLmsReadinessInPostgres(input: {
       payload: sessionPayload,
       tenantExternalKey: input.tenantExternalKey
     });
-    await assertWorkerPermission({
-      client,
-      permission: "implementation.manage",
-      roles: authority.roles,
-      tenantUuid
-    });
-
-    if (!canManageAllLaunchWorkOrdersForAuthority(authority)) {
-      throw assignmentLmsSyncPayloadError(403, "lms_readiness_hardening_scope_denied");
-    }
-
-    if (
-      input.requestBody.retryFailedRuns !== false ||
-      input.requestBody.syncDeliveredAssignments !== false
-    ) {
-      await assertWorkerPermission({
-        client,
-        permission: "assignment.lms_sync",
-        roles: authority.roles,
-        tenantUuid
-      });
-    }
-
-    const integration = await workerLmsReadinessIntegration({
-      client,
-      requestBody: input.requestBody,
-      tenantUuid
-    });
-    const nowIso = input.now.toISOString();
-    const note = input.requestBody.note?.trim() || defaultWorkerLmsReadinessNote(authority);
-    const retriedRunIds: string[] = [];
-
-    if (input.requestBody.retryFailedRuns !== false) {
-      const retryResult = await client.query(lmsReadinessRetryableRunsForUpdateSql, [
-        tenantUuid
-      ]);
-
-      for (const row of retryResult.rows) {
-        retriedRunIds.push(
-          await retryWorkerLmsReadinessRunInTransaction({
-            authority,
-            client,
-            integration,
-            now: input.now,
-            request: input.request,
-            requestId: input.requestId,
-            row: lmsSyncRunOperationalRowFromQueryRow(row),
-            tenantExternalKey: input.tenantExternalKey,
-            tenantUuid
-          })
-        );
-      }
-    }
-
-    const syncedAssignmentIds: string[] = [];
-
-    if (input.requestBody.syncDeliveredAssignments !== false) {
-      const assignmentResult = await client.query(lmsReadinessAssignmentsForUpdateSql, [
-        tenantUuid
-      ]);
-
-      for (const assignmentRow of assignmentResult.rows) {
-        const syncedAssignmentId = await syncWorkerLmsReadinessAssignmentInTransaction({
-          assignmentRow,
-          authority,
-          client,
-          integration,
-          now: input.now,
-          request: input.request,
-          requestId: input.requestId,
-          tenantExternalKey: input.tenantExternalKey,
-          tenantUuid
-        });
-
-        if (syncedAssignmentId) {
-          syncedAssignmentIds.push(syncedAssignmentId);
-        }
-      }
-    }
-
-    const completedChecklistItemIds: string[] = [];
-
-    if (input.requestBody.completeChecklist !== false) {
-      const checklistResult = await client.query(launchReadinessChecklistItemsForUpdateSql, [
-        tenantUuid
-      ]);
-      const checklistItems = await Promise.all(
-        checklistResult.rows.map((row) =>
-          implementationChecklistItemFromOperationalRow({
-            row: row as ImplementationChecklistOperationalRow,
-            tenantExternalKey: input.tenantExternalKey
-          })
-        )
-      );
-
-      for (const existingItem of checklistItems.filter((item) =>
-        item.category === "lms" && item.status !== "completed"
-      )) {
-        const item = applyWorkerImplementationChecklistStatusUpdate({
-          item: existingItem,
-          now: nowIso,
-          request: {
-            status: "completed"
-          }
-        });
-
-        await upsertWorkerOperationalRecord({
-          client,
-          record: workerImplementationChecklistRecordWrite({
-            item,
-            occurredAt: nowIso
-          }),
-          tenantUuid
-        });
-        await appendWorkerAuditLogEntry({
-          action: "implementation.step.updated",
-          authority,
-          client,
-          createdAt: input.now,
-          entityId: item.id,
-          entityType: "implementation_step",
-          metadata: {
-            ...implementationChecklistAuditMetadata(existingItem, { status: "completed" }),
-            hardening: true
-          },
-          request: input.request,
-          requestId: input.requestId,
-          tenantExternalKey: input.tenantExternalKey,
-          tenantUuid
-        });
-        completedChecklistItemIds.push(item.id);
-      }
-    }
-
-    const lmsSyncQueue = await readWorkerLmsSyncQueueInTransaction({
-      client,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+    const result = await hardenLmsReadinessInTransaction({
       authority,
       client,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await appendWorkerAuditLogEntry({
-      action: "lms.readiness_hardened",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: input.tenantExternalKey,
-      entityType: "enterprise",
-      metadata: lmsReadinessHardenedAuditMetadata({
-        completedChecklistItemIds,
-        integration,
-        note,
-        retriedRunIds,
-        syncedAssignmentIds
-      }),
+      now: input.now,
       request: input.request,
+      requestBody: input.requestBody,
       requestId: input.requestId,
       tenantExternalKey: input.tenantExternalKey,
       tenantUuid
@@ -38241,14 +39086,7 @@ async function hardenLmsReadinessInPostgres(input: {
     await client.query("COMMIT");
     inTransaction = false;
 
-    return {
-      completedChecklistItemIds,
-      integrationId: integration.id,
-      lmsSyncQueue,
-      retriedRunIds,
-      syncedAssignmentIds,
-      ...evidencePackets
-    };
+    return result;
   } catch (error) {
     if (inTransaction) {
       await client.query("ROLLBACK").catch((rollbackError: unknown) => {
@@ -48946,6 +49784,542 @@ async function hardenLaunchReadinessInPostgres(input: {
   }
 }
 
+async function hardenLaunchApprovalInTransaction(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerLaunchApprovalHardeningInput;
+  requestId: string;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<WorkerLaunchApprovalHardeningResult> {
+  const { authority, client, tenantUuid } = input;
+
+  await assertWorkerPermission({
+    client,
+    permission: "implementation.manage",
+    roles: authority.roles,
+    tenantUuid
+  });
+
+  if (!canManageAllLaunchWorkOrdersForAuthority(authority)) {
+    throw new WorkerAuthorizationError(403, "launch_approval_hardening_scope_denied");
+  }
+
+  const nowIso = input.now.toISOString();
+  const note = input.requestBody.note?.trim() || defaultWorkerLaunchReadinessNote(authority);
+  const checklistResult = await client.query(launchReadinessChecklistItemsForUpdateSql, [
+    tenantUuid
+  ]);
+  const checklistItems = await Promise.all(
+    checklistResult.rows.map((row) =>
+      implementationChecklistItemFromOperationalRow({
+        row: row as ImplementationChecklistOperationalRow,
+        tenantExternalKey: input.tenantExternalKey
+      })
+    )
+  );
+  const nextChecklistItems: WorkerImplementationChecklistItem[] = [];
+  const completedChecklistItemIds: string[] = [];
+
+  for (const existingItem of checklistItems) {
+    if (!existingItem.required || existingItem.status === "completed") {
+      nextChecklistItems.push(existingItem);
+      continue;
+    }
+
+    const item = applyWorkerImplementationChecklistStatusUpdate({
+      item: existingItem,
+      now: nowIso,
+      request: {
+        status: "completed"
+      }
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: workerImplementationChecklistRecordWrite({
+        item,
+        occurredAt: nowIso
+      }),
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "implementation.step.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: item.id,
+      entityType: "implementation_step",
+      metadata: {
+        ...implementationChecklistAuditMetadata(existingItem, { status: "completed" }),
+        hardening: true
+      },
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    completedChecklistItemIds.push(item.id);
+    nextChecklistItems.push(item);
+  }
+
+  const readiness = buildWorkerLaunchReadinessFromChecklistItems({
+    generatedAt: nowIso,
+    items: nextChecklistItems
+  });
+
+  await upsertWorkerOperationalRecord({
+    client,
+    record: {
+      completedAt: readiness.ready ? nowIso : null,
+      externalKey: "launch_readiness",
+      occurredAt: nowIso,
+      orderIndex: 0,
+      payload: {
+        ...readiness,
+        tenantId: input.tenantExternalKey
+      },
+      recordType: "launch_readiness",
+      status: readiness.ready ? "ready" : "blocked",
+      title: "Launch readiness"
+    },
+    tenantUuid
+  });
+
+  const approvalResult = await client.query(launchReadinessPendingApprovalsForUpdateSql, [
+    tenantUuid
+  ]);
+  const approvals = await Promise.all(
+    approvalResult.rows.map((row) =>
+      approvalRequestFromOperationalRow({
+        approvalId: String(row.external_key),
+        row: row as OperationalRecordDigestRow,
+        tenantExternalKey: input.tenantExternalKey
+      })
+    )
+  );
+  const approvalIds = approvals.map((approval) => approval.id);
+  const taskResult = approvalIds.length
+    ? await client.query(launchReadinessReviewTasksForPendingApprovalsForUpdateSql, [
+        tenantUuid,
+        approvalIds
+      ])
+    : { rows: [] as QueryResultRow[] };
+  const reviewTasks = await Promise.all(
+    taskResult.rows.map((row) =>
+      reviewTaskFromOperationalRecordRow(
+        row as OperationalRecordDigestRow,
+        input.tenantExternalKey
+      )
+    )
+  );
+  const reviewTasksByApprovalId = new Map<string, ReviewTask[]>();
+
+  for (const task of reviewTasks) {
+    const tasks = reviewTasksByApprovalId.get(task.approvalId) ?? [];
+    tasks.push(task);
+    reviewTasksByApprovalId.set(task.approvalId, tasks);
+  }
+
+  const approvedApprovalIds: string[] = [];
+  const completedReviewTaskIds: string[] = [];
+
+  for (const approval of approvals) {
+    const artifacts = buildWorkerApprovalStatusArtifacts({
+      approval,
+      authority,
+      now: input.now,
+      reviewTasks: reviewTasksByApprovalId.get(approval.id) ?? [],
+      status: "approved"
+    });
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: {
+        completedAt: nowIso,
+        externalKey: artifacts.approval.id,
+        occurredAt: artifacts.approval.submittedAt,
+        orderIndex: 0,
+        payload: { ...artifacts.approval },
+        recordType: "approval_request",
+        status: artifacts.approval.status,
+        title: artifacts.approval.title
+      },
+      tenantUuid
+    });
+
+    for (const task of artifacts.tasks) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: task,
+        tenantUuid
+      });
+      completedReviewTaskIds.push(task.externalKey);
+    }
+
+    for (const notification of artifacts.notifications) {
+      await upsertWorkerOperationalRecord({
+        client,
+        record: notification,
+        tenantUuid
+      });
+    }
+
+    await syncWorkerTemplateApprovalStatus({
+      approval: artifacts.approval,
+      client,
+      now: input.now,
+      status: "approved",
+      tenantUuid
+    });
+
+    for (const task of artifacts.tasks) {
+      await appendWorkerAuditLogEntry({
+        action: "review.task.completed",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: task.externalKey,
+        entityType: "review_task",
+        metadata: {
+          approvalId: artifacts.approval.id,
+          approvalStatus: "approved",
+          completedAt: nowIso,
+          hardening: true
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+    }
+
+    await appendWorkerAuditLogEntry({
+      action: "approval.status.updated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: artifacts.approval.id,
+      entityType: "approval_request",
+      metadata: {
+        ...approvalStatusAuditMetadata(approval, "approved"),
+        hardening: true
+      },
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    approvedApprovalIds.push(artifacts.approval.id);
+  }
+
+  let billingActivated = false;
+
+  if (input.requestBody.activateBilling !== false) {
+    const tenantResult = await client.query(tenantPlanForUpdateSql, [
+      tenantUuid,
+      input.tenantExternalKey
+    ]);
+
+    if (tenantResult.rows.length === 0) {
+      throw new WorkerAuthorizationError(404, "tenant_plan_not_found");
+    }
+
+    const currentPlan = tenantPlanFromRow(tenantResult.rows[0]);
+
+    if (currentPlan.billingStatus !== "active") {
+      await assertWorkerPermission({
+        client,
+        permission: "billing.manage",
+        roles: authority.roles,
+        tenantUuid
+      });
+      const requestBody: WorkerTenantPlanUpdateInput = {
+        ...currentPlan,
+        billingStatus: "active",
+        billingEmail: currentPlan.billingEmail ?? "billing@northview.edu"
+      };
+      const usageResult = await client.query(tenantPlanUsageSql, [tenantUuid]);
+
+      assertTenantPlanCapacity({
+        requestBody,
+        usage: tenantPlanUsageFromRow(usageResult.rows[0])
+      });
+
+      const updateResult = await client.query(tenantPlanUpdateSql, [
+        tenantUuid,
+        requestBody.plan,
+        requestBody.billingStatus,
+        requestBody.billingEmail ?? null,
+        requestBody.seatLimit,
+        requestBody.studentLimit,
+        requestBody.renewalAt,
+        input.tenantExternalKey
+      ]);
+
+      if (updateResult.rows.length === 0) {
+        throw new WorkerAuthorizationError(404, "tenant_plan_not_found");
+      }
+
+      const persistedPlan = tenantPlanFromRow(updateResult.rows[0]);
+
+      await appendWorkerAuditLogEntry({
+        action: "billing.plan.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: "tenant-plan",
+        entityType: "billing",
+        metadata: {
+          ...tenantPlanUpdatedAuditMetadata(persistedPlan),
+          hardening: true
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      billingActivated = true;
+    }
+  }
+
+  const auditEntries: ReturnType<typeof auditEntryFromRow>[] = [];
+  const readinessAuditEntry = await appendWorkerAuditLogEntry({
+    action: "launch.readiness.hardened",
+    authority,
+    client,
+    createdAt: input.now,
+    entityId: input.tenantExternalKey,
+    entityType: "enterprise",
+    metadata: launchReadinessHardeningAuditMetadata({
+      approvedApprovalIds,
+      billingActivated,
+      completedChecklistItemIds,
+      completedReviewTaskIds,
+      note
+    }),
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid
+  });
+  auditEntries.push(readinessAuditEntry);
+
+  const tenantProfileResult = await client.query(
+    tenantLaunchActivationTenantProfileForUpdateSql,
+    [tenantUuid, input.tenantExternalKey]
+  );
+  let tenantProfile = launchEvidenceTenantProfileFromRow(
+    tenantProfileResult.rows[0],
+    input.tenantExternalKey
+  );
+  let tenantActivated = false;
+
+  if (tenantProfile.status !== "active") {
+    if (tenantProfile.status !== "implementation") {
+      throw new WorkerAuthorizationError(409, "launch_approval_activation_status_blocked");
+    }
+
+    if (!readiness.ready) {
+      throw new WorkerAuthorizationError(409, "launch_approval_readiness_blocked");
+    }
+
+    const activationGatePacket = await readWorkerLaunchEvidencePacketInTransaction({
+      auditEntries,
+      client,
+      generatedAt: nowIso,
+      readiness,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile,
+      tenantUuid
+    });
+    const warningChecks = workerLaunchReadinessWarningCheckTitles(readiness);
+
+    if (readiness.warnings > 0 && input.requestBody.acknowledgeWarnings === false) {
+      throw new WorkerAuthorizationError(409, "launch_approval_warning_acknowledgement_required");
+    }
+
+    if (
+      activationGatePacket.approvalGate.criticalRisks > 0 &&
+      activationGatePacket.approvalGate.remediationActions <= 0
+    ) {
+      throw new WorkerAuthorizationError(409, "launch_approval_critical_risk_remediation_required");
+    }
+
+    const updateResult = await client.query(tenantLaunchActivationUpdateSql, [
+      tenantUuid,
+      nowIso,
+      input.tenantExternalKey
+    ]);
+    tenantProfile = launchEvidenceTenantProfileFromRow(
+      updateResult.rows[0],
+      input.tenantExternalKey
+    );
+
+    if (tenantProfile.status !== "active") {
+      throw new Error("launch_approval_activation_not_persisted");
+    }
+
+    const activationAuditEntry = await appendWorkerAuditLogEntry({
+      action: "tenant.launch.activated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.tenantExternalKey,
+      entityType: "enterprise",
+      metadata: tenantLaunchActivatedAuditMetadata({
+        acknowledgeWarnings: input.requestBody.acknowledgeWarnings ?? true,
+        criticalRisks: activationGatePacket.approvalGate.criticalRisks,
+        readiness,
+        remediationActions: activationGatePacket.approvalGate.remediationActions,
+        warningChecks
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    auditEntries.push(activationAuditEntry);
+    tenantActivated = true;
+  }
+
+  let launchEvidence = await readWorkerLaunchEvidencePacketInTransaction({
+    auditEntries,
+    client,
+    generatedAt: nowIso,
+    readiness,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantProfile,
+    tenantUuid
+  });
+  let ownerSignedOff = false;
+
+  if (launchEvidence.ownerSignOff.status !== "signed_off") {
+    if (launchEvidence.approvalGate.status === "blocked") {
+      throw new WorkerAuthorizationError(409, "launch_approval_sign_off_gate_blocked");
+    }
+
+    if (
+      launchEvidence.approvalGate.warnings > 0 &&
+      input.requestBody.acknowledgeWarnings === false
+    ) {
+      throw new WorkerAuthorizationError(
+        409,
+        "launch_approval_sign_off_warning_acknowledgement_required"
+      );
+    }
+
+    if (
+      launchEvidence.approvalGate.criticalRisks > 0 &&
+      input.requestBody.acknowledgeCriticalRisks === false
+    ) {
+      throw new WorkerAuthorizationError(
+        409,
+        "launch_approval_sign_off_critical_risk_acknowledgement_required"
+      );
+    }
+
+    const planResult = await client.query(customerSuccessPlanForUpdateSql, [tenantUuid]);
+    const existingRow = planResult.rows[0] as UsageOperationalRecordRow | undefined;
+
+    if (!existingRow) {
+      throw new WorkerAuthorizationError(404, "customer_success_plan_not_found");
+    }
+
+    const existingPlan = await customerSuccessPlanFromRowForUpdate(
+      existingRow,
+      input.tenantExternalKey
+    );
+    const updatedPlan: WorkerCustomerSuccessPlan = {
+      ...existingPlan,
+      lifecycleStage: "adoption",
+      updatedAt: nowIso
+    };
+
+    await upsertWorkerOperationalRecord({
+      client,
+      record: customerSuccessMilestoneRecordWrite({
+        externalKey: existingRow.external_key,
+        occurredAt: nowIso,
+        plan: updatedPlan,
+        status: existingRow.status,
+        title: existingRow.title
+      }),
+      tenantUuid
+    });
+    const signOffAuditEntry = await appendWorkerAuditLogEntry({
+      action: "tenant.launch.signed_off",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.tenantExternalKey,
+      entityType: "enterprise",
+      metadata: tenantLaunchSignOffAuditMetadata({
+        packet: launchEvidence,
+        requestBody: {
+          acknowledgeCriticalRisks: input.requestBody.acknowledgeCriticalRisks ?? true,
+          acknowledgeWarnings: input.requestBody.acknowledgeWarnings ?? true,
+          note
+        }
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    auditEntries.push(signOffAuditEntry);
+    ownerSignedOff = true;
+    launchEvidence = await readWorkerLaunchEvidencePacketInTransaction({
+      auditEntries,
+      client,
+      generatedAt: nowIso,
+      readiness,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile,
+      tenantUuid
+    });
+  }
+
+  const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+    authority,
+    client,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid
+  });
+
+  await appendWorkerAuditLogEntry({
+    action: "launch.approval.hardened",
+    authority,
+    client,
+    createdAt: input.now,
+    entityId: input.tenantExternalKey,
+    entityType: "enterprise",
+    metadata: launchApprovalHardeningAuditMetadata({
+      billingActivated,
+      completedChecklistItemIds,
+      ownerSignedOff,
+      tenantActivated
+    }),
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid
+  });
+
+  return {
+    approvedApprovalIds,
+    billingActivated,
+    completedChecklistItemIds,
+    completedReviewTaskIds,
+    launchEvidence,
+    ownerSignedOff,
+    tenantActivated,
+    ...evidencePackets
+  };
+}
+
 async function hardenLaunchApprovalInPostgres(input: {
   audience: string;
   connectionString: string;
@@ -48985,513 +50359,12 @@ async function hardenLaunchApprovalInPostgres(input: {
       payload: sessionPayload,
       tenantExternalKey: input.tenantExternalKey
     });
-    await assertWorkerPermission({
-      client,
-      permission: "implementation.manage",
-      roles: authority.roles,
-      tenantUuid
-    });
-
-    if (!canManageAllLaunchWorkOrdersForAuthority(authority)) {
-      throw new WorkerAuthorizationError(403, "launch_approval_hardening_scope_denied");
-    }
-
-    const nowIso = input.now.toISOString();
-    const note = input.requestBody.note?.trim() || defaultWorkerLaunchReadinessNote(authority);
-    const checklistResult = await client.query(launchReadinessChecklistItemsForUpdateSql, [
-      tenantUuid
-    ]);
-    const checklistItems = await Promise.all(
-      checklistResult.rows.map((row) =>
-        implementationChecklistItemFromOperationalRow({
-          row: row as ImplementationChecklistOperationalRow,
-          tenantExternalKey: input.tenantExternalKey
-        })
-      )
-    );
-    const nextChecklistItems: WorkerImplementationChecklistItem[] = [];
-    const completedChecklistItemIds: string[] = [];
-
-    for (const existingItem of checklistItems) {
-      if (!existingItem.required || existingItem.status === "completed") {
-        nextChecklistItems.push(existingItem);
-        continue;
-      }
-
-      const item = applyWorkerImplementationChecklistStatusUpdate({
-        item: existingItem,
-        now: nowIso,
-        request: {
-          status: "completed"
-        }
-      });
-
-      await upsertWorkerOperationalRecord({
-        client,
-        record: workerImplementationChecklistRecordWrite({
-          item,
-          occurredAt: nowIso
-        }),
-        tenantUuid
-      });
-      await appendWorkerAuditLogEntry({
-        action: "implementation.step.updated",
-        authority,
-        client,
-        createdAt: input.now,
-        entityId: item.id,
-        entityType: "implementation_step",
-        metadata: {
-          ...implementationChecklistAuditMetadata(existingItem, { status: "completed" }),
-          hardening: true
-        },
-        request: input.request,
-        requestId: input.requestId,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-      completedChecklistItemIds.push(item.id);
-      nextChecklistItems.push(item);
-    }
-
-    const readiness = buildWorkerLaunchReadinessFromChecklistItems({
-      generatedAt: nowIso,
-      items: nextChecklistItems
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: {
-        completedAt: readiness.ready ? nowIso : null,
-        externalKey: "launch_readiness",
-        occurredAt: nowIso,
-        orderIndex: 0,
-        payload: {
-          ...readiness,
-          tenantId: input.tenantExternalKey
-        },
-        recordType: "launch_readiness",
-        status: readiness.ready ? "ready" : "blocked",
-        title: "Launch readiness"
-      },
-      tenantUuid
-    });
-
-    const approvalResult = await client.query(launchReadinessPendingApprovalsForUpdateSql, [
-      tenantUuid
-    ]);
-    const approvals = await Promise.all(
-      approvalResult.rows.map((row) =>
-        approvalRequestFromOperationalRow({
-          approvalId: String(row.external_key),
-          row: row as OperationalRecordDigestRow,
-          tenantExternalKey: input.tenantExternalKey
-        })
-      )
-    );
-    const approvalIds = approvals.map((approval) => approval.id);
-    const taskResult = approvalIds.length
-      ? await client.query(launchReadinessReviewTasksForPendingApprovalsForUpdateSql, [
-          tenantUuid,
-          approvalIds
-        ])
-      : { rows: [] as QueryResultRow[] };
-    const reviewTasks = await Promise.all(
-      taskResult.rows.map((row) =>
-        reviewTaskFromOperationalRecordRow(
-          row as OperationalRecordDigestRow,
-          input.tenantExternalKey
-        )
-      )
-    );
-    const reviewTasksByApprovalId = new Map<string, ReviewTask[]>();
-
-    for (const task of reviewTasks) {
-      const tasks = reviewTasksByApprovalId.get(task.approvalId) ?? [];
-      tasks.push(task);
-      reviewTasksByApprovalId.set(task.approvalId, tasks);
-    }
-
-    const approvedApprovalIds: string[] = [];
-    const completedReviewTaskIds: string[] = [];
-
-    for (const approval of approvals) {
-      const artifacts = buildWorkerApprovalStatusArtifacts({
-        approval,
-        authority,
-        now: input.now,
-        reviewTasks: reviewTasksByApprovalId.get(approval.id) ?? [],
-        status: "approved"
-      });
-
-      await upsertWorkerOperationalRecord({
-        client,
-        record: {
-          completedAt: nowIso,
-          externalKey: artifacts.approval.id,
-          occurredAt: artifacts.approval.submittedAt,
-          orderIndex: 0,
-          payload: { ...artifacts.approval },
-          recordType: "approval_request",
-          status: artifacts.approval.status,
-          title: artifacts.approval.title
-        },
-        tenantUuid
-      });
-
-      for (const task of artifacts.tasks) {
-        await upsertWorkerOperationalRecord({
-          client,
-          record: task,
-          tenantUuid
-        });
-        completedReviewTaskIds.push(task.externalKey);
-      }
-
-      for (const notification of artifacts.notifications) {
-        await upsertWorkerOperationalRecord({
-          client,
-          record: notification,
-          tenantUuid
-        });
-      }
-
-      await syncWorkerTemplateApprovalStatus({
-        approval: artifacts.approval,
-        client,
-        now: input.now,
-        status: "approved",
-        tenantUuid
-      });
-
-      for (const task of artifacts.tasks) {
-        await appendWorkerAuditLogEntry({
-          action: "review.task.completed",
-          authority,
-          client,
-          createdAt: input.now,
-          entityId: task.externalKey,
-          entityType: "review_task",
-          metadata: {
-            approvalId: artifacts.approval.id,
-            approvalStatus: "approved",
-            completedAt: nowIso,
-            hardening: true
-          },
-          request: input.request,
-          requestId: input.requestId,
-          tenantExternalKey: input.tenantExternalKey,
-          tenantUuid
-        });
-      }
-
-      await appendWorkerAuditLogEntry({
-        action: "approval.status.updated",
-        authority,
-        client,
-        createdAt: input.now,
-        entityId: artifacts.approval.id,
-        entityType: "approval_request",
-        metadata: {
-          ...approvalStatusAuditMetadata(approval, "approved"),
-          hardening: true
-        },
-        request: input.request,
-        requestId: input.requestId,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-      approvedApprovalIds.push(artifacts.approval.id);
-    }
-
-    let billingActivated = false;
-
-    if (input.requestBody.activateBilling !== false) {
-      const tenantResult = await client.query(tenantPlanForUpdateSql, [
-        tenantUuid,
-        input.tenantExternalKey
-      ]);
-
-      if (tenantResult.rows.length === 0) {
-        throw new WorkerAuthorizationError(404, "tenant_plan_not_found");
-      }
-
-      const currentPlan = tenantPlanFromRow(tenantResult.rows[0]);
-
-      if (currentPlan.billingStatus !== "active") {
-        await assertWorkerPermission({
-          client,
-          permission: "billing.manage",
-          roles: authority.roles,
-          tenantUuid
-        });
-        const requestBody: WorkerTenantPlanUpdateInput = {
-          ...currentPlan,
-          billingStatus: "active",
-          billingEmail: currentPlan.billingEmail ?? "billing@northview.edu"
-        };
-        const usageResult = await client.query(tenantPlanUsageSql, [tenantUuid]);
-
-        assertTenantPlanCapacity({
-          requestBody,
-          usage: tenantPlanUsageFromRow(usageResult.rows[0])
-        });
-
-        const updateResult = await client.query(tenantPlanUpdateSql, [
-          tenantUuid,
-          requestBody.plan,
-          requestBody.billingStatus,
-          requestBody.billingEmail ?? null,
-          requestBody.seatLimit,
-          requestBody.studentLimit,
-          requestBody.renewalAt,
-          input.tenantExternalKey
-        ]);
-
-        if (updateResult.rows.length === 0) {
-          throw new WorkerAuthorizationError(404, "tenant_plan_not_found");
-        }
-
-        const persistedPlan = tenantPlanFromRow(updateResult.rows[0]);
-
-        await appendWorkerAuditLogEntry({
-          action: "billing.plan.updated",
-          authority,
-          client,
-          createdAt: input.now,
-          entityId: "tenant-plan",
-          entityType: "billing",
-          metadata: {
-            ...tenantPlanUpdatedAuditMetadata(persistedPlan),
-            hardening: true
-          },
-          request: input.request,
-          requestId: input.requestId,
-          tenantExternalKey: input.tenantExternalKey,
-          tenantUuid
-        });
-        billingActivated = true;
-      }
-    }
-
-    const auditEntries: ReturnType<typeof auditEntryFromRow>[] = [];
-    const readinessAuditEntry = await appendWorkerAuditLogEntry({
-      action: "launch.readiness.hardened",
+    const result = await hardenLaunchApprovalInTransaction({
       authority,
       client,
-      createdAt: input.now,
-      entityId: input.tenantExternalKey,
-      entityType: "enterprise",
-      metadata: launchReadinessHardeningAuditMetadata({
-        approvedApprovalIds,
-        billingActivated,
-        completedChecklistItemIds,
-        completedReviewTaskIds,
-        note
-      }),
+      now: input.now,
       request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    auditEntries.push(readinessAuditEntry);
-
-    const tenantProfileResult = await client.query(
-      tenantLaunchActivationTenantProfileForUpdateSql,
-      [tenantUuid, input.tenantExternalKey]
-    );
-    let tenantProfile = launchEvidenceTenantProfileFromRow(
-      tenantProfileResult.rows[0],
-      input.tenantExternalKey
-    );
-    let tenantActivated = false;
-
-    if (tenantProfile.status !== "active") {
-      if (tenantProfile.status !== "implementation") {
-        throw new WorkerAuthorizationError(409, "launch_approval_activation_status_blocked");
-      }
-
-      if (!readiness.ready) {
-        throw new WorkerAuthorizationError(409, "launch_approval_readiness_blocked");
-      }
-
-      const activationGatePacket = await readWorkerLaunchEvidencePacketInTransaction({
-        auditEntries,
-        client,
-        generatedAt: nowIso,
-        readiness,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantProfile,
-        tenantUuid
-      });
-      const warningChecks = workerLaunchReadinessWarningCheckTitles(readiness);
-
-      if (readiness.warnings > 0 && input.requestBody.acknowledgeWarnings === false) {
-        throw new WorkerAuthorizationError(409, "launch_approval_warning_acknowledgement_required");
-      }
-
-      if (
-        activationGatePacket.approvalGate.criticalRisks > 0 &&
-        activationGatePacket.approvalGate.remediationActions <= 0
-      ) {
-        throw new WorkerAuthorizationError(409, "launch_approval_critical_risk_remediation_required");
-      }
-
-      const updateResult = await client.query(tenantLaunchActivationUpdateSql, [
-        tenantUuid,
-        nowIso,
-        input.tenantExternalKey
-      ]);
-      tenantProfile = launchEvidenceTenantProfileFromRow(
-        updateResult.rows[0],
-        input.tenantExternalKey
-      );
-
-      if (tenantProfile.status !== "active") {
-        throw new Error("launch_approval_activation_not_persisted");
-      }
-
-      const activationAuditEntry = await appendWorkerAuditLogEntry({
-        action: "tenant.launch.activated",
-        authority,
-        client,
-        createdAt: input.now,
-        entityId: input.tenantExternalKey,
-        entityType: "enterprise",
-        metadata: tenantLaunchActivatedAuditMetadata({
-          acknowledgeWarnings: input.requestBody.acknowledgeWarnings ?? true,
-          criticalRisks: activationGatePacket.approvalGate.criticalRisks,
-          readiness,
-          remediationActions: activationGatePacket.approvalGate.remediationActions,
-          warningChecks
-        }),
-        request: input.request,
-        requestId: input.requestId,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-      auditEntries.push(activationAuditEntry);
-      tenantActivated = true;
-    }
-
-    let launchEvidence = await readWorkerLaunchEvidencePacketInTransaction({
-      auditEntries,
-      client,
-      generatedAt: nowIso,
-      readiness,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantProfile,
-      tenantUuid
-    });
-    let ownerSignedOff = false;
-
-    if (launchEvidence.ownerSignOff.status !== "signed_off") {
-      if (launchEvidence.approvalGate.status === "blocked") {
-        throw new WorkerAuthorizationError(409, "launch_approval_sign_off_gate_blocked");
-      }
-
-      if (
-        launchEvidence.approvalGate.warnings > 0 &&
-        input.requestBody.acknowledgeWarnings === false
-      ) {
-        throw new WorkerAuthorizationError(
-          409,
-          "launch_approval_sign_off_warning_acknowledgement_required"
-        );
-      }
-
-      if (
-        launchEvidence.approvalGate.criticalRisks > 0 &&
-        input.requestBody.acknowledgeCriticalRisks === false
-      ) {
-        throw new WorkerAuthorizationError(
-          409,
-          "launch_approval_sign_off_critical_risk_acknowledgement_required"
-        );
-      }
-
-      const planResult = await client.query(customerSuccessPlanForUpdateSql, [tenantUuid]);
-      const existingRow = planResult.rows[0] as UsageOperationalRecordRow | undefined;
-
-      if (!existingRow) {
-        throw new WorkerAuthorizationError(404, "customer_success_plan_not_found");
-      }
-
-      const existingPlan = await customerSuccessPlanFromRowForUpdate(
-        existingRow,
-        input.tenantExternalKey
-      );
-      const updatedPlan: WorkerCustomerSuccessPlan = {
-        ...existingPlan,
-        lifecycleStage: "adoption",
-        updatedAt: nowIso
-      };
-
-      await upsertWorkerOperationalRecord({
-        client,
-        record: customerSuccessMilestoneRecordWrite({
-          externalKey: existingRow.external_key,
-          occurredAt: nowIso,
-          plan: updatedPlan,
-          status: existingRow.status,
-          title: existingRow.title
-        }),
-        tenantUuid
-      });
-      const signOffAuditEntry = await appendWorkerAuditLogEntry({
-        action: "tenant.launch.signed_off",
-        authority,
-        client,
-        createdAt: input.now,
-        entityId: input.tenantExternalKey,
-        entityType: "enterprise",
-        metadata: tenantLaunchSignOffAuditMetadata({
-          packet: launchEvidence,
-          requestBody: {
-            acknowledgeCriticalRisks: input.requestBody.acknowledgeCriticalRisks ?? true,
-            acknowledgeWarnings: input.requestBody.acknowledgeWarnings ?? true,
-            note
-          }
-        }),
-        request: input.request,
-        requestId: input.requestId,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-      auditEntries.push(signOffAuditEntry);
-      ownerSignedOff = true;
-      launchEvidence = await readWorkerLaunchEvidencePacketInTransaction({
-        auditEntries,
-        client,
-        generatedAt: nowIso,
-        readiness,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantProfile,
-        tenantUuid
-      });
-    }
-
-    const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
-      authority,
-      client,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await appendWorkerAuditLogEntry({
-      action: "launch.approval.hardened",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: input.tenantExternalKey,
-      entityType: "enterprise",
-      metadata: launchApprovalHardeningAuditMetadata({
-        billingActivated,
-        completedChecklistItemIds,
-        ownerSignedOff,
-        tenantActivated
-      }),
-      request: input.request,
+      requestBody: input.requestBody,
       requestId: input.requestId,
       tenantExternalKey: input.tenantExternalKey,
       tenantUuid
@@ -49500,16 +50373,7 @@ async function hardenLaunchApprovalInPostgres(input: {
     await client.query("COMMIT");
     inTransaction = false;
 
-    return {
-      approvedApprovalIds,
-      billingActivated,
-      completedChecklistItemIds,
-      completedReviewTaskIds,
-      launchEvidence,
-      ownerSignedOff,
-      tenantActivated,
-      ...evidencePackets
-    };
+    return result;
   } catch (error) {
     if (inTransaction) {
       await client.query("ROLLBACK").catch((rollbackError: unknown) => {
@@ -49529,6 +50393,195 @@ async function hardenLaunchApprovalInPostgres(input: {
       console.error(
         JSON.stringify({
           error: "launch_approval_hardening_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
+async function hardenAdoptionReadinessInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerAdoptionReadinessHardeningInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerAdoptionReadinessHardeningResult> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+    const authority = await readWorkerSessionAuthority({
+      client,
+      sessionTokenHash,
+      tenantUuid
+    });
+
+    assertTokenMatchesSessionAuthority({
+      audience: input.audience,
+      authority,
+      payload: sessionPayload,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    const note = defaultWorkerAdoptionReadinessNote({
+      authority,
+      requestBody: input.requestBody
+    });
+    const launchApproval = await hardenLaunchApprovalInTransaction({
+      authority,
+      client,
+      now: input.now,
+      request: input.request,
+      requestBody: input.requestBody,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const completedMilestoneIds = await completeAdoptionReadinessMilestonesInTransaction({
+      authority,
+      client,
+      note,
+      now: input.now,
+      request: input.request,
+      requestBody: input.requestBody,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const assignmentReadiness = await publishAdoptionReadinessAssignmentsInTransaction({
+      authority,
+      client,
+      note,
+      now: input.now,
+      request: input.request,
+      requestBody: input.requestBody,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    let lmsReadiness: WorkerLmsReadinessHardeningResult | undefined;
+
+    if (input.requestBody.syncAssignmentsToLms !== false) {
+      const shouldAttemptLmsReadiness = input.requestBody.lmsIntegrationId
+        ? true
+        : Boolean((await client.query(templateAssignmentConnectedLmsIntegrationSql, [
+            tenantUuid
+          ])).rows[0]);
+
+      if (shouldAttemptLmsReadiness) {
+        lmsReadiness = await hardenLmsReadinessInTransaction({
+          authority,
+          client,
+          now: input.now,
+          request: input.request,
+          requestBody: {
+            completeChecklist: true,
+            ...(input.requestBody.lmsIntegrationId
+              ? { integrationId: input.requestBody.lmsIntegrationId }
+              : {}),
+            note,
+            retryFailedRuns: true,
+            syncDeliveredAssignments: true
+          },
+          requestId: input.requestId,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        });
+      }
+    }
+
+    const adoptionAuditEntry = await appendWorkerAuditLogEntry({
+      action: "adoption.readiness_hardened",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: input.tenantExternalKey,
+      entityType: "enterprise",
+      metadata: adoptionReadinessHardenedAuditMetadata({
+        completedMilestoneIds,
+        lmsReadiness,
+        note,
+        publishedAssignmentIds: assignmentReadiness.publishedAssignmentIds,
+        skippedAssignmentIds: assignmentReadiness.skippedAssignmentIds
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const tenantProfileResult = await client.query(launchEvidenceTenantProfileSql, [
+      tenantUuid
+    ]);
+    const tenantProfile = launchEvidenceTenantProfileFromRow(
+      tenantProfileResult.rows[0],
+      input.tenantExternalKey
+    );
+    const launchEvidence = await readWorkerLaunchEvidencePacketInTransaction({
+      auditEntries: [adoptionAuditEntry],
+      client,
+      generatedAt: input.now.toISOString(),
+      readiness: launchApproval.launchEvidence.launchReadiness,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantProfile,
+      tenantUuid
+    });
+    const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+      authority,
+      client,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      completedMilestoneIds,
+      launchApproval,
+      launchEvidence,
+      ...(lmsReadiness ? { lmsReadiness } : {}),
+      procurementReadiness: evidencePackets.procurementReadiness,
+      publishedAssignmentIds: assignmentReadiness.publishedAssignmentIds,
+      skippedAssignmentIds: assignmentReadiness.skippedAssignmentIds,
+      trustEvidence: evidencePackets.trustEvidence
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "adoption_readiness_hardening_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "adoption_readiness_hardening_write_model_client_end_failed",
           errorType: safeErrorType(endError),
           service: serviceName
         })
@@ -68412,6 +69465,110 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "launch_approval_hardening_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/adoption/readiness-hardening", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.adoptionReadinessHardeningWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_adoption_readiness_hardening_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await adoptionReadinessHardeningInputFromRequest(c.req.raw);
+      const result = await hardenAdoptionReadinessInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now: dependencies.now?.() ?? new Date(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          ...result,
+          snapshot
+        },
+        success: true
+      });
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "adoption_readiness_hardening_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "adoption_readiness_hardening_unavailable",
           requestId,
           success: false
         },

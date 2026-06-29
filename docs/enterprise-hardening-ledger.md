@@ -32,6 +32,35 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-29: Migrated `POST /api/enterprise/adoption/readiness-hardening`
+  into the Cloudflare/Hono API Worker behind
+  `ENABLE_WORKER_ADOPTION_READINESS_HARDENING_WRITE_MODEL=false`. The route is
+  production-disabled by default in `wrangler.api.jsonc`, refuses tenant-data
+  Hyperdrive query caching, requires tenant header plus Hyperdrive binding,
+  rejects oversized, non-JSON, unknown-field, malformed LMS id, boolean drift,
+  and secret-like payload fields before PostgreSQL, and writes only through
+  `env.HYPERDRIVE.connectionString`.
+
+  The Worker path validates the presented PostgreSQL session authority, sets
+  tenant RLS context inside one serializable PostgreSQL transaction, reuses the
+  launch-approval hardening transaction helper, completes launch-gate and
+  teacher-enablement customer-success milestones, hardens the tenant security
+  policy for student self-access, creates any missing adoption assignment
+  resource, publishes eligible assignments, optionally syncs assignments to LMS
+  through the same transaction, appends sealed adoption audit evidence, and
+  commits before snapshot hydration. Assignment persistence, audit,
+  authorization, session-authority, LMS, or malformed-state failures roll back
+  without JSON fallback or connection-string leakage. Route inventory after this
+  slice: Express API 141 total (`GET` 44, write 97); Worker/Hono declarations
+  143 total; Worker effective routes 146 total; Express-equivalent routes moved
+  139 total (`GET` 44, write 95); Express remaining 2 write routes:
+  `POST /api/enterprise/renewal/readiness-hardening` and `POST
+  /api/generate-resource`. Verification before docs logging: focused `npx
+  vitest run cloudflare/api-worker.test.ts --testNamePattern "adoption
+  readiness"` passed 3/3; independent TypeScript AST route cross-check matched
+  the verifier with 2 missing routes; `npm run verify:cloudflare-api-worker --
+  --json` passed 7/7; and `npm run typecheck -- --pretty false` passed.
+
 - 2026-06-29: Migrated `POST /api/enterprise/auth/sso-session` into the
   Cloudflare/Hono API Worker behind
   `ENABLE_WORKER_SSO_SESSION_WRITE_MODEL=false`. The route remains

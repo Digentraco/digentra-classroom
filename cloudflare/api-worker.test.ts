@@ -73,6 +73,7 @@ const env = {
   ENABLE_WORKER_LAUNCH_EVIDENCE_READ_MODEL: "false",
   ENABLE_WORKER_LAUNCH_READINESS_HARDENING_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_APPROVAL_HARDENING_WRITE_MODEL: "false",
+  ENABLE_WORKER_ADOPTION_READINESS_HARDENING_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_OPERATIONS_POLICY_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_APPROVAL_WORK_ORDER_WRITE_MODEL: "false",
   ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL: "false",
@@ -2178,6 +2179,21 @@ function launchApprovalHardeningPreviewEnv(
   } as ApiWorkerBindings;
 }
 
+function adoptionReadinessHardeningPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> & {
+    ENABLE_WORKER_ADOPTION_READINESS_HARDENING_WRITE_MODEL?: string;
+  } = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_ADOPTION_READINESS_HARDENING_WRITE_MODEL: "true",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
+    ...overrides
+  } as ApiWorkerBindings;
+}
+
 function tenantLaunchActivationPreviewEnv(
   overrides: Partial<ApiWorkerBindings> & {
     ENABLE_WORKER_TENANT_LAUNCH_ACTIVATION_WRITE_MODEL?: string;
@@ -3235,6 +3251,47 @@ function assignmentDeliveryAssignmentRow(overrides: QueryResultRow = {}): QueryR
         classroomId: "classroom_5a",
         deliveryStatus: "ready",
         dueAt: "2026-07-20T09:00:00.000Z",
+        id: "assignment_eco_001",
+        lmsSyncStatus: "not_synced",
+        resourceType: "worksheet",
+        status: "draft",
+        studentCompletionRate: 0,
+        studentVisible: false,
+        title: "Ecosystem Field Assignment"
+      },
+      lms: {
+        status: "not_synced"
+      },
+      standardIds: ["standard_eco_001"],
+      studentCompletionRate: 0,
+      studentVisible: false
+    },
+    status: "draft",
+    ...overrides
+  });
+}
+
+function adoptionReadinessAssignmentRow(overrides: QueryResultRow = {}): QueryResultRow {
+  return assignmentDeliveryAssignmentRow({
+    delivery_status: "not_ready",
+    due_at: new Date("2026-06-20T09:00:00.000Z"),
+    resource_content: null,
+    resource_created_at: null,
+    resource_external_key: null,
+    resource_governance: null,
+    resource_grade_level: null,
+    resource_input: null,
+    resource_subject: null,
+    resource_title: null,
+    resource_type: null,
+    settings: {
+      classroomId: "classroom_5a",
+      approvalStatus: "pending",
+      legacyAssignment: {
+        approvalStatus: "pending",
+        classroomId: "classroom_5a",
+        deliveryStatus: "not_ready",
+        dueAt: "2026-06-20T09:00:00.000Z",
         id: "assignment_eco_001",
         lmsSyncStatus: "not_synced",
         resourceType: "worksheet",
@@ -5835,6 +5892,8 @@ function fakePostgresClient(input: {
   failStudentAssignmentsAuditInsert?: boolean;
   failStudentAssignmentsSelect?: boolean;
   failStudentAssignmentsStudentSelect?: boolean;
+  failAdoptionReadinessAssignmentSelect?: boolean;
+  failAdoptionReadinessAssignmentUpdate?: boolean;
   failAssignmentCreationInsert?: boolean;
   failAssignmentCreationPolicyDecisionInsert?: boolean;
   failAssignmentCreationResourceInsert?: boolean;
@@ -6063,6 +6122,8 @@ function fakePostgresClient(input: {
   assignmentCreationInsertRows?: QueryResultRow[];
   assignmentCreationResourceInsertRows?: QueryResultRow[];
   assignmentCreationTenantPolicyRows?: QueryResultRow[];
+  adoptionReadinessAssignmentRows?: QueryResultRow[];
+  adoptionReadinessAssignmentUpdateRows?: QueryResultRow[];
   assignmentDeliveryAssignmentRows?: QueryResultRow[];
   assignmentDeliveryClassroomRows?: QueryResultRow[];
   assignmentDeliveryConnectedLmsIntegrationRows?: QueryResultRow[];
@@ -9622,12 +9683,31 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failAdoptionReadinessAssignmentSelect &&
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("delivery_status NOT IN ('delivered', 'closed')") &&
+        text.includes("FOR UPDATE OF assignments")
+      ) {
+        throw new Error("simulated adoption readiness assignment select failure");
+      }
+
+      if (
         text.includes("FROM enterprise_assignments assignments") &&
         text.includes("COALESCE(\n    assignments.settings->'lms'->>'status'") &&
         text.includes("FOR UPDATE OF assignments")
       ) {
         return {
           rows: input.lmsReadinessAssignmentRows ?? []
+        };
+      }
+
+      if (
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("delivery_status NOT IN ('delivered', 'closed')") &&
+        text.includes("FOR UPDATE OF assignments")
+      ) {
+        return {
+          rows: input.adoptionReadinessAssignmentRows ?? []
         };
       }
 
@@ -9718,12 +9798,31 @@ function fakePostgresClient(input: {
         (
           input.failAssignmentDeliveryUpdate ||
           input.failAssignmentLmsSyncUpdate ||
-          input.failLmsSyncRetryUpdate
+          input.failLmsSyncRetryUpdate ||
+          input.failAdoptionReadinessAssignmentUpdate
         ) &&
         text.includes("UPDATE enterprise_assignments") &&
-        text.includes("settings = $5::jsonb")
+        (text.includes("settings = $5::jsonb") || text.includes("settings = $7::jsonb"))
       ) {
         throw new Error("simulated assignment update failure");
+      }
+
+      if (
+        text.includes("UPDATE enterprise_assignments") &&
+        text.includes("resource_id = COALESCE($3::uuid, resource_id)") &&
+        text.includes("settings = $7::jsonb")
+      ) {
+        return {
+          rows: input.adoptionReadinessAssignmentUpdateRows ?? [
+            {
+              delivery_status: values?.[4],
+              due_at: values?.[5],
+              external_key: values?.[1],
+              settings: values?.[6],
+              status: values?.[3]
+            }
+          ]
+        };
       }
 
       if (
@@ -41874,6 +41973,331 @@ describe("Cloudflare API Worker", () => {
       statement.includes("INSERT INTO enterprise_operational_records") &&
       statement.includes("record_type")
     )).toBe(true);
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker adoption readiness hardening disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/adoption/readiness-hardening", {
+        body: JSON.stringify({
+          note: "Finalize adoption readiness."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_adoption_readiness_hardening_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("hardens Worker adoption readiness through one PostgreSQL transaction", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T20:00:00.000Z";
+    const activeTenantRow = {
+      billing_status: "active",
+      external_key: "tenant_northview",
+      name: "Northview District",
+      settings: {
+        securityPolicy: {
+          allowedEmailDomains: ["northview.edu"],
+          dataRetentionDays: 730,
+          defaultTemplateVisibility: "school",
+          legalHoldEnabled: false,
+          requireApprovalBeforeSharing: true
+        },
+        sso: {
+          enforcedForStaff: true,
+          provider: "google",
+          status: "connected"
+        }
+      },
+      status: "active"
+    };
+    const adoptionPlan = customerSuccessPlanOperationalRow({
+      payload: {
+        goals: ["Launch safely", "Prepare renewal evidence"],
+        lifecycleStage: "adoption",
+        milestones: [
+          {
+            dueAt: "2026-06-30T00:00:00.000Z",
+            id: "success_launch_gate",
+            ownerRole: "owner",
+            status: "blocked",
+            title: "Launch gate",
+            updatedAt: "2026-06-25T10:00:00.000Z"
+          },
+          {
+            dueAt: "2026-07-05T00:00:00.000Z",
+            id: "success_teacher_enablement",
+            ownerRole: "school_admin",
+            status: "blocked",
+            title: "Teacher enablement",
+            updatedAt: "2026-06-25T10:00:00.000Z"
+          }
+        ],
+        ownerName: "Northview Success",
+        tenantId: "tenant_northview",
+        updatedAt: "2026-06-25T10:00:00.000Z"
+      }
+    });
+    const writerClient = fakePostgresClient({
+      adoptionReadinessAssignmentRows: [adoptionReadinessAssignmentRow()],
+      auditLogRows: [],
+      customerSuccessPlanRows: [adoptionPlan],
+      latestAuditHashRows: [{ hash: "previous_adoption_readiness_hash" }],
+      launchEvidenceOperationalRows: [],
+      launchEvidenceTenantProfileRows: [activeTenantRow],
+      launchReadinessChecklistRows: [snapshotImplementationChecklistOperationalRow()],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      launchWorkOrderRows: [completedLaunchRemediationWorkOrderRow()],
+      procurementAuditRows: [],
+      procurementIdentityCountRows: [
+        {
+          active_sessions: 3,
+          active_students: 420,
+          active_teachers: 20,
+          completed_access_reviews: 1,
+          deprovisioned_teachers: 0,
+          revoked_sessions: 1
+        }
+      ],
+      procurementOperationalRows: [],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })],
+      templateAssignmentClassroomRows: [templateAssignmentClassroomRow()],
+      tenantPlanRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          id: expectedTenantUuid,
+          plan: "school",
+          settings: {
+            billingEmail: "billing@northview.edu",
+            renewalAt: "2026-12-31T00:00:00.000Z",
+            seatLimit: 25,
+            studentLimit: 500
+          },
+          updated_at: new Date("2026-06-25T09:00:00.000Z")
+        }
+      ],
+      tenantSecurityPolicyRows: [
+        {
+          settings: {
+            securityPolicy: {
+              allowStudentSelfAccess: false,
+              allowedEmailDomains: ["northview.edu"],
+              dataRetentionDays: 730,
+              defaultTemplateVisibility: "school",
+              legalHoldEnabled: false,
+              requireApprovalBeforeSharing: true,
+              updatedAt: "2026-06-25T09:00:00.000Z"
+            }
+          }
+        }
+      ]
+    });
+    const snapshotClient = fakePostgresClient(snapshotResponseRows(sessionProof));
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/adoption/readiness-hardening", {
+        body: JSON.stringify({
+          acknowledgeCriticalRisks: true,
+          acknowledgeWarnings: true,
+          note: "Finalize adoption readiness evidence.",
+          syncAssignmentsToLms: false
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-adoption-readiness-hardening",
+          "X-Digentra-Request-Id": "req_adoption_readiness_hardening_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      adoptionReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        completedMilestoneIds: string[];
+        publishedAssignmentIds: string[];
+        skippedAssignmentIds: string[];
+        snapshot: { tenant: { id: string } };
+      };
+      success: boolean;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const assignmentUpdate = writerCalls.find((call) =>
+      call.text.includes("resource_id = COALESCE($3::uuid, resource_id)") &&
+      call.text.includes("settings = $7::jsonb")
+    );
+    const securityUpdate = writerCalls.find((call) =>
+      call.text.includes("UPDATE enterprise_tenants") &&
+      call.text.includes("securityPolicy")
+    );
+    const auditActions = writerCalls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
+      .map((call) => call.values?.[5]);
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.result.completedMilestoneIds).toEqual([
+      "success_launch_gate",
+      "success_teacher_enablement"
+    ]);
+    expect(body.result.publishedAssignmentIds).toEqual(["assignment_eco_001"]);
+    expect(body.result.skippedAssignmentIds).toEqual([]);
+    expect(body.result.snapshot).toMatchObject({
+      tenant: {
+        id: "tenant_northview"
+      }
+    });
+    expect(writerCalls[0]).toEqual({
+      text: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+      values: undefined
+    });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerSql).toContain("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(writerSql.some((statement) =>
+      statement.includes("delivery_status NOT IN ('delivered', 'closed')") &&
+      statement.includes("FOR UPDATE OF assignments")
+    )).toBe(true);
+    expect(writerSql.some((statement) =>
+      statement.includes("INSERT INTO enterprise_resources")
+    )).toBe(true);
+    expect(securityUpdate?.values?.[1]).toMatchObject({
+      allowStudentSelfAccess: true,
+      requireApprovalBeforeSharing: true
+    });
+    expect(assignmentUpdate?.values?.[1]).toBe("assignment_eco_001");
+    expect(assignmentUpdate?.values?.[4]).toBe("delivered");
+    expect(assignmentUpdate?.values?.[6]).toMatchObject({
+      legacyAssignment: {
+        approvalStatus: "approved",
+        resource: {
+          id: "assignment_eco_001_adoption_resource"
+        },
+        studentVisible: true
+      },
+      studentVisible: true
+    });
+    expect(auditActions).toEqual(expect.arrayContaining([
+      "tenant.security.updated",
+      "success.milestone.updated",
+      "assignment.adoption_prepared",
+      "assignment.delivery.updated",
+      "adoption.readiness_hardened"
+    ]));
+    expect(createPostgresClient).toHaveBeenCalledTimes(2);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker adoption readiness hardening when assignment persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      adoptionReadinessAssignmentRows: [adoptionReadinessAssignmentRow()],
+      auditLogRows: [],
+      customerSuccessPlanRows: [customerSuccessPlanOperationalRow({
+        payload: {
+          goals: ["Launch safely"],
+          lifecycleStage: "adoption",
+          milestones: [
+            {
+              dueAt: "2026-06-30T00:00:00.000Z",
+              id: "success_launch_gate",
+              ownerRole: "owner",
+              status: "blocked",
+              title: "Launch gate",
+              updatedAt: "2026-06-25T10:00:00.000Z"
+            }
+          ],
+          ownerName: "Northview Success",
+          tenantId: "tenant_northview",
+          updatedAt: "2026-06-25T10:00:00.000Z"
+        }
+      })],
+      failAdoptionReadinessAssignmentUpdate: true,
+      latestAuditHashRows: [{ hash: "previous_adoption_readiness_failure_hash" }],
+      launchEvidenceOperationalRows: [],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {},
+          status: "active"
+        }
+      ],
+      launchReadinessChecklistRows: [snapshotImplementationChecklistOperationalRow()],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      launchWorkOrderRows: [completedLaunchRemediationWorkOrderRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })],
+      templateAssignmentClassroomRows: [templateAssignmentClassroomRow()]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T20:05:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/adoption/readiness-hardening", {
+        body: JSON.stringify({
+          syncAssignmentsToLms: false
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_adoption_readiness_hardening_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      adoptionReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "adoption_readiness_hardening_unavailable",
+      requestId: "req_adoption_readiness_hardening_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
     expect(createPostgresClient).toHaveBeenCalledTimes(1);
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
