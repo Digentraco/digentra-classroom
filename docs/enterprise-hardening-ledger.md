@@ -32,6 +32,61 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-29: Migrated `POST /api/enterprise/auth/sso-session` into the
+  Cloudflare/Hono API Worker behind
+  `ENABLE_WORKER_SSO_SESSION_WRITE_MODEL=false`. The route remains
+  production-disabled until live Worker/Hyperdrive/session-authority evidence is
+  captured. The Worker path refuses tenant-data Hyperdrive query caching,
+  requires a tenant header and Hyperdrive binding, validates JSON size/content
+  and unknown fields before PostgreSQL, requires signed SSO JWT proof in
+  production or when `REQUIRE_ENTERPRISE_SSO_JWT=true`, verifies RS/PS JWTs
+  against configured public JWKS plus issuer, audience, clock, tenant, and email
+  claims, ignores spoofable body identity when a signed JWT is present, and
+  writes only through `env.HYPERDRIVE.connectionString`.
+
+  The PostgreSQL transaction sets tenant RLS context, locks the tenant SSO
+  profile, uses tenant/email advisory locking, checks connected SSO status and
+  allowed email domains, evaluates digest-verified SSO claim mappings, records a
+  committed sealed `session.blocked` audit event for denied SSO attempts without
+  creating users or sessions, rejects deprovisioned staff and exhausted seat
+  capacity, resolves organization units, upserts existing/JIT staff without
+  allowing claim-assigned owner escalation, stores the hash of the actual issued
+  session token in `enterprise_sessions`, appends sealed `session.created` and
+  `sso.claims.evaluated` evidence, sets the secure HttpOnly
+  `__Host-digentra-enterprise-session-token` cookie, commits before snapshot
+  hydration, and rolls back on persistence, audit, malformed-authority, or
+  session insert failure. Route inventory after this slice: Express API 141
+  total (`GET` 44, write 97); Worker/Hono declarations 142 total; Worker
+  effective routes 145 total; Express-equivalent routes moved 138 total (`GET`
+  44, write 94); Express remaining 3 write routes:
+  `POST /api/enterprise/adoption/readiness-hardening`, `POST
+  /api/enterprise/renewal/readiness-hardening`, and `POST
+  /api/generate-resource`. Verification before docs logging: focused `npx
+  vitest run cloudflare/api-worker.test.ts --testNamePattern "Worker SSO
+  session|SSO session|sso-session|SSO sessions"` passed 6/6; full `npx vitest
+  run cloudflare/api-worker.test.ts` passed 876/876; `npm run
+  verify:cloudflare-api-worker -- --json` passed 7/7; `npm run typecheck --
+  --pretty false` passed; `npm run lint -- --max-warnings=0` passed; `npm
+  audit --audit-level=moderate` reported 0 vulnerabilities; and `git diff
+  --check` passed.
+
+- 2026-06-29: Recorded catch-up ledger evidence for commit `384ec25c`, which
+  migrated `POST /api/enterprise/auth/accept-invitation` into the
+  Cloudflare/Hono API Worker behind
+  `ENABLE_WORKER_INVITATION_ACCEPT_WRITE_MODEL=false`. The route is
+  production-disabled by default in `wrangler.api.jsonc`, refuses tenant-data
+  Hyperdrive query caching, requires tenant and Hyperdrive authority, validates
+  invitation acceptance input before PostgreSQL, validates the presented
+  PostgreSQL `enterprise_sessions` authority, persists the accepted invitation
+  and created session through Hyperdrive, stores the hash of the issued session
+  token, sets the secure session cookie, appends sealed `invitation.accepted`
+  and `session.created` audit evidence, and rolls back on invalid acceptance
+  code or session persistence failure. The current Worker test suite includes
+  disabled-route, invalid-body, happy-path, wrong-code, and session-persistence
+  rollback coverage for this route; current end-to-end route inventory now
+  includes the subsequent SSO-session slice above and reports 3 remaining Worker
+  write migration routes.
+
 - 2026-06-29: Migrated the direct roster import route into the Cloudflare/Hono
   API Worker. `POST /api/enterprise/roster/imports` is production-disabled by
   `ENABLE_WORKER_ROSTER_IMPORT_WRITE_MODEL=false`, refuses tenant-data

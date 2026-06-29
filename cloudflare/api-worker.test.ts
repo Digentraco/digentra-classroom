@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { QueryResultRow } from "pg";
-import { createHash, createHmac } from "crypto";
+import { createHash, createHmac, createSign, generateKeyPairSync } from "crypto";
 import apiWorker, {
   createApiWorkerApp,
   createApiWorkerEntrypoint,
@@ -128,6 +128,7 @@ const env = {
   ENABLE_WORKER_INVITATION_REVOKE_WRITE_MODEL: "false",
   ENABLE_WORKER_INVITATION_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_SSO_READINESS_READ_MODEL: "false",
+  ENABLE_WORKER_SSO_SESSION_WRITE_MODEL: "false",
   ENABLE_WORKER_SSO_WRITE_MODEL: "false",
   ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL: "false",
   ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL: "false",
@@ -183,6 +184,54 @@ type WorkerSessionProofFixture = {
 
 function base64UrlJson(value: unknown): string {
   return Buffer.from(JSON.stringify(value), "utf8").toString("base64url");
+}
+
+const ssoJwtKeyPair = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const ssoJwtPublicJwk = {
+  ...ssoJwtKeyPair.publicKey.export({ format: "jwk" }),
+  alg: "RS256",
+  kid: "unit-sso-key"
+};
+
+function signedWorkerSsoJwt(payloadOverrides: Record<string, unknown> = {}): string {
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const header = base64UrlJson({
+    alg: "RS256",
+    kid: "unit-sso-key",
+    typ: "JWT"
+  });
+  const payload = base64UrlJson({
+    aud: "digentra-classroom",
+    digentra_tenant_id: "tenant_northview",
+    email: "verified.teacher@northview.edu",
+    exp: nowSeconds + 3600,
+    groups: ["teachers"],
+    iat: nowSeconds - 60,
+    iss: "https://sso.northview.example",
+    name: "Verified Teacher",
+    role: "teacher",
+    sub: "verified-teacher-subject",
+    ...payloadOverrides
+  });
+  const signingInput = `${header}.${payload}`;
+  const signature = createSign("RSA-SHA256")
+    .update(signingInput)
+    .end()
+    .sign(ssoJwtKeyPair.privateKey)
+    .toString("base64url");
+
+  return `${signingInput}.${signature}`;
+}
+
+function ssoJwtPreviewOverrides(overrides: Partial<ApiWorkerBindings> = {}): Partial<ApiWorkerBindings> {
+  return {
+    ENTERPRISE_SSO_JWKS_JSON: JSON.stringify({ keys: [ssoJwtPublicJwk] }),
+    ENTERPRISE_SSO_JWT_AUDIENCE: "digentra-classroom",
+    ENTERPRISE_SSO_JWT_ISSUER: "https://sso.northview.example",
+    REQUIRE_ENTERPRISE_SSO_JWT: "true",
+    REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM: "true",
+    ...overrides
+  };
 }
 
 function canonicalAiWebhookJsonFixture(value: unknown): string {
@@ -2510,6 +2559,19 @@ function ssoClaimsEvaluationPreviewEnv(
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_SSO_CLAIMS_EVALUATION_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
+function ssoSessionPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_SSO_SESSION_WRITE_MODEL: "true",
+    ENABLE_WORKER_SNAPSHOT_READ_MODEL: "true",
     ...overrides
   };
 }
@@ -5709,6 +5771,9 @@ function fakePostgresClient(input: {
   failSsoHardeningMappingUpsert?: boolean;
   failSsoClaimMappingAuditInsert?: boolean;
   failSsoClaimMappingOperationalUpsert?: boolean;
+  failSsoSessionAuditInsert?: boolean;
+  failSsoSessionInsert?: boolean;
+  failSsoSessionUserUpsert?: boolean;
   failRenewalEvidenceCustomerSuccessPlanSelect?: boolean;
   failRenewalEvidenceOperationalSelect?: boolean;
   failSnapshotAccessReviewsCoreSelect?: boolean;
@@ -5946,6 +6011,9 @@ function fakePostgresClient(input: {
   ssoClaimMappingOrganizationUnitRows?: QueryResultRow[];
   ssoClaimsEvaluationMappingRows?: QueryResultRow[];
   ssoHardeningDefaultOrganizationUnitRows?: QueryResultRow[];
+  ssoSessionRows?: QueryResultRow[];
+  ssoSessionStaffRows?: QueryResultRow[];
+  ssoSessionStaffUpsertRows?: QueryResultRow[];
   sessionPolicyExceptionApprovalDuplicateRows?: QueryResultRow[];
   sessionPolicyExceptionApprovalSessionRows?: QueryResultRow[];
   sessionPolicyExceptionStatusApprovalRows?: QueryResultRow[];
@@ -6798,6 +6866,18 @@ function fakePostgresClient(input: {
         values?.[5] === "sso.claims.evaluated"
       ) {
         throw new Error("simulated SSO claims evaluation audit insert failure");
+      }
+
+      if (
+        input.failSsoSessionAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        (
+          values?.[5] === "session.created" ||
+          values?.[5] === "session.blocked" ||
+          values?.[5] === "sso.claims.evaluated"
+        )
+      ) {
+        throw new Error("simulated SSO session audit insert failure");
       }
 
       if (
@@ -8015,7 +8095,10 @@ function fakePostgresClient(input: {
         text.includes("FOR UPDATE OF users")
       ) {
         return {
-          rows: input.invitationAcceptStaffRows ?? input.invitationCreateStaffRows ?? []
+          rows: input.ssoSessionStaffRows ??
+            input.invitationAcceptStaffRows ??
+            input.invitationCreateStaffRows ??
+            []
         };
       }
 
@@ -8132,6 +8215,96 @@ function fakePostgresClient(input: {
       ) {
         return {
           rows: input.invitationAcceptRows ?? [snapshotInvitationCoreRow()]
+        };
+      }
+
+      if (
+        input.failSsoSessionUserUpsert &&
+        text.includes("enterprise_sso_session_user_upsert")
+      ) {
+        throw new Error("simulated SSO session staff upsert failure");
+      }
+
+      if (text.includes("enterprise_sso_session_user_upsert")) {
+        const metadata = values?.[6] && typeof values[6] === "object"
+          ? values[6] as Record<string, unknown>
+          : {};
+
+        return {
+          rows: input.ssoSessionStaffUpsertRows ??
+            [
+              {
+                created_at: values?.[7],
+                email: values?.[4],
+                external_key: values?.[3],
+                metadata,
+                name: values?.[5],
+                organization_unit_external_key:
+                  input.ssoSessionStaffRows?.[0]?.organization_unit_external_key ??
+                  "org_school_northview_elementary",
+                roles: input.ssoSessionStaffRows?.[0]?.roles ?? ["teacher"],
+                status: "active",
+                user_uuid: values?.[0]
+              }
+            ]
+        };
+      }
+
+      if (
+        input.failSsoSessionInsert &&
+        text.includes("enterprise_sso_session_insert")
+      ) {
+        throw new Error("simulated SSO session insert failure");
+      }
+
+      if (text.includes("enterprise_sso_session_insert")) {
+        const metadata = values?.[10] && typeof values[10] === "object"
+          ? values[10] as Record<string, unknown>
+          : {};
+        const staffUpsertCall = calls.find((call) =>
+          call.text.includes("enterprise_sso_session_user_upsert")
+        );
+        const staffExternalKey = String(
+          input.ssoSessionStaffUpsertRows?.[0]?.external_key ??
+          input.ssoSessionStaffRows?.[0]?.external_key ??
+          staffUpsertCall?.values?.[3] ??
+          "teacher_sso_001"
+        );
+        const staffName = String(
+          input.ssoSessionStaffUpsertRows?.[0]?.name ??
+          input.ssoSessionStaffRows?.[0]?.name ??
+          staffUpsertCall?.values?.[5] ??
+          "SSO Teacher"
+        );
+        const staffEmail = String(
+          input.ssoSessionStaffUpsertRows?.[0]?.email ??
+          input.ssoSessionStaffRows?.[0]?.email ??
+          staffUpsertCall?.values?.[4] ??
+          "teacher@northview.edu"
+        );
+
+        return {
+          rows: input.ssoSessionRows ??
+            [
+              {
+                created_at: values?.[7],
+                device_name: values?.[4],
+                device_trust_attested_at: metadata.deviceTrustAttestedAt ?? null,
+                device_trust_level: metadata.deviceTrustLevel ?? "managed",
+                external_key: values?.[3],
+                expires_at: values?.[8],
+                ip_address: values?.[5],
+                last_seen_at: values?.[7],
+                metadata,
+                revoked_at: null,
+                roles: metadata.roles ?? ["teacher"],
+                status: "active",
+                tenant_external_key: values?.[11],
+                user_email: staffEmail,
+                user_external_key: staffExternalKey,
+                user_name: staffName
+              }
+            ]
         };
       }
 
@@ -35782,6 +35955,477 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker SSO session creation disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/sso-session", {
+        body: JSON.stringify({
+          claims: { groups: ["teachers"] },
+          deviceName: "Managed MacBook Pro",
+          email: "teacher@northview.edu"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_sso_session_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires signed SSO JWT proof before Worker SSO session creation opens PostgreSQL in production", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/sso-session", {
+        body: JSON.stringify({
+          claims: { groups: ["teachers"] },
+          deviceName: "Managed MacBook Pro",
+          email: "teacher@northview.edu"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      {
+        ...env,
+        ENABLE_WORKER_SSO_SESSION_WRITE_MODEL: "true"
+      },
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "sso_jwt_required",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker SSO session bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/sso-session", {
+        body: JSON.stringify({
+          claims: { groups: ["teachers"] },
+          deviceName: "Managed MacBook Pro",
+          email: "teacher@northview.edu",
+          sessionToken: "must_not_cross_boundary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      ssoSessionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("creates Worker SSO sessions from verified JWT identity with DB token hash, cookie, snapshot, and sealed audit", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const nowDate = new Date(Date.now() - 60_000);
+    const now = nowDate.toISOString();
+    const expectedSessionExpiresAt = new Date(nowDate.getTime() + 24 * 60 * 60 * 1000).toISOString();
+    const expectedReauthRequiredAt = new Date(nowDate.getTime() + 12 * 60 * 60 * 1000).toISOString();
+    const existingSsoStaffRow = invitationExistingStaffRow({
+      email: "verified.teacher@northview.edu",
+      external_key: "teacher_sso_001",
+      metadata: {
+        resourcesCreated: 0,
+        source: "snapshot.teachers"
+      },
+      name: "Verified Teacher",
+      roles: ["teacher"],
+      status: "invited",
+      user_uuid: legacyIdToUuid("enterprise_user", "teacher_sso_001")
+    });
+    const writerClient = fakePostgresClient({
+      latestAuditHashRows: [
+        {
+          hash: "previous_sso_session_hash"
+        }
+      ],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      ssoSessionStaffRows: [existingSsoStaffRow],
+      ssoClaimsEvaluationMappingRows: [
+        snapshotSsoClaimMappingOperationalRow({
+          externalKey: "claim_mapping_verified_domain",
+          payload: {
+            allowStudentAccess: false,
+            assignedRoles: ["teacher", "curriculum_lead"],
+            createdAt: "2026-06-23T09:00:00.000Z",
+            id: "claim_mapping_verified_domain",
+            matchType: "email_domain",
+            matchValue: "northview.edu",
+            organizationUnitId: "org_school_northview_elementary",
+            organizationUnitName: "Northview Elementary",
+            status: "enabled",
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-24T09:00:00.000Z",
+            updatedByName: "Northview Admin"
+          }
+        })
+      ],
+      usageReportPlanUsageRows: [
+        snapshotPlanUsageOperationalRow({
+          payload: {
+            activeTeacherSeats: 18,
+            billingStatus: "active",
+            invitedTeacherSeats: 2,
+            organizationUsage: [
+              {
+                organizationUnitId: "org_school_northview_elementary",
+                organizationUnitName: "Northview Elementary",
+                studentLimit: 800,
+                studentsUsed: 420,
+                teacherSeatLimit: 40,
+                teacherSeatsUsed: 20
+              }
+            ],
+            plan: "district",
+            studentLimit: 1200,
+            studentsUsed: 420,
+            teacherSeatLimit: 60,
+            teacherSeatsUsed: 20,
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-25T08:30:00.000Z"
+          }
+        })
+      ]
+    });
+    const snapshotClient = fakePostgresClient(
+      snapshotResponseRows(createWorkerSessionProof(), {
+        sessionRowsResolver: ({ values }) => {
+          const sessionInsertCall = writerClient.calls.find((call) =>
+            call.text.includes("enterprise_sso_session_insert")
+          );
+          const insertValues = sessionInsertCall?.values;
+          const metadata = insertValues?.[10] && typeof insertValues[10] === "object"
+            ? insertValues[10] as Record<string, unknown>
+            : {};
+          const staffUpsertCall = writerClient.calls.find((call) =>
+            call.text.includes("enterprise_sso_session_user_upsert")
+          );
+
+          return [
+            {
+              expires_at: insertValues?.[8],
+              external_key: insertValues?.[3],
+              revoked_at: null,
+              roles: metadata.roles ?? ["teacher", "curriculum_lead"],
+              status: "active",
+              token_hash: values?.[1],
+              user_external_key: staffUpsertCall?.values?.[3],
+              user_id: staffUpsertCall?.values?.[0],
+              user_name: "Verified Teacher",
+              user_organization_unit_external_key: "org_school_northview_elementary",
+              user_organization_unit_name: "Northview Elementary",
+              user_status: "active"
+            }
+          ];
+        },
+        snapshotSessionRows: [
+          snapshotSessionRow(createWorkerSessionProof(), {
+            external_key: "session_worker_sso",
+            roles: ["teacher", "curriculum_lead"],
+            user_email: "verified.teacher@northview.edu",
+            user_external_key: "teacher_sso_001",
+            user_name: "Verified Teacher"
+          })
+        ],
+        snapshotUserRows: [
+          snapshotRootUserRow(),
+          snapshotTeacherUserRow({
+            email: "verified.teacher@northview.edu",
+            external_key: "teacher_sso_001",
+            metadata: {
+              lastActiveAt: now,
+              mode: "teacher",
+              resourcesCreated: 0
+            },
+            name: "Verified Teacher",
+            roles: ["teacher", "curriculum_lead"],
+            status: "active"
+          })
+        ]
+      })
+    );
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/sso-session", {
+        body: JSON.stringify({
+          claims: {
+            groups: ["owners"],
+            role: "owner"
+          },
+          deviceName: "Managed MacBook Pro",
+          email: "attacker@northview.edu",
+          idToken: signedWorkerSsoJwt(),
+          name: "Attacker"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-sso-session",
+          "X-Digentra-Request-Id": "req_sso_session_001",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      ssoSessionPreviewEnv(ssoJwtPreviewOverrides()),
+      context()
+    );
+    const body = await response.json() as {
+      auth: {
+        session: Record<string, unknown>;
+        sessionToken: string;
+        snapshot: Record<string, unknown>;
+        ssoEvaluation: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const staffLockCall = writerCalls.find((call) =>
+      call.text.includes("FROM enterprise_users users") &&
+      call.text.includes("lower(users.email::text) = $2") &&
+      call.text.includes("FOR UPDATE OF users")
+    );
+    const staffUpsertCall = writerCalls.find((call) =>
+      call.text.includes("enterprise_sso_session_user_upsert")
+    );
+    const rolesInsertCall = writerCalls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_user_roles")
+    );
+    const sessionInsertCall = writerCalls.find((call) =>
+      call.text.includes("enterprise_sso_session_insert")
+    );
+    const auditActions = writerCalls
+      .filter((call) => call.text.includes("INSERT INTO enterprise_audit_log"))
+      .map((call) => call.values?.[5]);
+    const cookie = response.headers.get("Set-Cookie") ?? "";
+
+    expect(response.status).toBe(201);
+    expect(body.success).toBe(true);
+    expect(body.auth.sessionToken).toMatch(/^dst1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/);
+    expect(body.auth.session).toMatchObject({
+      deviceName: "Managed MacBook Pro",
+      status: "active",
+      tenantId: "tenant_northview"
+    });
+    expect(body.auth.ssoEvaluation).toMatchObject({
+      allowed: true,
+      assignedRoles: ["teacher", "curriculum_lead"],
+      email: "verified.teacher@northview.edu",
+      matchedMappingIds: ["claim_mapping_verified_domain"],
+      normalizedClaims: {},
+      organizationUnitId: "org_school_northview_elementary",
+      tenantId: "tenant_northview"
+    });
+    expect(JSON.stringify(body)).not.toContain("attacker@northview.edu");
+    expect(JSON.stringify(body)).not.toContain("owners");
+    expect(cookie).toContain("__Host-digentra-enterprise-session-token=");
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("Secure");
+    expect(cookie).toContain("SameSite=Strict");
+    expect(cookie).toContain("Max-Age=86400");
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      1,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      2,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(writerCalls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(staffLockCall?.values).toEqual([expectedTenantUuid, "verified.teacher@northview.edu"]);
+    expect(staffUpsertCall?.values?.slice(1, 8)).toEqual([
+      expectedTenantUuid,
+      legacyIdToUuid("enterprise_organization_unit", "org_school_northview_elementary"),
+      "teacher_sso_001",
+      "verified.teacher@northview.edu",
+      "Verified Teacher",
+      {
+        lastActiveAt: now,
+        matchedSsoMappingCount: 1,
+        resourcesCreated: 0,
+        source: "worker.sso_session"
+      },
+      now
+    ]);
+    expect(rolesInsertCall?.values).toEqual([
+      expectedTenantUuid,
+      staffUpsertCall?.values?.[0],
+      null,
+      now,
+      ["teacher", "curriculum_lead"]
+    ]);
+    expect(sessionInsertCall?.values?.slice(1, 12)).toEqual([
+      expectedTenantUuid,
+      staffUpsertCall?.values?.[0],
+      expect.stringMatching(/^session_sso_\d+_[a-f0-9]{8}$/),
+      "Managed MacBook Pro",
+      "0.0.0.0",
+      "unit-sso-session",
+      now,
+      expectedSessionExpiresAt,
+      expect.stringMatching(/^sha256:[a-f0-9]{64}$/),
+      {
+        deviceTrustLevel: "managed",
+        legacyId: expect.stringMatching(/^session_sso_\d+_[a-f0-9]{8}$/),
+        reauthRequiredAt: expectedReauthRequiredAt,
+        roles: ["teacher", "curriculum_lead"],
+        sessionTokenHashSource: "issued_session_token",
+        source: "worker.sso_session",
+        userEmail: "verified.teacher@northview.edu",
+        userName: "Verified Teacher"
+      },
+      "tenant_northview"
+    ]);
+    expect(auditActions).toEqual(["session.created", "sso.claims.evaluated"]);
+    expect(writerSql).toContain("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(snapshotClient.calls.some((call) => call.text.includes("FROM enterprise_sessions"))).toBe(true);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("commits blocked Worker SSO session attempts to audit without creating users or sessions", async () => {
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_sso_blocked_hash" }],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      ssoClaimsEvaluationMappingRows: []
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T20:05:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/sso-session", {
+        body: JSON.stringify({
+          claims: { groups: ["unknown"] },
+          deviceName: "Managed MacBook Pro",
+          email: "teacher@northview.edu"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_sso_blocked",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      ssoSessionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+    const auditCall = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(403);
+    expect(body).toEqual({
+      error: "sso_claim_mapping_denied",
+      success: false
+    });
+    expect(auditCall?.values?.[5]).toBe("session.blocked");
+    expect(auditCall?.values?.[10]).toEqual({
+      assignedRoles: "",
+      matchedMappingCount: 0,
+      reason: "No enabled SSO claim mapping matched this identity.",
+      source: "sso"
+    });
+    expect(sql.some((statement) => statement.includes("enterprise_sso_session_user_upsert"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("enterprise_sso_session_insert"))).toBe(false);
+    expect(sql).toContain("COMMIT");
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker SSO session creation when session persistence fails", async () => {
+    const fakeClient = fakePostgresClient({
+      failSsoSessionInsert: true,
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      ssoClaimsEvaluationMappingRows: [snapshotSsoClaimMappingOperationalRow()],
+      usageReportPlanUsageRows: [snapshotPlanUsageOperationalRow()]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T20:10:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/sso-session", {
+        body: JSON.stringify({
+          claims: { groups: ["teachers"] },
+          deviceName: "Managed MacBook Pro",
+          email: "teacher@northview.edu"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_sso_insert_failure",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      ssoSessionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "sso_session_unavailable",
+      requestId: "req_sso_insert_failure",
+      success: false
+    });
+    expect(sql.some((statement) => statement.includes("enterprise_sso_session_user_upsert"))).toBe(true);
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);

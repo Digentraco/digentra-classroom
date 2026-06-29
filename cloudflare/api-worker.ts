@@ -167,6 +167,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_SSO_CLAIM_MAPPING_WRITE_MODEL?: string;
   ENABLE_WORKER_SSO_HARDENING_WRITE_MODEL?: string;
   ENABLE_WORKER_SSO_READINESS_READ_MODEL?: string;
+  ENABLE_WORKER_SSO_SESSION_WRITE_MODEL?: string;
   ENABLE_WORKER_SSO_WRITE_MODEL?: string;
   ENABLE_WORKER_USER_DEPROVISION_WRITE_MODEL?: string;
   ENABLE_WORKER_STUDENT_ASSIGNMENTS_READ_MODEL?: string;
@@ -181,6 +182,14 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_TRUST_EVIDENCE_READ_MODEL?: string;
   ENABLE_WORKER_USAGE_REPORT_READ_MODEL?: string;
   ENTERPRISE_METRICS_ACCESS_TOKEN?: string;
+  ENTERPRISE_SSO_JWKS_JSON?: string;
+  ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS?: string;
+  ENTERPRISE_SSO_JWT_AUDIENCE?: string;
+  ENTERPRISE_SSO_JWT_CLOCK_SKEW_SECONDS?: string;
+  ENTERPRISE_SSO_JWT_EMAIL_CLAIM?: string;
+  ENTERPRISE_SSO_JWT_ISSUER?: string;
+  ENTERPRISE_SSO_JWT_NAME_CLAIM?: string;
+  ENTERPRISE_SSO_JWT_TENANT_CLAIM?: string;
   ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY?: string;
   ENTERPRISE_SESSION_TOKEN_AUDIENCE?: string;
   ENTERPRISE_MEDIA_LOCAL_BASE_URL?: string;
@@ -192,6 +201,8 @@ type ApiWorkerBindings = {
   ENTERPRISE_MEDIA_STORAGE_SECRET_ACCESS_KEY?: string;
   FAL_WEBHOOK_SECRET?: string;
   HYPERDRIVE?: HyperdriveBinding;
+  REQUIRE_ENTERPRISE_SSO_JWT?: string;
+  REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM?: string;
   REQUIRE_HYPERDRIVE?: string;
   WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS?: string;
 };
@@ -342,6 +353,7 @@ type ApiWorkerConfig = {
   ssoClaimMappingWriteModelEnabled: boolean;
   ssoHardeningWriteModelEnabled: boolean;
   ssoReadinessReadModelEnabled: boolean;
+  ssoSessionWriteModelEnabled: boolean;
   ssoWriteModelEnabled: boolean;
   userDeprovisionWriteModelEnabled: boolean;
   studentAssignmentsReadModelEnabled: boolean;
@@ -867,6 +879,14 @@ type WorkerSsoClaimMappingInput = {
 type WorkerEvaluateSsoClaimsInput = {
   claims: Record<string, WorkerSsoClaimValue>;
   email: string;
+};
+type WorkerCreateSsoSessionInput = WorkerEvaluateSsoClaimsInput & {
+  deviceName: string;
+  name?: string;
+};
+type WorkerSsoSessionRequestInput = Omit<WorkerCreateSsoSessionInput, "email"> & {
+  email?: string;
+  idToken?: string;
 };
 type WorkerSsoClaimMappingOrganizationUnit = {
   id: string;
@@ -5587,6 +5607,15 @@ WHERE id = $1
   AND deleted_at IS NULL
 FOR UPDATE
 `;
+const ssoSessionTenantProfileForUpdateSql = `
+/* sso_session_tenant_profile_for_update */
+SELECT external_key, name, settings
+FROM enterprise_tenants
+WHERE id = $1
+  AND external_key = $2
+  AND deleted_at IS NULL
+FOR UPDATE
+`;
 const ssoClaimsMappingsForUpdateSql = `
 SELECT records.external_key, records.record_type, records.status, records.payload,
   records.payload_sha256, records.payload_integrity_version, records.updated_at
@@ -7838,6 +7867,63 @@ ${enterpriseInvitationAuthorityJoins}
 `;
 const enterpriseInvitationAcceptSessionInsertSql = `
 /* enterprise_invitation_accept_session_insert */
+WITH inserted AS (
+  INSERT INTO enterprise_sessions (
+    id, tenant_id, user_id, external_key, status, device_name, ip_address,
+    user_agent, created_at, last_seen_at, expires_at, revoked_at, token_hash,
+    metadata
+  )
+  VALUES (
+    $1::uuid, $2::uuid, $3::uuid, $4, 'active', $5, $6::inet,
+    $7, $8::timestamptz, $8::timestamptz, $9::timestamptz, NULL, $10,
+    $11::jsonb
+  )
+  RETURNING *
+)
+SELECT inserted.external_key, $12::text AS tenant_external_key,
+  users.external_key AS user_external_key, users.name AS user_name,
+  users.email AS user_email,
+  COALESCE(inserted.metadata->'roles', '[]'::jsonb) AS roles,
+  inserted.device_name,
+  inserted.metadata->>'deviceTrustLevel' AS device_trust_level,
+  inserted.metadata->>'deviceTrustAttestedAt' AS device_trust_attested_at,
+  inserted.ip_address::text AS ip_address, inserted.status,
+  inserted.created_at, inserted.last_seen_at, inserted.expires_at,
+  inserted.revoked_at, inserted.metadata
+FROM inserted
+JOIN enterprise_users users
+  ON users.id = inserted.user_id
+  AND users.tenant_id = inserted.tenant_id
+  AND users.deleted_at IS NULL
+`;
+const enterpriseSsoSessionUserUpsertSql = `
+/* enterprise_sso_session_user_upsert */
+INSERT INTO enterprise_users (
+  id, tenant_id, organization_unit_id, external_key, email, name,
+  user_type, status, metadata, created_at, updated_at, deprovisioned_at,
+  deleted_at
+)
+VALUES (
+  $1::uuid, $2::uuid, $3::uuid, $4, $5, $6,
+  'staff', 'active', $7::jsonb, $8::timestamptz, $8::timestamptz, NULL,
+  NULL
+)
+ON CONFLICT (id) DO UPDATE SET
+  organization_unit_id = EXCLUDED.organization_unit_id,
+  external_key = EXCLUDED.external_key,
+  email = EXCLUDED.email,
+  name = EXCLUDED.name,
+  user_type = 'staff',
+  status = 'active',
+  metadata = enterprise_users.metadata || EXCLUDED.metadata,
+  updated_at = EXCLUDED.updated_at,
+  deprovisioned_at = NULL,
+  deleted_at = NULL
+RETURNING id::text AS user_uuid, external_key, email::text AS email,
+  name, status, metadata, created_at
+`;
+const enterpriseSsoSessionInsertSql = `
+/* enterprise_sso_session_insert */
 WITH inserted AS (
   INSERT INTO enterprise_sessions (
     id, tenant_id, user_id, external_key, status, device_name, ip_address,
@@ -10207,6 +10293,10 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     ssoReadinessReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_SSO_READINESS_READ_MODEL,
+      false
+    ),
+    ssoSessionWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_SSO_SESSION_WRITE_MODEL,
       false
     ),
     ssoWriteModelEnabled: boolEnabled(env.ENABLE_WORKER_SSO_WRITE_MODEL, false),
@@ -15239,6 +15329,537 @@ async function evaluateSsoClaimsInputFromRequest(
   return {
     claims: workerSsoClaims(parsed.claims),
     email
+  };
+}
+
+const workerSsoJwtMaxLength = 16_384;
+const workerSsoJwtAllowedDefaultAlgorithms = ["RS256", "RS384", "RS512", "PS256", "PS384", "PS512"];
+const workerSsoJwtDefaultTenantClaim = "digentra_tenant_id";
+const workerSsoJwtProofPattern = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+
+function workerSsoJwtProof(value: string | undefined): string | undefined {
+  const token = value?.trim();
+
+  if (!token) {
+    return undefined;
+  }
+
+  if (
+    token.length > workerSsoJwtMaxLength ||
+    /[\r\n]/.test(token) ||
+    !workerSsoJwtProofPattern.test(token)
+  ) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_malformed");
+  }
+
+  return token;
+}
+
+function workerSsoJwtBearerToken(request: Request): string | undefined {
+  const authorization = request.headers.get("Authorization")?.trim();
+  const match = authorization?.match(/^Bearer\s+(.+)$/i);
+
+  if (authorization && /^Bearer\b/i.test(authorization) && !match) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_malformed");
+  }
+
+  return workerSsoJwtProof(match?.[1]);
+}
+
+function workerShouldRequireSsoJwt(input: {
+  config: ApiWorkerConfig;
+  env: ApiWorkerBindings;
+}): boolean {
+  return (
+    boolEnabled(input.env.REQUIRE_ENTERPRISE_SSO_JWT, false) ||
+    input.config.isProduction
+  );
+}
+
+async function createSsoSessionInputFromRequest(
+  request: Request
+): Promise<WorkerSsoSessionRequestInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 36_864) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (contentType && !contentType.includes("application/json")) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const rawBody = await request.text();
+
+  if (rawBody.length > 36_864) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody || "{}") as unknown;
+  } catch {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  if (!isRecord(parsed)) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const allowedKeys = new Set(["claims", "deviceName", "email", "idToken", "name"]);
+  const keys = Object.keys(parsed);
+
+  if (keys.some((key) => !allowedKeys.has(key))) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const idToken = workerSsoJwtProof(
+    typeof parsed.idToken === "string" ? parsed.idToken : undefined
+  );
+  const email = parsed.email === undefined
+    ? undefined
+    : workerSsoSafeText(parsed.email, 160).toLowerCase();
+
+  if (!idToken && (!email || !workerSsoEmailPattern.test(email))) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const deviceName = parsed.deviceName === undefined
+    ? "SSO browser"
+    : workerSsoSafeText(parsed.deviceName, 100);
+
+  if (!deviceName) {
+    throw new WorkerAuthorizationError(400, "invalid_request_body");
+  }
+
+  const name = parsed.name === undefined
+    ? undefined
+    : workerSsoOptionalSafeText(parsed.name, 100);
+
+  return {
+    claims: parsed.claims === undefined ? {} : workerSsoClaims(parsed.claims),
+    deviceName,
+    ...(email ? { email } : {}),
+    ...(idToken ? { idToken } : {}),
+    ...(name ? { name } : {})
+  };
+}
+
+function workerSsoJwtList(value: string | undefined): string[] {
+  return (value ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function workerSsoJwtHeaderPayload(token: string): {
+  encodedPayload: string;
+  header: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  signature: Uint8Array;
+  signingInput: string;
+} {
+  const [encodedHeader, encodedPayload, encodedSignature, extra] = token.split(".");
+
+  if (!encodedHeader || !encodedPayload || !encodedSignature || extra !== undefined) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_malformed");
+  }
+
+  try {
+    const header = base64UrlJsonPayload(encodedHeader);
+    const payload = base64UrlJsonPayload(encodedPayload);
+
+    if (!isRecord(header) || !isRecord(payload)) {
+      throw new Error("SSO JWT header and payload must be objects.");
+    }
+
+    return {
+      encodedPayload,
+      header,
+      payload,
+      signature: base64UrlToBytes(encodedSignature),
+      signingInput: `${encodedHeader}.${encodedPayload}`
+    };
+  } catch {
+    throw new WorkerAuthorizationError(401, "sso_jwt_invalid");
+  }
+}
+
+function workerSsoJwtAlgorithms(env: ApiWorkerBindings): string[] {
+  const configured = workerSsoJwtList(env.ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS);
+
+  return configured.length ? configured : workerSsoJwtAllowedDefaultAlgorithms;
+}
+
+function workerSsoJwtCryptoAlgorithm(
+  alg: string
+): { hash: "SHA-256" | "SHA-384" | "SHA-512"; name: "RSA-PSS" | "RSASSA-PKCS1-v1_5"; saltLength?: number } {
+  const hash = alg.endsWith("256")
+    ? "SHA-256"
+    : alg.endsWith("384")
+      ? "SHA-384"
+      : alg.endsWith("512")
+        ? "SHA-512"
+        : undefined;
+
+  if (!hash) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_algorithm_not_supported");
+  }
+
+  if (alg.startsWith("PS")) {
+    return {
+      hash,
+      name: "RSA-PSS",
+      saltLength: hash === "SHA-256" ? 32 : hash === "SHA-384" ? 48 : 64
+    };
+  }
+
+  if (alg.startsWith("RS")) {
+    return {
+      hash,
+      name: "RSASSA-PKCS1-v1_5"
+    };
+  }
+
+  throw new WorkerAuthorizationError(401, "sso_jwt_algorithm_not_supported");
+}
+
+function workerSsoJwks(env: ApiWorkerBindings): (JsonWebKey & { alg?: string; kid?: string })[] {
+  const raw = env.ENTERPRISE_SSO_JWKS_JSON?.trim();
+
+  if (!raw) {
+    throw new WorkerAuthorizationError(503, "sso_jwks_required");
+  }
+
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    const rawKeys = Array.isArray(parsed)
+      ? parsed
+      : isRecord(parsed) && Array.isArray(parsed.keys)
+        ? parsed.keys
+        : [];
+    const keys = rawKeys.filter(isRecord).map((key) => key as JsonWebKey & { alg?: string; kid?: string });
+
+    if (!keys.length) {
+      throw new Error("JWKS contains no public keys.");
+    }
+
+    return keys;
+  } catch {
+    throw new WorkerAuthorizationError(503, "sso_jwks_invalid");
+  }
+}
+
+async function verifyWorkerSsoJwtSignature(input: {
+  alg: string;
+  env: ApiWorkerBindings;
+  kid?: string;
+  signature: Uint8Array;
+  signingInput: string;
+}): Promise<void> {
+  const algorithm = workerSsoJwtCryptoAlgorithm(input.alg);
+  const candidateKeys = workerSsoJwks(input.env).filter((key) => {
+    if (input.kid && key.kid && key.kid !== input.kid) {
+      return false;
+    }
+
+    return !key.alg || key.alg === input.alg;
+  });
+
+  if (!candidateKeys.length) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_key_not_found");
+  }
+
+  const data = new TextEncoder().encode(input.signingInput);
+  const signature = input.signature as Uint8Array<ArrayBuffer>;
+
+  for (const jwk of candidateKeys) {
+    try {
+      const key = await crypto.subtle.importKey(
+        "jwk",
+        jwk,
+        {
+          hash: algorithm.hash,
+          name: algorithm.name
+        },
+        false,
+        ["verify"]
+      );
+      const verified = await crypto.subtle.verify(
+        algorithm.name === "RSA-PSS"
+          ? {
+              name: algorithm.name,
+              saltLength: algorithm.saltLength ?? 32
+            }
+          : algorithm.name,
+        key,
+        signature,
+        data
+      );
+
+      if (verified) {
+        return;
+      }
+    } catch {
+      continue;
+    }
+  }
+
+  throw new WorkerAuthorizationError(401, "sso_jwt_signature_invalid");
+}
+
+function workerSsoJwtStringClaim(
+  payload: Record<string, unknown>,
+  claim: string
+): string | undefined {
+  const value = payload[claim];
+  const text = typeof value === "string" ? value.trim() : "";
+
+  return text || undefined;
+}
+
+function workerSsoJwtNumericDate(
+  payload: Record<string, unknown>,
+  claim: string
+): number | undefined {
+  const value = payload[claim];
+
+  return typeof value === "number" && Number.isFinite(value) ? value : undefined;
+}
+
+function workerSsoJwtAudiences(payload: Record<string, unknown>): string[] {
+  const audience = payload.aud;
+
+  if (typeof audience === "string") {
+    return [audience];
+  }
+
+  if (Array.isArray(audience)) {
+    return audience.filter((item): item is string => typeof item === "string");
+  }
+
+  return [];
+}
+
+function assertWorkerSsoJwtStandardClaims(input: {
+  env: ApiWorkerBindings;
+  expectedTenantId: string;
+  payload: Record<string, unknown>;
+}): void {
+  const issuer = input.env.ENTERPRISE_SSO_JWT_ISSUER?.trim();
+  const audiences = workerSsoJwtList(input.env.ENTERPRISE_SSO_JWT_AUDIENCE);
+  const nowSeconds = Date.now() / 1000;
+  const skewSeconds = Math.min(
+    Math.max(Number(input.env.ENTERPRISE_SSO_JWT_CLOCK_SKEW_SECONDS ?? 60), 0),
+    300
+  );
+  const exp = workerSsoJwtNumericDate(input.payload, "exp");
+  const nbf = workerSsoJwtNumericDate(input.payload, "nbf");
+  const iat = workerSsoJwtNumericDate(input.payload, "iat");
+  const tenantClaim = input.env.ENTERPRISE_SSO_JWT_TENANT_CLAIM?.trim() ||
+    workerSsoJwtDefaultTenantClaim;
+  const tenantValue = workerSsoJwtStringClaim(input.payload, tenantClaim);
+
+  if (!issuer || !audiences.length) {
+    throw new WorkerAuthorizationError(503, "sso_jwt_issuer_audience_required");
+  }
+
+  if (workerSsoJwtStringClaim(input.payload, "iss") !== issuer) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_issuer_invalid");
+  }
+
+  if (!workerSsoJwtAudiences(input.payload).some((audience) => audiences.includes(audience))) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_audience_invalid");
+  }
+
+  if (!workerSsoJwtStringClaim(input.payload, "sub")) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_subject_required");
+  }
+
+  if (!exp || exp <= nowSeconds - skewSeconds) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_expired");
+  }
+
+  if (nbf && nbf > nowSeconds + skewSeconds) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_not_yet_valid");
+  }
+
+  if (iat && iat > nowSeconds + skewSeconds) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_issued_at_invalid");
+  }
+
+  if (boolEnabled(input.env.REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM, false) && !tenantValue) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_tenant_claim_required");
+  }
+
+  if (tenantValue && tenantValue !== input.expectedTenantId) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_tenant_claim_invalid");
+  }
+}
+
+function workerSsoJwtClaimValue(value: unknown): WorkerSsoClaimValue | undefined {
+  if (typeof value === "string") {
+    const text = value.trim();
+
+    return text.length <= 500 ? text : undefined;
+  }
+
+  if (typeof value === "boolean") {
+    return value;
+  }
+
+  if (typeof value === "number" && Number.isFinite(value)) {
+    return value;
+  }
+
+  if (
+    Array.isArray(value) &&
+    value.length <= 50 &&
+    value.every((item): item is string => typeof item === "string" && item.length <= 500)
+  ) {
+    return value;
+  }
+
+  return undefined;
+}
+
+function workerSsoJwtClaimsFromPayload(
+  payload: Record<string, unknown>
+): Record<string, WorkerSsoClaimValue> {
+  const claims: Record<string, WorkerSsoClaimValue> = {};
+
+  for (const [key, value] of Object.entries(payload)) {
+    if (!key || key.length > 120 || Object.keys(claims).length >= 50) {
+      continue;
+    }
+
+    const normalized = workerSsoJwtClaimValue(value);
+
+    if (normalized !== undefined) {
+      claims[key] = normalized;
+    }
+  }
+
+  return claims;
+}
+
+async function verifyWorkerSsoJwt(input: {
+  env: ApiWorkerBindings;
+  expectedTenantId: string;
+  token: string;
+}): Promise<Record<string, unknown>> {
+  const decoded = workerSsoJwtHeaderPayload(input.token);
+  const alg = typeof decoded.header.alg === "string" ? decoded.header.alg : "";
+  const kid = typeof decoded.header.kid === "string" ? decoded.header.kid : undefined;
+  const allowedAlgorithms = workerSsoJwtAlgorithms(input.env);
+
+  if (!alg || alg === "none" || !allowedAlgorithms.includes(alg)) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_algorithm_not_allowed");
+  }
+
+  await verifyWorkerSsoJwtSignature({
+    alg,
+    env: input.env,
+    ...(kid ? { kid } : {}),
+    signature: decoded.signature,
+    signingInput: decoded.signingInput
+  });
+  assertWorkerSsoJwtStandardClaims({
+    env: input.env,
+    expectedTenantId: input.expectedTenantId,
+    payload: decoded.payload
+  });
+
+  return decoded.payload;
+}
+
+function workerSsoEmailFromPayload(input: {
+  env: ApiWorkerBindings;
+  payload: Record<string, unknown>;
+}): string {
+  const emailClaim = input.env.ENTERPRISE_SSO_JWT_EMAIL_CLAIM?.trim() || "email";
+  const email = workerSsoJwtStringClaim(input.payload, emailClaim) ??
+    workerSsoJwtStringClaim(input.payload, "preferred_username") ??
+    workerSsoJwtStringClaim(input.payload, "upn");
+  const normalized = email?.trim().toLowerCase() ?? "";
+
+  if (!normalized || normalized.length > 160 || !workerSsoEmailPattern.test(normalized)) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_email_invalid");
+  }
+
+  return normalized;
+}
+
+function workerSsoNameFromPayload(input: {
+  email: string;
+  env: ApiWorkerBindings;
+  payload: Record<string, unknown>;
+}): string | undefined {
+  const nameClaim = input.env.ENTERPRISE_SSO_JWT_NAME_CLAIM?.trim() || "name";
+  const name = workerSsoJwtStringClaim(input.payload, nameClaim);
+
+  if (!name) {
+    return undefined;
+  }
+
+  if (name.length > 100 || !workerSsoSafeTextPattern.test(name)) {
+    throw new WorkerAuthorizationError(401, "sso_jwt_name_invalid");
+  }
+
+  return name || input.email.split("@")[0];
+}
+
+async function resolveWorkerSsoSessionInput(input: {
+  config: ApiWorkerConfig;
+  env: ApiWorkerBindings;
+  parsedInput: WorkerSsoSessionRequestInput;
+  request: Request;
+  tenantExternalKey: string;
+}): Promise<WorkerCreateSsoSessionInput> {
+  const token = workerSsoJwtBearerToken(input.request) ??
+    workerSsoJwtProof(input.request.headers.get("X-Digentra-SSO-JWT") ?? undefined) ??
+    input.parsedInput.idToken;
+
+  if (!token) {
+    if (workerShouldRequireSsoJwt({ config: input.config, env: input.env })) {
+      throw new WorkerAuthorizationError(401, "sso_jwt_required");
+    }
+
+    if (!input.parsedInput.email) {
+      throw new WorkerAuthorizationError(400, "invalid_request_body");
+    }
+
+    return {
+      claims: input.parsedInput.claims,
+      deviceName: input.parsedInput.deviceName,
+      email: input.parsedInput.email,
+      ...(input.parsedInput.name ? { name: input.parsedInput.name } : {})
+    };
+  }
+
+  const payload = await verifyWorkerSsoJwt({
+    env: input.env,
+    expectedTenantId: input.tenantExternalKey,
+    token
+  });
+  const email = workerSsoEmailFromPayload({
+    env: input.env,
+    payload
+  });
+  const name = workerSsoNameFromPayload({
+    email,
+    env: input.env,
+    payload
+  });
+
+  return {
+    claims: workerSsoJwtClaimsFromPayload(payload),
+    deviceName: input.parsedInput.deviceName,
+    email,
+    ...(name ? { name } : {})
   };
 }
 
@@ -43148,6 +43769,477 @@ async function completeAccessReviewInTransaction(input: {
   });
 
   return persistedReview;
+}
+
+function ssoSessionCreatedAuditMetadata(input: {
+  deviceName: string;
+  evaluation: WorkerSsoClaimsEvaluation;
+  jitProvisioned: boolean;
+  userId: string;
+}): Record<string, string | number | boolean> {
+  return {
+    assignedRoles: input.evaluation.assignedRoles.join(","),
+    deviceName: input.deviceName,
+    jitProvisioned: input.jitProvisioned,
+    matchedMappingCount: input.evaluation.matchedMappingIds.length,
+    source: "sso",
+    userId: input.userId
+  };
+}
+
+function ssoSessionBlockedAuditMetadata(input: {
+  evaluation: WorkerSsoClaimsEvaluation;
+  reason: string;
+}): Record<string, string | number | boolean | null> {
+  return {
+    assignedRoles: input.evaluation.assignedRoles.join(","),
+    matchedMappingCount: input.evaluation.matchedMappingIds.length,
+    reason: input.reason,
+    source: "sso"
+  };
+}
+
+function assertWorkerSsoSessionStaffPersisted(input: {
+  email: string;
+  row: QueryResultRow | undefined;
+  staffExternalKey: string;
+}): WorkerInvitationExistingStaff {
+  const staff = workerInvitationExistingStaffFromRow(input.row);
+
+  if (
+    !staff ||
+    staff.externalKey !== input.staffExternalKey ||
+    staff.email.toLowerCase() !== input.email.toLowerCase() ||
+    staff.status !== "active"
+  ) {
+    throw new WorkerAuthorizationError(409, "sso_session_staff_not_persisted");
+  }
+
+  return staff;
+}
+
+function assertWorkerSsoSessionPersisted(input: {
+  row: QueryResultRow | undefined;
+  sessionId: string;
+  tenantExternalKey: string;
+  userId: string;
+}): EnterpriseSession {
+  if (!input.row) {
+    throw new WorkerAuthorizationError(409, "sso_session_not_persisted");
+  }
+
+  const session = enterpriseSessionFromRow(input.row as EnterpriseSessionRow, input.tenantExternalKey);
+
+  if (
+    session.id !== input.sessionId ||
+    session.userId !== input.userId ||
+    session.status !== "active"
+  ) {
+    throw new WorkerAuthorizationError(409, "sso_session_not_persisted");
+  }
+
+  return session;
+}
+
+function ssoSessionRolesForPersistence(input: {
+  evaluation: WorkerSsoClaimsEvaluation;
+  existingStaff?: WorkerInvitationExistingStaff;
+}): EnterpriseRole[] {
+  const roles = normalizeWorkerStaffRoles(input.evaluation.assignedRoles, false);
+
+  if (input.existingStaff?.roles.includes("owner")) {
+    return Array.from(new Set([...input.existingStaff.roles, ...roles]));
+  }
+
+  return roles;
+}
+
+function generatedWorkerSsoTeacherExternalKey(now: Date): string {
+  return `teacher_sso_${now.getTime()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+}
+
+async function createEnterpriseSsoSessionInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  now: Date;
+  request: Request;
+  requestBody: WorkerCreateSsoSessionInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{
+  session: EnterpriseSession;
+  sessionToken: string;
+  ssoEvaluation: WorkerSsoClaimsEvaluation;
+}> {
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const client = input.createPostgresClient(input.connectionString);
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    await client.query("BEGIN");
+    inTransaction = true;
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+
+    await client.query(enterpriseInvitationCreateEmailLockSql, [
+      input.tenantExternalKey,
+      input.requestBody.email.toLowerCase()
+    ]);
+
+    const tenantResult = await client.query(ssoSessionTenantProfileForUpdateSql, [
+      tenantUuid,
+      input.tenantExternalKey
+    ]);
+
+    if (!tenantResult.rows[0]) {
+      throw new WorkerAuthorizationError(404, "tenant_not_found");
+    }
+
+    const tenantProfile = procurementTenantProfileFromRow(
+      tenantResult.rows[0],
+      input.tenantExternalKey
+    );
+
+    if (tenantProfile.ssoStatus !== "connected") {
+      const blockedEvaluation: WorkerSsoClaimsEvaluation = {
+        allowed: false,
+        assignedRoles: [],
+        blockReason: "SSO provider is not connected.",
+        email: input.requestBody.email,
+        matchedMappingIds: [],
+        normalizedClaims: {},
+        tenantId: input.tenantExternalKey
+      };
+
+      await appendWorkerAuditLogEntry({
+        action: "session.blocked",
+        authority: {
+          roles: [],
+          userExternalKey: input.requestBody.email,
+          userName: input.requestBody.name ?? input.requestBody.email
+        },
+        client,
+        createdAt: input.now,
+        entityId: input.requestBody.email,
+        entityType: "session",
+        metadata: ssoSessionBlockedAuditMetadata({
+          evaluation: blockedEvaluation,
+          reason: blockedEvaluation.blockReason ?? "SSO provider is not connected."
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      await client.query("COMMIT");
+      inTransaction = false;
+      throw new WorkerAuthorizationError(409, "sso_provider_not_connected");
+    }
+
+    assertWorkerInvitationEmailDomain({
+      email: input.requestBody.email,
+      tenantProfile
+    });
+
+    const mappings = await readWorkerSsoClaimMappingsForEvaluation({
+      client,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    const evaluation = buildWorkerSsoClaimsEvaluation({
+      mappings,
+      policy: tenantSecurityPolicyFromRow(tenantResult.rows[0]),
+      requestBody: {
+        claims: input.requestBody.claims,
+        email: input.requestBody.email
+      },
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    if (!evaluation.allowed || !evaluation.assignedRoles.length) {
+      const reason = evaluation.blockReason ?? "SSO claim mapping did not assign a staff role.";
+
+      await appendWorkerAuditLogEntry({
+        action: "session.blocked",
+        authority: {
+          roles: evaluation.assignedRoles,
+          userExternalKey: input.requestBody.email,
+          userName: input.requestBody.name ?? input.requestBody.email
+        },
+        client,
+        createdAt: input.now,
+        entityId: evaluation.matchedMappingIds[0] ?? input.requestBody.email,
+        entityType: "session",
+        metadata: ssoSessionBlockedAuditMetadata({
+          evaluation,
+          reason
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      await client.query("COMMIT");
+      inTransaction = false;
+      throw new WorkerAuthorizationError(403, "sso_claim_mapping_denied");
+    }
+
+    const existingStaffResult = await client.query(enterpriseInvitationExistingStaffForUpdateSql, [
+      tenantUuid,
+      input.requestBody.email.toLowerCase()
+    ]);
+    const existingStaff = workerInvitationExistingStaffFromRow(existingStaffResult.rows[0]);
+
+    if (existingStaff?.status === "deprovisioned") {
+      await appendWorkerAuditLogEntry({
+        action: "session.blocked",
+        authority: {
+          roles: existingStaff.roles,
+          userExternalKey: existingStaff.externalKey,
+          userName: existingStaff.name
+        },
+        client,
+        createdAt: input.now,
+        entityId: existingStaff.externalKey,
+        entityType: "session",
+        metadata: ssoSessionBlockedAuditMetadata({
+          evaluation,
+          reason: "Deprovisioned staff cannot create an SSO session."
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      await client.query("COMMIT");
+      inTransaction = false;
+      throw new WorkerAuthorizationError(409, "sso_staff_deprovisioned");
+    }
+
+    const requestedOrganizationUnitId = evaluation.organizationUnitId ??
+      existingStaff?.organizationUnitId;
+    const organizationUnit = requestedOrganizationUnitId
+      ? await resolveWorkerSsoClaimMappingOrganizationUnit({
+          client,
+          organizationUnitId: requestedOrganizationUnitId,
+          tenantUuid
+        })
+      : undefined;
+    const rolesToPersist = ssoSessionRolesForPersistence({
+      evaluation,
+      existingStaff
+    });
+    const additionalSeats = existingStaff &&
+      ["active", "invited", "suspended"].includes(existingStaff.status)
+      ? 0
+      : 1;
+    const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
+
+    if (!planUsageResult.rows[0]) {
+      throw new WorkerAuthorizationError(503, "plan_usage_authority_missing");
+    }
+
+    const planUsage = await planUsageFromRow(
+      usageOperationalRecordRowFromQueryRow(
+        planUsageResult.rows[0],
+        "plan_usage_snapshot"
+      ),
+      input.tenantExternalKey
+    );
+
+    assertWorkerInvitationSeatCapacity({
+      additionalSeats,
+      organizationUnitId: organizationUnit?.id,
+      planUsage
+    });
+
+    const nowIso = input.now.toISOString();
+    const staffExternalKey = existingStaff?.externalKey ??
+      generatedWorkerSsoTeacherExternalKey(input.now);
+    const staffUserUuid = existingStaff?.userUuid ??
+      await workerLegacyIdToUuid("enterprise_user", staffExternalKey);
+    const staffName = input.requestBody.name ??
+      existingStaff?.name ??
+      input.requestBody.email.split("@")[0] ??
+      "Staff user";
+    const staffMetadata = {
+      lastActiveAt: nowIso,
+      matchedSsoMappingCount: evaluation.matchedMappingIds.length,
+      resourcesCreated: typeof existingStaff?.metadata.resourcesCreated === "number"
+        ? existingStaff.metadata.resourcesCreated
+        : 0,
+      source: "worker.sso_session"
+    };
+
+    assertNoOutboxSecretFields(
+      staffMetadata,
+      () => new WorkerAuthorizationError(409, "sso_session_staff_metadata_invalid")
+    );
+
+    const staffResult = await client.query(enterpriseSsoSessionUserUpsertSql, [
+      staffUserUuid,
+      tenantUuid,
+      organizationUnit?.uuid ?? null,
+      staffExternalKey,
+      input.requestBody.email.toLowerCase(),
+      staffName,
+      staffMetadata,
+      nowIso
+    ]);
+    const staff = assertWorkerSsoSessionStaffPersisted({
+      email: input.requestBody.email,
+      row: staffResult.rows[0],
+      staffExternalKey
+    });
+
+    await client.query(userRolesDeleteSql, [
+      tenantUuid,
+      staffUserUuid
+    ]);
+    const insertedRolesResult = await client.query(userRolesInsertSql, [
+      tenantUuid,
+      staffUserUuid,
+      null,
+      nowIso,
+      rolesToPersist
+    ]);
+    const persistedRoles = insertedRolesResult.rows.map(userRoleFromRow);
+
+    if (
+      persistedRoles.length !== rolesToPersist.length ||
+      persistedRoles.some((role, index) => role !== rolesToPersist[index])
+    ) {
+      throw new WorkerAuthorizationError(409, "sso_session_roles_not_persisted");
+    }
+
+    const sessionId = `session_sso_${input.now.getTime()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
+    const sessionUuid = await workerLegacyIdToUuid("enterprise_session", sessionId);
+    const expiresAt = new Date(input.now.getTime() + 24 * 60 * 60 * 1000).toISOString();
+    const reauthRequiredAt = new Date(input.now.getTime() + 12 * 60 * 60 * 1000).toISOString();
+    const deviceTrustLevel = enterpriseDeviceTrustLevelFromDeviceName(
+      input.requestBody.deviceName
+    ) as EnterpriseDeviceTrustLevel;
+    const issuedSession = await issueWorkerDatabaseSessionProof({
+      audience: input.audience,
+      createdAt: nowIso,
+      expiresAt,
+      sessionId,
+      tenantId: input.tenantExternalKey,
+      userId: staffExternalKey
+    });
+    const sessionMetadata = {
+      deviceTrustLevel,
+      legacyId: sessionId,
+      reauthRequiredAt,
+      roles: persistedRoles,
+      sessionTokenHashSource: "issued_session_token",
+      source: "worker.sso_session",
+      userEmail: staff.email,
+      userName: staff.name
+    };
+
+    assertNoOutboxSecretFields(
+      sessionMetadata,
+      () => new WorkerAuthorizationError(409, "sso_session_metadata_invalid")
+    );
+
+    const sessionResult = await client.query(enterpriseSsoSessionInsertSql, [
+      sessionUuid,
+      tenantUuid,
+      staffUserUuid,
+      sessionId,
+      input.requestBody.deviceName,
+      requestIpAddressForSession(input.request) ?? "0.0.0.0",
+      requestUserAgentForAudit(input.request),
+      nowIso,
+      expiresAt,
+      issuedSession.sessionTokenHash,
+      sessionMetadata,
+      input.tenantExternalKey
+    ]);
+    const session = assertWorkerSsoSessionPersisted({
+      row: sessionResult.rows[0],
+      sessionId,
+      tenantExternalKey: input.tenantExternalKey,
+      userId: staffExternalKey
+    });
+    const authority: WorkerAuditAuthority = {
+      ...(organizationUnit?.id ? { organizationUnitId: organizationUnit.id } : {}),
+      ...(organizationUnit?.name ? { organizationUnitName: organizationUnit.name } : {}),
+      expiresAt: session.expiresAt,
+      externalKey: session.id,
+      roles: persistedRoles,
+      userExternalKey: staffExternalKey,
+      userName: staff.name,
+      userUuid: staffUserUuid
+    };
+
+    await appendWorkerAuditLogEntry({
+      action: "session.created",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: session.id,
+      entityType: "session",
+      metadata: ssoSessionCreatedAuditMetadata({
+        deviceName: session.deviceName,
+        evaluation,
+        jitProvisioned: !existingStaff,
+        userId: staffExternalKey
+      }),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+    await appendWorkerAuditLogEntry({
+      action: "sso.claims.evaluated",
+      authority,
+      client,
+      createdAt: input.now,
+      entityId: evaluation.matchedMappingIds[0] ?? staffExternalKey,
+      entityType: "sso_claim_mapping",
+      metadata: ssoClaimsEvaluatedAuditMetadata(evaluation),
+      request: input.request,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid
+    });
+
+    await client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      session,
+      sessionToken: issuedSession.sessionToken,
+      ssoEvaluation: evaluation
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "sso_session_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "sso_session_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
 }
 
 async function createEnterpriseInvitationInPostgres(input: {
@@ -71978,6 +73070,133 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "invitation_create_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/auth/sso-session", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.ssoSessionWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_sso_session_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const now = dependencies.now?.() ?? new Date();
+      const parsedInput = await createSsoSessionInputFromRequest(c.req.raw);
+      const requestBody = await resolveWorkerSsoSessionInput({
+        config,
+        env: c.env,
+        parsedInput,
+        request: c.req.raw,
+        tenantExternalKey
+      });
+      const auth = await createEnterpriseSsoSessionInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        now,
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+      const sessionCookie = enterpriseSessionTokenCookieHeader({
+        now,
+        session: auth.session,
+        sessionToken: auth.sessionToken
+      });
+
+      if (sessionCookie) {
+        c.header("Set-Cookie", sessionCookie);
+      }
+
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        dependencies,
+        request: requestWithEnterpriseSessionProof(c.req.raw, auth.sessionToken),
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          auth: {
+            session: auth.session,
+            sessionToken: auth.sessionToken,
+            snapshot,
+            ssoEvaluation: auth.ssoEvaluation
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "sso_session_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "sso_session_unavailable",
           requestId,
           success: false
         },
