@@ -1,7 +1,6 @@
 import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import {
-  queryParam,
   requiredHeader,
   requiredSignedWebhookSignatureHeader,
   requiredSignedWebhookTimestampHeader,
@@ -51,8 +50,6 @@ import { listEnterpriseAiOperationsEvidenceFromPostgres } from "../enterprise/en
 import { createSignedMediaAssetAccess } from "../ai/mediaAssetStorage";
 import { verifyAiWebhookSignature } from "../ai/aiWebhookSecurity";
 import type {
-  EnterpriseAiJobModality,
-  EnterpriseAiProviderKey,
   RollbackEnterpriseAiModelPolicyInput,
   SubmitEnterpriseAiJobInput,
   UpsertEnterpriseAiModelConfigInput,
@@ -262,18 +259,6 @@ const aiModelPolicyPayloadSchema = z
     }, "AI model policy payload");
   });
 
-function isAiModality(value: string | undefined): value is EnterpriseAiJobModality {
-  return Boolean(value && aiModalities.includes(value as EnterpriseAiJobModality));
-}
-
-function isAiProviderKey(value: string | undefined): value is EnterpriseAiProviderKey {
-  return Boolean(value && aiProviderKeys.includes(value as EnterpriseAiProviderKey));
-}
-
-function isOutboxStatus(value: string | undefined): value is "pending" | "processing" | "sent" | "failed" {
-  return Boolean(value && outboxStatuses.includes(value as never));
-}
-
 const aiJobInputSchema = strictAiRouteObject({
   providerKey: z.enum(aiProviderKeys).optional(),
   modelId: z.string().trim().min(1).max(240),
@@ -365,6 +350,20 @@ const aiOperationsEvidenceQuerySchema = strictAiRouteObject({
   limit: strictAiIntegerQueryParam({ min: 1, max: 100 }),
   releaseGate: z.string().trim().min(1).max(160).optional(),
   status: z.enum(["failed", "passed"]).optional()
+});
+
+const aiBoundedListQuerySchema = strictAiRouteObject({
+  limit: strictAiIntegerQueryParam({ min: 1, max: 100 })
+});
+
+const aiModelConfigsQuerySchema = strictAiRouteObject({
+  modality: z.enum(aiModalities).optional(),
+  providerKey: z.enum(aiProviderKeys).optional()
+});
+
+const aiOutboxEventsQuerySchema = strictAiRouteObject({
+  limit: strictAiIntegerQueryParam({ min: 1, max: 100 }),
+  status: z.enum(outboxStatuses).optional()
 });
 
 async function markIdempotencyFailure(input: {
@@ -541,14 +540,17 @@ export function registerEnterpriseAiRoutes(app: Express) {
   });
 
   app.get("/api/enterprise/ai/policy-decisions", async (request: Request, response: Response) => {
+    const parsed = aiBoundedListQuerySchema.safeParse(request.query ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
     try {
       const snapshot = await getEnterpriseSnapshot();
       getEnterpriseActorWithPermission(snapshot, request, "security.manage");
-      const limitParam = queryParam(request.query.limit);
-      const requestedLimit = limitParam ? Number(limitParam) : undefined;
-      const limit = Number.isFinite(requestedLimit)
-        ? Math.min(Math.max(Math.trunc(requestedLimit as number), 1), 100)
-        : 50;
+      const limit = parsed.data.limit ?? 50;
 
       response.json({
         success: true,
@@ -562,17 +564,22 @@ export function registerEnterpriseAiRoutes(app: Express) {
   });
 
   app.get("/api/enterprise/ai/model-configs", async (request: Request, response: Response) => {
+    const parsed = aiModelConfigsQuerySchema.safeParse(request.query ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "enterprise.read");
-      const providerKey = queryParam(request.query.providerKey);
-      const modality = queryParam(request.query.modality);
 
       response.json({
         success: true,
         modelConfigs: await listAiModelConfigs({
-          modality: isAiModality(modality) ? modality : undefined,
-          providerKey: isAiProviderKey(providerKey) ? providerKey : undefined,
+          modality: parsed.data.modality,
+          providerKey: parsed.data.providerKey,
           tenantExternalKey: actor.tenantId
         })
       });
@@ -632,16 +639,21 @@ export function registerEnterpriseAiRoutes(app: Express) {
   });
 
   app.get("/api/enterprise/ai/jobs", async (request: Request, response: Response) => {
+    const parsed = aiBoundedListQuerySchema.safeParse(request.query ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
-      const limitParam = queryParam(request.query.limit);
-      const requestedLimit = limitParam ? Number(limitParam) : undefined;
 
       response.json({
         success: true,
         jobs: await listAiGenerationJobs({
-          limit: Number.isFinite(requestedLimit) ? requestedLimit : undefined,
+          limit: parsed.data.limit,
           tenantExternalKey: actor.tenantId
         })
       });
@@ -665,16 +677,21 @@ export function registerEnterpriseAiRoutes(app: Express) {
   });
 
   app.get("/api/enterprise/ai/media-assets", async (request: Request, response: Response) => {
+    const parsed = aiBoundedListQuerySchema.safeParse(request.query ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
-      const limitParam = queryParam(request.query.limit);
-      const requestedLimit = limitParam ? Number(limitParam) : undefined;
 
       response.json({
         success: true,
         mediaAssets: await listAiMediaAssets({
-          limit: Number.isFinite(requestedLimit) ? requestedLimit : undefined,
+          limit: parsed.data.limit,
           tenantExternalKey: actor.tenantId
         })
       });
@@ -771,18 +788,22 @@ export function registerEnterpriseAiRoutes(app: Express) {
   });
 
   app.get("/api/enterprise/ai/outbox-events", async (request: Request, response: Response) => {
+    const parsed = aiOutboxEventsQuerySchema.safeParse(request.query ?? {});
+
+    if (!parsed.success) {
+      sendValidationError(response, parsed.error);
+      return;
+    }
+
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
-      const limitParam = queryParam(request.query.limit);
-      const requestedLimit = limitParam ? Number(limitParam) : undefined;
-      const status = queryParam(request.query.status);
 
       response.json({
         success: true,
         outboxEvents: await listAiOutboxEvents({
-          limit: Number.isFinite(requestedLimit) ? requestedLimit : undefined,
-          status: isOutboxStatus(status) ? status : undefined,
+          limit: parsed.data.limit,
+          status: parsed.data.status,
           tenantExternalKey: actor.tenantId
         })
       });

@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-29: Closed the legacy Node/Express AI query-filter broadening gap in
+  code. `server/api/enterpriseAiRoutes.ts` now uses strict query schemas before
+  snapshot/auth/repository access for `/api/enterprise/ai/policy-decisions`,
+  `/api/enterprise/ai/model-configs`, `/api/enterprise/ai/jobs`,
+  `/api/enterprise/ai/media-assets`, and `/api/enterprise/ai/outbox-events`.
+  Invalid numeric limits, unsupported `providerKey`/`modality`/`status` enum
+  values, and polluted values return `400` instead of being coerced to
+  `undefined`, clamped, or defaulted into broad list queries. Added
+  `server/api/enterpriseAiRoutes.test.ts` coverage proving those invalid
+  filters fail before `getEnterpriseSnapshot()` or AI repository calls, and
+  marked P1-17 code-closed in
+  `docs/enterprise-production-readiness-gap-report.md`. Verification before
+  docs logging: `npm test -- server/api/enterpriseAiRoutes.test.ts` passed
+  27/27; elevated `npm run verify:enterprise-database-completion` passed 983
+  of 984 checks, including `database-completion-api-boundary-behavior-tests`,
+  UI E2E sweeps, API lifecycle, web-session cookie, and migration sequence. The
+  only remaining failure in that verifier was
+  `database-completion-web-ui-postgres-read-model-smoke-e2e`, which failed
+  before app assertions because `DATABASE_URL` was not loaded for
+  `test:e2e:enterprise-ui:postgres`. Follow-up verification after lint cleanup:
+  `npm run typecheck -- --pretty false` passed; `npm run lint --
+  --max-warnings=0` passed; `npm audit --audit-level=moderate` reported 0
+  vulnerabilities; `npm test -- server/api/enterpriseAiRoutes.test.ts` passed
+  27/27; and `git diff --check` passed.
+
 - 2026-06-29: Closed the mobile offline plaintext generated-resource-history
   gap in code. `src/storage/resourceHistoryStorage.ts` now imports the central
   production build signal from `src/config/appConfig.ts`, exports

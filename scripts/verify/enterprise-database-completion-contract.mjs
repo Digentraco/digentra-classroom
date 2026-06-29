@@ -10685,7 +10685,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "112_runtime_role_grant_restore_drill_reconciliation.sql";
+  const expectedLatestMigration = "113_idp_directory_webhook_secret_authority.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

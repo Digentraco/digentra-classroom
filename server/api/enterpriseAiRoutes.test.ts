@@ -3,6 +3,10 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   getAiMediaAsset,
   getAiProviderObservabilityReport,
+  listAiGenerationJobs,
+  listAiMediaAssets,
+  listAiModelConfigs,
+  listAiOutboxEvents,
   listAiProviderCredentials,
   processFalAiWebhook,
   rollbackEnterpriseAiModelConfigPolicy,
@@ -915,6 +919,60 @@ describe("enterprise AI routes", () => {
     expect(listEnterpriseAiOperationsEvidenceFromPostgres).not.toHaveBeenCalled();
     expect(getAiMediaAsset).not.toHaveBeenCalled();
     expect(createSignedMediaAssetAccess).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid AI list and enum query filters before snapshot access", async () => {
+    const cases = [
+      {
+        path: "/api/enterprise/ai/policy-decisions",
+        query: { limit: "free" }
+      },
+      {
+        path: "/api/enterprise/ai/jobs",
+        query: { limit: "NaN" }
+      },
+      {
+        path: "/api/enterprise/ai/media-assets",
+        query: { limit: "101" }
+      },
+      {
+        path: "/api/enterprise/ai/model-configs",
+        query: { providerKey: "anthropic" }
+      },
+      {
+        path: "/api/enterprise/ai/model-configs",
+        query: { modality: "text " }
+      },
+      {
+        path: "/api/enterprise/ai/outbox-events",
+        query: { status: "all" }
+      }
+    ];
+
+    for (const testCase of cases) {
+      const handler = createRegisteredGetHandler(testCase.path);
+      const request = createMockRequest({
+        query: testCase.query
+      });
+      const { json, response, status } = createMockResponse(request);
+
+      await handler(request, response);
+
+      expect(status).toHaveBeenCalledWith(400);
+      expect(errorPayloadFrom(json)).toMatchObject({
+        success: false,
+        errorInfo: {
+          code: "validation_error",
+          status: 400
+        }
+      });
+    }
+
+    expect(getEnterpriseSnapshot).not.toHaveBeenCalled();
+    expect(listAiGenerationJobs).not.toHaveBeenCalled();
+    expect(listAiMediaAssets).not.toHaveBeenCalled();
+    expect(listAiModelConfigs).not.toHaveBeenCalled();
+    expect(listAiOutboxEvents).not.toHaveBeenCalled();
   });
 
   it("passes model policy rollback requests with actor and tenant scope", async () => {
