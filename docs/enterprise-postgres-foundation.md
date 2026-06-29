@@ -191,7 +191,10 @@ in normal PostgreSQL first.
   student classroom, activity counters, organization unit, deprovisioned
   timestamp, and deprovision metadata come from PostgreSQL user columns or
   PostgreSQL user metadata; deprovisioned roster records require
-  `enterprise_users.deprovisioned_at`.
+  `enterprise_users.deprovisioned_at`. This is pinned by executable mapper
+  behavior: teacher/student fixture rows with stale JSON fallback-shaped
+  metadata hydrate from PostgreSQL row authority, while missing PostgreSQL email
+  or required student metadata fails closed.
 - Template ownership also requires a PostgreSQL owner join during hydration. A
   nulled or missing `owner_user_id` fails closed instead of reconstructing
   `createdById` from the JSON template payload or seed snapshot.

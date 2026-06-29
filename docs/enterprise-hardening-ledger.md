@@ -13677,6 +13677,19 @@ context compaction.
   `npm run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`, and
   `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL roster read-model authority verification
+  from source-token evidence to executable mapper behavior in `75b1fb5`.
+  `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
+  student rows with stale JSON fallback-shaped metadata and proves PostgreSQL
+  row authority wins for staff email, roles, status, organization unit, student
+  grade/classroom, and activity counters. The same test proves missing
+  PostgreSQL teacher email or required student metadata fails closed instead of
+  reconstructing roster records from stale teacher/student payloads.
+  Verification before ledger logging: focused
+  `enterprisePostgresReadModels.test.ts` passed 180/180, full
+  `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Promoted PostgreSQL assignment read-model authority verification
   from source-token evidence to executable mapper behavior in `a0ca57b`.
   `enterprisePostgresReadModels.test.ts` now maps a PostgreSQL assignment row
