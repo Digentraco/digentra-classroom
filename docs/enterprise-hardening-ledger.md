@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Closed the AI worker verifier's remaining source-token gate in
+  code. `scripts/verify/enterprise-ai-worker-contract.mjs` now exports the
+  AI worker behavior-test file plan plus an injectable evaluator instead of
+  approving worker lifecycle coverage through the old `ai-worker-source-contract`
+  source string check. The verifier records the exact Vitest files it runs for
+  production worker config, PostgreSQL job polling, provider status/result
+  handling, terminal provider failures, signed outbox dispatch readiness,
+  SIGTERM/SIGINT drain, and runtime-config production AI worker posture. Added
+  `server/ai/enterpriseAiWorkerContract.test.ts` to prove the evaluator passes
+  the executable behavior plan into the runner and no longer emits the legacy
+  source-contract result name. `server/ai/enterpriseAiWorker.test.ts` now also
+  proves default runtime dependency wiring points at the real PostgreSQL job
+  repository, outbox dispatcher, webhook delivery guard, provider registry, and
+  PostgreSQL pool drain instead of only asserting those names exist in source.
+  Verification before docs logging: `npm run test:unit --
+  server/ai/enterpriseAiWorkerContract.test.ts
+  server/ai/enterpriseAiWorker.test.ts server/config/runtimeConfig.test.ts`
+  passed 20/20; `npm run verify:enterprise-ai-worker` passed 7/7 with
+  2 behavior files and 19 behavior tests; `npm run typecheck` passed;
+  `npm run lint` passed; repo-wide `npm run test:unit` passed 409 files and
+  3356 tests; `npm audit --audit-level=moderate` reported 0 vulnerabilities;
+  and `git diff --check` passed. No local or remote PostgreSQL command was run
+  for this slice.
+
 - 2026-06-30: Closed the API lifecycle verifier's remaining source-test
   theater gap in code. `scripts/verify/enterprise-api-lifecycle-contract.mjs`
   now exports the behavior-test file plan and injectable evaluator instead of
