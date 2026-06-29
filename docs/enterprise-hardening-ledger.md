@@ -13642,6 +13642,18 @@ context compaction.
   3408/3408, `npm run typecheck`, `npm run lint`, `npm audit
   --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted the database completion child-process timeout contract
+  from source-token evidence to executable behavior evidence in `25e3b50`.
+  `enterprise-database-completion-contract.mjs` now exposes its timeout-bounded
+  runner for direct contract testing, and
+  `enterpriseDatabaseCompletionContract.test.ts` proves valid timeout env
+  parsing, invalid-low timeout fallback to the production default, and actual
+  fail-fast `SIGTERM` timeout classification against a hanging child process
+  without invoking live database resources. Verification before ledger logging:
+  `enterpriseDatabaseCompletionContract.test.ts` passed 62/62, full
+  `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Hardened formal production runbook evidence in `340eb2e`.
   Added `docs/enterprise-production-runbooks.json` with the
   `digentra-enterprise-production-runbooks-v1` schema for production deploy,
