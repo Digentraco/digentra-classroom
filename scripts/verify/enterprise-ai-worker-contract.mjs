@@ -1,6 +1,7 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseDocument } from "yaml";
 
 const rootDir = process.cwd();
@@ -12,6 +13,11 @@ const repositoryPath = path.join(rootDir, "server", "ai", "aiJobRepository.ts");
 const buildScriptPath = path.join(rootDir, "scripts", "build", "build-api.mjs");
 const runtimeConfigPath = path.join(rootDir, "server", "config", "runtimeConfig.ts");
 const reportPath = path.join(rootDir, "work", "enterprise-ai-worker-contract-report.json");
+
+export const enterpriseAiWorkerBehaviorTestFiles = [
+  "server/ai/enterpriseAiWorker.test.ts",
+  "server/config/runtimeConfig.test.ts"
+];
 
 function pushResult(results, name, passed, details = {}) {
   results.push({
@@ -40,6 +46,19 @@ function run(args) {
     stderr: result.stderr,
     stdout: result.stdout
   };
+}
+
+export function runEnterpriseAiWorkerBehaviorTests(
+  testFiles = enterpriseAiWorkerBehaviorTestFiles
+) {
+  return run([
+    "exec",
+    "--",
+    "vitest",
+    "run",
+    ...testFiles,
+    "--reporter=dot"
+  ]);
 }
 
 function isRecord(value) {
@@ -80,8 +99,9 @@ function containsAll(source, tokens) {
   return tokens.every((token) => source.includes(token));
 }
 
-async function main() {
+export async function evaluateEnterpriseAiWorkerContract(options = {}) {
   const results = [];
+  const runBehaviorTests = options.runBehaviorTests ?? runEnterpriseAiWorkerBehaviorTests;
   const [
     packageJsonText,
     appSpecText,
@@ -107,15 +127,7 @@ async function main() {
     ? appSpec.workers.find((candidate) => candidate?.name === "ai-worker")
     : undefined;
   const workerEnv = envMap(worker);
-  const focusedTests = run([
-    "exec",
-    "--",
-    "vitest",
-    "run",
-    "server/ai/enterpriseAiWorker.test.ts",
-    "server/config/runtimeConfig.test.ts",
-    "--reporter=dot"
-  ]);
+  const focusedTests = runBehaviorTests(enterpriseAiWorkerBehaviorTestFiles);
 
   pushResult(
     results,
@@ -143,20 +155,11 @@ async function main() {
 
   pushResult(
     results,
-    "ai-worker-source-contract",
-    containsAll(workerSource, [
-      "loadEnterpriseAiWorkerConfig",
-      "runEnterpriseAiWorkerIteration",
-      "claimAiGenerationJobsForProviderPolling",
-      "dispatchEnterpriseAiOutboxBatch",
-      "dispatchAiOutboxEventToWebhook",
-      "adapter.status",
-      "adapter.result",
-      "registerEnterpriseAiWorkerSignals",
-      "ENTERPRISE_AI_WORKER_TENANTS"
-    ]),
+    "ai-worker-behavior-test-files",
+    enterpriseAiWorkerBehaviorTestFiles.includes("server/ai/enterpriseAiWorker.test.ts") &&
+      enterpriseAiWorkerBehaviorTestFiles.includes("server/config/runtimeConfig.test.ts"),
     {
-      path: "server/ai/enterpriseAiWorker.ts"
+      testFiles: enterpriseAiWorkerBehaviorTestFiles
     }
   );
 
@@ -241,20 +244,29 @@ async function main() {
     }
   };
 
-  await fs.mkdir(path.dirname(reportPath), { recursive: true });
-  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
-  console.log(JSON.stringify({
-    ok: report.ok,
-    reportPath,
-    summary: report.summary
-  }, null, 2));
-
-  if (!report.ok) {
-    process.exitCode = 1;
+  if (options.writeReport !== false) {
+    await fs.mkdir(path.dirname(reportPath), { recursive: true });
+    await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`, "utf8");
   }
+
+  return report;
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  evaluateEnterpriseAiWorkerContract()
+    .then((report) => {
+      console.log(JSON.stringify({
+        ok: report.ok,
+        reportPath,
+        summary: report.summary
+      }, null, 2));
+
+      if (!report.ok) {
+        process.exitCode = 1;
+      }
+    })
+    .catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+}

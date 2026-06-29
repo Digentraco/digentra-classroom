@@ -1,11 +1,24 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  createEnterpriseAiWorkerDependencies,
   loadEnterpriseAiWorkerConfig,
   registerEnterpriseAiWorkerSignals,
   runEnterpriseAiWorker,
   runEnterpriseAiWorkerIteration,
   type EnterpriseAiWorkerDependencies
 } from "./enterpriseAiWorker";
+import {
+  claimAiGenerationJobsForProviderPolling,
+  completeAiGenerationJob,
+  markAiGenerationJobFailed
+} from "./aiJobRepository";
+import { dispatchEnterpriseAiOutboxBatch } from "./aiOutboxDispatcher";
+import {
+  assertConfiguredAiOutboxWebhookDelivery,
+  dispatchAiOutboxEventToWebhook,
+  hasConfiguredAiOutboxWebhookDestination
+} from "./aiOutboxHttpDelivery";
+import { closePostgresPool } from "../db/pool";
 import type { EnterpriseAiJob } from "../../src/features/enterprise/enterpriseAiJobs";
 import type {
   AiProviderAdapter,
@@ -124,6 +137,19 @@ describe("enterprise AI worker config", () => {
 });
 
 describe("enterprise AI worker iteration", () => {
+  it("wires default runtime dependencies to PostgreSQL jobs, outbox, delivery, and pool drain", () => {
+    const deps = createEnterpriseAiWorkerDependencies();
+
+    expect(deps.claimProviderJobs).toBe(claimAiGenerationJobsForProviderPolling);
+    expect(deps.completeJob).toBe(completeAiGenerationJob);
+    expect(deps.failJob).toBe(markAiGenerationJobFailed);
+    expect(deps.dispatchOutbox).toBe(dispatchEnterpriseAiOutboxBatch);
+    expect(deps.assertOutboxDeliveryReady).toBe(assertConfiguredAiOutboxWebhookDelivery);
+    expect(deps.hasOutboxDestination).toBe(hasConfiguredAiOutboxWebhookDestination);
+    expect(deps.close).toBe(closePostgresPool);
+    expect(deps.registry.list()).toEqual(expect.arrayContaining(["fal"]));
+  });
+
   it("polls provider jobs and dispatches outbox per configured tenant", async () => {
     const deps = dependencies();
     const result = await runEnterpriseAiWorkerIteration({
@@ -152,6 +178,7 @@ describe("enterprise AI worker iteration", () => {
       "tenant_northview"
     );
     expect(deps.dispatchOutbox).toHaveBeenCalledWith(expect.objectContaining({
+      dispatchEvent: dispatchAiOutboxEventToWebhook,
       limit: 20,
       staleProcessingSeconds: 300,
       tenantExternalKey: "tenant_northview"
