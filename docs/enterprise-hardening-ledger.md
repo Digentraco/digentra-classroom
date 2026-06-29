@@ -13690,6 +13690,18 @@ context compaction.
   `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL invitation read-model authority verification
+  from source-token evidence to executable mapper behavior in `abe5d1d`.
+  `enterprisePostgresReadModels.test.ts` now maps a PostgreSQL invitation row
+  with stale inviter metadata and proves PostgreSQL invited-by user authority
+  plus joined inviter name win during hydration. The same test proves missing
+  PostgreSQL inviter identity or inviter name fails closed instead of
+  reconstructing the invitation actor from metadata fallbacks. Verification
+  before ledger logging: focused `enterprisePostgresReadModels.test.ts` passed
+  180/180, full `npm run test:unit` passed 3408/3408, `npm run typecheck`,
+  `npm run lint`, `npm audit --audit-level=moderate`, and `git diff --check`
+  passed.
+
 - 2026-06-29: Promoted PostgreSQL roster read-model authority verification
   from source-token evidence to executable mapper behavior in `75b1fb5`.
   `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
