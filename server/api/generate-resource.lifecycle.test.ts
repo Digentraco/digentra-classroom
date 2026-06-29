@@ -1,6 +1,8 @@
-import supertest from "supertest";
 import { afterEach, describe, expect, it } from "vitest";
-import app from "./generate-resource";
+import {
+  buildApiHealthResponse,
+  buildApiReadinessResponse
+} from "./generate-resource";
 import {
   beginApiDraining,
   resetApiLifecycleForTests
@@ -14,31 +16,24 @@ describe("generate resource API lifecycle", () => {
   it("keeps liveness healthy while readiness fails closed during shutdown drain", async () => {
     beginApiDraining();
 
-    await supertest(app)
-      .get("/health")
-      .expect(200)
-      .expect((response) => {
-        expect(response.body).toEqual({ ok: true });
-      });
+    expect(buildApiHealthResponse()).toEqual({ ok: true });
 
-    await supertest(app)
-      .get("/ready")
-      .expect(503)
-      .expect((response) => {
-        expect(response.body).toMatchObject({
-          ok: false,
-          error: "Digentra Classroom API is draining.",
-          checks: expect.arrayContaining([
-            expect.objectContaining({
-              name: "lifecycle",
-              required: true,
-              status: "fail",
-              details: {
-                draining: true
-              }
-            })
-          ])
-        });
-      });
+    const readiness = await buildApiReadinessResponse();
+
+    expect(readiness.statusCode).toBe(503);
+    expect(readiness.body).toMatchObject({
+      ok: false,
+      error: "Digentra Classroom API is draining.",
+      checks: expect.arrayContaining([
+        expect.objectContaining({
+          name: "lifecycle",
+          required: true,
+          status: "fail",
+          details: {
+            draining: true
+          }
+        })
+      ])
+    });
   });
 });

@@ -51,8 +51,12 @@ function shouldUseDemo() {
   return runtimeConfig.useDemoGeneration;
 }
 
+export function buildApiHealthResponse() {
+  return { ok: true };
+}
+
 app.get("/health", (_request: Request, response: Response) => {
-  response.json({ ok: true });
+  response.json(buildApiHealthResponse());
 });
 
 function requestMetricsToken(request: Request): string | undefined {
@@ -113,7 +117,7 @@ app.get("/metrics", async (request: Request, response: Response) => {
   });
 });
 
-app.get("/ready", async (_request: Request, response: Response) => {
+export async function buildApiReadinessResponse() {
   const checks: ReadinessCheck[] = [
     {
       name: "runtime-config",
@@ -151,15 +155,17 @@ app.get("/ready", async (_request: Request, response: Response) => {
   checks.push(...buildEnterpriseRuntimeReadinessChecks(runtimeConfig));
 
   if (isApiDraining()) {
-    response.status(503).json({
-      ok: false,
-      service: "digentra-classroom-api",
-      environment: runtimeConfig.isProduction ? "production" : "development",
-      generatedAt: new Date().toISOString(),
-      checks: sanitizeReadinessChecksForResponse(checks, runtimeConfig.isProduction),
-      error: "Digentra Classroom API is draining."
-    });
-    return;
+    return {
+      statusCode: 503,
+      body: {
+        ok: false,
+        service: "digentra-classroom-api",
+        environment: runtimeConfig.isProduction ? "production" : "development",
+        generatedAt: new Date().toISOString(),
+        checks: sanitizeReadinessChecksForResponse(checks, runtimeConfig.isProduction),
+        error: "Digentra Classroom API is draining."
+      }
+    };
   }
 
   const databaseCheck = await buildDatabaseReadinessCheck();
@@ -179,31 +185,42 @@ app.get("/ready", async (_request: Request, response: Response) => {
       status: "fail"
     });
 
-    response.status(503).json({
-      ok: false,
-      service: "digentra-classroom-api",
-      environment: runtimeConfig.isProduction ? "production" : "development",
-      generatedAt: new Date().toISOString(),
-      checks: sanitizeReadinessChecksForResponse(checks, runtimeConfig.isProduction),
-      error: runtimeConfig.isProduction
-        ? "Enterprise state is unavailable."
-        : error instanceof Error
-          ? error.message
-          : "Enterprise state is unavailable."
-    });
-    return;
+    return {
+      statusCode: 503,
+      body: {
+        ok: false,
+        service: "digentra-classroom-api",
+        environment: runtimeConfig.isProduction ? "production" : "development",
+        generatedAt: new Date().toISOString(),
+        checks: sanitizeReadinessChecksForResponse(checks, runtimeConfig.isProduction),
+        error: runtimeConfig.isProduction
+          ? "Enterprise state is unavailable."
+          : error instanceof Error
+            ? error.message
+            : "Enterprise state is unavailable."
+      }
+    };
   }
 
   const ok = checks.every((check) => check.status === "pass" || !check.required);
 
-  response.status(ok ? 200 : 503).json({
-    ok,
-    service: "digentra-classroom-api",
-    version: process.env.npm_package_version || "0.1.0",
-    environment: runtimeConfig.isProduction ? "production" : "development",
-    generatedAt: new Date().toISOString(),
-    checks: sanitizeReadinessChecksForResponse(checks, runtimeConfig.isProduction)
-  });
+  return {
+    statusCode: ok ? 200 : 503,
+    body: {
+      ok,
+      service: "digentra-classroom-api",
+      version: process.env.npm_package_version || "0.1.0",
+      environment: runtimeConfig.isProduction ? "production" : "development",
+      generatedAt: new Date().toISOString(),
+      checks: sanitizeReadinessChecksForResponse(checks, runtimeConfig.isProduction)
+    }
+  };
+}
+
+app.get("/ready", async (_request: Request, response: Response) => {
+  const readiness = await buildApiReadinessResponse();
+
+  response.status(readiness.statusCode).json(readiness.body);
 });
 
 registerEnterpriseOverviewRoutes(app);

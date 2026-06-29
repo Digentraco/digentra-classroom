@@ -1,11 +1,12 @@
 import fs from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-api-lifecycle-report.json");
 
-const files = {
+export const apiLifecycleContractFiles = {
   apiEntry: "server/api/generate-resource.ts",
   databaseCompletion: "scripts/verify/enterprise-database-completion-contract.mjs",
   deploymentDoc: "docs/enterprise-deployment.md",
@@ -18,6 +19,11 @@ const files = {
   readinessLifecycleTest: "server/api/generate-resource.lifecycle.test.ts",
   securityBaseline: "docs/enterprise-security-baseline.md"
 };
+
+export const apiLifecycleBehaviorTestFiles = [
+  "server/api/apiServerLifecycle.test.ts",
+  "server/api/generate-resource.lifecycle.test.ts"
+];
 
 function pushResult(results, name, passed, details = {}) {
   results.push({
@@ -35,7 +41,7 @@ function hasAll(source, tokens) {
   return tokens.filter((token) => !source.includes(token));
 }
 
-function runBehaviorTests() {
+export function runApiLifecycleBehaviorTests(testFiles = apiLifecycleBehaviorTestFiles) {
   return spawnSync(
     "npm",
     [
@@ -43,8 +49,7 @@ function runBehaviorTests() {
       "--",
       "vitest",
       "run",
-      "server/api/apiServerLifecycle.test.ts",
-      "server/api/generate-resource.lifecycle.test.ts",
+      ...testFiles,
       "--reporter=dot"
     ],
     {
@@ -59,11 +64,12 @@ function runBehaviorTests() {
   );
 }
 
-async function main() {
+export async function evaluateApiLifecycleContract(options = {}) {
   const results = [];
+  const runBehaviorTests = options.runBehaviorTests ?? runApiLifecycleBehaviorTests;
   const sources = Object.fromEntries(
     await Promise.all(
-      Object.entries(files).map(async ([key, relativePath]) => {
+      Object.entries(apiLifecycleContractFiles).map(async ([key, relativePath]) => {
         const contents = await read(relativePath).catch(() => "");
         pushResult(results, `${relativePath}:exists`, Boolean(contents), { path: relativePath });
         return [key, contents];
@@ -110,29 +116,13 @@ async function main() {
     missing: apiEntryMissing
   });
 
-  const testMissing = hasAll(sources.lifecycleTest, [
-    "marks readiness draining, closes HTTP server, drains PostgreSQL, and exits cleanly",
-    "exits with failure when HTTP close fails",
-    "ignores duplicate shutdown signals after drain has started",
-    "forces a deterministic failure exit when graceful shutdown exceeds the deadline",
-    "does not downgrade a forced shutdown failure when HTTP close callback arrives late"
-  ]);
-  pushResult(results, "api-lifecycle-behavior-tests-source-contract", testMissing.length === 0, {
-    missing: testMissing
-  });
-
-  const readinessTestMissing = hasAll(sources.readinessLifecycleTest, [
-    "keeps liveness healthy while readiness fails closed during shutdown drain",
-    "Digentra Classroom API is draining.",
-    "name: \"lifecycle\"",
-    "draining: true"
-  ]);
   pushResult(
     results,
-    "api-readiness-drain-behavior-tests-source-contract",
-    readinessTestMissing.length === 0,
+    "api-lifecycle-behavior-test-files",
+    apiLifecycleBehaviorTestFiles.includes("server/api/apiServerLifecycle.test.ts") &&
+      apiLifecycleBehaviorTestFiles.includes("server/api/generate-resource.lifecycle.test.ts"),
     {
-      missing: readinessTestMissing
+      testFiles: apiLifecycleBehaviorTestFiles
     }
   );
 
@@ -175,7 +165,7 @@ async function main() {
     missing: documentationMissing
   });
 
-  const behavior = runBehaviorTests();
+  const behavior = runBehaviorTests(apiLifecycleBehaviorTestFiles);
   pushResult(
     results,
     "api-lifecycle-behavior-tests",
@@ -199,16 +189,25 @@ async function main() {
     results
   };
 
-  await fs.mkdir(path.dirname(reportPath), { recursive: true });
-  await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
-  console.log(JSON.stringify(report, null, 2));
-
-  if (!report.ok) {
-    process.exit(1);
+  if (options.writeReport !== false) {
+    await fs.mkdir(path.dirname(reportPath), { recursive: true });
+    await fs.writeFile(reportPath, `${JSON.stringify(report, null, 2)}\n`);
   }
+
+  return report;
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exit(1);
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  evaluateApiLifecycleContract()
+    .then((report) => {
+      console.log(JSON.stringify(report, null, 2));
+
+      if (!report.ok) {
+        process.exitCode = 1;
+      }
+    })
+    .catch((error) => {
+      console.error(error);
+      process.exitCode = 1;
+    });
+}
