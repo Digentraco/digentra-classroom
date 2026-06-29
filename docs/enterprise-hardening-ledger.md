@@ -13560,6 +13560,28 @@ context compaction.
   fail-closed because the retained `work/` artifacts are stale and from a dirty
   worktree; it was not refreshed against local PostgreSQL.
 
+- 2026-06-29: Promoted enterprise state import evidence away from source-token
+  checks in `3ce769e`. `server/db/importEnterpriseState.test.ts` no longer reads
+  `importEnterpriseState.ts` source text to prove transaction wiring, mirror
+  divergence cleanup scope, current-tenant actor resolution, or placeholder
+  resource timestamp behavior. The suite now runs `importEnterpriseStateFile()`
+  through a mocked transaction harness, captures the active transaction client,
+  verifies identity and operational PostgreSQL projections receive that exact
+  client, proves only `identity` and `operational` mirror divergence scopes are
+  cleared after a full import, captures the executed policy/audit SQL that
+  resolves actors through same-tenant `enterprise_users`, and proves an
+  assignment without a generated resource uses tenant contract start time rather
+  than a future assignment due date as the placeholder resource creation time.
+  Verification before ledger logging: `npm exec -- vitest run
+  server/db/importEnterpriseState.test.ts --reporter=dot` passed 15/15, full
+  `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed. `npm run
+  verify:enterprise-database-completion` was also attempted and the import
+  behavior checks passed, but the overall gate remained fail-closed because this
+  shell had no `DATABASE_URL` and the PostgreSQL UI read-model E2E correctly
+  refused to run `--require-postgres --prepare-postgres` without an explicit
+  database target.
+
 - 2026-06-29: Hardened formal production runbook evidence in `340eb2e`.
   Added `docs/enterprise-production-runbooks.json` with the
   `digentra-enterprise-production-runbooks-v1` schema for production deploy,
