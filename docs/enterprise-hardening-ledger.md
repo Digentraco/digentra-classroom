@@ -13677,6 +13677,19 @@ context compaction.
   `npm run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`, and
   `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL session read-model authority verification
+  from source-token evidence to executable mapper behavior in `4c70b21`.
+  `enterprisePostgresReadModels.test.ts` now maps a PostgreSQL session row with
+  stale `legacyId`, user identity, email, and role metadata and proves
+  PostgreSQL `sessions.external_key`, same-tenant user authority, joined user
+  name/email, and joined roles win during hydration. The same test proves
+  missing PostgreSQL session external key, user join authority, or user name
+  fails closed instead of reconstructing a session from metadata fallbacks.
+  Verification before ledger logging: focused
+  `enterprisePostgresReadModels.test.ts` passed 180/180, full
+  `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Promoted PostgreSQL roster read-model authority verification
   from source-token evidence to executable mapper behavior in `75b1fb5`.
   `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
