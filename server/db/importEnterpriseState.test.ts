@@ -1,14 +1,102 @@
-import { describe, expect, it } from "vitest";
-import { readFileSync } from "fs";
 import type { PoolClient } from "pg";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createInitialEnterpriseRepositoryState } from "../enterprise/enterpriseRepositoryStateNormalization";
 import type { EnterpriseStateFile } from "../enterprise/enterpriseStateTypes";
 import {
   collectSnapshotImportActiveDatabaseIds,
   enterpriseImportJsonForPostgres,
+  importEnterpriseStateFile,
   pruneRowsMissingFromFullSnapshotImport,
   validateEnterpriseStateImportInput
 } from "./importEnterpriseState";
+
+const importBehaviorHarness = vi.hoisted(() => {
+  const queries: { sql: string; values: unknown[] }[] = [];
+  const transactionClients: unknown[] = [];
+  const client = {
+    query: vi.fn(async (sql: string, values: unknown[] = []) => {
+      queries.push({ sql, values });
+      return { rowCount: 0, rows: [] };
+    })
+  };
+
+  return {
+    clearMirrorFailures: vi.fn(async () => undefined),
+    client,
+    getPostgresPool: vi.fn(() => ({ pool: "mock" })),
+    migrateToLatest: vi.fn(async () => undefined),
+    mirrorIdentity: vi.fn(async () => undefined),
+    queries,
+    readEnterpriseStateFromDisk: vi.fn(async () => {
+      if (!importBehaviorHarness.stateForImport) {
+        throw new Error("Test did not provide import state.");
+      }
+
+      return { state: importBehaviorHarness.stateForImport };
+    }),
+    reset: () => {
+      queries.length = 0;
+      transactionClients.length = 0;
+      client.query.mockClear();
+      importBehaviorHarness.clearMirrorFailures.mockClear();
+      importBehaviorHarness.getPostgresPool.mockClear();
+      importBehaviorHarness.migrateToLatest.mockClear();
+      importBehaviorHarness.mirrorIdentity.mockClear();
+      importBehaviorHarness.readEnterpriseStateFromDisk.mockClear();
+      importBehaviorHarness.syncOperational.mockClear();
+      importBehaviorHarness.withPostgresTransaction.mockClear();
+      importBehaviorHarness.stateForImport = undefined;
+    },
+    stateForImport: undefined as EnterpriseStateFile | undefined,
+    syncOperational: vi.fn(async () => undefined),
+    transactionClients,
+    withPostgresTransaction: vi.fn(
+      async (callback: (client: unknown) => Promise<unknown> | unknown) => {
+        transactionClients.push(client);
+        return callback(client);
+      }
+    )
+  };
+});
+
+vi.mock("./migrate", () => ({
+  migrateToLatest: importBehaviorHarness.migrateToLatest
+}));
+
+vi.mock("./pool", () => ({
+  closePostgresPool: vi.fn(async () => undefined),
+  getPostgresPool: importBehaviorHarness.getPostgresPool,
+  withPostgresTransaction: importBehaviorHarness.withPostgresTransaction
+}));
+
+vi.mock("../enterprise/enterprisePostgresIdentityWrites", () => ({
+  mirrorEnterpriseIdentityStateToPostgres: importBehaviorHarness.mirrorIdentity
+}));
+
+vi.mock("../enterprise/enterprisePostgresMirrorDivergence", () => ({
+  clearEnterprisePostgresMirrorFailures: importBehaviorHarness.clearMirrorFailures
+}));
+
+vi.mock("../enterprise/enterprisePostgresOperationalRecords", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../enterprise/enterprisePostgresOperationalRecords")>();
+
+  return {
+    ...actual,
+    syncEnterpriseOperationalRecordsSnapshotToPostgres:
+      importBehaviorHarness.syncOperational
+  };
+});
+
+vi.mock("../enterprise/enterpriseStatePersistence", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("../enterprise/enterpriseStatePersistence")>();
+
+  return {
+    ...actual,
+    readEnterpriseStateFromDisk: importBehaviorHarness.readEnterpriseStateFromDisk
+  };
+});
 
 function clone<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
@@ -29,6 +117,27 @@ function createCapturingClient() {
 
   return { client, queries };
 }
+
+function sqlIncludes(query: { sql: string }, fragment: string): boolean {
+  return query.sql.replace(/\s+/g, " ").includes(fragment.replace(/\s+/g, " "));
+}
+
+async function runMockedImport(state: EnterpriseStateFile = stateForImport()) {
+  const stateFilePath = "/tmp/digentra-enterprise-import-behavior.json";
+  importBehaviorHarness.stateForImport = state;
+  const result = await importEnterpriseStateFile(stateFilePath);
+
+  return {
+    queries: importBehaviorHarness.queries,
+    result,
+    state,
+    stateFilePath
+  };
+}
+
+beforeEach(() => {
+  importBehaviorHarness.reset();
+});
 
 describe("enterprise state import validation", () => {
   it("accepts the normalized enterprise state shape used by imports", () => {
@@ -213,51 +322,107 @@ describe("enterprise state import validation", () => {
     expect(queries.every((query) => query.values[0] === tenantId)).toBe(true);
   });
 
-  it("passes the active transaction client explicitly to nested import projections", () => {
-    const source = readFileSync(new URL("./importEnterpriseState.ts", import.meta.url), "utf8");
+  it("passes the active transaction client explicitly to nested import projections", async () => {
+    const { state } = await runMockedImport();
 
-    expect(source).toContain(
-      "await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog, client)"
+    expect(importBehaviorHarness.migrateToLatest).toHaveBeenCalledOnce();
+    expect(importBehaviorHarness.getPostgresPool).toHaveBeenCalledOnce();
+    expect(importBehaviorHarness.transactionClients).toEqual([
+      importBehaviorHarness.client
+    ]);
+    expect(importBehaviorHarness.mirrorIdentity).toHaveBeenCalledWith(
+      state.snapshot,
+      state.auditLog,
+      importBehaviorHarness.client
     );
-    expect(source).toContain(
-      "await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot, client)"
-    );
-    expect(source).not.toContain(
-      "await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog);"
-    );
-    expect(source).not.toContain(
-      "await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot);"
+    expect(importBehaviorHarness.syncOperational).toHaveBeenCalledWith(
+      state.snapshot,
+      importBehaviorHarness.client
     );
   });
 
-  it("clears only the mirror divergence scopes reconciled by full snapshot import", () => {
-    const source = readFileSync(new URL("./importEnterpriseState.ts", import.meta.url), "utf8");
+  it("clears only the mirror divergence scopes reconciled by full snapshot import", async () => {
+    const { stateFilePath } = await runMockedImport();
 
-    expect(source).toContain(
-      "clearEnterprisePostgresMirrorFailures([\"identity\", \"operational\"], { stateFilePath })"
+    expect(importBehaviorHarness.clearMirrorFailures).toHaveBeenCalledOnce();
+    expect(importBehaviorHarness.clearMirrorFailures).toHaveBeenCalledWith(
+      ["identity", "operational"],
+      { stateFilePath }
     );
-    expect(source).not.toContain("\"governance\", \"learning\"");
-    expect(source).not.toContain("\"tenant_admin\"");
-    expect(source).not.toContain("\"generated_resource\"");
   });
 
-  it("resolves imported policy and audit actors through current tenant users", () => {
-    const source = readFileSync(new URL("./importEnterpriseState.ts", import.meta.url), "utf8");
+  it("resolves imported policy and audit actors through current tenant users", async () => {
+    const state = stateForImport();
+    state.snapshot.policyDecisions = [
+      {
+        action: "resource.generate",
+        actorId: state.snapshot.user.id,
+        actorName: state.snapshot.user.name,
+        allowed: false,
+        createdAt: "2026-06-01T09:00:00.000Z",
+        effect: "block",
+        entityId: "resource_policy_fixture",
+        entityType: "resource",
+        id: "policy_decision_import_fixture",
+        reasons: ["fixture"],
+        requiresApproval: false,
+        ruleIds: ["rule_fixture"],
+        tenantId: state.snapshot.tenant.id
+      }
+    ];
+    state.auditLog = [
+      {
+        action: "policy.decision.recorded",
+        actorId: state.snapshot.user.id,
+        actorName: state.snapshot.user.name,
+        actorRoles: state.snapshot.user.roles,
+        createdAt: "2026-06-01T09:00:01.000Z",
+        entityId: "policy_decision_import_fixture",
+        entityType: "policy",
+        id: "audit_import_fixture",
+        tenantId: state.snapshot.tenant.id
+      }
+    ];
 
-    expect(source).toContain("FROM enterprise_users");
-    expect(source).toContain("WHERE tenant_id = $2");
-    expect(source).toContain("AND external_key = $4");
-    expect(source).toContain("decision.actorId ?? null");
-    expect(source).toContain("entry.actorId ?? null");
-    expect(source).not.toContain("decision.actorId ? userUuid(decision.actorId) : null");
-    expect(source).not.toContain("entry.actorId ? userUuid(entry.actorId) : null");
+    const { queries } = await runMockedImport(state);
+    const policyQuery = queries.find((query) =>
+      query.sql.includes("INSERT INTO enterprise_policy_decisions")
+    );
+    const auditQuery = queries.find((query) =>
+      query.sql.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(policyQuery).toBeDefined();
+    expect(auditQuery).toBeDefined();
+    expect(policyQuery && sqlIncludes(policyQuery, "FROM enterprise_users")).toBe(true);
+    expect(policyQuery && sqlIncludes(policyQuery, "WHERE tenant_id = $2")).toBe(true);
+    expect(policyQuery && sqlIncludes(policyQuery, "AND external_key = $4")).toBe(true);
+    expect(policyQuery?.values[3]).toBe(state.snapshot.user.id);
+    expect(auditQuery && sqlIncludes(auditQuery, "FROM enterprise_users")).toBe(true);
+    expect(auditQuery && sqlIncludes(auditQuery, "WHERE tenant_id = $2")).toBe(true);
+    expect(auditQuery && sqlIncludes(auditQuery, "AND external_key = $4")).toBe(true);
+    expect(auditQuery?.values[3]).toBe(state.snapshot.user.id);
   });
 
-  it("does not use assignment due dates as placeholder resource creation timestamps", () => {
-    const source = readFileSync(new URL("./importEnterpriseState.ts", import.meta.url), "utf8");
+  it("does not use assignment due dates as placeholder resource creation timestamps", async () => {
+    const state = stateForImport();
+    const assignment = {
+      ...state.snapshot.assignments[0],
+      closedAt: undefined,
+      deliveredAt: undefined,
+      dueAt: "2099-01-01T00:00:00.000Z",
+      lastReminderAt: undefined,
+      resource: undefined
+    };
+    state.snapshot.assignments = [assignment];
 
-    expect(source).toContain("function placeholderResourceCreatedAt");
-    expect(source).toContain("snapshot.tenant.contractStartAt");
-    expect(source).not.toContain("createdAt: assignment.dueAt");
+    const { queries } = await runMockedImport(state);
+    const resourceQuery = queries.find((query) =>
+      query.sql.includes("INSERT INTO enterprise_resources")
+    );
+
+    expect(resourceQuery).toBeDefined();
+    expect(resourceQuery?.values[11]).toBe(state.snapshot.tenant.contractStartAt);
+    expect(resourceQuery?.values[11]).not.toBe(assignment.dueAt);
   });
 });
