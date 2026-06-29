@@ -394,6 +394,7 @@ and session-authority evidence are captured.
 `ENABLE_WORKER_SUPPORT_SLA_READ_MODEL=false`, and
 `ENABLE_WORKER_ACCESSIBILITY_READ_MODEL=false`, and
 `ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL=false`, and
+`ENABLE_WORKER_LMS_READINESS_HARDENING_WRITE_MODEL=false`, and
 `ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL=false`, and
 `ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL=false`, and
@@ -959,3 +960,27 @@ returns the existing snapshot-bearing response only after commit. Persistence,
 malformed authority, gate, evidence-read, or rollback failures do not fall back
 to JSON or leak Hyperdrive connection strings/session material. The current
 local contract reports 9 remaining write routes after this migration.
+
+`POST /api/enterprise/lms/readiness-hardening` is implemented in the API Worker
+behind `ENABLE_WORKER_LMS_READINESS_HARDENING_WRITE_MODEL=false`. Keep the flag
+disabled in production until protected deployment evidence, live Hyperdrive
+evidence, and live edge/session authority evidence are captured for the API
+Worker target.
+
+The route uses `env.HYPERDRIVE.connectionString`, refuses tenant-data Hyperdrive
+query caching, validates PostgreSQL session authority, requires
+`implementation.manage`, requires `assignment.lms_sync` when retrying failed LMS
+runs or syncing ready assignments, validates bounded LMS readiness JSON before
+opening PostgreSQL, rejects secret-looking payload fields, and sets tenant RLS
+context inside one serializable transaction. It locks retryable `lms_sync_run`
+operational records, ready/delivered unsynced assignments, classroom rows,
+tenant policy, and LMS checklist evidence with `FOR UPDATE`, retries failed LMS
+runs, syncs ready assignments, completes LMS checklist evidence, appends sealed
+`assignment.lms_sync.retry`, `assignment.lms_synced`,
+`implementation.step.updated`, and `lms.readiness_hardened` audit evidence,
+builds LMS queue and procurement/trust evidence from PostgreSQL before commit,
+and returns the existing snapshot-bearing response only after commit.
+Persistence, malformed authority, evidence-read, snapshot, or rollback failures
+do not fall back to JSON or leak Hyperdrive connection strings/session material.
+The current local contract reports 8 remaining write routes after this
+migration.

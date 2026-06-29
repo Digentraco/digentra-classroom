@@ -82,6 +82,7 @@ const env = {
   ENABLE_WORKER_LAUNCH_WORK_ORDER_UPDATE_WRITE_MODEL: "false",
   ENABLE_WORKER_LAUNCH_WORK_ORDER_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_LEGAL_PRIVACY_READ_MODEL: "false",
+  ENABLE_WORKER_LMS_READINESS_HARDENING_WRITE_MODEL: "false",
   ENABLE_WORKER_LMS_SYNC_RETRY_WRITE_MODEL: "false",
   ENABLE_WORKER_LMS_SYNC_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_ORGANIZATION_UNIT_CREATE_WRITE_MODEL: "false",
@@ -1459,6 +1460,18 @@ function assignmentLmsSyncPreviewEnv(
   };
 }
 
+function lmsReadinessHardeningPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_LMS_READINESS_HARDENING_WRITE_MODEL: "true",
+    ...overrides
+  };
+}
+
 function lmsSyncRetryPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}): ApiWorkerBindings {
   return {
     ...env,
@@ -2751,6 +2764,19 @@ function lmsSyncRetryRequestBody(
 ): Record<string, unknown> {
   return {
     integrationId: "lms_canvas_northview",
+    ...overrides
+  };
+}
+
+function lmsReadinessHardeningRequestBody(
+  overrides: Record<string, unknown> = {}
+): Record<string, unknown> {
+  return {
+    completeChecklist: true,
+    integrationId: "lms_canvas_northview",
+    note: " Harden LMS readiness before launch. ",
+    retryFailedRuns: true,
+    syncDeliveredAssignments: true,
     ...overrides
   };
 }
@@ -5670,6 +5696,7 @@ function fakePostgresClient(input: {
   failAssignmentDeliverySelect?: boolean;
   failAssignmentDeliveryUpdate?: boolean;
   failAssignmentLmsSyncOperationalRecord?: boolean;
+  failLmsReadinessOperationalRecord?: boolean;
   failLmsSyncRetryOperationalRecord?: boolean;
   failAssignmentLmsSyncSelect?: boolean;
   failAssignmentLmsSyncUpdate?: boolean;
@@ -5881,6 +5908,10 @@ function fakePostgresClient(input: {
   assignmentLmsSyncIntegrationRows?: QueryResultRow[];
   assignmentLmsSyncTenantPolicyRows?: QueryResultRow[];
   assignmentLmsSyncUpdateRows?: QueryResultRow[];
+  lmsReadinessAssignmentRows?: QueryResultRow[];
+  lmsReadinessChecklistRows?: QueryResultRow[];
+  lmsReadinessQueueRows?: QueryResultRow[];
+  lmsReadinessRetryRows?: QueryResultRow[];
   lmsSyncRetryRows?: QueryResultRow[];
   assignmentSubmissionAssignmentRows?: QueryResultRow[];
   assignmentSubmissionInsertRows?: QueryResultRow[];
@@ -8824,9 +8855,9 @@ function fakePostgresClient(input: {
 
       if (
         text.includes("FROM enterprise_operational_records") &&
-        text.includes("AND deleted_at IS NULL\n  AND record_type = ANY($2::text[])") &&
+        text.includes("record_type = ANY($2::text[])") &&
         text.includes("payload_sha256") &&
-        recordTypes.includes("launch_readiness")
+        recordTypes.includes("implementation_checklist_item")
       ) {
         return {
           rows: input.snapshotImplementationLifecycleRows ?? []
@@ -9086,6 +9117,16 @@ function fakePostgresClient(input: {
         text.includes("FOR UPDATE OF assignments")
       ) {
         throw new Error("simulated assignment select failure");
+      }
+
+      if (
+        text.includes("FROM enterprise_assignments assignments") &&
+        text.includes("COALESCE(\n    assignments.settings->'lms'->>'status'") &&
+        text.includes("FOR UPDATE OF assignments")
+      ) {
+        return {
+          rows: input.lmsReadinessAssignmentRows ?? []
+        };
       }
 
       if (
@@ -9452,7 +9493,7 @@ function fakePostgresClient(input: {
         text.includes("FOR UPDATE")
       ) {
         return {
-          rows: input.launchReadinessChecklistRows ?? []
+          rows: input.lmsReadinessChecklistRows ?? input.launchReadinessChecklistRows ?? []
         };
       }
 
@@ -9497,6 +9538,16 @@ function fakePostgresClient(input: {
 
       if (
         text.includes("record_type = 'lms_sync_run'") &&
+        text.includes("COALESCE(records.status, records.payload->>'status')") &&
+        text.includes("FOR UPDATE")
+      ) {
+        return {
+          rows: input.lmsReadinessRetryRows ?? []
+        };
+      }
+
+      if (
+        text.includes("record_type = 'lms_sync_run'") &&
         text.includes("records.external_key = $2") &&
         text.includes("FOR UPDATE")
       ) {
@@ -9507,6 +9558,13 @@ function fakePostgresClient(input: {
         return {
           rows: input.lmsSyncRetryRows ?? []
         };
+      }
+
+      if (
+        input.failLmsReadinessOperationalRecord &&
+        text.includes("INSERT INTO enterprise_operational_records")
+      ) {
+        throw new Error("simulated lms readiness operational record failure");
       }
 
       if (
@@ -10396,7 +10454,7 @@ function fakePostgresClient(input: {
 
       if (text.includes("record_type = 'lms_sync_run'")) {
         return {
-          rows: input.lmsSyncRows ?? []
+          rows: input.lmsReadinessQueueRows ?? input.lmsSyncRows ?? []
         };
       }
 
@@ -56129,6 +56187,408 @@ describe("Cloudflare API Worker", () => {
     expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_operational_records"))).toBe(true);
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("keeps Worker LMS readiness hardening disabled by default in production config", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/lms/readiness-hardening", {
+        body: JSON.stringify(lmsReadinessHardeningRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_lms_readiness_hardening_write_model_route_disabled",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects invalid Worker LMS readiness hardening bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/lms/readiness-hardening", {
+        body: JSON.stringify({
+          syncDeliveredAssignments: "yes",
+          webhookSecret: "raw-secret"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      lmsReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(400);
+    expect(body).toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("hardens Worker LMS readiness through one serializable PostgreSQL transaction", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-25T22:45:00.000Z";
+    const blockedChecklistRow = snapshotImplementationChecklistOperationalRow({
+      externalKey: "impl_lms_worker",
+      payload: {
+        blockerNote: "LMS sync queue needs production reconciliation.",
+        category: "lms",
+        description: "Production LMS handoff must be completed before launch.",
+        dueAt: "2026-06-30T00:00:00.000Z",
+        id: "impl_lms_worker",
+        ownerRole: "school_admin",
+        required: true,
+        status: "blocked",
+        tenantId: "tenant_northview",
+        title: "LMS production handoff",
+        updatedAt: "2026-06-25T09:50:00.000Z"
+      },
+      status: "blocked"
+    });
+    const readyAssignmentRow = assignmentDeliveryAssignmentRow({
+      assignment_uuid: legacyIdToUuid("enterprise_assignment", "assignment_eco_002"),
+      external_key: "assignment_eco_002",
+      resource_external_key: "resource_assignment_eco_002",
+      settings: {
+        classroomId: "classroom_5a",
+        approvalStatus: "approved",
+        legacyAssignment: {
+          approvalStatus: "approved",
+          classroomId: "classroom_5a",
+          deliveryStatus: "ready",
+          dueAt: "2026-07-20T09:00:00.000Z",
+          id: "assignment_eco_002",
+          lmsSyncStatus: "not_synced",
+          resourceType: "worksheet",
+          status: "draft",
+          studentCompletionRate: 0,
+          studentVisible: true,
+          title: "Ecosystem Extension Assignment"
+        },
+        lms: {
+          status: "not_synced"
+        },
+        standardIds: ["standard_eco_001"],
+        studentCompletionRate: 0,
+        studentVisible: true
+      },
+      title: "Ecosystem Extension Assignment"
+    });
+    const writerClient = fakePostgresClient({
+      assignmentLmsSyncAssignmentRows: [assignmentDeliveryAssignmentRow()],
+      assignmentLmsSyncClassroomRows: [templateAssignmentClassroomRow()],
+      assignmentLmsSyncIntegrationRows: [templateAssignmentLmsIntegrationRow()],
+      latestAuditHashRows: [{ hash: "previous_lms_readiness_hash" }],
+      lmsReadinessAssignmentRows: [readyAssignmentRow],
+      lmsReadinessChecklistRows: [
+        snapshotImplementationChecklistOperationalRow(),
+        blockedChecklistRow
+      ],
+      lmsReadinessQueueRows: [
+        snapshotLmsSyncRunOperationalRow({
+          externalKey: "lms_run_assignment_eco_002_synced",
+          payload: {
+            assignmentId: "assignment_eco_002",
+            assignmentTitle: "Ecosystem Extension Assignment",
+            attempt: 1,
+            classroomId: "classroom_5a",
+            classroomName: "Grade 5A",
+            completedAt: now,
+            externalUrl: "https://classroom.example.digentra.local/assignments/assignment_eco_002",
+            id: "lms_run_assignment_eco_002_synced",
+            integrationId: "lms_canvas_northview",
+            integrationName: "Canvas Northview",
+            maxAttempts: 3,
+            queuedAt: now,
+            startedAt: now,
+            status: "synced",
+            tenantId: "tenant_northview",
+            triggeredById: "user_admin",
+            triggeredByName: "Northview Admin"
+          }
+        })
+      ],
+      lmsReadinessRetryRows: [lmsSyncRunOperationalRow()],
+      launchOperationsPolicyRows: [{ settings: {} }],
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      launchWorkOrderRows: [],
+      procurementAuditRows: [],
+      procurementIdentityCountRows: [
+        {
+          active_sessions: 3,
+          active_students: 420,
+          active_teachers: 20,
+          completed_access_reviews: 1,
+          deprovisioned_teachers: 0,
+          revoked_sessions: 1
+        }
+      ],
+      procurementOperationalRows: [],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const snapshotClient = fakePostgresClient(snapshotResponseRows(sessionProof, {
+      snapshotIntegrationRows: [
+        snapshotIntegrationCoreRow({
+          config: {
+            description: "Connected district Canvas assignment sync.",
+            name: "Canvas",
+            status: "connected"
+          },
+          external_key: "lms_canvas_northview",
+          id: legacyIdToUuid("enterprise_integration", "lms_canvas_northview"),
+          provider_key: "canvas"
+        })
+      ],
+      snapshotLmsSyncRunRows: [
+        snapshotLmsSyncRunOperationalRow({
+          externalKey: "lms_run_assignment_eco_002_synced",
+          payload: {
+            assignmentId: "assignment_eco_002",
+            assignmentTitle: "Ecosystem Extension Assignment",
+            attempt: 1,
+            classroomId: "classroom_5a",
+            classroomName: "Grade 5A",
+            completedAt: now,
+            externalUrl: "https://classroom.example.digentra.local/assignments/assignment_eco_002",
+            id: "lms_run_assignment_eco_002_synced",
+            integrationId: "lms_canvas_northview",
+            integrationName: "Canvas",
+            maxAttempts: 3,
+            queuedAt: now,
+            startedAt: now,
+            status: "synced",
+            tenantId: "tenant_northview",
+            triggeredById: "user_admin",
+            triggeredByName: "Northview Admin"
+          }
+        })
+      ]
+    }));
+    const createPostgresClient = vi.fn()
+      .mockReturnValueOnce(writerClient.client)
+      .mockReturnValueOnce(snapshotClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/lms/readiness-hardening", {
+        body: JSON.stringify(lmsReadinessHardeningRequestBody({
+          note: "Harden LMS readiness before launch."
+        })),
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "unit-lms-readiness-hardening",
+          "X-Digentra-Request-Id": "req_lms_readiness_hardening_001",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      lmsReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        completedChecklistItemIds: string[];
+        integrationId: string;
+        lmsSyncQueue: Record<string, unknown>;
+        procurementReadiness: Record<string, unknown>;
+        retriedRunIds: string[];
+        snapshot: Record<string, unknown>;
+        syncedAssignmentIds: string[];
+        trustEvidence: Record<string, unknown>;
+      };
+      success: boolean;
+    };
+    const writerCalls = writerClient.calls;
+    const writerSql = writerCalls.map((call) => call.text);
+    const operationalWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records")
+    );
+    const auditWrites = writerCalls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.result.integrationId).toBe("lms_canvas_northview");
+    expect(body.result.retriedRunIds).toEqual(["lms_run_assignment_eco_001_failed"]);
+    expect(body.result.syncedAssignmentIds).toEqual(["assignment_eco_002"]);
+    expect(body.result.completedChecklistItemIds).toEqual(["impl_lms_worker"]);
+    expect(body.result.lmsSyncQueue).toMatchObject({ tenantId: "tenant_northview" });
+    expect(body.result.procurementReadiness).toMatchObject({ tenantId: "tenant_northview" });
+    expect(body.result.trustEvidence).toMatchObject({ tenantId: "tenant_northview" });
+    expect(body.result.snapshot).toMatchObject({
+      tenant: {
+        id: "tenant_northview"
+      }
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      1,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(createPostgresClient).toHaveBeenNthCalledWith(
+      2,
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(writerCalls[0]).toEqual({
+      text: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+      values: undefined
+    });
+    expect(writerCalls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(writerCalls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(writerCalls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(writerCalls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["owner"],
+      "implementation.manage"
+    ]);
+    expect(writerCalls[4]?.values).toEqual([
+      expectedTenantUuid,
+      ["owner"],
+      "assignment.lms_sync"
+    ]);
+    expect(writerSql.some((statement) =>
+      statement.includes("record_type = 'lms_sync_run'") &&
+      statement.includes("COALESCE(records.status, records.payload->>'status')") &&
+      statement.includes("FOR UPDATE")
+    )).toBe(true);
+    expect(writerSql.some((statement) =>
+      statement.includes("FROM enterprise_assignments assignments") &&
+      statement.includes("assignments.delivery_status IN ('ready', 'delivered')") &&
+      statement.includes("FOR UPDATE OF assignments")
+    )).toBe(true);
+    expect(writerSql.some((statement) =>
+      statement.includes("record_type = 'implementation_checklist_item'") &&
+      statement.includes("FOR UPDATE")
+    )).toBe(true);
+    expect(operationalWrites.map((call) => call.values?.[3])).toEqual([
+      "lms_sync_run",
+      "lms_sync_run",
+      "implementation_checklist_item"
+    ]);
+    expect(auditWrites.map((call) => call.values?.[5])).toEqual([
+      "assignment.lms_sync.retry",
+      "assignment.lms_synced",
+      "assignment.lms_synced",
+      "implementation.step.updated",
+      "lms.readiness_hardened"
+    ]);
+    expect(auditWrites.at(-1)?.values?.[10]).toMatchObject({
+      completedChecklistItems: 1,
+      integrationId: "lms_canvas_northview",
+      note: "Harden LMS readiness before launch.",
+      retriedRuns: 1,
+      syncedAssignments: 1
+    });
+    expect(writerSql).toContain("COMMIT");
+    expect(writerSql).not.toContain("ROLLBACK");
+    expect(writerClient.end).toHaveBeenCalledOnce();
+    expect(snapshotClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker LMS readiness hardening when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      assignmentLmsSyncIntegrationRows: [templateAssignmentLmsIntegrationRow()],
+      failLmsReadinessOperationalRecord: true,
+      lmsReadinessChecklistRows: [
+        snapshotImplementationChecklistOperationalRow({
+          externalKey: "impl_lms_worker",
+          payload: {
+            category: "lms",
+            description: "Production LMS handoff must be completed before launch.",
+            dueAt: "2026-06-30T00:00:00.000Z",
+            id: "impl_lms_worker",
+            ownerRole: "school_admin",
+            required: true,
+            status: "blocked",
+            tenantId: "tenant_northview",
+            title: "LMS production handoff",
+            updatedAt: "2026-06-25T09:50:00.000Z"
+          },
+          status: "blocked"
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T22:50:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/lms/readiness-hardening", {
+        body: JSON.stringify(lmsReadinessHardeningRequestBody({
+          retryFailedRuns: false,
+          syncDeliveredAssignments: false
+        })),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_lms_readiness_hardening_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      lmsReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "lms_readiness_hardening_unavailable",
+      requestId: "req_lms_readiness_hardening_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) =>
+      statement.includes("INSERT INTO enterprise_operational_records")
+    )).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

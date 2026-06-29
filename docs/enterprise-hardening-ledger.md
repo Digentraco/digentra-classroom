@@ -32,6 +32,29 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-29: Migrated the LMS readiness hardening route into the
+  Cloudflare/Hono API Worker. `POST /api/enterprise/lms/readiness-hardening` is
+  production-disabled by
+  `ENABLE_WORKER_LMS_READINESS_HARDENING_WRITE_MODEL=false`, refuses tenant-data
+  Hyperdrive cache, rejects oversized, non-JSON, unknown-field, secret-looking,
+  malformed boolean, unsafe note, unsafe integration id, or no-op request bodies
+  before PostgreSQL, validates the presented session token hash against
+  PostgreSQL `enterprise_sessions`, requires `implementation.manage`, requires
+  `assignment.lms_sync` when retrying or syncing LMS work, sets tenant RLS
+  context inside a serializable transaction, locks retryable `lms_sync_run`
+  operational records, ready/delivered unsynced assignments, classrooms, tenant
+  policy, and LMS implementation checklist rows with `FOR UPDATE`, retries
+  failed LMS runs, syncs ready assignments, completes LMS checklist evidence,
+  appends sealed `assignment.lms_sync.retry`, `assignment.lms_synced`,
+  `implementation.step.updated`, and `lms.readiness_hardened` audit evidence,
+  reads LMS queue plus procurement/trust evidence before commit, returns the
+  existing snapshot-bearing response only after commit, and rolls back on
+  persistence, evidence-read, snapshot, or malformed-authority failure. Focused
+  LMS readiness tests passed 4/4 and `verify:cloudflare-api-worker -- --json`
+  passed 7/7 with 141 canonical routes, 137 Worker declarations, 140 effective
+  Worker routes, 133 Express-equivalent routes moved, 65 moved POST routes, and
+  8 missing write routes.
+
 - 2026-06-29: Migrated the launch approval hardening route into the
   Cloudflare/Hono API Worker. `POST
   /api/enterprise/implementation/launch-approval-hardening` is
@@ -13044,4 +13067,36 @@ context compaction.
   cloudflare/api-worker.test.ts` passed 844/844, and `npm run
   verify:cloudflare-api-worker -- --json` passed 7/7 and reported
   `missingWrites: 9`. Final typecheck, lint, audit, and diff gates are recorded
+  in the commit closeout for this slice.
+
+- 2026-06-29: Migrated `POST /api/enterprise/lms/readiness-hardening` into the
+  Cloudflare/Hono API Worker behind
+  `ENABLE_WORKER_LMS_READINESS_HARDENING_WRITE_MODEL=false`. The route is still
+  disabled in production pending live Worker/Hyperdrive/session-authority
+  evidence. The Worker path refuses tenant-data Hyperdrive query caching,
+  requires a tenant header, validates the session token against PostgreSQL
+  `enterprise_sessions`, requires `implementation.manage`, requires
+  `assignment.lms_sync` when retrying failed LMS runs or syncing ready
+  assignments, rejects oversized, non-JSON, unknown-field, secret-looking,
+  control-character note, unsafe integration id, malformed boolean, and no-op
+  bodies before PostgreSQL, and writes only through
+  `env.HYPERDRIVE.connectionString`.
+
+  The serializable transaction sets `app.tenant_id`, locks retryable
+  `lms_sync_run` operational records, assignment/classroom rows, tenant policy,
+  and LMS implementation checklist rows with `FOR UPDATE`, retries failed LMS
+  runs, syncs ready/delivered unsynced assignments, completes LMS checklist
+  evidence, refreshes the LMS queue summary, reads procurement/trust evidence,
+  and appends sealed `assignment.lms_sync.retry`, `assignment.lms_synced`,
+  `implementation.step.updated`, and `lms.readiness_hardened` audit evidence
+  before commit. Error and rollback paths are covered without leaking Hyperdrive
+  connection strings, session material, or note content, and the response reads
+  the existing snapshot only after the write transaction commits. Route inventory
+  after this slice: Express API 141 total (`GET` 44, write 97); Worker/Hono
+  declarations 137 total; Worker effective routes 140 total;
+  Express-equivalent routes moved 133 total (`GET` 44, write 89); Express
+  remaining 8 write routes. Verification before docs logging: focused
+  `npx vitest run cloudflare/api-worker.test.ts -t "LMS readiness"` passed 4/4,
+  and `npm run verify:cloudflare-api-worker -- --json` passed 7/7 and reported
+  `missingWrites: 8`. Final typecheck, lint, audit, and diff gates are recorded
   in the commit closeout for this slice.
