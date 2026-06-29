@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
+  validateCloudflareProtectedDeploymentFileEvidence,
   cloudflareProtectedDeploymentEvidenceRequired,
   validateCloudflareProtectedDeploymentManifest,
   validateCloudflareProtectedDeploymentWorkflow
@@ -9,6 +12,10 @@ const now = "2026-06-20T12:00:00.000Z";
 
 function sha256(char: string) {
   return `sha256:${char.repeat(64)}`;
+}
+
+function digest(value: string) {
+  return `sha256:${createHash("sha256").update(value).digest("hex")}`;
 }
 
 function validCloudflareDeploymentEvidence() {
@@ -36,10 +43,60 @@ function validCloudflareDeploymentEvidence() {
     gitCommitSha: "1".repeat(40),
     releaseId: "cloudflare_release_2026_06_20_enterprise",
     rollback: {
+      databaseMigrationPosture: {
+        liveMigrationGateCommand: "npm run db:verify:live",
+        operationsArchiveReportPath: "work/database-operations-evidence-archive-report.json",
+        postgresReleaseGateCommand: "npm run verify:enterprise:postgres",
+        preDeploymentBackupCommand: "npm run db:backup:encrypted",
+        promotionReportPath: "work/enterprise-database-promotion-evidence-report.json",
+        releaseEvidenceArtifact: "production-database-release-evidence",
+        restoreDrillCommand: "npm run db:restore-drill -- --require-encrypted-backup",
+        runbookPath: "docs/enterprise-deployment.md",
+        strategy: "forward_only_backward_compatible"
+      },
+      drill: {
+        cadenceDays: 30,
+        command: "npm run verify:cloudflare-protected-deployment",
+        mode: "protected_current_env_rehearsal",
+        reportPath: "work/cloudflare-protected-deployment-report.json",
+        required: true,
+        runbookPath: "docs/enterprise-cloudflare-production.md"
+      },
       previousVersionId: "worker_version_previous_20260620",
       rollbackCommand:
         "npx wrangler@latest rollback worker_version_previous_20260620 --name digentra-classroom-edge --message cloudflare-production-rollback",
-      runbookPath: "docs/enterprise-cloudflare-production.md"
+      runbookPath: "docs/enterprise-cloudflare-production.md",
+      smokeTests: {
+        postRollbackCommands: [
+          "npm run verify:cloudflare-live-edge-evidence:env",
+          "npm run verify:enterprise-runtime-e2e-evidence:env"
+        ],
+        prePromotionCommands: [
+          "npm run verify:cloudflare-deployment",
+          "npm run verify:cloudflare-api-worker",
+          "npm run verify:cloudflare-hyperdrive-live",
+          "npm run deploy:cloudflare-api:dry-run"
+        ],
+        reportPaths: [
+          "work/cloudflare-edge-preview-smoke-report.json",
+          "work/cloudflare-live-edge-evidence-report.json",
+          "work/enterprise-runtime-e2e-evidence-report.json"
+        ]
+      },
+      trafficSwitch: {
+        activeVersionIdBeforeDeploy: "worker_version_previous_20260620",
+        candidateVersionId: "worker_version_current_20260620",
+        productionRoutePattern: "https://api.digentra.example/*",
+        rollbackVerificationCommand: "npm run verify:cloudflare-live-edge-evidence:env",
+        statusCommand:
+          "npx wrangler@latest deployments status --env production --name digentra-classroom-edge --json",
+        statusJson: {
+          bytes: 2048,
+          path: "work/cloudflare-deployment-status.json",
+          sha256: sha256("d")
+        },
+        strategy: "cloudflare_worker_blue_green_version_promotion"
+      }
     },
     schema: "digentra-cloudflare-protected-deployment-v1",
     signedArtifacts: {
@@ -53,6 +110,8 @@ function validCloudflareDeploymentEvidence() {
       "work/cloudflare-api-worker-contract-report.json",
       "work/cloudflare-hyperdrive-live-report.json",
       "work/cloudflare-edge-preview-smoke-report.json",
+      "work/enterprise-database-promotion-evidence-report.json",
+      "work/database-operations-evidence-archive-report.json",
       "work/enterprise-signed-artifacts-report.json",
       "work/enterprise-secops-provenance-report.json"
     ],
@@ -206,6 +265,52 @@ describe("Cloudflare protected deployment contract", () => {
     );
   });
 
+  it("rejects rollback evidence without blue-green traffic, smoke, drill, and migration posture proof", () => {
+    const invalid = JSON.parse(JSON.stringify(validCloudflareDeploymentEvidence()));
+    invalid.rollback.previousVersionId = invalid.workerVersion.versionId;
+    invalid.rollback.trafficSwitch.strategy = "manual_dns_cutover";
+    invalid.rollback.trafficSwitch.candidateVersionId = "worker_version_shadow_20260620";
+    invalid.rollback.smokeTests.postRollbackCommands = ["npm run verify:cloudflare-deployment"];
+    invalid.rollback.drill.cadenceDays = 90;
+    invalid.rollback.databaseMigrationPosture.strategy = "down_migrations_allowed";
+
+    const validation = validateCloudflareProtectedDeploymentManifest(invalid, { now });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "cloudflare_deployment_rollback_evidence_required",
+        "cloudflare_deployment_rollback_previous_version_must_differ"
+      ])
+    );
+  });
+
+  it("checks the Cloudflare deployment status JSON digest against the real evidence file", async () => {
+    const statusPath = "work/cloudflare-status-digest-fixture.json";
+    const statusContents = JSON.stringify({
+      deployments: [{ id: "worker_version_previous_20260620", status: "active" }]
+    });
+    await fs.mkdir("work", { recursive: true });
+    await fs.writeFile(statusPath, statusContents);
+
+    const evidence = JSON.parse(JSON.stringify(validCloudflareDeploymentEvidence()));
+    evidence.sourceReports = [];
+    evidence.rollback.trafficSwitch.statusJson = {
+      bytes: Buffer.byteLength(statusContents),
+      path: statusPath,
+      sha256: digest(statusContents)
+    };
+
+    await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toEqual([]);
+
+    evidence.rollback.trafficSwitch.statusJson.sha256 = sha256("e");
+    await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toContain(
+      "cloudflare_deployment_status_json_digest_mismatch"
+    );
+
+    await fs.rm(statusPath, { force: true });
+  });
+
   it("requires CI to expose a protected manual Cloudflare deployment evidence workflow", () => {
     const validWorkflow = `
 on:
@@ -224,6 +329,11 @@ jobs:
       - run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run
       - run: npm run deploy:cloudflare-api:dry-run
       - run: npx wrangler@latest deployments status --env production --name "$CLOUDFLARE_WORKER_NAME" --json
+      - name: Download production database release evidence packet
+        uses: actions/download-artifact@v4
+        with:
+          name: production-database-release-evidence
+          path: work
       - run: npm run verify:cloudflare-protected-deployment
       - uses: actions/upload-artifact@v4
         with:

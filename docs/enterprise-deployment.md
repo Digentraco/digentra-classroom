@@ -752,8 +752,13 @@ Production deployments must satisfy `.env.production.example`:
   `cloudflare-production` protected environment workflow, Cloudflare deployment
   and API Worker contracts,
   `versions upload --dry-run`, `deployments status --json`, rollback evidence,
-  `CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH`, and secret-free Cloudflare
-  production deployment manifest before promotion.
+  `CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH`, the downloaded
+  `production-database-release-evidence` packet, and secret-free Cloudflare
+  production deployment manifest before promotion. The manifest must bind the
+  previous Worker version, candidate Worker version, production route pattern,
+  status JSON digest, rollback command, pre-promotion and post-rollback smoke
+  commands, protected rollback drill cadence, and forward-only database
+  migration posture to the same release.
   Cloudflare protected production deployment evidence is mandatory before the
   protected production Worker promotion can be approved.
 - `npm run verify:enterprise-integration-allowlist` checks the shared outbound
@@ -1045,10 +1050,19 @@ Production deployments must satisfy `.env.production.example`:
 
 - Application rollback is deployment-artifact rollback: promote the previous
   known-good API/web artifact.
+- Cloudflare Worker rollback is version rollback, not ad hoc DNS editing. The
+  protected release manifest must capture the active previous Worker version
+  from `wrangler deployments status --json`, the signed candidate bundle version,
+  the production route pattern, the exact rollback command, and post-rollback
+  live edge/runtime E2E verification commands before promotion is allowed.
 - Database rollback is forward-only in production. Ship a corrective migration
   instead of editing applied migrations.
 - Keep migrations backward-compatible across rolling deploys. Existing and new
   API versions may run at the same time during rollout.
+- A Worker rollback after a database migration is allowed only when the
+  migration was backward-compatible with the previous Worker version and the
+  protected database release evidence packet has already proven encrypted
+  backup, restore drill, promotion evidence, and operations archive freshness.
 - Disable risky behavior through server-side policy/config first, then roll back
   code if the policy change does not restore service health.
 - For AI provider incidents, prefer model policy rollback or credential

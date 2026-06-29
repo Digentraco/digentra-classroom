@@ -65,6 +65,35 @@ The smoke writes `work/cloudflare-edge-preview-smoke-report.json`. It is wired
 into `npm run verify:enterprise`, `npm run verify:enterprise:postgres`, and the
 enterprise readiness workflow.
 
+## Protected Rollback And Blue-Green Release
+
+Protected Cloudflare production release evidence must prove rollback readiness
+before the Worker can be promoted. `npm run verify:cloudflare-protected-deployment`
+now requires the protected workflow to download the
+`production-database-release-evidence` artifact into `work/` before the
+Cloudflare evidence manifest is built.
+
+The deployment manifest must bind these controls together:
+
+- the currently active Worker version id from `wrangler deployments status`
+- the candidate Worker version id from the signed dry-run bundle
+- the exact `wrangler rollback <previous-version>` command for the production
+  Worker name
+- the production route pattern that will receive the traffic switch
+- the SHA-256 and byte size of `work/cloudflare-deployment-status.json`
+- pre-promotion smoke commands for the edge deployment contract, API Worker
+  contract, Hyperdrive contract, and API Worker dry-run
+- post-rollback smoke commands for live edge evidence and runtime E2E evidence
+- a 30-day protected rollback rehearsal cadence
+- forward-only database migration posture tied to the downloaded production
+  database promotion and operations evidence reports
+
+Database rollback remains forward-only. If a deployed Worker must be rolled
+back after a migration, use the previous Worker version only when the migration
+was backward-compatible, then ship a corrective migration for data/schema repair.
+Never run destructive down migrations against production as a traffic rollback
+shortcut.
+
 ## Hyperdrive Decision
 
 API execution is migrating into Cloudflare Workers through a strangler pattern.

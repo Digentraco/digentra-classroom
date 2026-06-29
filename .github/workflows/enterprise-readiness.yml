@@ -857,6 +857,12 @@ jobs:
       - name: Run enterprise signed artifact gate with production evidence
         run: npm run verify:enterprise-signed-artifacts
 
+      - name: Download production database release evidence packet
+        uses: actions/download-artifact@v4
+        with:
+          name: production-database-release-evidence
+          path: work
+
       - name: Run production current-env config gate
         run: npm run verify:enterprise-production-config:env
 

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -28,6 +29,8 @@ const requiredWorkflowTokens = [
   "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
   "npm run deploy:cloudflare-api:dry-run",
   "npx wrangler@latest deployments status --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json",
+  "Download production database release evidence packet",
+  "name: production-database-release-evidence",
   "npm run verify:cloudflare-protected-deployment",
   "cloudflare-protected-deployment-evidence",
   "work/cloudflare-protected-deployment-report.json",
@@ -40,8 +43,25 @@ const requiredSourceReports = [
   "work/cloudflare-api-worker-contract-report.json",
   "work/cloudflare-hyperdrive-live-report.json",
   "work/cloudflare-edge-preview-smoke-report.json",
+  "work/enterprise-database-promotion-evidence-report.json",
+  "work/database-operations-evidence-archive-report.json",
   "work/enterprise-signed-artifacts-report.json",
   "work/enterprise-secops-provenance-report.json"
+];
+const requiredPrePromotionSmokeCommands = [
+  "npm run verify:cloudflare-deployment",
+  "npm run verify:cloudflare-api-worker",
+  "npm run verify:cloudflare-hyperdrive-live",
+  "npm run deploy:cloudflare-api:dry-run"
+];
+const requiredPostRollbackSmokeCommands = [
+  "npm run verify:cloudflare-live-edge-evidence:env",
+  "npm run verify:enterprise-runtime-e2e-evidence:env"
+];
+const requiredRollbackSmokeReportPaths = [
+  "work/cloudflare-edge-preview-smoke-report.json",
+  "work/cloudflare-live-edge-evidence-report.json",
+  "work/enterprise-runtime-e2e-evidence-report.json"
 ];
 const secretValuePatterns = [
   /\bsk-(?:proj-)?[A-Za-z0-9_-]{24,}\b/u,
@@ -187,6 +207,23 @@ function isRunbookPath(value) {
   );
 }
 
+function arrayIncludesEvery(value, requiredValues) {
+  return (
+    Array.isArray(value) &&
+    requiredValues.every((requiredValue) => value.includes(requiredValue))
+  );
+}
+
+function isFileDigest(value) {
+  return (
+    isRecord(value) &&
+    isEvidencePath(value.path) &&
+    Number.isInteger(value.bytes) &&
+    value.bytes > 0 &&
+    hasSha256(value.sha256)
+  );
+}
+
 function isWorkerName(value) {
   return typeof value === "string" && /^[a-z0-9][a-z0-9-]{2,62}$/u.test(value);
 }
@@ -234,6 +271,63 @@ function expectedWranglerStatusCommand(workerName) {
 
 function expectedWranglerRollbackCommand(previousVersionId, workerName) {
   return `npx wrangler@latest rollback ${previousVersionId} --name ${workerName} --message cloudflare-production-rollback`;
+}
+
+function expectedRollbackTrafficSwitch(trafficSwitch, { environment, rollback, version, wrangler }) {
+  return (
+    isRecord(trafficSwitch) &&
+    trafficSwitch.strategy === "cloudflare_worker_blue_green_version_promotion" &&
+    trafficSwitch.activeVersionIdBeforeDeploy === rollback?.previousVersionId &&
+    trafficSwitch.candidateVersionId === version?.versionId &&
+    trafficSwitch.productionRoutePattern === environment?.routePattern &&
+    trafficSwitch.statusCommand === expectedWranglerStatusCommand(environment?.workerName) &&
+    isFileDigest(trafficSwitch.statusJson) &&
+    trafficSwitch.statusJson.path === wrangler?.statusJsonPath &&
+    trafficSwitch.rollbackVerificationCommand ===
+      "npm run verify:cloudflare-live-edge-evidence:env"
+  );
+}
+
+function expectedRollbackSmokeTests(smokeTests) {
+  return (
+    isRecord(smokeTests) &&
+    arrayIncludesEvery(smokeTests.prePromotionCommands, requiredPrePromotionSmokeCommands) &&
+    arrayIncludesEvery(smokeTests.postRollbackCommands, requiredPostRollbackSmokeCommands) &&
+    arrayIncludesEvery(smokeTests.reportPaths, requiredRollbackSmokeReportPaths) &&
+    smokeTests.reportPaths.every((reportPath) => isEvidencePath(reportPath))
+  );
+}
+
+function expectedRollbackDrill(drill) {
+  return (
+    isRecord(drill) &&
+    drill.required === true &&
+    drill.mode === "protected_current_env_rehearsal" &&
+    drill.command === "npm run verify:cloudflare-protected-deployment" &&
+    drill.reportPath === "work/cloudflare-protected-deployment-report.json" &&
+    Number.isInteger(drill.cadenceDays) &&
+    drill.cadenceDays > 0 &&
+    drill.cadenceDays <= 30 &&
+    isRunbookPath(drill.runbookPath)
+  );
+}
+
+function expectedDatabaseMigrationPosture(databaseMigrationPosture) {
+  return (
+    isRecord(databaseMigrationPosture) &&
+    databaseMigrationPosture.strategy === "forward_only_backward_compatible" &&
+    databaseMigrationPosture.releaseEvidenceArtifact === "production-database-release-evidence" &&
+    databaseMigrationPosture.promotionReportPath ===
+      "work/enterprise-database-promotion-evidence-report.json" &&
+    databaseMigrationPosture.operationsArchiveReportPath ===
+      "work/database-operations-evidence-archive-report.json" &&
+    databaseMigrationPosture.preDeploymentBackupCommand === "npm run db:backup:encrypted" &&
+    databaseMigrationPosture.restoreDrillCommand ===
+      "npm run db:restore-drill -- --require-encrypted-backup" &&
+    databaseMigrationPosture.liveMigrationGateCommand === "npm run db:verify:live" &&
+    databaseMigrationPosture.postgresReleaseGateCommand === "npm run verify:enterprise:postgres" &&
+    databaseMigrationPosture.runbookPath === "docs/enterprise-deployment.md"
+  );
 }
 
 function collectSecretFindings(value, prefix = "$", findings = []) {
@@ -407,9 +501,27 @@ export function validateCloudflareProtectedDeploymentManifest(manifest, options 
     !isWorkerVersionId(rollback.previousVersionId) ||
     rollback.rollbackCommand !==
       expectedWranglerRollbackCommand(rollback.previousVersionId, environment?.workerName) ||
-    !isRunbookPath(rollback.runbookPath)
+    !isRunbookPath(rollback.runbookPath) ||
+    !expectedRollbackTrafficSwitch(rollback.trafficSwitch, {
+      environment,
+      rollback,
+      version,
+      wrangler
+    }) ||
+    !expectedRollbackSmokeTests(rollback.smokeTests) ||
+    !expectedRollbackDrill(rollback.drill) ||
+    !expectedDatabaseMigrationPosture(rollback.databaseMigrationPosture)
   ) {
     violations.push("cloudflare_deployment_rollback_evidence_required");
+  }
+  if (
+    isRecord(rollback) &&
+    isRecord(version) &&
+    isWorkerVersionId(rollback.previousVersionId) &&
+    isWorkerVersionId(version.versionId) &&
+    rollback.previousVersionId === version.versionId
+  ) {
+    violations.push("cloudflare_deployment_rollback_previous_version_must_differ");
   }
   if (
     isRecord(rollback) &&
@@ -475,6 +587,43 @@ async function readJson(filePath) {
   return JSON.parse(await fs.readFile(filePath, "utf8"));
 }
 
+async function digestEvidenceFile(relativePath) {
+  const contents = await fs.readFile(path.resolve(rootDir, relativePath));
+
+  return {
+    bytes: contents.byteLength,
+    sha256: `sha256:${createHash("sha256").update(contents).digest("hex")}`
+  };
+}
+
+export async function validateCloudflareProtectedDeploymentFileEvidence(manifest) {
+  const violations = [];
+  const statusJson = manifest?.rollback?.trafficSwitch?.statusJson;
+
+  if (isFileDigest(statusJson)) {
+    try {
+      const actual = await digestEvidenceFile(statusJson.path);
+      if (actual.bytes !== statusJson.bytes || actual.sha256 !== statusJson.sha256) {
+        violations.push("cloudflare_deployment_status_json_digest_mismatch");
+      }
+    } catch {
+      violations.push("cloudflare_deployment_status_json_read_failed");
+    }
+  }
+
+  if (Array.isArray(manifest?.sourceReports)) {
+    for (const report of manifest.sourceReports) {
+      try {
+        await fs.access(path.resolve(rootDir, report));
+      } catch {
+        violations.push(`cloudflare_deployment_source_report_missing:${report}`);
+      }
+    }
+  }
+
+  return violations;
+}
+
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
@@ -538,6 +687,19 @@ async function main() {
           manifest,
           { signedArtifactEvidence }
         );
+        const fileEvidenceViolations = await validateCloudflareProtectedDeploymentFileEvidence(
+          manifest
+        );
+        if (fileEvidenceViolations.length) {
+          manifestValidation = {
+            ...manifestValidation,
+            valid: false,
+            violations: [
+              ...manifestValidation.violations,
+              ...fileEvidenceViolations
+            ]
+          };
+        }
         if (signedArtifactEvidenceReadFailed) {
           manifestValidation = {
             ...manifestValidation,

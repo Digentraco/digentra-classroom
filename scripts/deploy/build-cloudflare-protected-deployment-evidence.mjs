@@ -75,6 +75,17 @@ async function hashDirectory(dirPath) {
   };
 }
 
+async function hashFile(relativePath) {
+  const filePath = path.resolve(rootDir, relativePath);
+  const contents = await fs.readFile(filePath);
+
+  return {
+    bytes: contents.byteLength,
+    path: relativePath,
+    sha256: `sha256:${createHash("sha256").update(contents).digest("hex")}`
+  };
+}
+
 function evidenceOutputPath() {
   const configured = process.env.CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH?.trim();
   if (!configured) {
@@ -101,6 +112,8 @@ async function main() {
   const workerVersionId =
     process.env.CLOUDFLARE_WORKER_VERSION_ID?.trim() ||
     `worker_version_${runId}_${runAttempt}`;
+  const previousVersionId = requireEnv("CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID");
+  const statusJson = await hashFile(statusJsonPath);
   const outputPath = evidenceOutputPath();
   const manifest = {
     approvals: {
@@ -126,10 +139,55 @@ async function main() {
     gitCommitSha: requireEnv("GITHUB_SHA"),
     releaseId: `cloudflare_release_${runId}_${runAttempt}`,
     rollback: {
-      previousVersionId: requireEnv("CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID"),
+      databaseMigrationPosture: {
+        liveMigrationGateCommand: "npm run db:verify:live",
+        operationsArchiveReportPath: "work/database-operations-evidence-archive-report.json",
+        postgresReleaseGateCommand: "npm run verify:enterprise:postgres",
+        preDeploymentBackupCommand: "npm run db:backup:encrypted",
+        promotionReportPath: "work/enterprise-database-promotion-evidence-report.json",
+        releaseEvidenceArtifact: "production-database-release-evidence",
+        restoreDrillCommand: "npm run db:restore-drill -- --require-encrypted-backup",
+        runbookPath: "docs/enterprise-deployment.md",
+        strategy: "forward_only_backward_compatible"
+      },
+      drill: {
+        cadenceDays: 30,
+        command: "npm run verify:cloudflare-protected-deployment",
+        mode: "protected_current_env_rehearsal",
+        reportPath: "work/cloudflare-protected-deployment-report.json",
+        required: true,
+        runbookPath: "docs/enterprise-cloudflare-production.md"
+      },
+      previousVersionId,
       rollbackCommand:
-        `npx wrangler@latest rollback ${requireEnv("CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID")} --name ${workerName} --message cloudflare-production-rollback`,
-      runbookPath: "docs/enterprise-cloudflare-production.md"
+        `npx wrangler@latest rollback ${previousVersionId} --name ${workerName} --message cloudflare-production-rollback`,
+      runbookPath: "docs/enterprise-cloudflare-production.md",
+      smokeTests: {
+        postRollbackCommands: [
+          "npm run verify:cloudflare-live-edge-evidence:env",
+          "npm run verify:enterprise-runtime-e2e-evidence:env"
+        ],
+        prePromotionCommands: [
+          "npm run verify:cloudflare-deployment",
+          "npm run verify:cloudflare-api-worker",
+          "npm run verify:cloudflare-hyperdrive-live",
+          "npm run deploy:cloudflare-api:dry-run"
+        ],
+        reportPaths: [
+          "work/cloudflare-edge-preview-smoke-report.json",
+          "work/cloudflare-live-edge-evidence-report.json",
+          "work/enterprise-runtime-e2e-evidence-report.json"
+        ]
+      },
+      trafficSwitch: {
+        activeVersionIdBeforeDeploy: previousVersionId,
+        candidateVersionId: workerVersionId,
+        productionRoutePattern: requireEnv("CLOUDFLARE_ROUTE_PATTERN"),
+        rollbackVerificationCommand: "npm run verify:cloudflare-live-edge-evidence:env",
+        statusCommand: `npx wrangler@latest deployments status --env production --name ${workerName} --json`,
+        statusJson,
+        strategy: "cloudflare_worker_blue_green_version_promotion"
+      }
     },
     schema: "digentra-cloudflare-protected-deployment-v1",
     signedArtifacts: {
@@ -144,6 +202,8 @@ async function main() {
       "work/cloudflare-api-worker-contract-report.json",
       "work/cloudflare-hyperdrive-live-report.json",
       "work/cloudflare-edge-preview-smoke-report.json",
+      "work/enterprise-database-promotion-evidence-report.json",
+      "work/database-operations-evidence-archive-report.json",
       "work/enterprise-signed-artifacts-report.json",
       "work/enterprise-secops-provenance-report.json"
     ],

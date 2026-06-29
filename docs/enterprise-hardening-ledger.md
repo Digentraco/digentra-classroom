@@ -13487,3 +13487,16 @@ context compaction.
   before attesting the signed-artifact report. This prevents protected
   deployment job tokens from masking missing artifact-signing evidence in the
   dedicated signing job.
+
+- 2026-06-29: Hardened protected Cloudflare rollback and blue-green evidence.
+  `verify:cloudflare-protected-deployment` now rejects a production deployment
+  manifest unless rollback evidence binds the previous Worker version, candidate
+  Worker version, production route pattern, exact rollback command,
+  deployment-status JSON digest, pre-promotion smoke commands, post-rollback
+  live edge/runtime E2E smoke commands, a 30-day protected rollback rehearsal
+  cadence, and a forward-only/backward-compatible database migration posture.
+  The protected Cloudflare job now downloads `production-database-release-evidence`
+  into `work/` before the evidence builder runs, and the manifest source reports
+  include the database promotion and operations archive reports. This closes the
+  P1-20 code/evidence contract while leaving final closure to a real protected
+  production workflow run against Cloudflare and the managed PostgreSQL cluster.
