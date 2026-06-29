@@ -668,7 +668,7 @@ describe("enterprise database completion contract", () => {
     expect(source).toContain("\"server/db/logicalRestoreDrillSafety.test.ts\"");
   });
 
-  it("requires CI to generate the live database promotion evidence packet", () => {
+  it("requires CI to generate database evidence and keeps final promotion in the protected job", () => {
     const workflow = readFileSync(
       new URL("../../.github/workflows/enterprise-readiness.yml", import.meta.url),
       "utf8"
@@ -687,7 +687,7 @@ describe("enterprise database completion contract", () => {
       "npm run db:archive-ops-evidence",
       "Archive AI operations evidence",
       "npm run db:archive-ai-ops-evidence",
-      "Verify database promotion evidence packet",
+      "Verify production database promotion evidence packet",
       "npm run verify:enterprise-database-promotion-evidence"
     ]) {
       expect(workflow).toContain(token);

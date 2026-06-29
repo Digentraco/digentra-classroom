@@ -9200,7 +9200,7 @@ const sourceContracts = [
           "npm run db:archive-ops-evidence",
           "Archive AI operations evidence",
           "npm run db:archive-ai-ops-evidence",
-          "Verify database promotion evidence packet",
+          "Verify production database promotion evidence packet",
           "npm run verify:enterprise-database-promotion-evidence",
           "actions/upload-artifact@v4",
           "work/*.json"

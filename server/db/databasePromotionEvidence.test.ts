@@ -16,10 +16,48 @@ import {
   promotionEvidenceProvenanceFingerprint,
   promotionEvidenceMaxAgeMinutes,
   resolvePromotionEvidencePath,
+  validateEnterpriseReadinessDatabasePromotionWorkflow,
   writePromotionEvidenceHistory
 } from "../../scripts/verify/enterprise-database-promotion-evidence-contract.mjs";
 
 const rootDir = process.cwd();
+
+describe("database promotion workflow boundary", () => {
+  it("keeps production promotion evidence out of the unprotected readiness job", async () => {
+    const workflow = await fs.readFile(
+      path.join(rootDir, ".github/workflows/enterprise-readiness.yml"),
+      "utf8"
+    );
+
+    expect(validateEnterpriseReadinessDatabasePromotionWorkflow(workflow)).toMatchObject({
+      readinessPromotionIndex: -1,
+      valid: true
+    });
+  });
+
+  it("rejects unprotected readiness jobs that run the production promotion gate", async () => {
+    const workflow = await fs.readFile(
+      path.join(rootDir, ".github/workflows/enterprise-readiness.yml"),
+      "utf8"
+    );
+    const unsafeWorkflow = workflow.replace(
+      "      - name: Run enterprise SecOps provenance gate",
+      [
+        "      - name: Verify database promotion evidence packet",
+        "        run: npm run verify:enterprise-database-promotion-evidence",
+        "",
+        "      - name: Run enterprise SecOps provenance gate"
+      ].join("\n")
+    );
+
+    expect(validateEnterpriseReadinessDatabasePromotionWorkflow(unsafeWorkflow)).toMatchObject({
+      issues: expect.arrayContaining([
+        "unprotected-readiness-runs-production-promotion-evidence"
+      ]),
+      valid: false
+    });
+  });
+});
 
 describe("database promotion evidence path guard", () => {
   it("accepts JSON evidence artifacts under the workspace work directory", () => {

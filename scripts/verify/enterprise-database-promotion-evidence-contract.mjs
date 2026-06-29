@@ -4,6 +4,7 @@ import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import { pathToFileURL } from "node:url";
+import { parse as parseYaml } from "yaml";
 import {
   buildReleaseProvenance,
   RELEASE_PROVENANCE_SCHEMA
@@ -362,10 +363,10 @@ const sourceContracts = [
   },
   {
     file: ".github/workflows/enterprise-readiness.yml",
-    title: "CI preserves the PostgreSQL promotion evidence packet",
+    title: "CI preserves PostgreSQL evidence while protected production owns final promotion",
     checks: [
       {
-        name: "ci-postgres-promotion-evidence",
+        name: "ci-postgres-evidence-protected-promotion-boundary",
         tokens: [
           "postgres:16",
           "server/db/production-role-bootstrap.sql",
@@ -426,7 +427,7 @@ const sourceContracts = [
           "Materialize production database provider recovery evidence",
           "Verify production database provider recovery evidence",
           "npm run verify:enterprise-database-provider-recovery-evidence",
-          "Verify database promotion evidence packet",
+          "Verify production database promotion evidence packet",
           "npm run verify:enterprise-database-promotion-evidence",
           "production-database-release-evidence:",
           "environment: database-production",
@@ -746,6 +747,164 @@ async function readText(relativePath) {
 
     throw error;
   }
+}
+
+function workflowJobs(workflowText) {
+  try {
+    const parsed = parseYaml(workflowText ?? "");
+    const jobs = parsed?.jobs;
+
+    return jobs && typeof jobs === "object" ? jobs : {};
+  } catch (error) {
+    return {
+      __parseError: error instanceof Error ? error.message : String(error)
+    };
+  }
+}
+
+function workflowSteps(job) {
+  return Array.isArray(job?.steps) ? job.steps : [];
+}
+
+function stepName(step) {
+  return typeof step?.name === "string" ? step.name : "";
+}
+
+function stepRun(step) {
+  return typeof step?.run === "string" ? step.run : "";
+}
+
+function indexOfStep(steps, predicate) {
+  return steps.findIndex((step) => predicate(stepName(step), stepRun(step), step));
+}
+
+function hasEnvKey(job, key) {
+  return Boolean(job?.env && Object.prototype.hasOwnProperty.call(job.env, key));
+}
+
+function ordered(indices) {
+  return (
+    indices.every((index) => index >= 0) &&
+    indices.every((index, position) => position === 0 || indices[position - 1] < index)
+  );
+}
+
+export function validateEnterpriseReadinessDatabasePromotionWorkflow(workflowText) {
+  const issues = [];
+  const jobs = workflowJobs(workflowText);
+
+  if (jobs.__parseError) {
+    return {
+      issues: [`workflow-yaml-parse-failed:${jobs.__parseError}`],
+      valid: false
+    };
+  }
+
+  const readiness = jobs.readiness;
+  const production = jobs["production-database-release-evidence"];
+  const cloudflareDeployment = jobs["cloudflare-protected-deployment"];
+
+  if (!readiness) {
+    issues.push("missing-readiness-job");
+  }
+
+  if (!production) {
+    issues.push("missing-production-database-release-evidence-job");
+  }
+
+  const readinessSteps = workflowSteps(readiness);
+  const productionSteps = workflowSteps(production);
+  const readinessPromotionIndex = indexOfStep(
+    readinessSteps,
+    (name, run) =>
+      name === "Verify database promotion evidence packet" ||
+      run.includes("verify:enterprise-database-promotion-evidence")
+  );
+
+  if (readinessPromotionIndex >= 0) {
+    issues.push("unprotected-readiness-runs-production-promotion-evidence");
+  }
+
+  const readinessEvidenceIndices = [
+    indexOfStep(readinessSteps, (name) => name === "Run live PostgreSQL verifier"),
+    indexOfStep(readinessSteps, (name) => name === "Run enterprise release gate"),
+    indexOfStep(readinessSteps, (name) => name === "Run enterprise database completion evidence"),
+    indexOfStep(readinessSteps, (name) => name === "Run encrypted PostgreSQL backup evidence"),
+    indexOfStep(readinessSteps, (name) => name === "Run encrypted PostgreSQL restore drill evidence"),
+    indexOfStep(readinessSteps, (name) => name === "Archive database operations evidence"),
+    indexOfStep(readinessSteps, (name) => name === "Archive AI operations evidence")
+  ];
+
+  if (!ordered(readinessEvidenceIndices)) {
+    issues.push("readiness-postgres-evidence-chain-missing-or-out-of-order");
+  }
+
+  if (!String(production?.if ?? "").includes("workflow_dispatch")) {
+    issues.push("production-database-evidence-job-not-manual");
+  }
+
+  if (!String(production?.if ?? "").includes("confirm_cloudflare_production")) {
+    issues.push("production-database-evidence-job-missing-confirmation-input");
+  }
+
+  if (production?.environment !== "database-production") {
+    issues.push("production-database-evidence-job-missing-protected-environment");
+  }
+
+  for (const key of [
+    "DATABASE_URL",
+    "DATABASE_MIGRATION_URL",
+    "DATABASE_BACKUP_URL",
+    "DATABASE_RESTORE_URL",
+    "DATABASE_RESTORE_ADMIN_URL",
+    "DATABASE_ROLE_DRILL_URL",
+    "DATABASE_BACKUP_ENCRYPTION_KEY",
+    "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON",
+    "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH"
+  ]) {
+    if (!hasEnvKey(production, key)) {
+      issues.push(`production-database-evidence-env-missing:${key}`);
+    }
+  }
+
+  const productionEvidenceIndices = [
+    indexOfStep(productionSteps, (name) => name === "Verify live production PostgreSQL readiness"),
+    indexOfStep(productionSteps, (name) => name === "Run production PostgreSQL enterprise release gate"),
+    indexOfStep(productionSteps, (name) => name === "Run production database completion evidence"),
+    indexOfStep(productionSteps, (name) => name === "Create encrypted production PostgreSQL backup evidence"),
+    indexOfStep(productionSteps, (name) => name === "Run encrypted production PostgreSQL restore drill evidence"),
+    indexOfStep(productionSteps, (name) => name === "Archive production database operations evidence"),
+    indexOfStep(productionSteps, (name) => name === "Archive production AI operations evidence"),
+    indexOfStep(productionSteps, (name) => name === "Materialize production database provider recovery evidence"),
+    indexOfStep(productionSteps, (name) => name === "Verify production database provider recovery evidence"),
+    indexOfStep(productionSteps, (name) => name === "Verify production database promotion evidence packet")
+  ];
+
+  if (!ordered(productionEvidenceIndices)) {
+    issues.push("production-database-evidence-chain-missing-or-out-of-order");
+  }
+
+  const promotionStep = productionSteps[productionEvidenceIndices.at(-1)];
+
+  if (!stepRun(promotionStep).includes("verify:enterprise-database-promotion-evidence")) {
+    issues.push("production-database-evidence-promotion-command-missing");
+  }
+
+  const needs = Array.isArray(cloudflareDeployment?.needs)
+    ? cloudflareDeployment.needs
+    : Object.values(cloudflareDeployment?.needs ?? {});
+
+  if (!needs.includes("production-database-release-evidence")) {
+    issues.push("cloudflare-protected-deployment-missing-database-release-need");
+  }
+
+  return {
+    issues,
+    productionEvidenceIndices,
+    readinessEvidenceIndices,
+    readinessPromotionIndex,
+    valid: issues.length === 0
+  };
 }
 
 function isPathInside(parentPath, childPath) {
@@ -2360,6 +2519,18 @@ async function main() {
       });
     }
   }
+
+  const workflowBoundary = validateEnterpriseReadinessDatabasePromotionWorkflow(
+    await readText(".github/workflows/enterprise-readiness.yml")
+  );
+
+  pushResult(
+    results,
+    "database-promotion-protected-workflow-boundary",
+    "Database promotion evidence runs only in the protected production database job after provider recovery evidence",
+    workflowBoundary.valid,
+    workflowBoundary
+  );
 
   pushResult(
     results,

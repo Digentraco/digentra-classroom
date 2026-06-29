@@ -297,9 +297,6 @@ jobs:
           DATABASE_URL="postgres://digentra_app:${CI_DB_APP_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
           npm run db:archive-ai-ops-evidence
 
-      - name: Verify database promotion evidence packet
-        run: npm run verify:enterprise-database-promotion-evidence
-
       - name: Run enterprise SecOps provenance gate
         run: npm run verify:enterprise-secops-provenance
 
