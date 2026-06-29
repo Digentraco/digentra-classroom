@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-29: Closed the mobile offline plaintext generated-resource-history
+  gap in code. `src/storage/resourceHistoryStorage.ts` now imports the central
+  production build signal from `src/config/appConfig.ts`, exports
+  `RESOURCE_HISTORY_STORAGE_KEY` plus
+  `plaintextResourceHistoryStorageEnabled()`, and production enterprise builds
+  purge the legacy AsyncStorage history key instead of reading or writing
+  plaintext generated-resource JSON. `upsertResource` keeps the just-saved
+  resource in current memory for UX continuity, but never persists it to
+  AsyncStorage when production build signals are active; authoritative history
+  remains the PostgreSQL-backed enterprise API until an encrypted, tenant-bound,
+  expiring offline cache is explicitly designed and approved. Added
+  `src/storage/resourceHistoryStorage.test.ts` for local-dev persistence and
+  production purge/no-`setItem` behavior, extended `verify:mobile-release` to
+  run that behavior test and require the source/test fragments, updated
+  `docs/enterprise-mobile-release.md`, and marked P1-14 code-closed in
+  `docs/enterprise-production-readiness-gap-report.md`. Verification before
+  docs logging: `npm test -- src/storage/resourceHistoryStorage.test.ts` passed
+  2/2; `npm run verify:mobile-release` passed 6/6 checks; `npm run typecheck
+  -- --pretty false` passed; `npm run lint -- --max-warnings=0` passed;
+  `npm audit --audit-level=moderate` reported 0 vulnerabilities; and `git diff
+  --check` passed.
+
 - 2026-06-29: Migrated `POST /api/generate-resource` into the
   Cloudflare/Hono API Worker behind
   `ENABLE_WORKER_GENERATE_RESOURCE_WRITE_MODEL=false`. The route is

@@ -11,6 +11,7 @@ const productionBuildSignals = [
   .map((value) => value?.trim().toLowerCase())
   .filter(Boolean);
 const isProductionBuild = productionBuildSignals.includes("production");
+export const IS_ENTERPRISE_PRODUCTION_BUILD = isProductionBuild;
 const browserLocation = typeof window !== "undefined" ? window.location : undefined;
 const localWebPreviewHost = Boolean(
   browserLocation &&

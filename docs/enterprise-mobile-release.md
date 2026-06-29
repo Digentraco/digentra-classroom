@@ -46,6 +46,10 @@ Mobile builds must not store provider secrets, database credentials, access
 tokens, tenant exports, AI payloads, or sensitive offline classroom records in
 AsyncStorage or other plaintext client storage. Sensitive offline support stays
 disabled until a separate encrypted offline data design is approved.
+Generated resource history is treated as sensitive classroom content too:
+production enterprise builds purge the legacy AsyncStorage history key and keep
+resource history authoritative through the PostgreSQL-backed enterprise API
+until an encrypted, tenant-bound, expiring offline cache is approved.
 
 `enterpriseMobileReleaseReadiness` records the current policy:
 

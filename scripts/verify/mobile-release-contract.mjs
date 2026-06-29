@@ -30,6 +30,13 @@ const apiRuntimeTestPath = path.join(
   "enterprise",
   "enterpriseApiRuntime.test.ts"
 );
+const resourceHistoryStoragePath = path.join(rootDir, "src", "storage", "resourceHistoryStorage.ts");
+const resourceHistoryStorageTestPath = path.join(
+  rootDir,
+  "src",
+  "storage",
+  "resourceHistoryStorage.test.ts"
+);
 const apiRuntimePath = path.join(
   rootDir,
   "src",
@@ -51,7 +58,8 @@ const defaultExpectedAppIdentity = {
 const mobileReleaseBehaviorTestFiles = [
   "src/config/appConfig.test.ts",
   "src/features/enterprise/enterpriseMobileReleaseReadiness.test.ts",
-  "src/features/enterprise/enterpriseApiRuntime.test.ts"
+  "src/features/enterprise/enterpriseApiRuntime.test.ts",
+  "src/storage/resourceHistoryStorage.test.ts"
 ];
 
 const forbiddenEnvKeys = new Set([
@@ -922,7 +930,9 @@ function checkMobileRuntimeHardening(
   readinessSource,
   readinessTestSource,
   apiRuntimeSource,
-  apiRuntimeTestSource
+  apiRuntimeTestSource,
+  resourceHistoryStorageSource,
+  resourceHistoryStorageTestSource
 ) {
   const requiredReadinessFragments = [
     "asyncStorageAllowedForSensitiveData: false",
@@ -983,6 +993,21 @@ function checkMobileRuntimeHardening(
     "deletes malformed native SecureStore session secrets before headers",
     "deletes rejected native SecureStore session tokens during high-risk recovery"
   ];
+  const requiredResourceHistoryFragments = [
+    "IS_ENTERPRISE_PRODUCTION_BUILD",
+    "RESOURCE_HISTORY_STORAGE_KEY",
+    "function plaintextResourceHistoryStorageEnabled(): boolean",
+    "return !IS_ENTERPRISE_PRODUCTION_BUILD",
+    "async function purgePlaintextResourceHistory(): Promise<void>",
+    "await AsyncStorage.removeItem(HISTORY_KEY)",
+    "if (!plaintextResourceHistoryStorageEnabled())"
+  ];
+  const requiredResourceHistoryTestFragments = [
+    "keeps plaintext resource history available for local development",
+    "purges plaintext resource history instead of using AsyncStorage setItem in production builds",
+    "expect(asyncStorageMock.setItem).not.toHaveBeenCalled()",
+    "expect(asyncStorageMock.removeItem).toHaveBeenCalledWith(storage.RESOURCE_HISTORY_STORAGE_KEY)"
+  ];
   const missing = [
     ...requiredReadinessFragments
       .filter((fragment) => !readinessSource.includes(fragment))
@@ -995,7 +1020,13 @@ function checkMobileRuntimeHardening(
       .map((fragment) => `api runtime source: ${fragment}`),
     ...requiredApiRuntimeTestFragments
       .filter((fragment) => !apiRuntimeTestSource.includes(fragment))
-      .map((fragment) => `api runtime test: ${fragment}`)
+      .map((fragment) => `api runtime test: ${fragment}`),
+    ...requiredResourceHistoryFragments
+      .filter((fragment) => !resourceHistoryStorageSource.includes(fragment))
+      .map((fragment) => `resource history source: ${fragment}`),
+    ...requiredResourceHistoryTestFragments
+      .filter((fragment) => !resourceHistoryStorageTestSource.includes(fragment))
+      .map((fragment) => `resource history test: ${fragment}`)
   ];
 
   if (missing.length) {
@@ -1009,7 +1040,9 @@ function checkMobileRuntimeHardening(
     runtimeTests: [
       "src/features/enterprise/enterpriseApiRuntime.ts",
       "src/features/enterprise/enterpriseMobileReleaseReadiness.test.ts",
-      "src/features/enterprise/enterpriseApiRuntime.test.ts"
+      "src/features/enterprise/enterpriseApiRuntime.test.ts",
+      "src/storage/resourceHistoryStorage.ts",
+      "src/storage/resourceHistoryStorage.test.ts"
     ]
   });
 }
@@ -1026,7 +1059,9 @@ async function main() {
     mobileReadinessSource,
     mobileReadinessTestSource,
     apiRuntimeSource,
-    apiRuntimeTestSource
+    apiRuntimeTestSource,
+    resourceHistoryStorageSource,
+    resourceHistoryStorageTestSource
   ] =
     await Promise.all([
       fs.readFile(appJsonPath, "utf8"),
@@ -1037,7 +1072,9 @@ async function main() {
       fs.readFile(mobileReadinessPath, "utf8"),
       fs.readFile(mobileReadinessTestPath, "utf8"),
       fs.readFile(apiRuntimePath, "utf8"),
-      fs.readFile(apiRuntimeTestPath, "utf8")
+      fs.readFile(apiRuntimeTestPath, "utf8"),
+      fs.readFile(resourceHistoryStoragePath, "utf8"),
+      fs.readFile(resourceHistoryStorageTestPath, "utf8")
     ]);
   const appConfig = JSON.parse(appJsonSource);
   const easConfig = JSON.parse(easJsonSource);
@@ -1051,7 +1088,9 @@ async function main() {
       mobileReadinessSource,
       mobileReadinessTestSource,
       apiRuntimeSource,
-      apiRuntimeTestSource
+      apiRuntimeTestSource,
+      resourceHistoryStorageSource,
+      resourceHistoryStorageTestSource
     ),
     behaviorTestRun.exitCode === 0 && !behaviorTestRun.signal && !behaviorTestRun.error
       ? passed("mobile-runtime-behavior-tests", behaviorTestRun)
