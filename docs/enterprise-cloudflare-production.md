@@ -758,6 +758,15 @@ Set `REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE=true` and
 then run `npm run verify:cloudflare-live-edge-evidence:env`. The manifest schema
 is `digentra-cloudflare-live-edge-evidence-v1`.
 
+Generate the manifest with `npm run cloudflare:live-edge:evidence:collect`
+after the protected deployment evidence has been built. The collector reads
+Cloudflare DNS, zone security settings, rulesets, API Shield settings, the live
+HTTPS route response, and the verified TLS certificate, then writes only safe
+assertions and SHA-256 digests to `work/cloudflare-live-edge-evidence.json`. It
+refuses unproxied DNS, responses that set cookies, missing required edge
+headers, invalid TLS, missing Worker version evidence, or a manifest that fails
+`validateCloudflareLiveEdgeEvidenceManifest`.
+
 The live edge manifest must prove:
 
 - DNS is authoritative, proxied through Cloudflare, and represented only by a
@@ -1080,5 +1089,8 @@ builds LMS queue and procurement/trust evidence from PostgreSQL before commit,
 and returns the existing snapshot-bearing response only after commit.
 Persistence, malformed authority, evidence-read, snapshot, or rollback failures
 do not fall back to JSON or leak Hyperdrive connection strings/session material.
-The current local contract reports 8 remaining write routes after this
-migration.
+The current local contract reports 141 canonical routes, 145 Worker
+declarations, 148 effective Worker routes, 141 Express-equivalent routes moved,
+and 0 remaining read or write routes. Remaining production closure is no longer
+route migration; it is protected Cloudflare deployment, live Hyperdrive, live
+edge/session authority, runtime E2E, and production flag enablement evidence.

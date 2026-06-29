@@ -20,10 +20,26 @@ const expectedPackageScripts = new Map([
   [
     "verify:cloudflare-live-edge-evidence:env",
     "node scripts/verify/cloudflare-live-edge-evidence-contract.mjs --current-env"
+  ],
+  [
+    "cloudflare:live-edge:evidence:collect",
+    "node scripts/deploy/collect-cloudflare-live-edge-evidence.mjs"
   ]
 ]);
 
 const requiredStaticTokens = [
+  {
+    path: "scripts/deploy/collect-cloudflare-live-edge-evidence.mjs",
+    tokens: [
+      "validateCloudflareLiveEdgeEvidenceManifest",
+      "CLOUDFLARE_API_TOKEN",
+      "CLOUDFLARE_LIVE_EDGE_EVIDENCE_PATH",
+      "rawResponseStored: false",
+      "recordSetSha256",
+      "set-cookie",
+      "rejectUnauthorized: true"
+    ]
+  },
   {
     path: "scripts/verify/enterprise-production-readiness.mjs",
     tokens: [
@@ -46,12 +62,17 @@ const requiredStaticTokens = [
     path: ".env.production.example",
     tokens: [
       "REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE=\"true\"",
-      "CLOUDFLARE_LIVE_EDGE_EVIDENCE_PATH=\"work/cloudflare-live-edge-evidence.json\""
+      "CLOUDFLARE_LIVE_EDGE_EVIDENCE_PATH=\"work/cloudflare-live-edge-evidence.json\"",
+      "CLOUDFLARE_API_TOKEN=\"<set-in-secret-manager>\"",
+      "CLOUDFLARE_ZONE_ID=\"<set-in-secret-manager-or-protected-variable>\"",
+      "CLOUDFLARE_ROUTE_HOST=\"api.classroom.digentra.co\"",
+      "CLOUDFLARE_WORKER_NAME=\"digentra-classroom-edge\""
     ]
   },
   {
     path: "docs/enterprise-cloudflare-production.md",
     tokens: [
+      "npm run cloudflare:live-edge:evidence:collect",
       "digentra-cloudflare-live-edge-evidence-v1",
       "npm run verify:cloudflare-live-edge-evidence:env",
       "raw response bodies or full headers are never written"

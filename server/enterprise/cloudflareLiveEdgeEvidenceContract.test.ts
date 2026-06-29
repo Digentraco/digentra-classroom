@@ -4,6 +4,7 @@ import {
   cloudflareLiveEdgeEvidenceRequired,
   validateCloudflareLiveEdgeEvidenceManifest
 } from "../../scripts/verify/cloudflare-live-edge-evidence-contract.mjs";
+import { buildCloudflareLiveEdgeEvidenceManifest } from "../../scripts/deploy/collect-cloudflare-live-edge-evidence.mjs";
 
 const now = "2026-06-20T12:00:00.000Z";
 
@@ -203,5 +204,234 @@ describe("Cloudflare live edge evidence contract", () => {
         })
       ])
     );
+  });
+
+  it("builds live edge evidence from Cloudflare and HTTPS observations without storing raw response material", async () => {
+    const manifest = await buildCloudflareLiveEdgeEvidenceManifest(
+      {
+        env: {
+          CLOUDFLARE_API_TOKEN: "test-token",
+          CLOUDFLARE_CHANGE_TICKET: "CHG-4120",
+          CLOUDFLARE_REVIEWED_BY: "cloudflare-security-owner@digentra.example",
+          CLOUDFLARE_REVIEWER_COUNT: "2",
+          CLOUDFLARE_ROUTE_HOST: "api.digentra.example",
+          CLOUDFLARE_ROUTE_PATTERN: "https://api.digentra.example/*",
+          CLOUDFLARE_WORKER_NAME: "digentra-classroom-edge",
+          CLOUDFLARE_ZONE_ID: "zone_123",
+          CLOUDFLARE_ZONE_NAME: "digentra.example"
+        },
+        protectedDeploymentEvidence: {
+          rollback: {
+            previousVersionId: "worker_version_previous_20260620"
+          },
+          workerVersion: {
+            bundleSha256: sha256("d"),
+            versionId: "worker_version_current_20260620"
+          }
+        },
+        now: "2026-06-20T11:58:00.000Z"
+      },
+      {
+        fetchImpl: (async () =>
+          new Response(JSON.stringify({ ok: true }), {
+            headers: {
+              "Referrer-Policy": "no-referrer",
+              "Strict-Transport-Security": "max-age=63072000; includeSubDomains; preload",
+              "X-Content-Type-Options": "nosniff",
+              "X-Digentra-Edge-Security-Policy":
+                "digentra-cloudflare-enterprise-security-2026-06-19",
+              "X-Digentra-Release-Channel": "production",
+              "X-Frame-Options": "DENY"
+            },
+            status: 200
+          })) as typeof fetch,
+        requestCloudflare: async (endpoint: string) => {
+          if (endpoint === "/zones/zone_123") {
+            return {
+              name: "digentra.example",
+              status: "active"
+            };
+          }
+
+          if (endpoint.startsWith("/zones/zone_123/dns_records")) {
+            return [
+              {
+                content: "edge-target.example",
+                name: "api.digentra.example",
+                proxied: true,
+                ttl: 1,
+                type: "CNAME"
+              }
+            ];
+          }
+
+          if (endpoint === "/zones/zone_123/dnssec") {
+            return {
+              status: "active"
+            };
+          }
+
+          if (endpoint === "/zones/zone_123/settings/always_use_https") {
+            return {
+              value: "on"
+            };
+          }
+
+          if (endpoint === "/zones/zone_123/settings/min_tls_version") {
+            return {
+              value: "1.3"
+            };
+          }
+
+          if (endpoint === "/zones/zone_123/settings/security_header") {
+            return {
+              value: {
+                strict_transport_security: {
+                  enabled: true,
+                  preload: true
+                }
+              }
+            };
+          }
+
+          if (endpoint === "/zones/zone_123/rulesets") {
+            return [
+              {
+                enabled: true,
+                modified_on: "2026-06-20T11:50:00.000Z",
+                phase: "http_request_firewall_managed"
+              },
+              {
+                enabled: true,
+                modified_on: "2026-06-20T11:51:00.000Z",
+                phase: "http_ratelimit"
+              }
+            ];
+          }
+
+          if (endpoint === "/zones/zone_123/settings/bot_fight_mode") {
+            return {
+              value: "on"
+            };
+          }
+
+          if (endpoint === "/zones/zone_123/settings/super_bot_fight_mode") {
+            return {
+              value: "off"
+            };
+          }
+
+          if (endpoint === "/zones/zone_123/api_gateway/settings") {
+            return {
+              enabled: true
+            };
+          }
+
+          throw new Error(`Unexpected Cloudflare endpoint ${endpoint}`);
+        },
+        tlsConnectImpl: ((_options: unknown, callback: () => void) => {
+          const socket = {
+            end: () => undefined,
+            getPeerCertificate: () => ({
+              issuer: {
+                O: "Cloudflare Inc ECC"
+              },
+              valid_to: "Aug 20 12:00:00 2026 GMT"
+            }),
+            getProtocol: () => "TLSv1.3",
+            once: () => socket
+          };
+          queueMicrotask(callback);
+          return socket;
+        }) as never
+      }
+    );
+
+    const validation = validateCloudflareLiveEdgeEvidenceManifest(manifest, {
+      now
+    });
+
+    expect(validation.valid).toBe(true);
+    expect(manifest.edgeResponse.rawResponseStored).toBe(false);
+    expect(manifest.edgeResponse).not.toHaveProperty("headers");
+    expect(manifest.edgeResponse).not.toHaveProperty("body");
+    expect(manifest.dns.recordSetSha256).toMatch(/^sha256:[a-f0-9]{64}$/u);
+    expect(manifest.worker.versionId).toBe("worker_version_current_20260620");
+  });
+
+  it("refuses to build live edge evidence when Cloudflare DNS is not proxied", async () => {
+    await expect(
+      buildCloudflareLiveEdgeEvidenceManifest(
+        {
+          env: {
+            CLOUDFLARE_API_TOKEN: "test-token",
+            CLOUDFLARE_CHANGE_TICKET: "CHG-4120",
+            CLOUDFLARE_REVIEWED_BY: "cloudflare-security-owner@digentra.example",
+            CLOUDFLARE_REVIEWER_COUNT: "2",
+            CLOUDFLARE_ROUTE_HOST: "api.digentra.example",
+            CLOUDFLARE_ROUTE_PATTERN: "https://api.digentra.example/*",
+            CLOUDFLARE_WORKER_NAME: "digentra-classroom-edge",
+            CLOUDFLARE_ZONE_ID: "zone_123",
+            CLOUDFLARE_ZONE_NAME: "digentra.example"
+          },
+          protectedDeploymentEvidence: {
+            rollback: {
+              previousVersionId: "worker_version_previous_20260620"
+            },
+            workerVersion: {
+              bundleSha256: sha256("d"),
+              versionId: "worker_version_current_20260620"
+            }
+          },
+          now: "2026-06-20T11:58:00.000Z"
+        },
+        {
+          fetchImpl: (async () => new Response("ok")) as typeof fetch,
+          requestCloudflare: async (endpoint: string) => {
+            if (endpoint === "/zones/zone_123") {
+              return {
+                name: "digentra.example",
+                status: "active"
+              };
+            }
+
+            if (endpoint.startsWith("/zones/zone_123/dns_records")) {
+              return [
+                {
+                  content: "unproxied-origin.example",
+                  name: "api.digentra.example",
+                  proxied: false,
+                  ttl: 1,
+                  type: "CNAME"
+                }
+              ];
+            }
+
+            if (endpoint === "/zones/zone_123/dnssec") {
+              return {
+                status: "active"
+              };
+            }
+
+            return {};
+          },
+          tlsConnectImpl: ((_options: unknown, callback: () => void) => {
+            const socket = {
+              end: () => undefined,
+              getPeerCertificate: () => ({
+                issuer: {
+                  O: "Cloudflare Inc ECC"
+                },
+                valid_to: "Aug 20 12:00:00 2026 GMT"
+              }),
+              getProtocol: () => "TLSv1.3",
+              once: () => socket
+            };
+            queueMicrotask(callback);
+            return socket;
+          }) as never
+        }
+      )
+    ).rejects.toThrow(/proxied A\/AAAA\/CNAME/u);
   });
 });

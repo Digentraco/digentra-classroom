@@ -701,12 +701,16 @@ jobs:
       contents: read
     env:
       CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json
+      CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID: ${{ inputs.previous_worker_version_id }}
       CLOUDFLARE_CHANGE_TICKET: ${{ inputs.change_ticket }}
       CLOUDFLARE_APPROVED_BY: ${{ github.triggering_actor }}
+      CLOUDFLARE_REVIEWED_BY: ${{ github.triggering_actor }}
       CLOUDFLARE_REVIEWER_COUNT: ${{ vars.CLOUDFLARE_REVIEWER_COUNT }}
+      CLOUDFLARE_ROUTE_HOST: ${{ vars.CLOUDFLARE_ROUTE_HOST }}
       CLOUDFLARE_ROUTE_PATTERN: ${{ vars.CLOUDFLARE_ROUTE_PATTERN }}
       CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}
+      CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}
       CLOUDFLARE_ZONE_ID_SHA256: ${{ vars.CLOUDFLARE_ZONE_ID_SHA256 }}
       CLOUDFLARE_ZONE_NAME: ${{ vars.CLOUDFLARE_ZONE_NAME }}
       ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: work/enterprise-signed-artifacts-evidence.json
@@ -893,6 +897,12 @@ jobs:
       - name: Run protected Cloudflare deployment evidence gate
         run: npm run verify:cloudflare-protected-deployment
 
+      - name: Collect Cloudflare live edge evidence
+        run: npm run cloudflare:live-edge:evidence:collect
+
+      - name: Verify Cloudflare live edge evidence
+        run: npm run verify:cloudflare-live-edge-evidence:env
+
       - name: Upload Cloudflare protected deployment evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -901,6 +911,8 @@ jobs:
           path: |
             work/cloudflare-protected-deployment-report.json
             work/cloudflare-protected-deployment-evidence.json
+            work/cloudflare-live-edge-evidence-report.json
+            work/cloudflare-live-edge-evidence.json
             work/cloudflare-deployment-status.json
             work/cloudflare-worker-dry-run
             work/cloudflare-wrangler-dry-run.log

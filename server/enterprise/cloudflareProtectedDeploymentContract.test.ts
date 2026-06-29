@@ -319,7 +319,10 @@ jobs:
   cloudflare-protected-deployment:
     environment: cloudflare-production
     env:
+      CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json
+      CLOUDFLARE_ROUTE_HOST: \${{ vars.CLOUDFLARE_ROUTE_HOST }}
+      CLOUDFLARE_ZONE_ID: \${{ vars.CLOUDFLARE_ZONE_ID }}
       REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: "true"
     steps:
       - run: npm run verify:cloudflare-deployment
@@ -335,12 +338,16 @@ jobs:
           name: production-database-release-evidence
           path: work
       - run: npm run verify:cloudflare-protected-deployment
+      - run: npm run cloudflare:live-edge:evidence:collect
+      - run: npm run verify:cloudflare-live-edge-evidence:env
       - uses: actions/upload-artifact@v4
         with:
           name: cloudflare-protected-deployment-evidence
           path: |
             work/cloudflare-protected-deployment-report.json
             work/cloudflare-protected-deployment-evidence.json
+            work/cloudflare-live-edge-evidence-report.json
+            work/cloudflare-live-edge-evidence.json
             work/cloudflare-worker-dry-run
 `;
 
