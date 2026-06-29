@@ -2913,19 +2913,57 @@ describe("PostgreSQL governance hydration source authority", () => {
     ).toThrow("PostgreSQL enterprise policy decision reasons authority is required");
   });
 
-  it("does not use JSON compliance-policy fallback payloads in PostgreSQL governance hydration", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
-    );
+  it("requires PostgreSQL operational compliance policy authority", () => {
+    const policies = [
+      {
+        id: "policy_pg_authority",
+        tenantId: "tenant_pg_authority",
+        name: "PostgreSQL AI Review Policy",
+        description: "Requires teacher review before sharing high-risk resources.",
+        action: "resource.share",
+        effect: "require_approval",
+        status: "enabled",
+        severity: "warning",
+        organizationUnitIds: ["ou_pg_authority"],
+        version: 3,
+        approvalStatus: "approved",
+        updatedAt: "2026-01-03T00:00:00.000Z"
+      }
+    ];
 
-    expect(source).not.toContain("baseSnapshot.compliancePolicies");
-    expect(source).not.toContain("fallbackPolicies: baseSnapshot");
-    expect(source).toContain(
-      "const operationalCompliancePolicies = resolvePostgresCompliancePoliciesAuthority("
-    );
-    expect(source).toContain("fallbackPolicies: []");
-    expect(source).toContain("policies: operationalCompliancePolicies");
+    expect(resolvePostgresCompliancePoliciesAuthority(policies)).toEqual(policies);
+
+    expect(() =>
+      resolvePostgresCompliancePoliciesAuthority([])
+    ).toThrow("PostgreSQL enterprise compliance policy authority is required");
+
+    expect(() =>
+      resolvePostgresCompliancePoliciesAuthority([
+        {
+          id: "policy_missing_action",
+          name: "Missing action policy",
+          description: "Should not hydrate from a base snapshot fallback.",
+          effect: "require_approval",
+          status: "enabled",
+          severity: "warning"
+        }
+      ])
+    ).toThrow("PostgreSQL enterprise compliance policy authority is required");
+
+    expect(() =>
+      resolvePostgresCompliancePoliciesAuthority([
+        {
+          id: "policy_invalid_org_scope",
+          name: "Invalid organization scope policy",
+          description: "Organization scope must remain row-authoritative.",
+          action: "resource.share",
+          effect: "require_approval",
+          status: "enabled",
+          severity: "warning",
+          organizationUnitIds: ["ou_pg_authority", 42]
+        }
+      ])
+    ).toThrow("PostgreSQL enterprise compliance policy authority is required");
   });
 
   it("does not use JSON operational singleton fallback payloads in PostgreSQL hydration", () => {
