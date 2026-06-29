@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
@@ -56,6 +55,18 @@ import {
   resolvePostgresObjectSettingAuthority,
   resolvePostgresOptionalNumberAuthority,
   resolvePostgresOptionalStringArrayAuthority,
+  readAccessReviews,
+  readAiSafetyEvaluations,
+  readAssignments,
+  readAuditLog,
+  readClassrooms,
+  readInvitations,
+  readOrganizationUnits,
+  readPolicyDecisions,
+  readSessions,
+  readStudentSubmissions,
+  readTemplates,
+  readUsers,
   resolvePostgresPolicyActionAuthority,
   resolvePostgresPolicyDecisionActorAuthority,
   resolvePostgresPolicyEffectAuthority,
@@ -82,6 +93,37 @@ import {
   resolvePostgresUserRoleAuthority,
   resolvePostgresWorkspaceModeAuthority
 } from "./enterprisePostgresReadModels";
+
+const tenantScopedReadModelReaders = [
+  readOrganizationUnits,
+  readUsers,
+  readSessions,
+  readClassrooms,
+  readInvitations,
+  readAccessReviews,
+  readTemplates,
+  readAssignments,
+  readStudentSubmissions,
+  readAiSafetyEvaluations,
+  readPolicyDecisions,
+  readAuditLog
+] as const;
+
+async function captureTenantScopedReadModelSql(): Promise<string> {
+  const queries: string[] = [];
+  const client = {
+    query: async (query: string) => {
+      queries.push(query);
+      return { rows: [] };
+    }
+  } as never;
+
+  for (const reader of tenantScopedReadModelReaders) {
+    await reader(client, "00000000-0000-4000-8000-000000000001");
+  }
+
+  return queries.join("\n");
+}
 
 describe("resolvePostgresReadTenantExternalKey", () => {
   it("uses the base snapshot tenant when no server-side tenant override is configured", () => {
@@ -1692,36 +1734,30 @@ describe("PostgreSQL roster hydration source authority", () => {
     ).toThrow("PostgreSQL enterprise student grade-level authority is required");
   });
 
-  it("tenant-scopes organization and actor relationship authority", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
-    );
+  it("tenant-scopes organization and actor relationship authority in executed read queries", async () => {
+    const sql = await captureTenantScopedReadModelSql();
 
-    expect(source).toContain("AND parent.tenant_id = unit.tenant_id");
-    expect(source).toContain("AND parent.deleted_at IS NULL");
-    expect(source).toContain("AND org.tenant_id = users.tenant_id");
-    expect(source).toContain("AND org.deleted_at IS NULL");
-    expect(source).toContain("AND org.tenant_id = classrooms.tenant_id");
-    expect(source).toContain("AND org.tenant_id = invitations.tenant_id");
-    expect(source).toContain("AND invited_by.tenant_id = invitations.tenant_id");
-    expect(source).toContain("AND invited_by.deleted_at IS NULL");
-    expect(source).toContain("AND accepted_by.tenant_id = invitations.tenant_id");
-    expect(source).toContain("AND accepted_by.deleted_at IS NULL");
-    expect(source).toContain("AND reviewers.tenant_id = reviews.tenant_id");
-    expect(source).toContain("AND reviewers.deleted_at IS NULL");
-    expect(source).toContain("AND requesters.tenant_id = jobs.tenant_id");
-    expect(source).toContain("AND requesters.deleted_at IS NULL");
-    expect(source).toContain("AND actors.tenant_id = decisions.tenant_id");
-    expect(source).toContain("AND tenants.deleted_at IS NULL");
-    expect(source).toContain("AND users.tenant_id = audit.tenant_id");
+    expect(sql).toContain("AND parent.tenant_id = unit.tenant_id");
+    expect(sql).toContain("AND parent.deleted_at IS NULL");
+    expect(sql).toContain("AND org.tenant_id = users.tenant_id");
+    expect(sql).toContain("AND org.deleted_at IS NULL");
+    expect(sql).toContain("AND org.tenant_id = classrooms.tenant_id");
+    expect(sql).toContain("AND org.tenant_id = invitations.tenant_id");
+    expect(sql).toContain("AND invited_by.tenant_id = invitations.tenant_id");
+    expect(sql).toContain("AND invited_by.deleted_at IS NULL");
+    expect(sql).toContain("AND accepted_by.tenant_id = invitations.tenant_id");
+    expect(sql).toContain("AND accepted_by.deleted_at IS NULL");
+    expect(sql).toContain("AND reviewers.tenant_id = reviews.tenant_id");
+    expect(sql).toContain("AND reviewers.deleted_at IS NULL");
+    expect(sql).toContain("AND requesters.tenant_id = jobs.tenant_id");
+    expect(sql).toContain("AND requesters.deleted_at IS NULL");
+    expect(sql).toContain("AND actors.tenant_id = decisions.tenant_id");
+    expect(sql).toContain("AND tenants.deleted_at IS NULL");
+    expect(sql).toContain("AND users.tenant_id = audit.tenant_id");
   });
 
-  it("keeps every current PostgreSQL relationship join tenant and lifecycle scoped", () => {
-    const source = readFileSync(
-      new URL("./enterprisePostgresReadModels.ts", import.meta.url),
-      "utf8"
-    );
+  it("keeps every executed current PostgreSQL relationship join tenant and lifecycle scoped", async () => {
+    const sql = await captureTenantScopedReadModelSql();
     const currentRelationshipTables = new Set([
       "enterprise_assignments",
       "enterprise_organization_units",
@@ -1729,7 +1765,7 @@ describe("PostgreSQL roster hydration source authority", () => {
       "enterprise_users"
     ]);
     const violations: string[] = [];
-    const lines = source.split("\n");
+    const lines = sql.split("\n");
 
     for (let index = 0; index < lines.length; index += 1) {
       const match = lines[index].match(/^\s*LEFT JOIN\s+(enterprise_[a-z_]+)\s+([a-z_]+)?/u);

@@ -2630,7 +2630,7 @@ async function readTenant(client: PoolClient, tenantExternalKey: string): Promis
   return tenant;
 }
 
-async function readOrganizationUnits(
+export async function readOrganizationUnits(
   client: PoolClient,
   tenantId: string
 ): Promise<OrganizationUnitRow[]> {
@@ -2653,7 +2653,7 @@ async function readOrganizationUnits(
   return result.rows;
 }
 
-async function readUsers(client: PoolClient, tenantId: string): Promise<UserRow[]> {
+export async function readUsers(client: PoolClient, tenantId: string): Promise<UserRow[]> {
   const result = await client.query<UserRow>(
     `
       SELECT users.id, users.external_key,
@@ -2682,7 +2682,7 @@ async function readUsers(client: PoolClient, tenantId: string): Promise<UserRow[
   return result.rows;
 }
 
-async function readSessions(client: PoolClient, tenantId: string): Promise<SessionRow[]> {
+export async function readSessions(client: PoolClient, tenantId: string): Promise<SessionRow[]> {
   const result = await client.query<SessionRow>(
     `
       SELECT sessions.id, sessions.external_key, users.id::text AS user_id,
@@ -2708,7 +2708,7 @@ async function readSessions(client: PoolClient, tenantId: string): Promise<Sessi
   return result.rows;
 }
 
-async function readClassrooms(client: PoolClient, tenantId: string): Promise<ClassroomRow[]> {
+export async function readClassrooms(client: PoolClient, tenantId: string): Promise<ClassroomRow[]> {
   const result = await client.query<ClassroomRow>(
     `
       SELECT classrooms.id, classrooms.external_key,
@@ -2735,7 +2735,7 @@ async function readClassrooms(client: PoolClient, tenantId: string): Promise<Cla
   return result.rows;
 }
 
-async function readInvitations(client: PoolClient, tenantId: string): Promise<InvitationRow[]> {
+export async function readInvitations(client: PoolClient, tenantId: string): Promise<InvitationRow[]> {
   const result = await client.query<InvitationRow>(
     `
       SELECT invitations.id, invitations.external_key,
@@ -2770,7 +2770,7 @@ async function readInvitations(client: PoolClient, tenantId: string): Promise<In
   return result.rows;
 }
 
-async function readAccessReviews(
+export async function readAccessReviews(
   client: PoolClient,
   tenantId: string
 ): Promise<AccessReviewRow[]> {
@@ -2845,7 +2845,7 @@ async function readResources(
   return result.rows;
 }
 
-async function readTemplates(client: PoolClient, tenantId: string): Promise<TemplateRow[]> {
+export async function readTemplates(client: PoolClient, tenantId: string): Promise<TemplateRow[]> {
   const result = await client.query<TemplateRow>(
     `
       SELECT templates.id, templates.external_key,
@@ -2868,7 +2868,7 @@ async function readTemplates(client: PoolClient, tenantId: string): Promise<Temp
   return result.rows;
 }
 
-async function readAssignments(client: PoolClient, tenantId: string): Promise<AssignmentRow[]> {
+export async function readAssignments(client: PoolClient, tenantId: string): Promise<AssignmentRow[]> {
   const result = await client.query<AssignmentRow>(
     `
       SELECT assignments.id, assignments.external_key, assignments.resource_id,
@@ -2902,7 +2902,7 @@ async function readAssignments(client: PoolClient, tenantId: string): Promise<As
   return result.rows;
 }
 
-async function readStudentSubmissions(
+export async function readStudentSubmissions(
   client: PoolClient,
   tenantId: string
 ): Promise<StudentSubmissionRow[]> {
@@ -2954,7 +2954,7 @@ async function readIntegrations(client: PoolClient, tenantId: string): Promise<I
   return result.rows;
 }
 
-async function readAiSafetyEvaluations(
+export async function readAiSafetyEvaluations(
   client: PoolClient,
   tenantId: string
 ): Promise<AiSafetyEvaluationRow[]> {
@@ -2982,7 +2982,7 @@ async function readAiSafetyEvaluations(
   return result.rows;
 }
 
-async function readPolicyDecisions(
+export async function readPolicyDecisions(
   client: PoolClient,
   tenantId: string
 ): Promise<PolicyDecisionRow[]> {
@@ -3007,7 +3007,7 @@ async function readPolicyDecisions(
   return result.rows;
 }
 
-async function readAuditLog(client: PoolClient, tenantId: string): Promise<AuditRow[]> {
+export async function readAuditLog(client: PoolClient, tenantId: string): Promise<AuditRow[]> {
   const result = await client.query<AuditRow>(
     `
       SELECT audit.id, audit.external_key, tenants.external_key AS tenant_external_key,
