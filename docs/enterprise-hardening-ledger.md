@@ -13500,3 +13500,16 @@ context compaction.
   include the database promotion and operations archive reports. This closes the
   P1-20 code/evidence contract while leaving final closure to a real protected
   production workflow run against Cloudflare and the managed PostgreSQL cluster.
+
+- 2026-06-29: Hardened P1-09 provider-backed PITR/WAL evidence. The database
+  promotion gate now requires `digentra-database-provider-recovery-evidence-v1`
+  from `work/enterprise-database-provider-recovery-evidence.json`, validates
+  managed provider PITR/WAL status, provider retention, latest restorable time,
+  RPO/RTO, digest-pinned provider source artifacts, freshness, provenance, and
+  secret-free metadata, and blocks promotion when
+  `generated-provider-recovery-evidence-valid` is missing or failed. The
+  production database release job materializes the provider evidence from the
+  secret manager, runs `verify:enterprise-database-provider-recovery-evidence`,
+  then rechecks the same evidence inside
+  `verify:enterprise-database-promotion-evidence` before Cloudflare production
+  deployment can depend on the database release evidence packet.

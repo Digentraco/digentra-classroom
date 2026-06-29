@@ -35,6 +35,7 @@ const requiredDatabasePromotionEvidenceChecks = [
   "generated-production-readiness-report-valid",
   "generated-database-operations-archive-valid",
   "generated-encrypted-backup-manifest-valid",
+  "generated-provider-recovery-evidence-valid",
   "generated-restore-drill-report-valid",
   "generated-backup-restore-artifact-link-valid",
   "generated-encrypted-backup-artifact-integrity-valid",
@@ -210,6 +211,40 @@ describe("enterprise production readiness database promotion eligibility", () =>
     expect(eligibility.blockers).toEqual([
       "promotion-evidence-semantic-missing-required-evidence-checks"
     ]);
+  });
+
+  it("keeps promotion blocked when provider recovery evidence is missing", () => {
+    const evidenceWithoutProviderRecovery = requiredDatabasePromotionEvidenceChecks
+      .filter((name) => name !== "generated-provider-recovery-evidence-valid")
+      .map((name) => ({
+        name,
+        status: "passed"
+      }));
+    const eligibility = buildDatabasePromotionEligibility(
+      [
+        ...passedDatabasePromotionPrerequisites(),
+        {
+          name: "enterprise-database-promotion-evidence",
+          parsedResult: {
+            checks: evidenceWithoutProviderRecovery,
+            ok: true,
+            reportPath:
+              "/workspace/digentra-classroom/work/enterprise-database-promotion-evidence-report.json"
+          },
+          status: "passed"
+        }
+      ],
+      { includePostgres: true }
+    );
+
+    expect(eligibility).toMatchObject({
+      databasePromotionApproved: false,
+      promotionEvidenceGate: {
+        missingChecks: ["generated-provider-recovery-evidence-valid"],
+        status: "missing-required-evidence-checks"
+      },
+      status: "not-eligible"
+    });
   });
 
   it("keeps promotion blocked when restore evidence is present but failed", () => {

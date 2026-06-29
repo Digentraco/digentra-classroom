@@ -8,12 +8,17 @@ import {
   buildReleaseProvenance,
   RELEASE_PROVENANCE_SCHEMA
 } from "../lib/releaseProvenance.mjs";
+import {
+  buildDatabaseProviderRecoveryEvidenceGate,
+  DEFAULT_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH
+} from "../lib/databaseProviderRecoveryEvidence.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-database-promotion-evidence-report.json");
 const msPerDay = 24 * 60 * 60 * 1000;
 
 const databasePromotionEvidenceBehaviorTestFiles = [
+  "server/db/databaseProviderRecoveryEvidence.test.ts",
   "server/db/databasePromotionEvidence.test.ts",
   "server/db/enterpriseProductionReadinessReport.test.ts",
   "server/db/databaseOperationsEvidenceArchive.test.ts",
@@ -24,19 +29,23 @@ const databasePromotionEvidenceBehaviorTestFiles = [
 const requiredFiles = [
   "scripts/lib/releaseProvenance.mjs",
   "scripts/lib/releaseProvenance.d.mts",
+  "scripts/lib/databaseProviderRecoveryEvidence.mjs",
   "package.json",
   "server/db/verifyEnterpriseDatabase.ts",
   "scripts/db/create-logical-backup.mjs",
   "scripts/db/run-logical-restore-drill.mjs",
+  "scripts/db/write-provider-recovery-evidence-from-env.mjs",
   "scripts/db/archiveDatabaseOperationsEvidence.ts",
   "scripts/db/archiveAiOperationsEvidence.ts",
   "scripts/verify/enterprise-production-readiness.mjs",
+  "scripts/verify/enterprise-database-provider-recovery-evidence-contract.mjs",
   "scripts/verify/enterprise-database-completion-contract.mjs",
   ".github/workflows/enterprise-readiness.yml",
   "docs/enterprise-postgres-foundation.md",
   "docs/enterprise-deployment.md",
   "docs/enterprise-secops-provenance.md",
   "docs/enterprise-security-baseline.md",
+  "server/db/databaseProviderRecoveryEvidence.test.ts",
   "server/db/databasePromotionEvidence.test.ts",
   "server/db/enterpriseProductionReadinessReport.test.ts",
   "server/db/databaseOperationsEvidenceArchive.test.ts",
@@ -74,6 +83,7 @@ const sourceContracts = [
       {
         name: "database-promotion-package-scripts",
         tokens: [
+          "\"verify:enterprise-database-provider-recovery-evidence\": \"node scripts/verify/enterprise-database-provider-recovery-evidence-contract.mjs\"",
           "\"verify:enterprise-database-promotion-evidence\": \"node scripts/verify/enterprise-database-promotion-evidence-contract.mjs\"",
           "\"db:verify\": \"npm run typecheck && node --import tsx server/db/verifyEnterpriseDatabase.ts\"",
           "\"db:verify:live\": \"npm run typecheck && node --import tsx server/db/verifyEnterpriseDatabase.ts --require-live --apply-migrations --include-restore-drill --include-import-idempotency\"",
@@ -82,7 +92,65 @@ const sourceContracts = [
           "\"db:backup:encrypted\": \"node scripts/db/create-logical-backup.mjs --require-encryption\"",
           "\"db:restore-drill\": \"node scripts/db/run-logical-restore-drill.mjs --create-backup\"",
           "\"db:archive-ops-evidence\": \"tsx scripts/db/archiveDatabaseOperationsEvidence.ts\"",
-          "\"db:archive-ai-ops-evidence\": \"tsx scripts/db/archiveAiOperationsEvidence.ts\""
+          "\"db:archive-ai-ops-evidence\": \"tsx scripts/db/archiveAiOperationsEvidence.ts\"",
+          "\"db:provider-recovery-evidence:write\": \"node scripts/db/write-provider-recovery-evidence-from-env.mjs\""
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/db/write-provider-recovery-evidence-from-env.mjs",
+    title: "Provider recovery evidence materialization avoids stdout secret leaks",
+    checks: [
+      {
+        name: "database-provider-recovery-evidence-materializer",
+        tokens: [
+          "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON",
+          "resolveDatabaseProviderRecoveryEvidencePath",
+          "DEFAULT_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH",
+          "JSON.parse",
+          "buildReleaseProvenance",
+          "releaseProvenance",
+          "path: resolved.relativePath",
+          "redactedError"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/lib/databaseProviderRecoveryEvidence.mjs",
+    title: "Provider recovery evidence contract validates managed PITR and WAL posture",
+    checks: [
+      {
+        name: "database-provider-recovery-evidence-lib",
+        tokens: [
+          "digentra-database-provider-recovery-evidence-v1",
+          "DEFAULT_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH",
+          "buildDatabaseProviderRecoveryEvidenceGate",
+          "resolveDatabaseProviderRecoveryEvidencePath",
+          "latest-restorable-time-outside-rpo",
+          "provider-retention-below-policy",
+          "wal-archive-not-enabled",
+          "secret-like-key",
+          "source.evidenceArtifacts"
+        ]
+      }
+    ]
+  },
+  {
+    file: "scripts/verify/enterprise-database-provider-recovery-evidence-contract.mjs",
+    title: "Provider recovery evidence has a standalone release gate",
+    checks: [
+      {
+        name: "database-provider-recovery-evidence-verifier",
+        tokens: [
+          "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH",
+          "DATABASE_PROVIDER_RECOVERY_RETENTION_DAYS",
+          "DATABASE_PITR_RPO_MINUTES",
+          "DATABASE_PITR_RTO_MINUTES",
+          "provider-recovery-evidence-valid",
+          "enterprise-database-provider-recovery-evidence-report.json",
+          "buildReleaseProvenance"
         ]
       }
     ]
@@ -188,6 +256,7 @@ const sourceContracts = [
           "generated-backup-restore-artifact-link-valid",
           "generated-encrypted-backup-artifact-integrity-valid",
           "generated-restore-drill-cadence-valid",
+          "generated-provider-recovery-evidence-valid",
           "promotion-evidence-semantic-",
           "writeReadinessReport(report)",
           "results.push(await runCheck(promotionEvidenceCheck))",
@@ -226,9 +295,11 @@ const sourceContracts = [
           "approves database promotion only after live prerequisites and promotion evidence pass",
           "keeps promotion blocked when the promotion evidence packet fails",
           "keeps promotion blocked when a passed evidence process omits restore proof checks",
+          "keeps promotion blocked when provider recovery evidence is missing",
           "keeps promotion blocked when restore evidence is present but failed",
           "live-postgres-profile-required",
           "promotion-evidence-not-run",
+          "generated-provider-recovery-evidence-valid",
           "promotion-evidence-semantic-missing-required-evidence-checks",
           "promotion-evidence-semantic-failed-required-evidence-checks",
           "databasePromotionApproved: true",
@@ -277,6 +348,9 @@ const sourceContracts = [
           "ENTERPRISE_EVIDENCE_TENANT_ID",
           "DATABASE_PITR_ENABLED",
           "DATABASE_WAL_ARCHIVE_ENABLED",
+          "DATABASE_PROVIDER_RECOVERY_RETENTION_DAYS",
+          "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH",
+          "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON",
           "DATABASE_PITR_RPO_MINUTES",
           "DATABASE_PITR_RTO_MINUTES",
           "DATABASE_BACKUP_RETENTION_DAYS",
@@ -316,6 +390,9 @@ const sourceContracts = [
           "npm run db:archive-ops-evidence",
           "Archive AI operations evidence",
           "npm run db:archive-ai-ops-evidence",
+          "Materialize production database provider recovery evidence",
+          "Verify production database provider recovery evidence",
+          "npm run verify:enterprise-database-provider-recovery-evidence",
           "Verify database promotion evidence packet",
           "npm run verify:enterprise-database-promotion-evidence",
           "production-database-release-evidence:",
@@ -337,6 +414,25 @@ const sourceContracts = [
           "actions/upload-artifact@v4",
           "work/*.json",
           "work/**/*.json"
+        ]
+      }
+    ]
+  },
+  {
+    file: "server/db/databaseProviderRecoveryEvidence.test.ts",
+    title: "Provider recovery evidence guard is unit covered",
+    checks: [
+      {
+        name: "database-provider-recovery-evidence-tests",
+        tokens: [
+          "accepts provider-backed PITR/WAL evidence with fresh latest restorable time",
+          "rejects stale provider evidence and expired manifests",
+          "rejects latest restorable time outside the RPO window",
+          "rejects disabled PITR or WAL archival",
+          "rejects raw provider secrets, endpoints, and connection strings",
+          "rejects provider evidence without digest-pinned source artifacts",
+          "buildDatabaseProviderRecoveryEvidenceGate",
+          "resolveDatabaseProviderRecoveryEvidencePath"
         ]
       }
     ]
@@ -397,6 +493,7 @@ const sourceContracts = [
           "work/enterprise-database-readiness-report.json",
           "work/enterprise-database-completion-report.json",
           "work/enterprise-database-promotion-evidence-report.json",
+          "work/enterprise-database-provider-recovery-evidence.json",
           "work/database-backups",
           "work/database-restore-drills",
           "work/database-operations-evidence-archive-report.json",
@@ -436,6 +533,7 @@ const sourceContracts = [
           "generated-evidence-artifact-provenance-valid",
           "generated-backup-restore-artifact-link-valid",
           "generated-encrypted-backup-artifact-integrity-valid",
+          "generated-provider-recovery-evidence-valid",
           "generated-promotion-evidence-history-valid",
           "database-promotion-evidence-history",
           "releaseProvenance",
@@ -448,7 +546,10 @@ const sourceContracts = [
           "unique check names plus summary counts present and matching the item list",
           "fixed numeric `summary.passed`",
           "under `work/`",
-          "digest-pinned"
+          "digest-pinned",
+          "digentra-database-provider-recovery-evidence-v1",
+          "latest restorable time",
+          "DATABASE_PROVIDER_RECOVERY_RETENTION_DAYS"
         ]
       }
     ]
@@ -468,6 +569,9 @@ const sourceContracts = [
           "DATABASE_WAL_ARCHIVE_ENABLED",
           "DATABASE_BACKUP_RETENTION_DAYS",
           "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
+          "DATABASE_PROVIDER_RECOVERY_RETENTION_DAYS",
+          "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH",
+          "ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON",
           "DATABASE_ROLE_DRILL_URL",
           "REQUIRE_DB_ROLE_DRILL",
           "DB_RUNTIME_ROLE",
@@ -481,8 +585,10 @@ const sourceContracts = [
           "DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES",
           "DATABASE_RESTORE_DRILL_CADENCE_DAYS",
           "generated-restore-drill-cadence-valid",
+          "generated-provider-recovery-evidence-valid",
           "generated-encrypted-backup-artifact-integrity-valid",
           "restoreDrill.nextDueAt",
+          "digentra-database-provider-recovery-evidence-v1",
           "unique check names plus summary counts present and matching the item list",
           "fixed numeric `summary.passed`"
         ]
@@ -1156,7 +1262,7 @@ function collectEvidenceTimestamps(value, timestamps = []) {
 
   for (const [key, child] of Object.entries(value)) {
     if (
-      /(?:generated|created|completed|tested|archived|started)At$/u.test(key) &&
+      /(?:generated|created|completed|tested|archived|started|captured)At$/u.test(key) &&
       typeof child === "string"
     ) {
       const timestampMs = Date.parse(child);
@@ -1697,6 +1803,10 @@ async function pushGeneratedEvidenceChecks(results) {
     "work/database-operations-evidence-archive-report.json"
   );
   const aiOperationsArchive = await readJson("work/ai-operations-evidence-archive-report.json");
+  const providerRecoveryEvidence = await readJsonPath(
+    process.env.ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH?.trim() ||
+      DEFAULT_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH
+  );
 
   pushJsonExists(
     results,
@@ -1727,6 +1837,12 @@ async function pushGeneratedEvidenceChecks(results) {
     "generated-ai-operations-archive-exists",
     "Generated AI operations evidence archive exists",
     aiOperationsArchive
+  );
+  pushJsonExists(
+    results,
+    "generated-provider-recovery-evidence-exists",
+    "Generated provider recovery evidence exists",
+    providerRecoveryEvidence
   );
 
   const readinessChecks = [
@@ -1892,6 +2008,32 @@ async function pushGeneratedEvidenceChecks(results) {
     }
   );
 
+  const providerRecoveryGate = buildDatabaseProviderRecoveryEvidenceGate(
+    providerRecoveryEvidence.data,
+    {
+      maxAgeMinutes: databaseOperationsArchive.data?.evidenceMaxAgeMinutes,
+      maxRpoMinutes: positiveIntegerEnv("DATABASE_PITR_RPO_MINUTES", 15),
+      maxRtoMinutes: positiveIntegerEnv("DATABASE_PITR_RTO_MINUTES", 30),
+      minProviderRetentionDays: positiveIntegerEnv(
+        "DATABASE_PROVIDER_RECOVERY_RETENTION_DAYS",
+        7
+      ),
+      productDatabaseName:
+        process.env.DATABASE_PRODUCT_DATABASE_NAME ?? backupManifest.data?.databaseName
+    }
+  );
+
+  pushResult(
+    results,
+    "generated-provider-recovery-evidence-valid",
+    "Generated provider evidence proves managed PITR, WAL archival, retention, latest restorable time, RPO, and RTO",
+    providerRecoveryGate.status === "valid",
+    {
+      path: providerRecoveryEvidence.path,
+      providerRecoveryGate
+    }
+  );
+
   const restoreReport = databaseOperationsArchive.data?.restoreReportPath
     ? await readJsonPath(databaseOperationsArchive.data.restoreReportPath)
     : { data: undefined, error: "missing restoreReportPath", path: undefined };
@@ -2015,6 +2157,7 @@ async function pushGeneratedEvidenceChecks(results) {
     productionReport,
     databaseOperationsArchive,
     aiOperationsArchive,
+    providerRecoveryEvidence,
     backupManifest,
     restoreReport
   ];

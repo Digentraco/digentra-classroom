@@ -500,6 +500,7 @@ requires these command/report surfaces to be wired and preserved:
 - `work/enterprise-database-completion-report.json`
 - `work/enterprise-database-promotion-evidence-report.json`
 - `work/database-promotion-evidence-history`
+- `work/enterprise-database-provider-recovery-evidence.json`
 - `work/database-backups`
 - `work/database-restore-drills`
 - `work/database-operations-evidence-archive-report.json`
@@ -510,6 +511,7 @@ token wiring. The generated checks include
 `generated-database-readiness-report-valid`,
 `generated-production-readiness-report-valid`,
 `generated-encrypted-backup-manifest-valid`,
+`generated-provider-recovery-evidence-valid`,
 `generated-restore-drill-report-valid`,
 `generated-backup-restore-artifact-link-valid`,
 `generated-encrypted-backup-artifact-integrity-valid`,
@@ -532,6 +534,16 @@ backup evidence directories and match the manifest byte size and SHA-256 before
 promotion approval; a stale, missing, or tampered `.enc` file fails closed even
 when the JSON evidence still links cleanly.
 executed drill; plaintext dump paths in restore reports fail the promotion gate.
+Provider recovery evidence must also use the
+`digentra-database-provider-recovery-evidence-v1` schema and prove the managed
+PostgreSQL provider has PITR and WAL archival enabled, exposes a latest
+restorable time inside `DATABASE_PITR_RPO_MINUTES`, meets
+`DATABASE_PITR_RTO_MINUTES`, satisfies
+`DATABASE_PROVIDER_RECOVERY_RETENTION_DAYS`, and references digest-pinned
+provider source artifacts under `work/` without raw endpoints, connection
+strings, access tokens, or database credentials.
+The literal latest restorable time value is promotion-critical evidence, not a
+decorative note.
 The restore drill archive must
 also carry `restoreDrill.nextDueAt`, derived from
 `DATABASE_RESTORE_DRILL_CADENCE_DAYS`; missing, mismatched, or overdue restore

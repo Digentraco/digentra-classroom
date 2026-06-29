@@ -833,12 +833,16 @@ Production deployments must satisfy `.env.production.example`:
   PostgreSQL catalog drift. `DATABASE_BACKUP_ENCRYPTION_KEY`,
   `DATABASE_PITR_ENABLED`, `DATABASE_WAL_ARCHIVE_ENABLED`,
   `DATABASE_PITR_RPO_MINUTES`, `DATABASE_PITR_RTO_MINUTES`,
+  `DATABASE_PROVIDER_RECOVERY_RETENTION_DAYS`,
+  `ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH`,
+  `ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON`,
   `DATABASE_BACKUP_RETENTION_DAYS`,
   `DATABASE_RESTORE_DRILL_CADENCE_DAYS`, and
   `DATABASE_OPERATIONS_EVIDENCE_MAX_AGE_MINUTES` are required because the
   release gate restores from an encrypted logical backup manifest and must prove
-  managed PITR, WAL archival, retention, fresh evidence pairing, and recovery
-  objectives instead of using a plaintext backup shortcut. `DB_LOCK_TIMEOUT_MS`,
+  managed PITR, WAL archival, provider retention, latest restorable time,
+  fresh evidence pairing, and recovery objectives instead of using a plaintext
+  backup shortcut or env-only assertion. `DB_LOCK_TIMEOUT_MS`,
   `DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS`, `DB_MIGRATION_LOCK_TIMEOUT_MS`,
   `DB_MIGRATION_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS`, and
   `DB_MIGRATION_STATEMENT_TIMEOUT_MS` keep runtime and migration sessions from
@@ -885,7 +889,9 @@ Production deployments must satisfy `.env.production.example`:
   `npm run db:verify:live`, `npm run verify:enterprise:postgres`,
   `npm run verify:enterprise-database-completion`,
   `npm run db:backup:encrypted`, the encrypted restore-drill command,
-  `npm run db:archive-ops-evidence`, `npm run db:archive-ai-ops-evidence`, and
+  `npm run db:archive-ops-evidence`, `npm run db:archive-ai-ops-evidence`,
+  `npm run db:provider-recovery-evidence:write`,
+  `npm run verify:enterprise-database-provider-recovery-evidence`, and
   `npm run verify:enterprise-database-promotion-evidence` before the
   deployment jobs can run.
   item passed with unique check names plus summary counts present and matching the item list; fixed numeric `summary.passed`
@@ -908,6 +914,12 @@ Production deployments must satisfy `.env.production.example`:
   from `DATABASE_RESTORE_DRILL_CADENCE_DAYS`; the gate rejects missing,
   mismatched, or overdue restore drill cadence evidence before production
   approval.
+  Provider recovery evidence must also pass
+  `generated-provider-recovery-evidence-valid`; the manifest schema is
+  `digentra-database-provider-recovery-evidence-v1` and must carry provider
+  PITR/WAL status, provider retention, latest restorable time, RPO/RTO, and
+  digest-pinned source artifacts without raw tokens, endpoints, or connection
+  strings.
   Every packet artifact must also carry matching `releaseProvenance` for the
   same source revision, package-lock digest, dirty-worktree state, and CI run
   identity before production approval. The promotion report must also create a

@@ -66,6 +66,7 @@ describe("database promotion evidence path guard", () => {
 describe("database promotion evidence freshness guard", () => {
   it("uses the latest nested evidence timestamp for promotion freshness", () => {
     const latest = latestPromotionEvidenceTimestamp({
+      capturedAt: "2026-06-18T10:15:00.000Z",
       generatedAt: "2026-06-18T10:00:00.000Z",
       restoreDrill: {
         testedAt: "2026-06-18T10:10:00.000Z"
@@ -78,9 +79,9 @@ describe("database promotion evidence freshness guard", () => {
     });
 
     expect(latest).toEqual({
-      key: "testedAt",
-      timestamp: "2026-06-18T10:10:00.000Z",
-      timestampMs: Date.parse("2026-06-18T10:10:00.000Z")
+      key: "capturedAt",
+      timestamp: "2026-06-18T10:15:00.000Z",
+      timestampMs: Date.parse("2026-06-18T10:15:00.000Z")
     });
   });
 

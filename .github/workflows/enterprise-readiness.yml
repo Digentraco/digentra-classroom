@@ -587,6 +587,7 @@ jobs:
       DATABASE_PITR_RPO_MINUTES: ${{ vars.PRODUCTION_DATABASE_PITR_RPO_MINUTES || '15' }}
       DATABASE_PITR_RTO_MINUTES: ${{ vars.PRODUCTION_DATABASE_PITR_RTO_MINUTES || '30' }}
       DATABASE_PRODUCT_DATABASE_NAME: digentra_classroom
+      DATABASE_PROVIDER_RECOVERY_RETENTION_DAYS: ${{ vars.PRODUCTION_DATABASE_PROVIDER_RECOVERY_RETENTION_DAYS || '7' }}
       DATABASE_RESTORE_DRILL_CADENCE_DAYS: ${{ vars.PRODUCTION_DATABASE_RESTORE_DRILL_CADENCE_DAYS || '30' }}
       DATABASE_RESTORE_URL: ${{ secrets.PRODUCTION_DATABASE_RESTORE_URL }}
       DATABASE_RESTORE_ADMIN_URL: ${{ secrets.PRODUCTION_DATABASE_RESTORE_ADMIN_URL }}
@@ -596,6 +597,8 @@ jobs:
       DATABASE_SSL_REJECT_UNAUTHORIZED: "true"
       DATABASE_URL: ${{ secrets.PRODUCTION_DATABASE_URL }}
       DATABASE_WAL_ARCHIVE_ENABLED: "true"
+      ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON: ${{ secrets.PRODUCTION_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON }}
+      ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_PATH: work/enterprise-database-provider-recovery-evidence.json
       DB_APPLICATION_NAME: digentra-classroom-production-release-gate
       DB_BACKUP_ROLE: ${{ vars.PRODUCTION_DB_BACKUP_ROLE || 'digentra_backup' }}
       DB_CONNECTION_TIMEOUT_MS: "5000"
@@ -663,6 +666,12 @@ jobs:
 
       - name: Archive production AI operations evidence
         run: npm run db:archive-ai-ops-evidence
+
+      - name: Materialize production database provider recovery evidence
+        run: npm run db:provider-recovery-evidence:write
+
+      - name: Verify production database provider recovery evidence
+        run: npm run verify:enterprise-database-provider-recovery-evidence
 
       - name: Verify production database promotion evidence packet
         run: npm run verify:enterprise-database-promotion-evidence

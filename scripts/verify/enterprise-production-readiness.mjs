@@ -637,6 +637,7 @@ const requiredDatabasePromotionEvidenceCheckNames = [
   "generated-production-readiness-report-valid",
   "generated-database-operations-archive-valid",
   "generated-encrypted-backup-manifest-valid",
+  "generated-provider-recovery-evidence-valid",
   "generated-restore-drill-report-valid",
   "generated-backup-restore-artifact-link-valid",
   "generated-encrypted-backup-artifact-integrity-valid",

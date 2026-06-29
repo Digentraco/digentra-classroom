@@ -97,6 +97,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-provider-credential-rotation",
   "npm run verify:enterprise-idempotency-keys",
   "npm run verify:enterprise-database-completion",
+  "npm run verify:enterprise-database-provider-recovery-evidence",
   "npm run verify:enterprise-database-promotion-evidence",
   "npm run verify:enterprise-db",
   "npm run scan:security",
@@ -502,6 +503,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-database-completion",
     "node scripts/verify/enterprise-database-completion-contract.mjs"
+  ],
+  [
+    "verify:enterprise-database-provider-recovery-evidence",
+    "node scripts/verify/enterprise-database-provider-recovery-evidence-contract.mjs"
   ],
 	  [
 	    "verify:enterprise-database-promotion-evidence",
@@ -1289,7 +1294,8 @@ async function main() {
     "Production readiness gate runs the database promotion evidence contract",
     Boolean(
       readiness?.includes("verify:enterprise-database-promotion-evidence") &&
-        readiness.includes("enterprise-database-promotion-evidence")
+        readiness.includes("enterprise-database-promotion-evidence") &&
+        readiness.includes("generated-provider-recovery-evidence-valid")
     ),
     {
       path: readinessPath
