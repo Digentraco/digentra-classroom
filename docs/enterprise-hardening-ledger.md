@@ -13665,6 +13665,18 @@ context compaction.
   `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL resource read-model authority verification
+  from source-token evidence to executable mapper behavior in `0079857`.
+  `enterprisePostgresReadModels.test.ts` now maps a PostgreSQL resource row
+  whose JSON `content` and `input` carry stale ids, titles, subjects, types,
+  grade levels, and future timestamps, proving PostgreSQL scalar columns remain
+  authoritative for identity, title, grade, subject, resource type, created-at,
+  and trusted input hydration while still allowing safe content body fields.
+  Verification before ledger logging: `enterprisePostgresReadModels.test.ts`
+  passed 180/180, full `npm run test:unit` passed 3408/3408,
+  `npm run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`, and
+  `git diff --check` passed.
+
 - 2026-06-29: Hardened formal production runbook evidence in `340eb2e`.
   Added `docs/enterprise-production-runbooks.json` with the
   `digentra-enterprise-production-runbooks-v1` schema for production deploy,
