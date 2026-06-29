@@ -13750,6 +13750,18 @@ context compaction.
   `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
   `npm audit --audit-level=moderate`, and `git diff --check` passed.
 
+- 2026-06-29: Promoted PostgreSQL tenant/root-user read-model authority
+  verification from source-token evidence to executable mapper behavior in
+  `4a20f4d`. `enterprisePostgresReadModels.test.ts` now maps PostgreSQL tenant
+  and root-user rows and proves tenant scalar/settings authority plus root-user
+  email, roles, and workspace mode hydrate from PostgreSQL authority instead of
+  stale JSON-shaped metadata. The same test proves missing tenant primary
+  domain, root-user email, or workspace mode fails closed instead of falling
+  back to base snapshot tenant/root-user payloads. Verification before ledger
+  logging: focused `enterprisePostgresReadModels.test.ts` passed 180/180, full
+  `npm run test:unit` passed 3408/3408, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed.
+
 - 2026-06-29: Promoted PostgreSQL roster read-model authority verification
   from source-token evidence to executable mapper behavior in `75b1fb5`.
   `enterprisePostgresReadModels.test.ts` now maps PostgreSQL teacher and
