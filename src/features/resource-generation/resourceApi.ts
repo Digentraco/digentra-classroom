@@ -80,6 +80,15 @@ function parseGeneratedResourcePayloadList(
   return value.map((resource) => parseGeneratedResourcePayload(resource, message));
 }
 
+function generationIdempotencyKey(): string {
+  const random =
+    typeof crypto !== "undefined" && "randomUUID" in crypto
+      ? crypto.randomUUID()
+      : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+
+  return `resource.generate.${random}`;
+}
+
 export async function generateResource(
   input: ResourceInput
 ): Promise<GeneratedResource> {
@@ -93,7 +102,10 @@ export async function generateResource(
   try {
     const response = await enterpriseFetch(`${API_BASE_URL}/api/generate-resource`, {
       method: "POST",
-      headers: enterpriseHeaders(true),
+      headers: {
+        ...enterpriseHeaders(true),
+        "Idempotency-Key": generationIdempotencyKey()
+      },
       body: JSON.stringify(input),
       signal: controller.signal
     });

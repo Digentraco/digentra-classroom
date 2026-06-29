@@ -29,6 +29,43 @@ describe("resource API", () => {
     vi.resetModules();
   });
 
+  it("posts generation requests with enterprise and idempotency headers", async () => {
+    process.env.EXPO_PUBLIC_API_BASE_URL = testApiBaseUrl;
+    vi.spyOn(globalThis.crypto, "randomUUID").mockReturnValue(
+      "00000000-0000-4000-8000-000000000001"
+    );
+    vi.resetModules();
+    const requests: { body?: BodyInit | null; headers: Headers; method?: string; url: string }[] = [];
+
+    globalThis.fetch = vi.fn(async (url, init) => {
+      requests.push({
+        body: init?.body,
+        headers: new Headers(init?.headers),
+        method: init?.method,
+        url: String(url)
+      });
+
+      return Response.json({
+        success: true,
+        resource: generatedResource
+      });
+    }) as typeof globalThis.fetch;
+
+    const { generateResource } = await import("./resourceApi");
+    const resource = await generateResource(defaultResourceInput);
+
+    expect(resource).toMatchObject(generatedResource);
+    expect(requests).toHaveLength(1);
+    expect(requests[0].url).toBe("http://127.0.0.1:8787/api/generate-resource");
+    expect(requests[0].method).toBe("POST");
+    expect(requests[0].headers.get("content-type")).toBe("application/json");
+    expect(requests[0].headers.get("idempotency-key")).toBe(
+      "resource.generate.00000000-0000-4000-8000-000000000001"
+    );
+    expect(requests[0].headers.get("x-digentra-tenant-id")).toBe("tenant_northview");
+    expect(JSON.parse(String(requests[0].body))).toEqual(defaultResourceInput);
+  });
+
   it("fetches generated resource history from the enterprise API with tenant headers", async () => {
     process.env.EXPO_PUBLIC_API_BASE_URL = testApiBaseUrl;
     vi.resetModules();

@@ -49,23 +49,24 @@ const expectedEnterpriseApiRouteCounts = {
     POST: 73,
     PUT: 3
   },
-  missingWriteRoutes: 1,
-  movedRoutes: 140,
+  missingWriteRoutes: 0,
+  movedRoutes: 141,
   total: 141,
-  workerDeclarations: 144,
-  workerEffectiveRoutes: 147,
+  workerDeclarations: 145,
+  workerEffectiveRoutes: 148,
   workerOnlyRoutes: 7,
   workerByMethod: {
     DELETE: 1,
     GET: 44,
     PATCH: 20,
-    POST: 72,
+    POST: 73,
     PUT: 3
   }
 };
 
 const expectedWorkerApiRoutes = [
   "DELETE /api/enterprise/ai/media-assets/:id",
+  "POST /api/generate-resource",
   "GET /api/enterprise/accessibility",
   "GET /api/enterprise/ai-safety/evaluations",
   "GET /api/enterprise/ai/budget",
@@ -217,9 +218,7 @@ const expectedWorkerOnlyRoutes = [
   "POST /api/enterprise/ai/outbox-events/claim"
 ];
 
-const expectedWorkerMissingWriteRoutes = [
-  "POST /api/generate-resource"
-];
+const expectedWorkerMissingWriteRoutes = [];
 
 function stripJsonComments(source) {
   let output = "";
@@ -536,6 +535,7 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_CONTINUITY_READ_MODEL",
     "ENABLE_WORKER_CURRICULUM_STANDARD_WRITE_MODEL",
     "ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL",
+    "ENABLE_WORKER_GENERATE_RESOURCE_WRITE_MODEL",
     "ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL",
     "ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL",
     "ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL",
@@ -614,7 +614,9 @@ function checkWranglerApiConfig(config) {
     "ENABLE_WORKER_USAGE_REPORT_READ_MODEL",
     "ENTERPRISE_SESSION_TOKEN_AUDIENCE",
     "REQUIRE_HYPERDRIVE",
-    "WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS"
+    "WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS",
+    "WORKER_GENERATE_RESOURCE_TEXT_MODEL",
+    "WORKER_GENERATE_RESOURCE_TEXT_PROVIDER"
   ];
   const missingProductionVars = requiredProductionVars.filter((key) => !productionVars[key]);
   const productionHasHyperdrive = productionHyperdrive.some(
@@ -1593,6 +1595,11 @@ function checkApiWorkerSource(source) {
     "worker_audit_log_integrity_read_model_route_disabled",
     "worker_analytics_read_model_route_disabled",
     "worker_generated_resources_read_model_route_disabled",
+    "worker_generate_resource_write_model_route_disabled",
+    "generateResourceInputFromRequest",
+    "generateResourceInPostgres",
+    "generatedResourceRuntimeInsertSql",
+    "resource.generated",
     "worker_usage_report_read_model_route_disabled",
     "worker_student_assignments_read_model_route_disabled",
     "worker_template_lineage_read_model_route_disabled",
@@ -2362,6 +2369,9 @@ function checkApiWorkerTests(source) {
     "worker_risk_remediation_plan_write_model_route_disabled",
     "worker_implementation_readiness_read_model_route_disabled",
     "worker_usage_report_read_model_route_disabled",
+    "worker_generate_resource_write_model_route_disabled",
+    "persists generated resources through the Worker sync write model",
+    "requires a configured Worker resource generation executor",
     "worker_ai_budget_read_model_route_disabled",
     "worker_ai_evaluation_regressions_read_model_route_disabled",
     "worker_ai_job_submission_write_model_route_disabled",

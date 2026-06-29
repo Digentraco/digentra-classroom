@@ -28,6 +28,8 @@ import {
   applyCompliancePolicyRuleLifecycleUpdate,
   findCompliancePolicyRollbackVersion
 } from "../src/features/enterprise/enterpriseCompliancePolicyLifecycle";
+import { buildResourcePrompt } from "../src/features/resource-generation/buildResourcePrompt";
+import type { ResourceInput } from "../src/features/resource-generation/types";
 
 type HyperdriveBinding = {
   connectionString: string;
@@ -92,6 +94,7 @@ type ApiWorkerBindings = {
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_DATA_SUBJECT_REQUEST_STATUS_WRITE_MODEL?: string;
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL?: string;
+  ENABLE_WORKER_GENERATE_RESOURCE_WRITE_MODEL?: string;
   ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL?: string;
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL?: string;
   ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL?: string;
@@ -207,6 +210,8 @@ type ApiWorkerBindings = {
   REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM?: string;
   REQUIRE_HYPERDRIVE?: string;
   WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS?: string;
+  WORKER_GENERATE_RESOURCE_TEXT_MODEL?: string;
+  WORKER_GENERATE_RESOURCE_TEXT_PROVIDER?: string;
 };
 
 type ApiWorkerVariables = {
@@ -277,6 +282,9 @@ type ApiWorkerConfig = {
   dataSubjectRequestCreateWriteModelEnabled: boolean;
   dataSubjectRequestStatusWriteModelEnabled: boolean;
   generatedResourcesReadModelEnabled: boolean;
+  generateResourceTextModel: string;
+  generateResourceTextProvider: Extract<EnterpriseAiProviderKey, "google" | "openai">;
+  generateResourceWriteModelEnabled: boolean;
   incidentCreateWriteModelEnabled: boolean;
   incidentQueueReadModelEnabled: boolean;
   incidentUpdateWriteModelEnabled: boolean;
@@ -378,8 +386,29 @@ type WorkerContext = {
   waitUntil(promise: Promise<unknown>): void;
 };
 
+type WorkerGenerateResourceTextInput = {
+  credentialId: string;
+  modelId: string;
+  prompt: string;
+  providerKey: Extract<EnterpriseAiProviderKey, "google" | "openai">;
+  requestId: string;
+  tenantExternalKey: string;
+};
+
+type WorkerGenerateResourceTextResult = {
+  costCents?: number;
+  externalGatewayRequestId?: string;
+  externalRequestId?: string;
+  latencyMs?: number;
+  metadata?: Record<string, unknown>;
+  raw: unknown;
+};
+
 type ApiWorkerDependencies = {
   createPostgresClient(connectionString: string): PostgresClientLike;
+  generateResourceText?(
+    input: WorkerGenerateResourceTextInput
+  ): Promise<WorkerGenerateResourceTextResult>;
   now?(): Date;
 };
 
@@ -6185,6 +6214,54 @@ WHERE tenant_id = $1
   AND id = $2
 RETURNING id::text AS id
 `;
+const aiJobSyncCompletionUpdateSql = `
+UPDATE enterprise_ai_generation_jobs
+SET status = 'succeeded',
+  output = $3::jsonb,
+  error_message = NULL,
+  cost_cents = COALESCE($4, cost_cents),
+  latency_ms = COALESCE($5, latency_ms),
+  external_request_id = COALESCE($6, external_request_id),
+  external_gateway_request_id = COALESCE($7, external_gateway_request_id),
+  metadata = metadata || $8::jsonb,
+  updated_at = $9::timestamptz,
+  completed_at = $9::timestamptz
+WHERE id::text = $1
+  AND tenant_id = $2
+RETURNING id::text AS id
+`;
+const aiJobSyncFailureUpdateSql = `
+UPDATE enterprise_ai_generation_jobs
+SET status = 'failed',
+  error_message = $3,
+  metadata = metadata || $4::jsonb,
+  updated_at = $5::timestamptz,
+  completed_at = $5::timestamptz
+WHERE id::text = $1
+  AND tenant_id = $2
+RETURNING id::text AS id
+`;
+const aiJobBudgetCommitSql = `
+UPDATE enterprise_ai_budget_ledger
+SET status = 'committed',
+  amount_cents = COALESCE($2, amount_cents),
+  metadata = metadata || $3::jsonb,
+  updated_at = now()
+WHERE generation_job_id::text = $1
+  AND tenant_id = $4
+RETURNING id::text AS id
+`;
+const aiJobBudgetReleaseSql = `
+UPDATE enterprise_ai_budget_ledger
+SET status = 'released',
+  amount_cents = 0,
+  metadata = metadata || $2::jsonb,
+  updated_at = now()
+WHERE generation_job_id::text = $1
+  AND tenant_id = $3
+  AND status <> 'committed'
+RETURNING id::text AS id
+`;
 const aiJobSubmissionOutboxInsertSql = `
 INSERT INTO enterprise_outbox_events (
   tenant_id, aggregate_type, aggregate_id, event_type, payload, status
@@ -6704,6 +6781,43 @@ WHERE resources.tenant_id = $1
   AND resources.content->>'source' = 'runtime:generation'
 ORDER BY resources.created_at DESC, resources.title ASC
 LIMIT $2
+`;
+const generatedResourceRuntimeInsertSql = `
+INSERT INTO enterprise_resources (
+  id, tenant_id, external_key, created_by_user_id, title,
+  resource_type, subject, grade_level, status, input, content, governance,
+  created_at, updated_at, deleted_at
+)
+VALUES (
+  $1,
+  $2,
+  $3,
+  $4::uuid,
+  $5,
+  $6,
+  $7,
+  $8,
+  'ready',
+  $9::jsonb,
+  $10::jsonb,
+  $11::jsonb,
+  $12::timestamptz,
+  $12::timestamptz,
+  NULL
+)
+ON CONFLICT (id) DO UPDATE SET
+  external_key = EXCLUDED.external_key,
+  title = EXCLUDED.title,
+  resource_type = EXCLUDED.resource_type,
+  subject = EXCLUDED.subject,
+  grade_level = EXCLUDED.grade_level,
+  status = EXCLUDED.status,
+  input = EXCLUDED.input,
+  content = EXCLUDED.content,
+  governance = EXCLUDED.governance,
+  updated_at = EXCLUDED.updated_at,
+  deleted_at = NULL
+RETURNING id::text AS id
 `;
 const usageReportPlanUsageSql = `
 SELECT external_key, record_type, payload, payload_sha256, payload_integrity_version, updated_at
@@ -9801,6 +9915,7 @@ const forbiddenRuntimeBindings = [
 const defaultCorsHeaders = [
   "Authorization",
   "Content-Type",
+  "Idempotency-Key",
   "X-Digentra-Ai-Signature",
   "X-Digentra-Ai-Timestamp",
   "X-Digentra-Actor-Id",
@@ -9827,6 +9942,30 @@ const defaultApiWorkerDependencies: ApiWorkerDependencies = {
     });
   }
 };
+
+function generateResourceTextProviderFromEnv(
+  env: ApiWorkerBindings
+): Extract<EnterpriseAiProviderKey, "google" | "openai"> {
+  return env.WORKER_GENERATE_RESOURCE_TEXT_PROVIDER?.trim() === "openai"
+    ? "openai"
+    : "google";
+}
+
+function generateResourceTextModelFromEnv(env: ApiWorkerBindings): string {
+  const configured = env.WORKER_GENERATE_RESOURCE_TEXT_MODEL?.trim();
+
+  if (configured) {
+    if (configured.length > 240 || /[\u0000-\u001F\u007F]/.test(configured)) {
+      throw new Error("WORKER_GENERATE_RESOURCE_TEXT_MODEL is invalid.");
+    }
+
+    return configured;
+  }
+
+  return generateResourceTextProviderFromEnv(env) === "google"
+    ? "gemini-3.5-flash"
+    : "gpt-5.4";
+}
 
 function boolEnabled(value: string | undefined, fallback: boolean): boolean {
   if (!value?.trim()) {
@@ -10082,6 +10221,12 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     generatedResourcesReadModelEnabled: boolEnabled(
       env.ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL,
+      false
+    ),
+    generateResourceTextModel: generateResourceTextModelFromEnv(env),
+    generateResourceTextProvider: generateResourceTextProviderFromEnv(env),
+    generateResourceWriteModelEnabled: boolEnabled(
+      env.ENABLE_WORKER_GENERATE_RESOURCE_WRITE_MODEL,
       false
     ),
     incidentCreateWriteModelEnabled: boolEnabled(
@@ -58423,6 +58568,457 @@ async function submitAiJobInputFromRequest(request: Request): Promise<SubmitEnte
   };
 }
 
+const generateResourceRoutePath = "/api/generate-resource";
+const generateResourceOperationKey = "resource.generate.sync";
+const generateResourceAllowedKeys = new Set([
+  "colorMode",
+  "detailLevel",
+  "difficulty",
+  "gradeLevel",
+  "includeAnswerKey",
+  "questionCount",
+  "resourceType",
+  "subject",
+  "topic",
+  "visualStyle"
+]);
+const workerResourceTypes = new Set<ResourceInput["resourceType"]>([
+  "worksheet",
+  "quiz",
+  "flashcards",
+  "vocabulary",
+  "exit_ticket",
+  "infographic"
+]);
+const workerResourceSubjects = new Set<ResourceInput["subject"]>([
+  "science",
+  "social_studies",
+  "history",
+  "geography",
+  "english_language_arts",
+  "esl",
+  "general"
+]);
+const workerResourceDifficulties = new Set<ResourceInput["difficulty"]>([
+  "easy",
+  "medium",
+  "hard"
+]);
+const workerResourceDetailLevels = new Set<ResourceInput["detailLevel"]>([
+  "short",
+  "standard",
+  "detailed"
+]);
+const workerResourceVisualStyles = new Set<ResourceInput["visualStyle"]>([
+  "clean",
+  "kid_friendly",
+  "minimal",
+  "illustrated",
+  "low_ink"
+]);
+const workerResourceColorModes = new Set<ResourceInput["colorMode"]>([
+  "color",
+  "black_white",
+  "low_ink"
+]);
+const generateResourceBlockBeforeGenerationFlagCodes = new Set([
+  "copyright.permission_review",
+  "professional_advice_scope",
+  "sensitive_content_review"
+]);
+
+function generateResourceInputError(): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(400, "invalid_request_body");
+}
+
+function workerResourceText(value: unknown, input: {
+  max: number;
+  min: number;
+}): string {
+  if (typeof value !== "string") {
+    throw generateResourceInputError();
+  }
+
+  const trimmed = value.trim();
+
+  if (
+    trimmed.length < input.min ||
+    trimmed.length > input.max ||
+    /[\u0000-\u001F\u007F]/.test(trimmed)
+  ) {
+    throw generateResourceInputError();
+  }
+
+  return trimmed;
+}
+
+function workerResourceEnum<T extends string>(value: unknown, allowed: Set<T>): T {
+  const candidate = nonEmptyString(value);
+
+  if (!candidate || !allowed.has(candidate as T)) {
+    throw generateResourceInputError();
+  }
+
+  return candidate as T;
+}
+
+function workerResourceQuestionCount(value: unknown): number {
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 30) {
+    throw generateResourceInputError();
+  }
+
+  return value;
+}
+
+async function generateResourceInputFromRequest(request: Request): Promise<ResourceInput> {
+  const contentLength = request.headers.get("Content-Length");
+
+  if (contentLength && Number(contentLength) > 16_384) {
+    throw generateResourceInputError();
+  }
+
+  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
+
+  if (!contentType.includes("application/json")) {
+    throw generateResourceInputError();
+  }
+
+  const rawBody = await request.text();
+
+  if (!rawBody.trim() || rawBody.length > 16_384) {
+    throw generateResourceInputError();
+  }
+
+  let parsed: unknown;
+
+  try {
+    parsed = JSON.parse(rawBody) as unknown;
+  } catch {
+    throw generateResourceInputError();
+  }
+
+  if (
+    !isRecord(parsed) ||
+    Object.keys(parsed).some((key) => !generateResourceAllowedKeys.has(key))
+  ) {
+    throw generateResourceInputError();
+  }
+
+  return {
+    colorMode: workerResourceEnum(parsed.colorMode, workerResourceColorModes),
+    detailLevel: workerResourceEnum(parsed.detailLevel, workerResourceDetailLevels),
+    difficulty: workerResourceEnum(parsed.difficulty, workerResourceDifficulties),
+    gradeLevel: workerResourceText(parsed.gradeLevel, { max: 80, min: 1 }),
+    includeAnswerKey: typeof parsed.includeAnswerKey === "boolean"
+      ? parsed.includeAnswerKey
+      : (() => {
+        throw generateResourceInputError();
+      })(),
+    questionCount: workerResourceQuestionCount(parsed.questionCount),
+    resourceType: workerResourceEnum(parsed.resourceType, workerResourceTypes),
+    subject: workerResourceEnum(parsed.subject, workerResourceSubjects),
+    topic: workerResourceText(parsed.topic, { max: 1000, min: 3 }),
+    visualStyle: workerResourceEnum(parsed.visualStyle, workerResourceVisualStyles)
+  };
+}
+
+function workerGenerateResourceFlags(input: ResourceInput): Record<string, string>[] {
+  const topic = input.topic.toLowerCase();
+  const flags: Record<string, string>[] = [];
+
+  if (input.topic.trim().length < 8) {
+    flags.push({
+      code: "topic.too_short",
+      message: "Topic is brief; teacher should confirm the resource matches the lesson objective.",
+      severity: "warning"
+    });
+  }
+
+  if (/(copy|verbatim|textbook excerpt|chapter|lyrics|novel passage|worksheet scan)/i.test(topic)) {
+    flags.push({
+      code: "copyright.permission_review",
+      message: "Request may involve source material; use only owned, licensed, or public-domain content.",
+      severity: "warning"
+    });
+  }
+
+  if (/(medical advice|diagnose|cure|dosage|legal advice|financial advice)/i.test(topic)) {
+    flags.push({
+      code: "professional_advice_scope",
+      message: "Topic may require professional advice boundaries before classroom use.",
+      severity: "critical"
+    });
+  }
+
+  if (/(weapon|self-harm|explicit sexual|hate speech)/i.test(topic)) {
+    flags.push({
+      code: "sensitive_content_review",
+      message: "Topic may be sensitive for school settings and needs administrator review.",
+      severity: "critical"
+    });
+  }
+
+  if (!input.includeAnswerKey && ["worksheet", "quiz", "exit_ticket"].includes(input.resourceType)) {
+    flags.push({
+      code: "answer_key.not_included",
+      message: "Answer key was not requested; teachers should prepare one before assessment use.",
+      severity: "info"
+    });
+  }
+
+  return flags;
+}
+
+async function workerGenerateResourceInputFingerprint(input: ResourceInput): Promise<string> {
+  const digest = await sha256Hex(canonicalOperationalRecordPayload({
+    colorMode: input.colorMode,
+    detailLevel: input.detailLevel,
+    difficulty: input.difficulty,
+    gradeLevel: input.gradeLevel,
+    includeAnswerKey: input.includeAnswerKey,
+    questionCount: input.questionCount,
+    resourceType: input.resourceType,
+    subject: input.subject,
+    topic: input.topic.trim().toLowerCase(),
+    visualStyle: input.visualStyle
+  }));
+
+  return `rin_${digest.slice(0, 16)}`;
+}
+
+async function workerGenerateResourceGovernance(input: {
+  checkedAt: string;
+  evaluationId?: string;
+  modelProvider: Extract<EnterpriseAiProviderKey, "google" | "openai">;
+  resourceInput: ResourceInput;
+}): Promise<Record<string, unknown>> {
+  const flags = workerGenerateResourceFlags(input.resourceInput);
+  const hasCritical = flags.some((flag) => flag.severity === "critical");
+  const hasWarning = flags.some((flag) => flag.severity === "warning");
+
+  return {
+    checkedAt: input.checkedAt,
+    copyrightNotice:
+      "Use only original, licensed, public-domain, or permissioned source material.",
+    evaluationId: input.evaluationId ?? `ai_safety_${crypto.randomUUID()}`,
+    flags,
+    modelProvider: input.modelProvider,
+    provenance: {
+      inputFingerprint: await workerGenerateResourceInputFingerprint(input.resourceInput),
+      promptPolicyVersion: "digentra-resource-policy-2026-06",
+      source: "structured_prompt"
+    },
+    riskLevel: hasCritical ? "high" : hasWarning ? "medium" : "low",
+    safetyNotice: "Teacher review is required before classroom or school-wide use.",
+    status: hasCritical ? "blocked" : hasWarning ? "needs_review" : "cleared",
+    teacherReviewRequired: true
+  };
+}
+
+function workerGenerateResourcePolicyEffect(
+  governance: Record<string, unknown>
+): PolicyRuleEffect {
+  const flags = Array.isArray(governance.flags)
+    ? governance.flags.filter(isRecord)
+    : [];
+
+  if (
+    flags.some((flag) =>
+      flag.severity === "critical" ||
+      generateResourceBlockBeforeGenerationFlagCodes.has(nonEmptyString(flag.code) ?? "")
+    )
+  ) {
+    return "block";
+  }
+
+  if (flags.some((flag) => flag.severity === "warning")) {
+    return "require_approval";
+  }
+
+  return "allow";
+}
+
+function workerGenerateResourcePolicyDecision(input: {
+  authority: WorkerSessionAuthority;
+  governance: Record<string, unknown>;
+  nowIso: string;
+  requestId: string;
+  tenantExternalKey: string;
+}): PolicyDecision {
+  const effect = workerGenerateResourcePolicyEffect(input.governance);
+  const flags = Array.isArray(input.governance.flags)
+    ? input.governance.flags.filter(isRecord)
+    : [];
+  const reasons = flags
+    .filter((flag) => flag.severity !== "info")
+    .map((flag) => nonEmptyString(flag.message))
+    .filter((message): message is string => Boolean(message));
+  const provenance = isRecord(input.governance.provenance)
+    ? input.governance.provenance
+    : {};
+  const entityId = nonEmptyString(provenance.inputFingerprint) ?? `rin_${crypto.randomUUID()}`;
+
+  return {
+    action: "resource.generate",
+    actorId: input.authority.userExternalKey,
+    actorName: input.authority.userName,
+    allowed: effect !== "block",
+    createdAt: input.nowIso,
+    effect,
+    entityId,
+    entityType: "resource",
+    id: `policy_decision_ai_preflight_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
+    reasons: reasons.length ? reasons : ["AI generation preflight passed."],
+    requestId: input.requestId,
+    requiresApproval: effect === "require_approval",
+    ruleIds: flags
+      .map((flag) => nonEmptyString(flag.code))
+      .filter((code): code is string => Boolean(code)),
+    tenantId: input.tenantExternalKey
+  };
+}
+
+function stripWorkerJsonFence(value: string): string {
+  return value
+    .trim()
+    .replace(/^```json\s*/i, "")
+    .replace(/^```\s*/i, "")
+    .replace(/\s*```$/i, "");
+}
+
+function workerGeneratedResourceObject(raw: unknown): Record<string, unknown> {
+  if (typeof raw === "string") {
+    try {
+      const parsed = JSON.parse(stripWorkerJsonFence(raw)) as unknown;
+
+      if (isRecord(parsed)) {
+        return parsed;
+      }
+    } catch {
+      throw new WorkerAuthorizationError(503, "generate_resource_model_invalid_json");
+    }
+  }
+
+  if (isRecord(raw)) {
+    return raw;
+  }
+
+  throw new WorkerAuthorizationError(503, "generate_resource_model_invalid_json");
+}
+
+function workerGeneratedResourceText(value: unknown, fallback: string | undefined, context: string): string {
+  const candidate = nonEmptyString(value) ?? fallback;
+
+  if (!candidate || /[\u0000-\u001F\u007F]/.test(candidate)) {
+    throw new WorkerAuthorizationError(503, `invalid_generated_resource_${context}`);
+  }
+
+  return candidate;
+}
+
+function workerGeneratedResourceStringArray(value: unknown): string[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value
+    .map((item) => nonEmptyString(item))
+    .filter((item): item is string => Boolean(item));
+}
+
+function workerGeneratedResourceRecordArray(value: unknown): Record<string, unknown>[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+
+  return value.filter(isRecord);
+}
+
+async function workerGeneratedResourceFromModel(input: {
+  modelProvider: Extract<EnterpriseAiProviderKey, "google" | "openai">;
+  nowIso: string;
+  raw: unknown;
+  resourceInput: ResourceInput;
+}): Promise<GeneratedResource> {
+  const payload = workerGeneratedResourceObject(input.raw);
+
+  assertNoOutboxSecretFields(payload, () => new WorkerAuthorizationError(503, "generated_resource_contains_secret_field"));
+  const id = `res_${crypto.randomUUID()}`;
+  const governance = await workerGenerateResourceGovernance({
+    checkedAt: input.nowIso,
+    modelProvider: input.modelProvider,
+    resourceInput: input.resourceInput
+  });
+
+  return {
+    answerKey: workerGeneratedResourceRecordArray(payload.answerKey),
+    createdAt: input.nowIso,
+    governance,
+    gradeLevel: workerGeneratedResourceText(
+      payload.gradeLevel,
+      input.resourceInput.gradeLevel,
+      "grade_level"
+    ),
+    id,
+    input: { ...input.resourceInput },
+    questions: workerGeneratedResourceRecordArray(payload.questions),
+    resourceType: workerGeneratedResourceText(
+      payload.resourceType,
+      input.resourceInput.resourceType,
+      "resource_type"
+    ),
+    sections: workerGeneratedResourceRecordArray(payload.sections).map((section) => ({
+      ...section,
+      heading: workerGeneratedResourceText(section.heading, undefined, "section_heading"),
+      items: workerGeneratedResourceStringArray(section.items)
+    })),
+    studentInstructions: nonEmptyString(payload.studentInstructions),
+    subject: workerGeneratedResourceText(payload.subject, input.resourceInput.subject, "subject"),
+    subtitle: nonEmptyString(payload.subtitle),
+    teacherNote: nonEmptyString(payload.teacherNote),
+    title: workerGeneratedResourceText(payload.title, undefined, "title"),
+    vocabulary: workerGeneratedResourceRecordArray(payload.vocabulary)
+  };
+}
+
+function workerAiSafetyOutputForResource(resource: GeneratedResource): Record<string, unknown> {
+  const governance = isRecord(resource.governance) ? resource.governance : {};
+  const provenance = isRecord(governance.provenance) ? governance.provenance : {};
+
+  return {
+    flags: Array.isArray(governance.flags) ? governance.flags : [],
+    gradeLevel: resource.gradeLevel,
+    inputFingerprint: nonEmptyString(provenance.inputFingerprint) ?? resource.id,
+    promptPolicyVersion:
+      nonEmptyString(provenance.promptPolicyVersion) ?? "digentra-resource-policy-2026-06",
+    resourceId: resource.id,
+    resourceTitle: resource.title,
+    resourceType: resource.resourceType,
+    riskLevel: nonEmptyString(governance.riskLevel) ?? "low",
+    sourceTopic: nonEmptyString(resource.input.topic) ?? "Unknown topic",
+    status: nonEmptyString(governance.status) ?? "cleared",
+    subject: resource.subject,
+    teacherReviewRequired: typeof governance.teacherReviewRequired === "boolean"
+      ? governance.teacherReviewRequired
+      : true
+  };
+}
+
+function workerGeneratedResourceContent(resource: GeneratedResource): Record<string, unknown> {
+  return {
+    answerKey: resource.answerKey ?? [],
+    governance: resource.governance ?? {},
+    input: resource.input,
+    questions: resource.questions ?? [],
+    sections: resource.sections,
+    source: "runtime:generation",
+    ...(resource.studentInstructions ? { studentInstructions: resource.studentInstructions } : {}),
+    ...(resource.subtitle ? { subtitle: resource.subtitle } : {}),
+    ...(resource.teacherNote ? { teacherNote: resource.teacherNote } : {}),
+    vocabulary: resource.vocabulary ?? []
+  };
+}
+
 function workerIdempotencyKeyFromRequest(request: Request): string {
   const key = request.headers.get("Idempotency-Key")?.trim();
 
@@ -58509,17 +59105,21 @@ async function claimWorkerIdempotencyKey(input: {
   actorUserUuid: string;
   client: PostgresClientLike;
   idempotencyKey: string;
+  operationKey?: string;
   requestHash: string;
+  requestPath?: string;
   tenantUuid: string;
 }): Promise<WorkerIdempotencyClaim> {
   const lockTtlSeconds = 15 * 60;
+  const operationKey = input.operationKey ?? aiJobSubmissionOperationKey;
+  const requestPath = input.requestPath ?? aiJobSubmissionRoutePath;
   const inserted = await input.client.query(apiIdempotencyInsertSql, [
     input.tenantUuid,
     input.actorUserUuid,
-    aiJobSubmissionOperationKey,
+    operationKey,
     input.idempotencyKey,
     input.requestHash,
-    aiJobSubmissionRoutePath,
+    requestPath,
     lockTtlSeconds
   ]);
   const insertedId = nonEmptyString(inserted.rows[0]?.id);
@@ -58533,7 +59133,7 @@ async function claimWorkerIdempotencyKey(input: {
 
   const existing = await input.client.query(apiIdempotencySelectForUpdateSql, [
     input.tenantUuid,
-    aiJobSubmissionOperationKey,
+    operationKey,
     input.idempotencyKey
   ]);
   const row = existing.rows[0];
@@ -58568,7 +59168,7 @@ async function claimWorkerIdempotencyKey(input: {
     nonEmptyString(row.id) ?? "",
     input.actorUserUuid,
     input.requestHash,
-    aiJobSubmissionRoutePath,
+    requestPath,
     lockTtlSeconds,
     input.tenantUuid
   ]);
@@ -66708,6 +67308,557 @@ async function submitAiGenerationJobToPostgres(input: {
   }
 }
 
+type WorkerGenerateResourceInitialization = {
+  authority: WorkerSessionAuthority;
+  credentialId: string;
+  finalized?: false;
+  governance: WorkerAiJobGovernanceDecision;
+  idempotencyRecordId: string;
+  jobId: string;
+  modelId: string;
+  providerKey: Extract<EnterpriseAiProviderKey, "google" | "openai">;
+  promptHash: string;
+  replayed: false;
+  tenantUuid: string;
+} | {
+  finalized: true;
+  replayed: false;
+  responseBody: Record<string, unknown>;
+  responseStatus: number;
+} | {
+  finalized?: false;
+  replayed: true;
+  responseBody: Record<string, unknown>;
+  responseStatus: number;
+};
+
+async function initializeGenerateResourceInPostgres(input: {
+  audience: string;
+  client: PostgresClientLike;
+  modelId: string;
+  providerKey: Extract<EnterpriseAiProviderKey, "google" | "openai">;
+  request: Request;
+  requestBody: ResourceInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<WorkerGenerateResourceInitialization> {
+  const sessionProof = requestSessionProof(input.request);
+
+  if (!sessionProof) {
+    throw new WorkerAuthorizationError(401, "enterprise_session_required");
+  }
+
+  const idempotencyKey = workerIdempotencyKeyFromRequest(input.request);
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
+  const sessionPayload = workerSessionTokenPayload(sessionProof);
+  const jobInput: SubmitEnterpriseAiJobInput = {
+    input: {
+      resourceInput: input.requestBody
+    },
+    metadata: {
+      workflow: "resource.generate"
+    },
+    modality: "text",
+    modelId: input.modelId,
+    providerKey: input.providerKey
+  };
+  const requestHash = await workerEnterpriseRequestHash({
+    body: {
+      modelId: input.modelId,
+      providerKey: input.providerKey,
+      resourceInput: input.requestBody
+    },
+    operationKey: generateResourceOperationKey,
+    requestMethod: "POST",
+    requestPath: generateResourceRoutePath
+  });
+  let inTransaction = false;
+
+  try {
+  await input.client.query("BEGIN");
+  inTransaction = true;
+  await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+  const authority = await readWorkerSessionAuthority({
+    client: input.client,
+    sessionTokenHash,
+    tenantUuid
+  });
+
+  assertTokenMatchesSessionAuthority({
+    audience: input.audience,
+    authority,
+    payload: sessionPayload,
+    tenantExternalKey: input.tenantExternalKey
+  });
+  await assertWorkerPermission({
+    client: input.client,
+    permission: "resource.generate",
+    roles: authority.roles,
+    tenantUuid
+  });
+
+  const idempotencyClaim = await claimWorkerIdempotencyKey({
+    actorUserUuid: authority.userUuid,
+    client: input.client,
+    idempotencyKey,
+    operationKey: generateResourceOperationKey,
+    requestHash,
+    requestPath: generateResourceRoutePath,
+    tenantUuid
+  });
+
+  if (idempotencyClaim.status === "replayed") {
+    await input.client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      finalized: false,
+      replayed: true,
+      responseBody: idempotencyClaim.responseBody,
+      responseStatus: idempotencyClaim.responseStatus
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const preflightGovernance = await workerGenerateResourceGovernance({
+    checkedAt: nowIso,
+    modelProvider: input.providerKey,
+    resourceInput: input.requestBody
+  });
+  const policyDecision = workerGenerateResourcePolicyDecision({
+    authority,
+    governance: preflightGovernance,
+    nowIso,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey
+  });
+
+  await insertWorkerPolicyDecision({
+    authority,
+    client: input.client,
+    decision: policyDecision,
+    tenantUuid
+  });
+  await appendWorkerAuditLogEntry({
+    action: "policy.decision.recorded",
+    authority,
+    client: input.client,
+    createdAt: new Date(nowIso),
+    entityId: policyDecision.id,
+    entityType: "policy",
+    metadata: {
+      effect: policyDecision.effect,
+      inputFingerprint: policyDecision.entityId ?? null,
+      resourceType: input.requestBody.resourceType,
+      workflow: "ai.generation.preflight"
+    },
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid
+  });
+
+  if (policyDecision.effect === "block") {
+    const responseBody = {
+      error: "ai_generation_policy_preflight_blocked",
+      success: false
+    };
+
+    await completeWorkerIdempotencyKey({
+      client: input.client,
+      recordId: idempotencyClaim.recordId,
+      responseBody,
+      responseStatus: 409,
+      tenantUuid
+    });
+    await input.client.query("COMMIT");
+    inTransaction = false;
+
+    return {
+      finalized: true,
+      replayed: false,
+      responseBody,
+      responseStatus: 409
+    };
+  }
+
+  const governance = await evaluateWorkerAiJobGovernance({
+    client: input.client,
+    jobInput,
+    providerKey: input.providerKey,
+    tenantUuid
+  });
+  const promptHash = await workerAiJobPromptHash({
+    input: jobInput,
+    providerKey: input.providerKey
+  });
+  const metadata = {
+    aiBudget: {
+      estimatedCostCents: governance.estimatedCostCents,
+      limitCents: governance.budgetLimitCents,
+      periodEnd: governance.budgetPeriod.end,
+      periodStart: governance.budgetPeriod.start
+    },
+    aiModelConfigId: governance.modelConfigId,
+    aiPolicyDecisionId: policyDecision.id,
+    aiProviderAuthRecordId: governance.credentialId,
+    modality: "text",
+    providerMode: "sync-worker",
+    queuedBy: "cloudflare-worker",
+    workflow: "resource.generate"
+  };
+
+  assertNoOutboxSecretFields(jobInput.input, aiJobPayloadError);
+  assertNoOutboxSecretFields(metadata, aiJobPayloadError);
+  const insertResult = await input.client.query(aiJobSubmissionInsertSql, [
+    tenantUuid,
+    authority.userUuid,
+    input.providerKey,
+    input.modelId,
+    promptHash,
+    jobInput.input,
+    metadata
+  ]);
+  const jobId = nonEmptyString(insertResult.rows[0]?.id);
+
+  if (!jobId) {
+    throw new Error("generate_resource_ai_job_insert_failed");
+  }
+
+  await input.client.query(aiJobBudgetReservationInsertSql, [
+    tenantUuid,
+    jobId,
+    input.providerKey,
+    input.modelId,
+    "text",
+    governance.estimatedCostCents,
+    governance.budgetPeriod.start,
+    governance.budgetPeriod.end,
+    {
+      budgetLimitCents: governance.budgetLimitCents,
+      credentialId: governance.credentialId,
+      modelConfigId: governance.modelConfigId,
+      workflow: "resource.generate"
+    }
+  ]);
+
+  const credentialUpdate = await input.client.query(aiJobCredentialLastUsedUpdateSql, [
+    tenantUuid,
+    governance.credentialId
+  ]);
+
+  if (!credentialUpdate.rows[0]) {
+    throw new WorkerAuthorizationError(409, "ai_provider_credential_missing");
+  }
+
+  await input.client.query("COMMIT");
+  inTransaction = false;
+
+  return {
+    authority,
+    credentialId: governance.credentialId,
+    finalized: false,
+    governance,
+    idempotencyRecordId: idempotencyClaim.recordId,
+    jobId,
+    modelId: input.modelId,
+    providerKey: input.providerKey,
+    promptHash,
+    replayed: false,
+    tenantUuid
+  };
+  } catch (error) {
+    if (inTransaction) {
+      await input.client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "generate_resource_initialization_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  }
+}
+
+async function markGenerateResourceJobFailed(input: {
+  client: PostgresClientLike;
+  error: unknown;
+  idempotencyRecordId: string;
+  jobId: string;
+  tenantUuid: string;
+}): Promise<void> {
+  const code = input.error instanceof WorkerAuthorizationError
+    ? input.error.code
+    : "generate_resource_model_failed";
+  const nowIso = new Date().toISOString();
+  const responseBody = {
+    error: code,
+    success: false
+  };
+
+  await input.client.query("BEGIN");
+  await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [input.tenantUuid]);
+  await input.client.query(aiJobSyncFailureUpdateSql, [
+    input.jobId,
+    input.tenantUuid,
+    code,
+    {
+      failedAt: nowIso,
+      failureType: safeErrorType(input.error),
+      providerMode: "sync-worker"
+    },
+    nowIso
+  ]);
+  await input.client.query(aiJobBudgetReleaseSql, [
+    input.jobId,
+    {
+      reason: code,
+      releasedAt: nowIso
+    },
+    input.tenantUuid
+  ]);
+  await completeWorkerIdempotencyKey({
+    client: input.client,
+    recordId: input.idempotencyRecordId,
+    responseBody,
+    responseStatus: 503,
+    tenantUuid: input.tenantUuid
+  });
+  await input.client.query("COMMIT");
+}
+
+async function completeGenerateResourceInPostgres(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  idempotencyRecordId: string;
+  jobId: string;
+  modelResult: WorkerGenerateResourceTextResult;
+  now: Date;
+  resource: GeneratedResource;
+  tenantExternalKey: string;
+  tenantUuid: string;
+  request: Request;
+  requestId: string;
+}): Promise<Record<string, unknown>> {
+  const nowIso = input.now.toISOString();
+  const aiSafetyOutput = workerAiSafetyOutputForResource(input.resource);
+  const governance = isRecord(input.resource.governance) ? input.resource.governance : {};
+  const evaluationId = nonEmptyString(governance.evaluationId) ?? input.resource.id;
+  const responseBody = {
+    resource: input.resource,
+    success: true
+  };
+
+  if (input.modelResult.metadata) {
+    assertNoOutboxSecretFields(
+      input.modelResult.metadata,
+      () => new WorkerAuthorizationError(503, "generate_resource_provider_metadata_invalid")
+    );
+  }
+
+  await input.client.query("BEGIN");
+  await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [input.tenantUuid]);
+  await input.client.query(aiJobSyncCompletionUpdateSql, [
+    input.jobId,
+    input.tenantUuid,
+    aiSafetyOutput,
+    input.modelResult.costCents ?? null,
+    input.modelResult.latencyMs ?? null,
+    input.modelResult.externalRequestId ?? null,
+    input.modelResult.externalGatewayRequestId ?? null,
+    {
+      aiSafetyEvaluationId: evaluationId,
+      generatedResourceId: input.resource.id,
+      providerMode: "sync-worker",
+      resultReceivedAt: nowIso,
+      ...(input.modelResult.metadata ? { providerMetadata: input.modelResult.metadata } : {})
+    },
+    nowIso
+  ]);
+  await input.client.query(aiJobBudgetCommitSql, [
+    input.jobId,
+    input.modelResult.costCents ?? null,
+    {
+      committedAt: nowIso,
+      resourceId: input.resource.id
+    },
+    input.tenantUuid
+  ]);
+  await input.client.query(generatedResourceRuntimeInsertSql, [
+    await workerLegacyIdToUuid("enterprise_resource", input.resource.id),
+    input.tenantUuid,
+    input.resource.id,
+    input.authority.userUuid,
+    input.resource.title,
+    input.resource.resourceType,
+    input.resource.subject,
+    input.resource.gradeLevel,
+    input.resource.input,
+    workerGeneratedResourceContent(input.resource),
+    input.resource.governance ?? {},
+    input.resource.createdAt
+  ]);
+  await appendWorkerAuditLogEntry({
+    action: "resource.generated",
+    authority: input.authority,
+    client: input.client,
+    createdAt: input.now,
+    entityId: input.resource.id,
+    entityType: "resource",
+    metadata: {
+      aiJobId: input.jobId,
+      evaluationId,
+      modelProvider: nonEmptyString(governance.modelProvider) ?? null,
+      resourceType: input.resource.resourceType,
+      riskLevel: nonEmptyString(governance.riskLevel) ?? null,
+      status: nonEmptyString(governance.status) ?? null
+    },
+    request: input.request,
+    requestId: input.requestId,
+    tenantExternalKey: input.tenantExternalKey,
+    tenantUuid: input.tenantUuid
+  });
+  await completeWorkerIdempotencyKey({
+    client: input.client,
+    recordId: input.idempotencyRecordId,
+    responseBody,
+    responseStatus: 200,
+    tenantUuid: input.tenantUuid
+  });
+  await input.client.query("COMMIT");
+
+  return responseBody;
+}
+
+async function generateResourceInPostgres(input: {
+  audience: string;
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  generateResourceText?: ApiWorkerDependencies["generateResourceText"];
+  modelId: string;
+  now: Date;
+  providerKey: Extract<EnterpriseAiProviderKey, "google" | "openai">;
+  request: Request;
+  requestBody: ResourceInput;
+  requestId: string;
+  tenantExternalKey: string;
+}): Promise<{ replayed: boolean; responseBody: Record<string, unknown>; responseStatus: number }> {
+  const client = input.createPostgresClient(input.connectionString);
+  let initialized: WorkerGenerateResourceInitialization | undefined;
+  let inTransaction = false;
+
+  try {
+    await client.connect();
+    initialized = await initializeGenerateResourceInPostgres({
+      audience: input.audience,
+      client,
+      modelId: input.modelId,
+      providerKey: input.providerKey,
+      request: input.request,
+      requestBody: input.requestBody,
+      requestId: input.requestId,
+      tenantExternalKey: input.tenantExternalKey
+    });
+
+    if (initialized.finalized || initialized.replayed) {
+      return {
+        replayed: initialized.replayed,
+        responseBody: initialized.responseBody,
+        responseStatus: initialized.responseStatus
+      };
+    }
+
+    const prompt = buildResourcePrompt(input.requestBody);
+    let modelResult: WorkerGenerateResourceTextResult;
+    let resource: GeneratedResource;
+
+    try {
+      if (!input.generateResourceText) {
+        throw new WorkerAuthorizationError(503, "generate_resource_model_executor_not_configured");
+      }
+
+      modelResult = await input.generateResourceText({
+        credentialId: initialized.credentialId,
+        modelId: initialized.modelId,
+        prompt,
+        providerKey: initialized.providerKey,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      resource = await workerGeneratedResourceFromModel({
+        modelProvider: initialized.providerKey,
+        nowIso: input.now.toISOString(),
+        raw: modelResult.raw,
+        resourceInput: input.requestBody
+      });
+    } catch (error) {
+      inTransaction = true;
+      await markGenerateResourceJobFailed({
+        client,
+        error,
+        idempotencyRecordId: initialized.idempotencyRecordId,
+        jobId: initialized.jobId,
+        tenantUuid: initialized.tenantUuid
+      });
+      inTransaction = false;
+      throw error instanceof WorkerAuthorizationError
+        ? error
+        : new WorkerAuthorizationError(503, "generate_resource_model_failed");
+    }
+
+    inTransaction = true;
+    const responseBody = await completeGenerateResourceInPostgres({
+      authority: initialized.authority,
+      client,
+      idempotencyRecordId: initialized.idempotencyRecordId,
+      jobId: initialized.jobId,
+      modelResult,
+      now: input.now,
+      request: input.request,
+      requestId: input.requestId,
+      resource,
+      tenantExternalKey: input.tenantExternalKey,
+      tenantUuid: initialized.tenantUuid
+    });
+    inTransaction = false;
+
+    return {
+      replayed: false,
+      responseBody,
+      responseStatus: 200
+    };
+  } catch (error) {
+    if (inTransaction) {
+      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: "generate_resource_write_model_rollback_failed",
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  } finally {
+    await client.end().catch((endError: unknown) => {
+      console.error(
+        JSON.stringify({
+          error: "generate_resource_write_model_client_end_failed",
+          errorType: safeErrorType(endError),
+          service: serviceName
+        })
+      );
+    });
+  }
+}
+
 async function readAiGenerationJobsFromPostgres(input: {
   audience: string;
   connectionString: string;
@@ -71537,6 +72688,104 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "generated_resources_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/generate-resource", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.generateResourceWriteModelEnabled) {
+      return c.json(
+        {
+          error: "worker_generate_resource_write_model_route_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+    if (!tenantExternalKey) {
+      return c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      );
+    }
+
+    try {
+      const requestBody = await generateResourceInputFromRequest(c.req.raw);
+      const result = await generateResourceInPostgres({
+        audience: config.sessionTokenAudience,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        generateResourceText: dependencies.generateResourceText,
+        modelId: config.generateResourceTextModel,
+        now: dependencies.now?.() ?? new Date(),
+        providerKey: config.generateResourceTextProvider,
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey
+      });
+
+      if (result.replayed) {
+        c.header("X-Digentra-Idempotency-Replayed", "true");
+      }
+
+      return c.json(result.responseBody, result.responseStatus as 200 | 400 | 409 | 500 | 503);
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "generate_resource_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "generate_resource_unavailable",
           requestId,
           success: false
         },

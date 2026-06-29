@@ -62,6 +62,7 @@ const env = {
   ENABLE_WORKER_DATA_GOVERNANCE_HARDENING_WRITE_MODEL: "false",
   ENABLE_WORKER_DATA_RETENTION_RUN_WRITE_MODEL: "false",
   ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL: "false",
+  ENABLE_WORKER_GENERATE_RESOURCE_WRITE_MODEL: "false",
   ENABLE_WORKER_INCIDENT_CREATE_WRITE_MODEL: "false",
   ENABLE_WORKER_INCIDENT_QUEUE_READ_MODEL: "false",
   ENABLE_WORKER_INCIDENT_UPDATE_WRITE_MODEL: "false",
@@ -160,6 +161,8 @@ const env = {
     connectionString: "postgres://hyperdrive.internal/digentra_classroom"
   },
   REQUIRE_HYPERDRIVE: "true",
+  WORKER_GENERATE_RESOURCE_TEXT_MODEL: "gemini-3.5-flash",
+  WORKER_GENERATE_RESOURCE_TEXT_PROVIDER: "google",
   WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS: "300"
 } satisfies ApiWorkerBindings;
 
@@ -1417,6 +1420,18 @@ function generatedResourcesPreviewEnv(overrides: Partial<ApiWorkerBindings> = {}
     APP_ENV: "staging",
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_GENERATED_RESOURCES_READ_MODEL: "true",
+    ...overrides
+  };
+}
+
+function generateResourceWritePreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    ENABLE_WORKER_GENERATE_RESOURCE_WRITE_MODEL: "true",
     ...overrides
   };
 }
@@ -5701,6 +5716,11 @@ function fakePostgresClient(input: {
   aiJobSubmissionModelConfigRows?: QueryResultRow[];
   aiJobSubmissionOutboxRows?: QueryResultRow[];
   aiJobSubmissionReadbackRows?: QueryResultRow[];
+  generateResourceBudgetCommitRows?: QueryResultRow[];
+  generateResourceBudgetReleaseRows?: QueryResultRow[];
+  generateResourceInsertRows?: QueryResultRow[];
+  generateResourceJobCompletionRows?: QueryResultRow[];
+  generateResourceJobFailureRows?: QueryResultRow[];
   aiMediaAssetLifecycleMutationRows?: QueryResultRow[];
   aiMediaAssetRows?: QueryResultRow[];
   aiModelConfigPolicyRollbackCurrentRows?: QueryResultRow[];
@@ -9822,6 +9842,7 @@ function fakePostgresClient(input: {
       if (text.includes("INSERT INTO enterprise_resources")) {
         return {
           rows: input.assignmentCreationResourceInsertRows ??
+            input.generateResourceInsertRows ??
             input.templateAssignmentResourceInsertRows ?? [
             {
               id: values?.[0]
@@ -10606,11 +10627,39 @@ function fakePostgresClient(input: {
       }
 
       if (
+        text.includes("UPDATE enterprise_ai_generation_jobs") &&
+        text.includes("status = 'succeeded'") &&
+        text.includes("metadata = metadata || $8::jsonb")
+      ) {
+        return {
+          rows: input.generateResourceJobCompletionRows ?? [
+            {
+              id: values?.[0] ?? "job_worker_ai_generation_001"
+            }
+          ]
+        };
+      }
+
+      if (
+        text.includes("UPDATE enterprise_ai_generation_jobs") &&
+        text.includes("status = 'failed'") &&
+        text.includes("metadata = metadata || $4::jsonb")
+      ) {
+        return {
+          rows: input.generateResourceJobFailureRows ?? [
+            {
+              id: values?.[0] ?? "job_worker_ai_generation_001"
+            }
+          ]
+        };
+      }
+
+      if (
         text.includes("UPDATE enterprise_ai_budget_ledger") &&
         text.includes("status = 'committed'")
       ) {
         return {
-          rows: input.aiFalWebhookBudgetCommitRows ?? [
+          rows: input.generateResourceBudgetCommitRows ?? input.aiFalWebhookBudgetCommitRows ?? [
             {
               id: "budget_worker_fal_commit_001"
             }
@@ -10623,7 +10672,7 @@ function fakePostgresClient(input: {
         text.includes("status = 'released'")
       ) {
         return {
-          rows: input.aiFalWebhookBudgetReleaseRows ?? [
+          rows: input.generateResourceBudgetReleaseRows ?? input.aiFalWebhookBudgetReleaseRows ?? [
             {
               id: "budget_worker_fal_release_001"
             }
@@ -19144,6 +19193,41 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(503);
   });
 
+  it("keeps the generate-resource write model disabled in production by default", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/generate-resource", {
+        body: JSON.stringify({
+          gradeLevel: "Grade 5",
+          includeAnswerKey: true,
+          questionCount: 8,
+          resourceType: "worksheet",
+          subject: "science",
+          topic: "Water cycle"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem_generate_resource_disabled",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      env,
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "worker_generate_resource_write_model_route_disabled",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
   it("keeps the usage report read model disabled in production by default", async () => {
     const response = await apiWorker.fetch(
       new Request("https://api.digentra.example/api/enterprise/reports/usage", {
@@ -27076,6 +27160,367 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls[4]?.text).toContain("content->>'source' = 'runtime:generation'");
     expect(fakeClient.calls[4]?.values).toEqual([expectedTenantUuid, 1]);
     expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects invalid generate-resource bodies before opening PostgreSQL", async () => {
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/generate-resource", {
+        body: JSON.stringify({
+          extra: "not_allowed",
+          gradeLevel: "Grade 5",
+          includeAnswerKey: true,
+          questionCount: 8,
+          resourceType: "worksheet",
+          subject: "science",
+          topic: "Water cycle",
+          visualStyle: "clean"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem_generate_resource_invalid",
+          "X-Digentra-Session-Token": createWorkerSessionProof().token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      generateResourceWritePreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "invalid_request_body",
+      success: false
+    });
+    expect(response.status).toBe(400);
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("requires a configured Worker resource generation executor", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_generate_resource_failure_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/generate-resource", {
+        body: JSON.stringify({
+          colorMode: "low_ink",
+          detailLevel: "standard",
+          difficulty: "medium",
+          gradeLevel: "Grade 5",
+          includeAnswerKey: true,
+          questionCount: 8,
+          resourceType: "worksheet",
+          subject: "science",
+          topic: "Water cycle",
+          visualStyle: "clean"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem_generate_resource_executor_missing",
+          "X-Digentra-Request-Id": "req_generate_resource_executor_missing",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      generateResourceWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "generate_resource_model_executor_not_configured",
+      success: false
+    });
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_api_idempotency_keys"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_policy_decisions"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_ai_generation_jobs"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_ai_budget_ledger"))).toBe(true);
+    expect(sql.some((statement) =>
+      statement.includes("UPDATE enterprise_ai_generation_jobs") &&
+      statement.includes("status = 'failed'")
+    )).toBe(true);
+    expect(sql.some((statement) =>
+      statement.includes("UPDATE enterprise_ai_budget_ledger") &&
+      statement.includes("status = 'released'")
+    )).toBe(true);
+    expect(sql.some((statement) =>
+      statement.includes("UPDATE enterprise_api_idempotency_keys") &&
+      statement.includes("status = 'completed'")
+    )).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_resources"))).toBe(false);
+    expect(sql.filter((statement) => statement === "COMMIT")).toHaveLength(2);
+    expect(sql).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("persists generated resources through the Worker sync write model", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const actorUuid = legacyIdToUuid("enterprise_user", "user_admin");
+    const sessionProof = createWorkerSessionProof();
+    const now = "2026-06-26T12:00:00.000Z";
+    const fakeClient = fakePostgresClient({
+      latestAuditHashRows: [{ hash: "previous_generate_resource_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const generateResourceText = vi.fn(async () => ({
+      costCents: 12.5,
+      externalGatewayRequestId: "gateway_req_generate_resource_001",
+      externalRequestId: "gemini_req_generate_resource_001",
+      latencyMs: 1200,
+      metadata: {
+        finishReason: "stop",
+        safetyRatings: []
+      },
+      raw: generatedResourceFixture({
+        gradeLevel: "Grade 5",
+        resourceType: "worksheet",
+        subject: "science",
+        title: "Water Cycle Investigation"
+      })
+    }));
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      generateResourceText,
+      now: () => new Date(now)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/generate-resource", {
+        body: JSON.stringify({
+          colorMode: "low_ink",
+          detailLevel: "standard",
+          difficulty: "medium",
+          gradeLevel: "Grade 5",
+          includeAnswerKey: true,
+          questionCount: 8,
+          resourceType: "worksheet",
+          subject: "science",
+          topic: "Water cycle",
+          visualStyle: "clean"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem_generate_resource_success",
+          "User-Agent": "unit-generate-resource",
+          "X-Digentra-Request-Id": "req_generate_resource_success",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      generateResourceWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      resource: {
+        createdAt: string;
+        governance: Record<string, unknown>;
+        id: string;
+        input: Record<string, unknown>;
+        resourceType: string;
+        subject: string;
+        title: string;
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const idempotencyInsertCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_api_idempotency_keys")
+    );
+    const modelConfigCall = calls.find((call) =>
+      call.text.includes("FROM enterprise_ai_model_configs configs") &&
+      call.text.includes("configs.status = 'approved'")
+    );
+    const jobInsertCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_ai_generation_jobs")
+    );
+    const jobCompletionCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_ai_generation_jobs") &&
+      call.text.includes("status = 'succeeded'")
+    );
+    const budgetCommitCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_ai_budget_ledger") &&
+      call.text.includes("status = 'committed'")
+    );
+    const resourceInsertCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_resources")
+    );
+    const auditCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log") &&
+      call.values?.[5] === "resource.generated"
+    );
+    const idempotencyCompleteCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_api_idempotency_keys") &&
+      call.text.includes("status = 'completed'")
+    );
+    const generateResourceCalls = generateResourceText.mock.calls as unknown as {
+      prompt?: string;
+    }[][];
+    const generateResourceCall = generateResourceCalls[0]?.[0];
+
+    expect(response.status).toBe(200);
+    expect(body.success).toBe(true);
+    expect(body.resource).toMatchObject({
+      createdAt: now,
+      gradeLevel: "Grade 5",
+      input: {
+        colorMode: "low_ink",
+        detailLevel: "standard",
+        difficulty: "medium",
+        gradeLevel: "Grade 5",
+        includeAnswerKey: true,
+        questionCount: 8,
+        resourceType: "worksheet",
+        subject: "science",
+        topic: "Water cycle",
+        visualStyle: "clean"
+      },
+      resourceType: "worksheet",
+      subject: "science",
+      title: "Water Cycle Investigation"
+    });
+    expect(body.resource.id).toMatch(/^res_[0-9a-f-]{36}$/);
+    expect(body.resource.governance).toMatchObject({
+      modelProvider: "google",
+      riskLevel: "low",
+      status: "cleared",
+      teacherReviewRequired: true
+    });
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(generateResourceText).toHaveBeenCalledWith(expect.objectContaining({
+      credentialId: "credential_worker_ai_job_001",
+      modelId: "gemini-3.5-flash",
+      providerKey: "google",
+      requestId: "req_generate_resource_success",
+      tenantExternalKey: "tenant_northview"
+    }));
+    expect(generateResourceCall?.prompt).toContain("Water cycle");
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["teacher"],
+      "resource.generate"
+    ]);
+    expect(idempotencyInsertCall?.values?.slice(0, 4)).toEqual([
+      expectedTenantUuid,
+      actorUuid,
+      "resource.generate.sync",
+      "idem_generate_resource_success"
+    ]);
+    expect(modelConfigCall?.values).toEqual([
+      expectedTenantUuid,
+      "google",
+      "gemini-3.5-flash",
+      "text"
+    ]);
+    expect(jobInsertCall?.values?.slice(0, 4)).toEqual([
+      expectedTenantUuid,
+      actorUuid,
+      "google",
+      "gemini-3.5-flash"
+    ]);
+    expect(jobCompletionCall?.values?.slice(0, 8)).toEqual([
+      "job_worker_ai_generation_001",
+      expectedTenantUuid,
+      expect.objectContaining({
+        resourceId: body.resource.id,
+        resourceTitle: "Water Cycle Investigation",
+        status: "cleared"
+      }),
+      12.5,
+      1200,
+      "gemini_req_generate_resource_001",
+      "gateway_req_generate_resource_001",
+      expect.objectContaining({
+        generatedResourceId: body.resource.id,
+        providerMode: "sync-worker"
+      })
+    ]);
+    expect(budgetCommitCall?.values).toEqual([
+      "job_worker_ai_generation_001",
+      12.5,
+      {
+        committedAt: now,
+        resourceId: body.resource.id
+      },
+      expectedTenantUuid
+    ]);
+    expect(resourceInsertCall?.values?.slice(1, 12)).toEqual([
+      expectedTenantUuid,
+      body.resource.id,
+      actorUuid,
+      "Water Cycle Investigation",
+      "worksheet",
+      "science",
+      "Grade 5",
+      body.resource.input,
+      expect.objectContaining({
+        source: "runtime:generation"
+      }),
+      expect.objectContaining({
+        modelProvider: "google",
+        status: "cleared"
+      }),
+      now
+    ]);
+    expect(auditCall?.values?.slice(1, 13)).toEqual([
+      expectedTenantUuid,
+      expect.stringMatching(/^worker_audit_resource_generated_[a-f0-9]{32}$/),
+      actorUuid,
+      "req_generate_resource_success",
+      "resource.generated",
+      "resource",
+      body.resource.id,
+      null,
+      "unit-generate-resource",
+      expect.objectContaining({
+        aiJobId: "job_worker_ai_generation_001",
+        resourceType: "worksheet"
+      }),
+      "previous_generate_resource_hash",
+      expect.stringMatching(/^[a-f0-9]{64}$/)
+    ]);
+    expect(idempotencyCompleteCall?.values?.slice(0, 3)).toEqual([
+      "idem_worker_ai_job_001",
+      {
+        resource: body.resource,
+        success: true
+      },
+      200
+    ]);
+    expect(sql.filter((statement) => statement === "COMMIT")).toHaveLength(2);
+    expect(sql).not.toContain("ROLLBACK");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

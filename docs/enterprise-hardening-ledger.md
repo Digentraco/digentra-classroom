@@ -32,6 +32,47 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-29: Migrated `POST /api/generate-resource` into the
+  Cloudflare/Hono API Worker behind
+  `ENABLE_WORKER_GENERATE_RESOURCE_WRITE_MODEL=false`. The route is
+  production-disabled by default in every `wrangler.api.jsonc` environment,
+  refuses tenant-data Hyperdrive query caching, requires a tenant header plus
+  Hyperdrive binding, validates content type, body size, unknown fields, enums,
+  topic length/control characters, question count, and idempotency key before
+  mutation, and writes only through `env.HYPERDRIVE.connectionString`. Worker
+  model selection is non-secret env config only (`WORKER_GENERATE_RESOURCE_TEXT_PROVIDER=google`,
+  `WORKER_GENERATE_RESOURCE_TEXT_MODEL=gemini-3.5-flash`); raw Gemini/OpenAI
+  API keys remain forbidden in Wrangler vars.
+
+  The Worker path validates the presented PostgreSQL session authority, checks
+  `resource.generate`, claims `enterprise_api_idempotency_keys`, records AI
+  preflight `enterprise_policy_decisions` and sealed audit evidence, resolves
+  approved `enterprise_ai_model_configs` plus active
+  `enterprise_ai_provider_credentials`, reserves budget in
+  `enterprise_ai_budget_ledger`, inserts the `enterprise_ai_generation_jobs`
+  row, runs the injected Worker model executor outside the DB transaction, then
+  commits job success, budget commit, generated `enterprise_resources`
+  persistence, sealed `resource.generated` audit evidence, and idempotency
+  completion in a second transaction. Missing executor or model/parse failures
+  mark the job failed, release reserved budget, complete the idempotency record
+  with the error response, and do not insert a resource. The client
+  `generateResource` call now sends a per-request `Idempotency-Key`, and the
+  runtime normalization bug that referenced `raw` instead of `input.raw` was
+  fixed under Worker tests. Route inventory after this slice: Express API 141
+  total (`GET` 44, write 97); Worker/Hono declarations 145 total; Worker
+  effective routes 148 total; Express-equivalent routes moved 141 total (`GET`
+  44, write 97); Express remaining 0 write routes. This closes the local
+  Express-to-Worker route inventory gap, but production traffic promotion still
+  needs protected live Worker/Hyperdrive/session-authority evidence before the
+  route can be enabled. Verification before docs logging: full `npm test`
+  passed 398 files and 3342 tests; `npm test --
+  cloudflare/api-worker.test.ts` passed 886/886; `npm test --
+  src/features/resource-generation/resourceApi.test.ts` passed 4/4; `npm run
+  verify:cloudflare-api-worker -- --json` passed 7/7 and reported
+  `missingWrites: 0`; `npm run typecheck` passed; `npm run lint --
+  --max-warnings=0` passed; `npm audit --audit-level=moderate` reported 0
+  vulnerabilities; and `git diff --check` passed.
+
 - 2026-06-29: Migrated `POST /api/enterprise/renewal/readiness-hardening`
   into the Cloudflare/Hono API Worker behind
   `ENABLE_WORKER_RENEWAL_READINESS_HARDENING_WRITE_MODEL=false`. The route is
