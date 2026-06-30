@@ -32,6 +32,25 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Closed the Access Control UI verifier's source-token gap in code.
+  `scripts/verify/enterprise-access-control-ui-contract.mjs` now keeps source
+  checks only for release wiring/docs and requires executable browser evidence
+  from `npm run test:e2e:enterprise-ui` before `verify:enterprise-access-control-ui`
+  can pass. The verifier reads
+  `work/e2e/enterprise-ui-read-model-smoke-report.json` and fails unless the
+  desktop Access Control result proves clean audit-log/snapshot API hydration,
+  expected review/security text assertions, the expected 1440x1100 viewport,
+  non-empty screenshot output, and no console or response issues. The E2E smoke
+  report now records `textAssertions` and `viewport` for each page result, and
+  `server/enterprise/enterpriseAccessControlUiContract.test.ts` proves complete
+  behavior evidence is accepted while missing text or screenshot evidence is
+  rejected. Verification before docs logging: focused Access Control contract
+  tests passed 3/3; `npm run verify:enterprise-access-control-ui` passed 6/6
+  after sandbox listen EPERM was rerun with the approved command prefix;
+  `npm run typecheck`, `npm run lint`, and `git diff --check` passed. No local
+  or remote PostgreSQL command and no Cloudflare remote resource was run for
+  this slice. Code commit: `5a460bd`.
+
 - 2026-06-30: Closed the AI worker verifier's remaining source-token gate in
   code. `scripts/verify/enterprise-ai-worker-contract.mjs` now exports the
   AI worker behavior-test file plan plus an injectable evaluator instead of
