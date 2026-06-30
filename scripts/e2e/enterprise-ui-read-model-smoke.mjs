@@ -74,6 +74,7 @@ const expectedAccessControlEndpoints = [
 ];
 const expectedDistrictLaunchEndpoints = [
   "/api/enterprise/district-launch-console",
+  "/api/enterprise/launch-work-orders/launch_work_order_review_triage_001",
   "/api/enterprise/snapshot"
 ];
 const expectedComplianceEndpoints = [
@@ -345,6 +346,49 @@ async function validateRosterManagementImportProof(page) {
   return {
     actions: ["Validate roster import dry run", "Apply roster import"],
     proofAssertions: [...new Set([...dryRunProofAssertions, ...applyProofAssertions])]
+  };
+}
+
+async function validateDistrictLaunchActionEvidence(page) {
+  const visibleActions = await Promise.all([
+    visibleButtonByAccessibleName(page, /Previous launch work orders page/i, "Previous launch work orders page"),
+    visibleButtonByAccessibleName(page, /Next launch work orders page/i, "Next launch work orders page"),
+    visibleButtonByAccessibleName(
+      page,
+      /Start Triage overdue curriculum launch reviews/i,
+      "Start Triage overdue curriculum launch reviews"
+    ),
+    visibleButtonByAccessibleName(
+      page,
+      /Block Triage overdue curriculum launch reviews/i,
+      "Block Triage overdue curriculum launch reviews"
+    ),
+    visibleButtonByAccessibleName(
+      page,
+      /Complete Triage overdue curriculum launch reviews/i,
+      "Complete Triage overdue curriculum launch reviews"
+    )
+  ]);
+  const proofAssertions = [
+    "Start recorded for launch work order.",
+    "Launch Work Orders",
+    "Owner-tracked rollout work",
+    "Triage overdue curriculum launch reviews"
+  ];
+
+  await clickButtonByAccessibleName(page, /Start Triage overdue curriculum launch reviews/i);
+  await waitForBodyText(page, proofAssertions, 20_000);
+
+  return {
+    actions: [
+      "Previous launch work orders page",
+      "Next launch work orders page",
+      "Start Triage overdue curriculum launch reviews",
+      "Block Triage overdue curriculum launch reviews",
+      "Complete Triage overdue curriculum launch reviews"
+    ],
+    proofAssertions,
+    visibleActions
   };
 }
 
@@ -820,6 +864,7 @@ async function main() {
       },
       {
         expectedEndpoints: expectedDistrictLaunchEndpoints,
+        interactions: validateDistrictLaunchActionEvidence,
         name: "desktop-district-launch",
         screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-district-launch-desktop.png"),
         textAssertions: [

@@ -355,6 +355,7 @@ export function DistrictLaunchConsoleScreen() {
               <View style={styles.queuePager}>
                 <PrimaryButton
                   label="Previous"
+                  accessibilityLabel="Previous launch work orders page"
                   variant="secondary"
                   disabled={safeWorkOrderPage <= 1}
                   onPress={() => setWorkOrderPage(Math.max(1, safeWorkOrderPage - 1))}
@@ -365,6 +366,7 @@ export function DistrictLaunchConsoleScreen() {
                 </Text>
                 <PrimaryButton
                   label="Next"
+                  accessibilityLabel="Next launch work orders page"
                   variant="secondary"
                   disabled={safeWorkOrderPage >= workOrderTotalPages}
                   onPress={() => setWorkOrderPage(Math.min(workOrderTotalPages, safeWorkOrderPage + 1))}
@@ -398,6 +400,7 @@ export function DistrictLaunchConsoleScreen() {
                       {workOrder.status !== "in_progress" && workOrder.status !== "completed" ? (
                         <PrimaryButton
                           label="Start"
+                          accessibilityLabel={`Start ${workOrder.title}`}
                           variant="secondary"
                           disabled={isSaving}
                           onPress={() =>
@@ -409,6 +412,7 @@ export function DistrictLaunchConsoleScreen() {
                       {workOrder.status !== "blocked" && workOrder.status !== "completed" ? (
                         <PrimaryButton
                           label="Block"
+                          accessibilityLabel={`Block ${workOrder.title}`}
                           variant="danger"
                           disabled={isSaving}
                           onPress={() =>
@@ -420,6 +424,7 @@ export function DistrictLaunchConsoleScreen() {
                       {workOrder.status !== "completed" ? (
                         <PrimaryButton
                           label="Complete"
+                          accessibilityLabel={`Complete ${workOrder.title}`}
                           variant="secondary"
                           disabled={isSaving}
                           onPress={() =>

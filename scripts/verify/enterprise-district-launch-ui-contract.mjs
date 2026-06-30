@@ -1,57 +1,57 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  assertEnterpriseUiSmokeBehaviorEvidence,
+  buildEnterpriseUiSmokeScreenshotPathSet,
+  enterpriseUiReadModelSmokeReportPath,
+  findEnterpriseUiSmokeResult,
+  observedEnterpriseUiSmokeResult,
+  readEnterpriseUiSmokeReport,
+  validateEnterpriseUiSmokeBehaviorEvidence
+} from "./enterprise-ui-smoke-behavior-evidence.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-district-launch-ui-report.json");
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
 
-const sourceContracts = [
-  {
-    file: "src/screens/DistrictLaunchConsoleScreen.tsx",
-    title: "District Launch UI handles long queues and retryable network failures",
-    checks: [
-      {
-        name: "district-launch-work-order-pagination",
-        tokens: [
-          "workOrderFilters",
-          "workOrderPageSize",
-          "filteredWorkOrders",
-          "visibleWorkOrders",
-          "workOrderQueueStatus",
-          "Previous",
-          "Next",
-          "No launch work orders match this queue filter."
-        ]
-      },
-      {
-        name: "district-launch-retryable-network-state",
-        tokens: [
-          "Retry Last Action",
-          "failedAction",
-          "runLaunchMutation",
-          "Refresh district launch console",
-          "accessibilityLiveRegion={visibleError ? \"assertive\" : \"polite\"}",
-          "accessibilityRole={visibleError ? \"alert\" : \"summary\"}"
-        ]
-      }
-    ]
-  },
-  {
-    file: "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
-    title: "Enterprise UI E2E captures District Launch queue screenshot evidence",
-    checks: [
-      {
-        name: "district-launch-e2e-screenshot-case",
-        tokens: [
-          "expectedDistrictLaunchEndpoints",
-          "desktop-district-launch",
-          "enterprise-ui-read-model-district-launch-desktop.png",
-          "/district-launch?qa=enterprise-ui-read-model-smoke",
-          "Owner-tracked rollout work"
-        ]
-      }
-    ]
-  },
+const districtLaunchBehaviorEvidence = {
+  expectedEndpoints: [
+    "/api/enterprise/district-launch-console",
+    "/api/enterprise/launch-work-orders/launch_work_order_review_triage_001",
+    "/api/enterprise/snapshot"
+  ],
+  interactionActions: [
+    "Previous launch work orders page",
+    "Next launch work orders page",
+    "Start Triage overdue curriculum launch reviews",
+    "Block Triage overdue curriculum launch reviews",
+    "Complete Triage overdue curriculum launch reviews"
+  ],
+  interactionProofAssertions: [
+    "Start recorded for launch work order.",
+    "Launch Work Orders",
+    "Owner-tracked rollout work",
+    "Triage overdue curriculum launch reviews"
+  ],
+  minTextLength: 1200,
+  name: "desktop-district-launch",
+  screenshotFileName: "enterprise-ui-read-model-district-launch-desktop.png",
+  textAssertions: [
+    "District Launch Console",
+    "Launch Work Orders",
+    "Owner-tracked rollout work",
+    "Active",
+    "Previous",
+    "Next"
+  ],
+  title: "Enterprise District Launch UI",
+  violationPrefix: "district_launch_ui",
+  viewport: { height: 1100, width: 1440 }
+};
+
+const wiringContracts = [
   {
     file: "scripts/verify/enterprise-production-readiness.mjs",
     title: "Production readiness runs District Launch UI contract",
@@ -91,6 +91,14 @@ const packageScripts = new Map([
 
 function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
+}
+
+export function validateDistrictLaunchUiBehaviorEvidence(report, options = {}) {
+  return validateEnterpriseUiSmokeBehaviorEvidence(report, districtLaunchBehaviorEvidence, options);
+}
+
+export function assertDistrictLaunchUiBehaviorEvidence(report, options = {}) {
+  assertEnterpriseUiSmokeBehaviorEvidence(report, districtLaunchBehaviorEvidence, options);
 }
 
 function pushResult(results, name, title, passed, details = {}) {
@@ -160,8 +168,38 @@ async function main() {
 
   const results = [];
   const districtLaunchUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
+  const districtLaunchResult = findEnterpriseUiSmokeResult(
+    readModelSmokeReport,
+    districtLaunchBehaviorEvidence
+  );
+  const screenshotPaths = await buildEnterpriseUiSmokeScreenshotPathSet(
+    readModelSmokeReport,
+    districtLaunchBehaviorEvidence
+  );
+  const behaviorViolations = validateDistrictLaunchUiBehaviorEvidence(readModelSmokeReport, {
+    screenshotExists: (screenshotPath) => screenshotPaths.has(path.resolve(screenshotPath))
+  });
 
-  for (const contract of sourceContracts) {
+  pushResult(
+    results,
+    "district-launch-ui-runtime-behavior-evidence",
+    "District Launch UI verifier validates runtime browser evidence for queue pagination controls, launch work-order mutation proof, endpoint hydration, viewport, and screenshot output",
+    districtLaunchUiReadModelSmokeRun.exitCode === 0 &&
+      !districtLaunchUiReadModelSmokeRun.signal &&
+      !districtLaunchUiReadModelSmokeRun.error &&
+      behaviorViolations.length === 0,
+    {
+      ...districtLaunchUiReadModelSmokeRun,
+      behaviorEvidence: districtLaunchBehaviorEvidence,
+      behaviorReportPath: readModelSmokeReportPath,
+      behaviorViolations,
+      observedDistrictLaunchResult: observedEnterpriseUiSmokeResult(districtLaunchResult),
+      requiredScript: "test:e2e:enterprise-ui"
+    }
+  );
+
+  for (const contract of wiringContracts) {
     const absolutePath = path.join(rootDir, contract.file);
     const contents = await readText(absolutePath);
 
@@ -249,7 +287,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.stack ?? error.message);
-  process.exit(1);
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error.stack ?? error.message);
+    process.exit(1);
+  });
+}
