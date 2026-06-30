@@ -15557,3 +15557,25 @@ context compaction.
   Remaining frontend closure is deployed runtime E2E/current-env artifact
   evidence for pre-SSO blocked UI and post-session tenant rendering with the
   real Clerk/session authority environment.
+
+- 2026-06-30: Generalized Worker operational read auth/quota coverage in
+  `a50d968`. Progress analytics, student assignments, template lineage,
+  service health, continuity, support SLA, accessibility, legal/privacy, audit
+  log, audit integrity, procurement readiness, SSO readiness, IdP directory
+  readiness, trust evidence, LMS sync queue, launch work-order queue,
+  enterprise incident queue, and review task queue now call the shared
+  PostgreSQL session authority plus app-level route quota helper after tenant
+  RLS setup and before protected tenant read SQL. Student assignment reads keep
+  their two-permission access model through `authorizeWorkerSessionForAnyRoute`
+  while still validating `enterprise_sessions.token_hash`, token
+  audience/tenant/session authority, RBAC, and tenant+actor quota. A new
+  service-health negative test proves exhausted quota returns `429
+  worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, closes the client,
+  and never reaches `record_type = 'service_health_check'` SQL. The Cloudflare
+  API Worker verifier now fails if any listed operational read helper omits the
+  shared route auth/quota helper. Verification before ledger logging: focused
+  service-health rate-limit test passed 1/1, full `cloudflare/api-worker.test.ts`
+  passed 915/915, `npm run verify:cloudflare-api-worker` passed 8/8,
+  `npm run typecheck`, `npm run lint`, and `git diff --check` passed. No local
+  or remote PostgreSQL database, Cloudflare remote resource, or Clerk resource
+  was touched.

@@ -9,6 +9,27 @@ Recent completed slice:
 
 - Current Order 6 slice
   - Generalized the Worker app-level PostgreSQL quota/auth helper across the
+    operational, audit, readiness, queue, and lineage read helper family in
+    `a50d968`: progress analytics, student assignments, template lineage,
+    service health, continuity, support SLA, accessibility, legal/privacy,
+    audit log, audit integrity, procurement readiness, SSO readiness, IdP
+    directory readiness, trust evidence, LMS sync queue, launch work-order
+    queue, enterprise incident queue, and review task queue now share
+    `authorizeWorkerSessionForRoute` or the equivalent
+    `authorizeWorkerSessionForAnyRoute` after PostgreSQL tenant RLS setup and
+    before tenant-scoped read SQL.
+  - Added a service-health negative test for
+    `GET /api/enterprise/service-health` proving exhausted PostgreSQL route
+    quota returns `429 worker_rate_limit_exceeded`, rolls back, skips `COMMIT`,
+    closes the client, and never reaches `record_type = 'service_health_check'`
+    SQL. The Cloudflare API Worker verifier now extracts the operational read
+    helper family and fails unless each helper calls the shared route
+    authorization/quota helper.
+  - Verified with focused service-health rate-limit test 1/1, full
+    `cloudflare/api-worker.test.ts` 915/915,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across the
     risk remediation plan write helper in `eff662a`: this helper now shares
     `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup and
     before tenant-profile locks, risk-register reads, active notification
