@@ -159,6 +159,15 @@ Recent completed slice:
     Audit Activity JSON export creation, renewal evidence export creation, POST
     hydration for `/api/enterprise/reports/exports`, and runtime success proof
     text.
+  - Converted `verify:enterprise-billing-ui` away from Billing screen-token and
+    E2E-script string evidence. The verifier now shares the enterprise UI smoke
+    behavior helper, runs `npm run test:e2e:enterprise-ui`, consumes
+    `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails unless the
+    desktop Billing browser run proves snapshot plus billing-plan PATCH
+    hydration, contract/capacity/limit-event text assertions, viewport,
+    screenshot output, clean console/network behavior, accessible plan/status
+    controls, billing owner/renewal/teacher-seat/student-seat fields, billing
+    plan save action, and runtime success proof text.
   - Verified with focused HTTP security headers tests and
     `npm run verify:enterprise-http-security-headers`, plus
     `npm run verify:cloudflare-api-worker`,
@@ -175,6 +184,8 @@ Recent completed slice:
     `npm run verify:enterprise-data-governance-ui`,
     the focused Reports UI contract test,
     `npm run verify:enterprise-reports-ui`,
+    the focused Billing UI contract test,
+    `npm run verify:enterprise-billing-ui`,
     `npm run typecheck`, `npm run lint`, and wrapper-backed
     `node scripts/dev/run-with-env-file.mjs -- npm run verify:enterprise-database-completion`.
 
@@ -360,9 +371,12 @@ Primary launch blockers:
   creation, form accessibility, POST endpoint hydration, viewport, and
   screenshot output in `2a962f0`; Reports UI now has verifier-enforced browser
   action evidence for Audit Activity export, renewal evidence export, POST
-  report-export hydration, viewport, and screenshot output in `96058bc`.
+  report-export hydration, viewport, and screenshot output in `96058bc`;
+  Billing UI now has verifier-enforced browser action evidence for plan/status
+  selection, billing field accessibility, billing-plan PATCH hydration, save
+  proof text, viewport, and screenshot output in `21538a3`.
 - Remaining UI verifiers outside Access Control, Security Settings, Roster
-  Management, Assignment Management, Data Governance, and Reports still contain
+  Management, Assignment Management, Data Governance, Reports, and Billing still contain
   source/static pieces that need runtime redaction/interaction evidence.
 - Static wiring evidence must be labeled separately from promotion-critical
   current-env/live evidence.

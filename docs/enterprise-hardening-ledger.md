@@ -14309,3 +14309,20 @@ context compaction.
   Cloudflare/live-edge evidence, Worker/Express production retirement, Worker
   auth-negative/rate-limit proof, Clerk live issuer/JWKS/session-exchange
   evidence, and frontend/mobile runtime/store evidence as launch-order gates.
+
+- 2026-06-30: Promoted Billing UI verification from screen-token/source evidence
+  to runtime browser action evidence in `21538a3`. `verify:enterprise-billing-ui`
+  now runs the real enterprise UI smoke, reads
+  `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails closed unless
+  the desktop Billing result proves clean snapshot plus
+  `/api/enterprise/billing/plan` PATCH hydration, required Billing/contract/
+  capacity/limit-event text, expected viewport, non-empty screenshot output,
+  clean console/network behavior, accessible plan/status controls, accessible
+  billing owner/renewal/teacher-seat/student-seat fields, billing-plan save
+  action evidence, runtime success proof text, and non-trivial page text length.
+  Verification before ledger logging: focused Billing, Reports, and Data
+  Governance UI contract tests passed 18/18; `npm run
+  verify:enterprise-billing-ui`, `npm run verify:enterprise-reports-ui`, `npm
+  run verify:enterprise-data-governance-ui`, `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL database
+  and no Cloudflare remote resource was touched.
