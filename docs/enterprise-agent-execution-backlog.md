@@ -9,6 +9,25 @@ Recent completed slice:
 
 - Current Order 6 slice
   - Generalized the Worker app-level PostgreSQL quota/auth helper across the
+    data-governance and report export write family in `040570f`: data retention
+    runs, data exports, report exports, data-subject request creation/status, and
+    data-governance readiness hardening now share
+    `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup and
+    before privacy scope checks, export/report operational writes, subject
+    request writes, readiness hardening, or audit SQL.
+  - Added a data-export negative test for
+    `POST /api/enterprise/data-governance/exports` proving exhausted PostgreSQL
+    route quota returns `429 worker_rate_limit_exceeded`, rolls back, skips
+    `COMMIT`, and never reaches data-export scope SQL,
+    `enterprise_operational_records`, or `enterprise_audit_log`. The Cloudflare
+    API Worker verifier now extracts the selected data-governance/report export
+    helper bodies and fails unless each calls the shared route
+    authorization/quota helper.
+  - Verified with focused data export tests 9/9, full
+    `cloudflare/api-worker.test.ts` 898/898,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across the
     identity and access-control write family in `65caaa4`: invitation create
     and revoke, teacher-seat creation, classroom creation, student creation,
     access-review create/complete/hardening, user role updates, user
@@ -137,9 +156,10 @@ Recent completed slice:
     and no Cloudflare remote resource was run for this slice.
   - Order 6 remains in progress: the same auth-negative/quota proof must still
     be covered across the remaining non-template, non-assignment,
-    non-identity/access non-AI Worker write and other route classes, then backed
-    by live Clerk issuer/JWKS/audience/session exchange plus PostgreSQL
-    `enterprise_sessions` authority evidence.
+    non-identity/access, non-data-governance/report-export non-AI Worker write
+    and other route classes, then backed by live Clerk
+    issuer/JWKS/audience/session exchange plus PostgreSQL `enterprise_sessions`
+    authority evidence.
 
 - Current Order 12 slice
   - Converted `verify:enterprise-admin-command-center-ui` away from Admin

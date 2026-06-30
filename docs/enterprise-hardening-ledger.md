@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across the
+  data-governance and report export write helper family. Commit `040570f` moves
+  data retention runs, data export creation, report export creation,
+  data-subject request creation/status updates, and data-governance readiness
+  hardening to `authorizeWorkerSessionForRoute`, centralizing required
+  session-proof presence, PostgreSQL `enterprise_sessions.token_hash`
+  authority, token payload/audience/tenant matching, RBAC checks, and
+  PostgreSQL tenant+actor route quota enforcement before privacy scope checks,
+  export/report operational writes, data-subject request writes, readiness
+  hardening, or audit SQL. A new negative behavior test proves exhausted quota
+  on `POST /api/enterprise/data-governance/exports` returns `429
+  worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and never reaches
+  data-export scope SQL, `enterprise_operational_records`, or
+  `enterprise_audit_log`. The Cloudflare API Worker verifier now extracts the
+  selected data-governance/report export helper bodies and fails if the shared
+  auth/quota helper is missing. Verification before ledger logging: focused
+  data export tests passed 9/9; full `cloudflare/api-worker.test.ts` passed
+  898/898; `npm run verify:cloudflare-api-worker` passed 8/8; `npm run
+  typecheck`, `npm run lint`, and `git diff --check` passed. No local or remote
+  PostgreSQL command and no Cloudflare remote resource was touched. Order 6
+  remains open for remaining non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export non-AI Worker write and other route classes
+  plus live Clerk issuer/JWKS/audience, session-exchange, and PostgreSQL
+  `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker identity/access write route quota coverage docs
   update in `6e263cf`. The execution backlog and current-state audit now
   record `65caaa4` as the generalized identity/access write helper slice:
