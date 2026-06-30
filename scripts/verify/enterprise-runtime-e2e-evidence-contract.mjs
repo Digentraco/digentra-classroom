@@ -42,7 +42,9 @@ export const requiredObservedFlows = [
   "postgres-mutation-write",
   "postgres-read-model-refresh",
   "outbox-webhook-dispatch",
-  "mobile-sso-handoff"
+  "mobile-sso-handoff",
+  "frontend-auth-gate-pre-sso",
+  "frontend-auth-gate-post-hydration"
 ];
 
 const requiredObservedFlowAssertions = [
@@ -62,6 +64,25 @@ const allowedObservedFlowAuthorities = [
   "signed-session",
   "worker-outbox"
 ];
+
+const requiredObservedFlowSpecificContracts = new Map([
+  [
+    "frontend-auth-gate-pre-sso",
+    {
+      assertions: ["frontend-auth-required-before-sso"],
+      authorities: ["cloudflare-edge", "idp-jwks"],
+      observedCounts: ["blockedUnauthenticatedRequests"]
+    }
+  ],
+  [
+    "frontend-auth-gate-post-hydration",
+    {
+      assertions: ["frontend-session-hydrated-after-idp"],
+      authorities: ["signed-session", "postgres-authority"],
+      observedCounts: ["hydratedSessions"]
+    }
+  ]
+]);
 
 const requiredSourceReports = [
   "work/enterprise-production-readiness-report.json",
@@ -122,6 +143,8 @@ const requiredStaticTokens = [
       "api-ready-health",
       "postgres-mutation-write",
       "mobile-sso-handoff",
+      "frontend-auth-gate-pre-sso",
+      "frontend-auth-gate-post-hydration",
       "raw screenshots, videos, browser storage, cookies, headers, or API responses are never embedded"
     ]
   },
@@ -452,6 +475,17 @@ export function validateRuntimeE2eEvidenceManifest(manifest, options = {}) {
         (authority) => !allowedObservedFlowAuthorities.includes(authority)
       );
       const evidenceArtifacts = evidenceArtifactsFor(flow);
+      const observedCounts = isRecord(flow?.observedCounts) ? flow.observedCounts : {};
+      const specificContract = requiredObservedFlowSpecificContracts.get(flow?.name);
+      const missingSpecificAssertions =
+        specificContract?.assertions?.filter((assertion) => !assertions.includes(assertion)) ?? [];
+      const missingSpecificAuthorities =
+        specificContract?.authorities?.filter((authority) => !authorities.includes(authority)) ??
+        [];
+      const missingSpecificObservedCounts =
+        specificContract?.observedCounts?.filter(
+          (key) => !Number.isInteger(observedCounts[key]) || observedCounts[key] <= 0
+        ) ?? [];
       const invalidArtifacts = evidenceArtifacts.filter(
         (artifact) =>
           !isRecord(artifact) ||
@@ -459,7 +493,6 @@ export function validateRuntimeE2eEvidenceManifest(manifest, options = {}) {
           !hasSha256(artifact.sha256) ||
           !["json-report", "trace", "screenshot", "video"].includes(artifact.kind)
       );
-      const observedCounts = isRecord(flow?.observedCounts) ? flow.observedCounts : {};
       const hasPositiveObservation = Object.values(observedCounts).some(
         (value) => Number.isInteger(value) && value > 0
       );
@@ -468,11 +501,20 @@ export function validateRuntimeE2eEvidenceManifest(manifest, options = {}) {
         flow?.status === "passed" ? undefined : "status",
         timestampIsFresh(flow?.completedAt, now) ? undefined : "completedAt",
         authorities.length > 0 && invalidAuthorities.length === 0 ? undefined : "authorities",
+        missingSpecificAuthorities.length === 0
+          ? undefined
+          : `authorities:${missingSpecificAuthorities.join(",")}`,
         hasPositiveObservation ? undefined : "observedCounts",
+        missingSpecificObservedCounts.length === 0
+          ? undefined
+          : `observedCounts:${missingSpecificObservedCounts.join(",")}`,
         evidenceArtifacts.length > 0 && invalidArtifacts.length === 0
           ? undefined
           : "evidenceArtifacts",
-        missingAssertions.length === 0 ? undefined : `assertions:${missingAssertions.join(",")}`
+        missingAssertions.length === 0 ? undefined : `assertions:${missingAssertions.join(",")}`,
+        missingSpecificAssertions.length === 0
+          ? undefined
+          : `assertions:${missingSpecificAssertions.join(",")}`
       ].filter(Boolean);
 
       return invalid.length

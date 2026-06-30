@@ -39,6 +39,21 @@ const observedFlowAssertions = [
   "artifact-digest"
 ];
 
+const observedFlowSpecificAssertions: Record<string, string[]> = {
+  "frontend-auth-gate-post-hydration": ["frontend-session-hydrated-after-idp"],
+  "frontend-auth-gate-pre-sso": ["frontend-auth-required-before-sso"]
+};
+
+const observedFlowSpecificAuthorities: Record<string, string[]> = {
+  "frontend-auth-gate-post-hydration": ["signed-session", "postgres-authority"],
+  "frontend-auth-gate-pre-sso": ["cloudflare-edge", "idp-jwks"]
+};
+
+const observedFlowSpecificCounts: Record<string, Record<string, number>> = {
+  "frontend-auth-gate-post-hydration": { hydratedSessions: 2 },
+  "frontend-auth-gate-pre-sso": { blockedUnauthenticatedRequests: 3 }
+};
+
 function digest(seed: string) {
   return `sha256:${seed.repeat(64).slice(0, 64)}`;
 }
@@ -59,8 +74,8 @@ function validRuntimeE2eEvidence(now = new Date().toISOString()) {
     capturedAt: now,
     environment: "cloudflare-production",
     observedFlows: requiredObservedFlows.map((name, index) => ({
-      assertions: observedFlowAssertions,
-      authorities: [
+      assertions: [...observedFlowAssertions, ...(observedFlowSpecificAssertions[name] ?? [])],
+      authorities: observedFlowSpecificAuthorities[name] ?? [
         index % 3 === 0
           ? "signed-session"
           : index % 3 === 1
@@ -79,7 +94,8 @@ function validRuntimeE2eEvidence(now = new Date().toISOString()) {
       observedCounts: {
         apiRequests: index + 1,
         databaseWrites: name === "postgres-mutation-write" ? 1 : 0,
-        providerJobs: name.includes("ai-") ? 1 : 0
+        providerJobs: name.includes("ai-") ? 1 : 0,
+        ...(observedFlowSpecificCounts[name] ?? {})
       },
       status: "passed"
     })),
@@ -222,7 +238,7 @@ describe("enterprise runtime E2E evidence contract", () => {
     ).rejects.toThrow("runtime_e2e_artifact_digest_mismatch");
   });
 
-  it("rejects missing observed API, SSO, AI, DB mutation, outbox, and mobile handoff flows", () => {
+  it("rejects missing observed API, SSO, AI, DB mutation, outbox, mobile, and auth-gate flows", () => {
     const now = "2026-06-20T12:00:00.000Z";
     const invalid = JSON.parse(JSON.stringify(validRuntimeE2eEvidence(now)));
 
@@ -272,6 +288,56 @@ describe("enterprise runtime E2E evidence contract", () => {
       expect.arrayContaining([
         expect.objectContaining({
           reason: "raw-runtime-evidence-key"
+        })
+      ])
+    );
+  });
+
+  it("rejects frontend auth-gate observed flows without pre-SSO denial and post-hydration proof", () => {
+    const now = "2026-06-20T12:00:00.000Z";
+    const invalid = JSON.parse(JSON.stringify(validRuntimeE2eEvidence(now)));
+
+    invalid.observedFlows = invalid.observedFlows.filter(
+      (flow: { name: string }) => flow.name !== "frontend-auth-gate-pre-sso"
+    );
+
+    const postHydrationFlow = invalid.observedFlows.find(
+      (flow: { name: string }) => flow.name === "frontend-auth-gate-post-hydration"
+    );
+    postHydrationFlow.assertions = postHydrationFlow.assertions.filter(
+      (assertion: string) => assertion !== "frontend-session-hydrated-after-idp"
+    );
+    postHydrationFlow.authorities = ["signed-session"];
+    postHydrationFlow.observedCounts = {
+      apiRequests: 1,
+      hydratedSessions: 0
+    };
+
+    const validation = validateRuntimeE2eEvidenceManifest(invalid, { now });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.requiredObservedFlows).toEqual(
+      expect.arrayContaining([
+        "frontend-auth-gate-pre-sso",
+        "frontend-auth-gate-post-hydration"
+      ])
+    );
+    expect(validation.missingObservedFlows).toEqual(["frontend-auth-gate-pre-sso"]);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "runtime_e2e_observed_flow_coverage_missing",
+        "runtime_e2e_observed_flow_evidence_invalid"
+      ])
+    );
+    expect(validation.invalidObservedFlows).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          invalid: expect.arrayContaining([
+            "authorities:postgres-authority",
+            "observedCounts:hydratedSessions",
+            "assertions:frontend-session-hydrated-after-idp"
+          ]),
+          name: "frontend-auth-gate-post-hydration"
         })
       ])
     );
