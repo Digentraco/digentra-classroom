@@ -8,6 +8,26 @@ status and commit the change.
 Recent completed slice:
 
 - Current Order 6 slice
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across launch
+    readiness, launch approval, adoption readiness, renewal readiness, and
+    policy readiness hardening helpers in `f3b0bb2`: these helpers now share
+    `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup and
+    before readiness checklist locks, approval/task reads, billing activation
+    writes, adoption/renewal child writes, policy-remediation work-order writes,
+    operational records, or sealed audit SQL.
+  - Added a launch readiness hardening negative test for `POST
+    /api/enterprise/implementation/launch-readiness-hardening` proving
+    exhausted PostgreSQL route quota returns `429 worker_rate_limit_exceeded`,
+    rolls back, skips `COMMIT`, opens no snapshot response client, and never
+    reaches implementation checklist SQL, pending approval SQL, tenant billing
+    update, `enterprise_operational_records`, or `enterprise_audit_log`. The
+    Cloudflare API Worker verifier now extracts the readiness hardening helper
+    bodies and fails unless each calls the shared route authorization/quota
+    helper.
+  - Verified with focused launch readiness hardening tests 4/4, full
+    `cloudflare/api-worker.test.ts` 907/907,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
   - Generalized the Worker app-level PostgreSQL quota/auth helper across tenant
     health review, customer success milestone update, and compliance policy
     update helpers in `772f9fc`: these helpers now share
@@ -309,8 +329,9 @@ Recent completed slice:
     non-identity/access, non-data-governance/report-export,
     non-approval/session-policy-exception, non-incident, non-policy-violation,
     non-launch-work-order, non-roster-operations, non-idp-directory,
-    non-session-lifecycle, non-tenant-customer-compliance non-AI Worker write
-    and other route classes, then backed by live Clerk
+    non-session-lifecycle, non-tenant-customer-compliance,
+    non-readiness-hardening non-AI Worker write and other route classes, then
+    backed by live Clerk
     issuer/JWKS/audience/session exchange plus PostgreSQL `enterprise_sessions`
     authority evidence.
 
