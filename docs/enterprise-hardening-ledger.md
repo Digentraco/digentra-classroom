@@ -32,6 +32,29 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Closed the Assignment Management UI verifier's source-token and
+  weak E2E evidence gap in code. `scripts/verify/enterprise-assignment-management-ui-contract.mjs`
+  now keeps source checks only for release wiring/docs and requires executable
+  browser evidence from `npm run test:e2e:enterprise-ui` before
+  `verify:enterprise-assignment-management-ui` can pass. The Assignment
+  read-model smoke now records `interactionEvidence.visibleActions` after
+  proving accessible controls for reviewing submissions, retrying LMS sync,
+  attaching rubrics, syncing assignments to LMS, and closing assignments. The
+  verifier fails closed unless the desktop Assignment browser result proves
+  LMS sync/snapshot API hydration, assignment/review/LMS/rubric text assertions,
+  the expected 1440x1300 viewport, non-empty screenshot output, no console or
+  response issues, and all required accessible action evidence. Verification
+  before docs logging: focused Assignment plus Roster plus Access Control plus
+  Security Settings UI contract tests passed 15/15;
+  `npm run verify:enterprise-assignment-management-ui` passed 6/6 after sandbox
+  listen permission was approved with a saved command prefix;
+  `npm run verify:enterprise-roster-management-ui` passed 6/6;
+  `npm run verify:enterprise-access-control-ui` passed 6/6;
+  `npm run verify:enterprise-security-settings-ui` passed 6/6;
+  `npm run typecheck`, `npm run lint`, and `git diff --check` passed. No local
+  or remote PostgreSQL command and no Cloudflare remote resource was run for
+  this slice. Code commit: `5b42e9a`.
+
 - 2026-06-30: Logged the Roster Management UI behavior evidence docs update in
   `9ebb3ed`. The five-agent current-state audit and execution backlog now record
   `9c59f78` as the interaction-proof Roster Management UI verifier hardening:

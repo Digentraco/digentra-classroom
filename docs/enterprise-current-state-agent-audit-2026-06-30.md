@@ -31,7 +31,7 @@ not ready.
 | 2 | Sagan | Cloudflare/Infrastructure/SecOps | Red, external evidence blocked | Execute the protected Cloudflare deployment/live-edge evidence path with real environment variables and inspect artifacts for secret-free version/route/status proof. |
 | 3 | Fermat | Backend/API/Auth/AI | Red, implementation blocked after edge proof | Finish Worker cutover/Express retirement evidence, then add Worker auth-negative and app-level rate-limit behavior tests. |
 | 4 | Planck | Frontend/Mobile | Red, runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. |
-| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, and Roster Management UI are behavior-backed. Remaining UI source fragments are next. |
+| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, and Assignment Management UI are behavior-backed. Remaining UI source fragments are next. |
 
 If rank 1 or rank 2 is waiting on provider credentials, protected workflow
 approval, or third-party resource creation, continue only with rank 5 local-safe
@@ -275,11 +275,22 @@ Completed in the current pass:
   latest import/idempotency/payload-hash proof text after runtime mutation. This
   is committed in `9c59f78`, with focused contract coverage proving missing
   text, endpoint, screenshot, or interaction evidence is rejected.
+- `scripts/verify/enterprise-assignment-management-ui-contract.mjs` now runs
+  `npm run test:e2e:enterprise-ui`, consumes
+  `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails unless the
+  desktop Assignment Management browser result proves clean LMS sync/snapshot
+  API responses, assignment/review/LMS/rubric text assertions, viewport,
+  non-empty screenshot evidence, no console or response issues, and accessible
+  action evidence for review submission, retry LMS sync, attach rubric, sync
+  assignment, and close assignment controls. This is committed in `5b42e9a`,
+  with focused contract coverage proving missing action, endpoint, or screenshot
+  evidence is rejected.
 
 Remaining highest-risk conversions:
 
 1. UI verifier source fragments other than Access Control, Security Settings,
-   and Roster Management after the runtime/security verifiers above.
+   Roster Management, and Assignment Management after the runtime/security
+   verifiers above.
 
 Priority actions:
 
