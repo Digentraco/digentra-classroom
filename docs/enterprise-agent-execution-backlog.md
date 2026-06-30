@@ -8,6 +8,27 @@ status and commit the change.
 Recent completed slice:
 
 - Current Order 6 slice
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across direct
+    IdP directory sync runs, sync job upserts, sync job runs, and sync event
+    retries in `b3e7a30`: these user-triggered helpers now share
+    `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup and
+    before IdP job locks, sync run writes, event lifecycle writes, staff/session
+    mutation, encrypted webhook secret persistence, operational records, or
+    audit SQL. The HMAC/replay-protected webhook receiver remains a separate
+    machine-auth path outside this user-session quota slice.
+  - Added an IdP sync job negative test for
+    `POST /api/enterprise/security/idp-directory-sync/jobs` proving exhausted
+    PostgreSQL route quota returns `429 worker_rate_limit_exceeded`, rolls back,
+    skips `COMMIT`, opens no snapshot response client, and never reaches
+    `idp_directory_sync_job` rows,
+    `enterprise_idp_directory_webhook_secrets`,
+    `enterprise_operational_records`, or `enterprise_audit_log`. The Cloudflare
+    API Worker verifier now extracts the selected IdP directory helper bodies
+    and fails unless each calls the shared route authorization/quota helper.
+  - Verified with focused IdP directory sync tests 18/18, full
+    `cloudflare/api-worker.test.ts` 904/904,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
   - Generalized the Worker app-level PostgreSQL quota/auth helper across roster
     import issue status updates, roster sync job upserts/runs, direct roster
     imports, admin notification status updates, and implementation checklist
@@ -252,9 +273,10 @@ Recent completed slice:
     be covered across the remaining non-template, non-assignment,
     non-identity/access, non-data-governance/report-export,
     non-approval/session-policy-exception, non-incident, non-policy-violation,
-    non-launch-work-order, non-roster-operations non-AI Worker write and other
-    route classes, then backed by live Clerk issuer/JWKS/audience/session
-    exchange plus PostgreSQL `enterprise_sessions` authority evidence.
+    non-launch-work-order, non-roster-operations, non-idp-directory non-AI
+    Worker write and other route classes, then backed by live Clerk
+    issuer/JWKS/audience/session exchange plus PostgreSQL `enterprise_sessions`
+    authority evidence.
 
 - Current Order 12 slice
   - Converted `verify:enterprise-admin-command-center-ui` away from Admin

@@ -32,6 +32,37 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across the
+  user-triggered IdP directory sync helper family. Commit `b3e7a30` moves direct
+  IdP directory sync runs, sync job upserts, sync job runs, and sync event
+  retries to `authorizeWorkerSessionForRoute`, centralizing required
+  session-proof presence, PostgreSQL `enterprise_sessions.token_hash`
+  authority, token payload/audience/tenant matching, RBAC checks, and
+  PostgreSQL tenant+actor route quota enforcement before IdP job locks, sync
+  run writes, event lifecycle writes, staff/session mutation, encrypted webhook
+  secret persistence, operational records, or audit SQL. A new negative
+  behavior test proves exhausted quota on `POST
+  /api/enterprise/security/idp-directory-sync/jobs` returns `429
+  worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, opens no snapshot
+  response client, and never reaches `idp_directory_sync_job` rows,
+  `enterprise_idp_directory_webhook_secrets`,
+  `enterprise_operational_records`, or `enterprise_audit_log`. The webhook
+  receiver remains intentionally outside this user-session quota slice because
+  it is authenticated by stored HMAC secret plus replay protection. The
+  Cloudflare API Worker verifier now extracts the selected IdP directory helper
+  bodies and fails if the shared auth/quota helper is missing. Verification
+  before ledger logging: focused IdP directory sync tests passed 18/18; full
+  `cloudflare/api-worker.test.ts` passed 904/904; `npm run
+  verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL command
+  and no Cloudflare remote resource was touched. Order 6 remains open for
+  remaining non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export, non-approval/session-policy-exception,
+  non-incident, non-policy-violation, non-launch-work-order,
+  non-roster-operations, non-idp-directory non-AI Worker write and other route
+  classes plus live Clerk issuer/JWKS/audience, session-exchange, and
+  PostgreSQL `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker roster/admin/implementation route quota
   coverage docs update in `00bb0a5`. The execution backlog and current-state
   audit now record `5b7f293` as the generalized roster import issue status,
