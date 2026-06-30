@@ -4,6 +4,7 @@ import path from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import {
   analyzeEnterpriseRouteAuthCoverage,
+  assertEnterpriseRouteAuthBoundaryBehavior,
   assertEnterpriseRouteAuthCoverage
 } from "../../scripts/verify/enterprise-route-auth-coverage.mjs";
 
@@ -172,5 +173,60 @@ describe("enterprise route auth coverage contract", () => {
       signedWebhook: 2
     });
     expect(analysis.violations).toEqual([]);
+  });
+
+  it("validates the executable signed-session route auth boundary smoke summary", () => {
+    expect(() =>
+      assertEnterpriseRouteAuthBoundaryBehavior({
+        ok: true,
+        checks: {
+          conflictingActor: 401,
+          invalidProof: 401,
+          missingProof: 401,
+          mutationNoSession: 401,
+          resourceNoSession: 401,
+          signedProof: 200,
+          snapshotNoSession: 401,
+          webhookMissingTenant: 400
+        },
+        sessionIdPresent: true
+      })
+    ).not.toThrow();
+  });
+
+  it("rejects route auth behavior summaries that do not prove signed-session denial paths", () => {
+    expect(() =>
+      assertEnterpriseRouteAuthBoundaryBehavior({
+        ok: true,
+        checks: {
+          conflictingActor: 200,
+          invalidProof: 401,
+          missingProof: 401,
+          mutationNoSession: 401,
+          resourceNoSession: 401,
+          signedProof: 200,
+          snapshotNoSession: 401,
+          webhookMissingTenant: 400
+        },
+        sessionIdPresent: true
+      })
+    ).toThrow("route_auth_boundary_conflictingActor_expected_401");
+
+    expect(() =>
+      assertEnterpriseRouteAuthBoundaryBehavior({
+        ok: true,
+        checks: {
+          conflictingActor: 401,
+          invalidProof: 401,
+          missingProof: 401,
+          mutationNoSession: 401,
+          resourceNoSession: 401,
+          signedProof: 200,
+          snapshotNoSession: 401,
+          webhookMissingTenant: 400
+        },
+        sessionIdPresent: false
+      })
+    ).toThrow("route_auth_boundary_session_id_missing");
   });
 });
