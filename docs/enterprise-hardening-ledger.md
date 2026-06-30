@@ -14091,3 +14091,22 @@ context compaction.
   PostgreSQL UI read-model smoke; the wrapper-backed
   `node scripts/dev/run-with-env-file.mjs -- npm run verify:enterprise-database-completion`
   passed. No Cloudflare remote resource was touched.
+
+- 2026-06-30: Promoted the observability/privacy verifier to behavior-backed
+  runtime evidence in `e7d483c`. `verify:enterprise-observability-privacy` now
+  runs request-log privacy, production metrics-access, and readiness-redaction
+  tests before it can pass. The verifier writes
+  `work/enterprise-observability-privacy-behavior-report.json`, redacts captured
+  behavior output, rejects failed or incomplete behavior evidence, and still
+  keeps source checks only as wiring/inventory coverage. Added the listen-free
+  `server/api/generate-resource.metricsBoundary.test.ts` so production metrics
+  auth proves 401 denial without opening a transient HTTP listener. Focused
+  verification before ledger logging:
+  `server/api/generate-resource.metricsBoundary.test.ts` passed 4/4,
+  `server/enterprise/enterpriseObservabilityPrivacyContract.test.ts` plus the
+  behavior files passed 16/16, `npm run verify:enterprise-observability-privacy`
+  passed 21/21 with 3 behavior files and 11 behavior tests, `npm run typecheck`,
+  `npm run lint`, `git diff --check`, and wrapper-backed
+  `node scripts/dev/run-with-env-file.mjs -- npm run verify:enterprise-database-completion`
+  passed. No local or remote PostgreSQL database and no Cloudflare remote
+  resource was touched.

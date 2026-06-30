@@ -98,11 +98,18 @@ Recent completed slice:
     `work/enterprise-route-auth-boundary-report.json`, redacts raw session
     material, and fails unless strict signed-session denial/success paths match
     the expected 401/400/200 behavior.
+  - Converted `verify:enterprise-observability-privacy` from source/static
+    evidence into a behavior-backed gate. The verifier now runs request-log
+    privacy, production metrics-access, and readiness-redaction tests, writes
+    `work/enterprise-observability-privacy-behavior-report.json`, redacts
+    captured behavior output, and fails unless 3/3 behavior files and 11/11
+    tests pass.
   - Verified with focused HTTP security headers tests and
     `npm run verify:enterprise-http-security-headers`, plus
     `npm run verify:cloudflare-api-worker`,
     `npm run verify:cloudflare-deployment`, focused route-auth tests,
-    `npm run verify:enterprise-route-auth`, `npm run typecheck`,
+    `npm run verify:enterprise-route-auth`,
+    `npm run verify:enterprise-observability-privacy`, `npm run typecheck`,
     `npm run lint`, and wrapper-backed
     `node scripts/dev/run-with-env-file.mjs -- npm run verify:enterprise-database-completion`.
 
@@ -189,7 +196,7 @@ current item. The order is based on launch risk and dependency shape.
 | 5 | P0 | Fermat | Worker cutover matrix and Express production retirement | Not started | Route migration matrix is current; read/write routes are enabled domain-by-domain in Worker; Node Express is local/dev-only or explicitly non-production. | `npm run verify:cloudflare-api-worker`, `npm run smoke:cloudflare-edge-preview`, live Worker route E2E |
 | 6 | P0 | Fermat | Worker app-level rate limit and auth negative evidence | Not started | Worker routes enforce tenant/user/session/route quotas and reject spoofed, expired, revoked, and cross-tenant credentials at runtime. | Worker 429 tests, `npm run verify:enterprise-route-auth`, `npm run smoke:enterprise-route-auth-boundary`, session authority live evidence |
 | 7 | P0 | Planck | Frontend production auth gate and snapshot authority | Not started | Production UI does not render protected tenant data before verified API/session hydration; local/mock snapshot fallback cannot become verified in production. | New production auth-gate E2E, `npm run verify:enterprise-frontend-auth-gating` |
-| 8 | P0 | Ramanujan | Runtime security headers, route auth, and Cloudflare verifier behavior gates | Done | HTTP security headers, route authorization, and Cloudflare Worker/deployment contracts execute real runtime tests instead of passing on source-token presence. HTTP security header, route-auth boundary, Cloudflare API Worker, and Cloudflare deployment local runtime proofs are behavior-backed. Protected/live-edge evidence remains a separate Sagan blocker. | `npm run verify:enterprise-http-security-headers`, `npm run verify:enterprise-route-auth`, `npm run verify:cloudflare-api-worker`, `npm run verify:cloudflare-deployment` |
+| 8 | P0 | Ramanujan | Runtime security headers, route auth, observability/privacy, and Cloudflare verifier behavior gates | Done | HTTP security headers, route authorization, observability/privacy, and Cloudflare Worker/deployment contracts execute real runtime tests instead of passing on source-token presence. HTTP security header, route-auth boundary, observability privacy, Cloudflare API Worker, and Cloudflare deployment local runtime proofs are behavior-backed. Protected/live-edge evidence remains a separate Sagan blocker. | `npm run verify:enterprise-http-security-headers`, `npm run verify:enterprise-route-auth`, `npm run verify:enterprise-observability-privacy`, `npm run verify:cloudflare-api-worker`, `npm run verify:cloudflare-deployment` |
 | 9 | P1 | Fermat | Central API validation, idempotency, platform outbox | Not started | All mutating routes have body/query/params validation, idempotency policy, and transaction-bound outbox records or explicit exemptions. | Supertest/Worker bad-input tests, `npm run verify:enterprise-idempotency-keys` |
 | 10 | P1 | Fermat | AI sync generate failover and allow-list DTO redaction | Not started | Synchronous generation follows governed failover or fails closed; credential/session/webhook/provider DTOs return allow-listed fields only. | AI failover tests, `npm run verify:enterprise-live-response-redaction` |
 | 11 | P1 | Planck | Native mobile runtime and store evidence | Not started | iOS/Android smoke covers SSO handoff, SecureStore restore/clear, HTTPS enforcement, offline posture, signed checksum, and store build evidence. | Native smoke or EAS evidence, `npm run verify:mobile-release`, `npm run verify:enterprise-runtime-e2e-evidence:env` |
@@ -268,9 +275,11 @@ Primary launch blockers:
 - HTTP security headers now have focused behavior proof in `f85713f`;
   route-auth now has verifier-enforced signed-session boundary proof in
   `296aa8d`; Cloudflare API Worker now has behavior-backed Worker suite proof;
-  Cloudflare deployment now has edge-router and edge-preview behavior proof.
-- Observability/privacy and remaining UI verifiers still contain source/static
-  pieces that need runtime redaction/interaction evidence.
+  Cloudflare deployment now has edge-router and edge-preview behavior proof;
+  observability/privacy now has verifier-enforced request-log privacy, metrics
+  access, and readiness-redaction behavior proof in `e7d483c`.
+- Remaining UI verifiers still contain source/static pieces that need runtime
+  redaction/interaction evidence.
 - Static wiring evidence must be labeled separately from promotion-critical
   current-env/live evidence.
 
@@ -291,6 +300,5 @@ UI cleanup, or P2 migration policy until release-critical database
 backup/restore and Cloudflare evidence are no longer blocking the launch path.
 If protected Cloudflare execution is not approved or the required environment
 variables are still absent, use the rank-5 Ramanujan local-safe path and convert
-the next source/static verifier in this order:
-`verify:enterprise-observability-privacy`, then the remaining UI verifier
-source fragments.
+the remaining UI verifier source fragments to runtime interaction, accessibility,
+redaction, and screenshot evidence.

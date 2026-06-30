@@ -31,7 +31,7 @@ not ready.
 | 2 | Sagan | Cloudflare/Infrastructure/SecOps | Red, external evidence blocked | Execute the protected Cloudflare deployment/live-edge evidence path with real environment variables and inspect artifacts for secret-free version/route/status proof. |
 | 3 | Fermat | Backend/API/Auth/AI | Red, implementation blocked after edge proof | Finish Worker cutover/Express retirement evidence, then add Worker auth-negative and app-level rate-limit behavior tests. |
 | 4 | Planck | Frontend/Mobile | Red, runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. |
-| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, and route auth are complete, observability/privacy is next. |
+| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, and observability/privacy are complete, remaining UI source fragments are next. |
 
 If rank 1 or rank 2 is waiting on provider credentials, protected workflow
 approval, or third-party resource creation, continue only with rank 5 local-safe
@@ -243,16 +243,21 @@ Completed in the current pass:
   denial behavior for missing proof, invalid proof, conflicting actor headers,
   unauthenticated mutations/resource generation, and tenant-scoped fal.ai
   webhook rejection in `work/enterprise-route-auth-boundary-report.json`.
+- `scripts/verify/enterprise-observability-privacy-contract.mjs` now runs
+  runtime behavior tests for request-log privacy, production metrics access, and
+  readiness redaction before reporting success. The latest verifier run recorded
+  3/3 behavior files and 11/11 tests passing in
+  `work/enterprise-observability-privacy-behavior-report.json`, with focused
+  contract coverage proving incomplete behavior evidence is rejected.
 
 Remaining highest-risk conversions:
 
-1. `scripts/verify/enterprise-observability-privacy-contract.mjs`
-2. UI verifier source fragments after the runtime/security verifiers above.
+1. UI verifier source fragments after the runtime/security verifiers above.
 
 Priority actions:
 
-1. Convert observability/privacy source checks to runtime log/response
-   redaction evidence.
+1. Convert the remaining UI verifier source fragments to runtime interaction,
+   accessibility, redaction, and screenshot evidence.
 
 ## Current Implementation Order
 
