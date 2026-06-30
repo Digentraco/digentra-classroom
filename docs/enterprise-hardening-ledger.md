@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across the AI
+  route helper family. Commit `2a8cf65` introduces
+  `authorizeWorkerSessionForRoute`, which centralizes required session-proof
+  presence, PostgreSQL `enterprise_sessions.token_hash` authority, token
+  payload/audience/tenant matching, RBAC permission checks, and PostgreSQL
+  tenant+actor route quota enforcement. AI safety/evaluation/policy/provider
+  reads, AI generation jobs, media access/lifecycle, AI outbox
+  read/claim/dispatch-result/retry, AI budget, model config, provider
+  credential, and provider observability helpers now call that shared helper
+  after tenant RLS setup and before protected domain reads, locks, idempotency
+  claims, budget writes, lifecycle updates, provider credential writes, or
+  outbox state transitions. A new negative behavior test proves exhausted
+  quota on `POST /api/enterprise/ai/outbox-events/claim` returns `429
+  worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and never reaches
+  the `FOR UPDATE SKIP LOCKED` outbox claim/update SQL. The Cloudflare API
+  Worker verifier now extracts each listed AI helper body and fails if the
+  shared auth/quota helper is missing. Verification before ledger logging:
+  full `cloudflare/api-worker.test.ts` passed 893/893; `npm run
+  verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL command
+  and no Cloudflare remote resource was touched. Order 6 remains open for
+  remaining non-AI Worker route classes plus live Clerk issuer/JWKS/audience,
+  session-exchange, and PostgreSQL `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker route quota proof docs update in `768c3e9`.
   The execution backlog and current-state audit now record `94b80d6` as the
   first non-snapshot Worker read/write route-class quota proof: AI operations

@@ -8,6 +8,24 @@ status and commit the change.
 Recent completed slice:
 
 - Current Order 6 slice
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across the
+    AI route family in `2a8cf65`: AI safety/evaluation/policy/provider
+    reads, AI generation jobs, media access/lifecycle, AI outbox
+    read/claim/dispatch-result/retry, AI budget, model config, provider
+    credential, and provider observability helpers now share
+    `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup and
+    before protected domain reads, locks, idempotency claims, budget writes,
+    lifecycle updates, provider credential writes, or outbox state changes.
+  - Added a write-path negative test for
+    `POST /api/enterprise/ai/outbox-events/claim` proving exhausted
+    PostgreSQL route quota returns `429 worker_rate_limit_exceeded`, rolls
+    back, skips `COMMIT`, and never reaches the `FOR UPDATE SKIP LOCKED`
+    outbox claim/update SQL. The Cloudflare API Worker verifier now extracts
+    each listed AI helper body and fails unless it calls the shared route
+    authorization/quota helper.
+  - Verified with full `cloudflare/api-worker.test.ts` 893/893,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
   - Extended the Worker app-level PostgreSQL quota proof beyond snapshot in
     `94b80d6`: `GET /api/enterprise/ai/operations-evidence` now stops before
     tenant evidence SQL, and `POST /api/enterprise/ai/jobs` now stops before
@@ -44,9 +62,9 @@ Recent completed slice:
     `npm run lint`, and `git diff --check`. No local/remote PostgreSQL command
     and no Cloudflare remote resource was run for this slice.
   - Order 6 remains in progress: the same auth-negative/quota proof must still
-    be generalized or covered across the remaining Worker route classes and
-    then backed by live Clerk issuer/JWKS/audience/session-exchange plus
-    PostgreSQL `enterprise_sessions` authority evidence.
+    be covered across the remaining non-AI Worker route classes and then backed
+    by live Clerk issuer/JWKS/audience/session-exchange plus PostgreSQL
+    `enterprise_sessions` authority evidence.
 
 - Current Order 12 slice
   - Converted `verify:enterprise-admin-command-center-ui` away from Admin
