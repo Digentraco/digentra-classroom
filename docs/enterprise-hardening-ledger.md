@@ -32,6 +32,20 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker assignment write route quota coverage docs
+  update in `6510f16`. The execution backlog and current-state audit now
+  record `1aab95b` as the generalized assignment write helper slice: direct
+  assignment creation, rubric upsert, delivery update, student submission,
+  submission review, assignment LMS sync, LMS sync retry, and LMS readiness
+  hardening helpers share PostgreSQL session authority, token payload matching,
+  RBAC, and tenant+actor route quota enforcement before policy decisions,
+  resource/assignment/submission writes, operational records, or audit SQL,
+  while Order 6 remains open for remaining non-template, non-assignment non-AI
+  Worker write/other route classes and live Clerk/session authority evidence.
+  This ledger-only follow-up exists so `npm run
+  verify:enterprise-continuity-ledger` can recover the docs commit after
+  context compaction.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across the
   assignment write helper family. Commit `1aab95b` moves direct assignment
   creation, rubric upsert, delivery update, student submission, submission
