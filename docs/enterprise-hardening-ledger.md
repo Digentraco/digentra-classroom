@@ -14061,7 +14061,7 @@ context compaction.
   or remote PostgreSQL database and no Cloudflare remote resource was touched.
 
 - 2026-06-30: Promoted the Cloudflare deployment verifier to behavior-backed
-  local edge evidence. `verify:cloudflare-deployment` now runs
+  local edge evidence in `0398540`. `verify:cloudflare-deployment` now runs
   `cloudflare/edge-router.test.ts` and
   `npm run smoke:cloudflare-edge-preview`, records
   `work/cloudflare-deployment-behavior-report.json`, parses both behavior
