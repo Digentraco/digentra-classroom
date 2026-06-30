@@ -14499,3 +14499,26 @@ context compaction.
   Cloudflare/live-edge evidence, Worker/Express production retirement, Worker
   auth-negative/rate-limit proof, Clerk live issuer/JWKS/session-exchange
   evidence, and frontend/mobile runtime/store evidence as launch-order gates.
+
+- 2026-06-30: Promoted Admin Command Center UI verification from source-token
+  checks plus generic E2E execution to runtime browser artifact evidence in
+  `badc0c0`. `verify:enterprise-admin-command-center-ui` now runs
+  `npm run test:e2e:enterprise-ui`, reads
+  `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails closed unless
+  Admin Command Center trust evidence export, `POST /api/enterprise/reports/exports`,
+  incident creation through `POST /api/enterprise/incidents`, audit search field
+  evidence, export-format/filter controls, success proof text, viewport,
+  non-empty screenshot evidence, and clean console/network behavior are present.
+  The UI now exposes unique accessible labels for Admin trust export, incident
+  commands, export format selection, and incident runbook controls so runtime
+  tests and assistive technology can target concrete command-center actions
+  instead of repeated visible button text. Verification before ledger logging:
+  focused Admin Command Center, Compliance Policy, and District Launch UI
+  contract tests passed 17/17; `npm run verify:enterprise-admin-command-center-ui`,
+  `npm run typecheck`, `npm run lint`, and `git diff --check` passed. The first
+  verifier attempt hit a transient Expo localhost connection refusal before the
+  Admin case; the immediate retry passed and the final report proved
+  `/api/enterprise/reports/exports` 201, `/api/enterprise/incidents` 201,
+  action/field/proof evidence, screenshot evidence, and clean console/network
+  behavior. No local or remote PostgreSQL database and no Cloudflare remote
+  resource was touched.

@@ -8,6 +8,26 @@ status and commit the change.
 Recent completed slice:
 
 - Current Order 12 slice
+  - Converted `verify:enterprise-admin-command-center-ui` away from Admin
+    Command Center source-token checks plus generic E2E execution. The verifier
+    now shares the enterprise UI smoke behavior helper, runs
+    `npm run test:e2e:enterprise-ui`, consumes
+    `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails unless the
+    desktop Admin Command Center browser run proves trust evidence export,
+    `POST /api/enterprise/reports/exports`, incident creation through
+    `POST /api/enterprise/incidents`, audit search field evidence,
+    export-format/filter controls, success proof text, viewport, screenshot
+    output, and clean console/network behavior.
+  - Added focused negative contract coverage proving missing trust-export
+    endpoint evidence, accessible admin command action evidence, audit search
+    field evidence, mutation proof text, or screenshot evidence fails the
+    verifier.
+  - Verified with focused Admin Command Center, Compliance Policy, and District
+    Launch UI contract tests, `npm run verify:enterprise-admin-command-center-ui`,
+    `npm run typecheck`, `npm run lint`, and `git diff --check`. The first
+    verifier attempt hit a transient Expo localhost connection refusal before
+    the Admin case; the immediate retry passed and the final report proved
+    Admin endpoint/action/field/proof/screenshot evidence.
   - Converted `verify:enterprise-compliance-policy-ui` away from Compliance
     Policy source-token checks plus generic E2E execution. The verifier now
     shares the enterprise UI smoke behavior helper, runs
@@ -353,7 +373,7 @@ current item. The order is based on launch risk and dependency shape.
 | 9 | P1 | Fermat | Central API validation, idempotency, platform outbox | Not started | All mutating routes have body/query/params validation, idempotency policy, and transaction-bound outbox records or explicit exemptions. | Supertest/Worker bad-input tests, `npm run verify:enterprise-idempotency-keys` |
 | 10 | P1 | Fermat | AI sync generate failover and allow-list DTO redaction | Not started | Synchronous generation follows governed failover or fails closed; credential/session/webhook/provider DTOs return allow-listed fields only. | AI failover tests, `npm run verify:enterprise-live-response-redaction` |
 | 11 | P1 | Planck | Native mobile runtime and store evidence | Not started | iOS/Android smoke covers SSO handoff, SecureStore restore/clear, HTTPS enforcement, offline posture, signed checksum, and store build evidence. | Native smoke or EAS evidence, `npm run verify:mobile-release`, `npm run verify:enterprise-runtime-e2e-evidence:env` |
-| 12 | P1 | Sagan/Ramanujan | Static/live evidence separation and source-theater cleanup | In progress | Production release reports clearly distinguish static wiring from promotion-critical current-env/live evidence; source contracts are reduced to wiring-only checks. Access Control, Security Settings, Roster Management, Assignment Management, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, Role Journey UI, Session/Tenant Operation UI, District Launch UI, and Compliance Policy UI are now behavior-backed; remaining UI verifier source fragments still need conversion. | `npm run verify:enterprise-access-control-ui`, `npm run verify:enterprise-security-settings-ui`, `npm run verify:enterprise-roster-management-ui`, `npm run verify:enterprise-assignment-management-ui`, `npm run verify:enterprise-data-governance-ui`, `npm run verify:enterprise-reports-ui`, `npm run verify:enterprise-billing-ui`, `npm run verify:enterprise-cross-workflow-ui`, `npm run verify:enterprise-role-journey-ui`, `npm run verify:enterprise-session-tenant-operation-ui`, `npm run verify:enterprise-district-launch-ui`, `npm run verify:enterprise-compliance-policy-ui`, `npm run verify:enterprise:production-release`, `npm run verify:enterprise-database-completion` |
+| 12 | P1 | Sagan/Ramanujan | Static/live evidence separation and source-theater cleanup | In progress | Production release reports clearly distinguish static wiring from promotion-critical current-env/live evidence; source contracts are reduced to wiring-only checks. Access Control, Security Settings, Roster Management, Assignment Management, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, Role Journey UI, Session/Tenant Operation UI, District Launch UI, Compliance Policy UI, and Admin Command Center UI are now behavior-backed; remaining local-safe cleanup is outside the read-model UI verifier set, especially frontend auth-gating/current-env evidence. | `npm run verify:enterprise-access-control-ui`, `npm run verify:enterprise-security-settings-ui`, `npm run verify:enterprise-roster-management-ui`, `npm run verify:enterprise-assignment-management-ui`, `npm run verify:enterprise-data-governance-ui`, `npm run verify:enterprise-reports-ui`, `npm run verify:enterprise-billing-ui`, `npm run verify:enterprise-cross-workflow-ui`, `npm run verify:enterprise-role-journey-ui`, `npm run verify:enterprise-session-tenant-operation-ui`, `npm run verify:enterprise-district-launch-ui`, `npm run verify:enterprise-compliance-policy-ui`, `npm run verify:enterprise-admin-command-center-ui`, `npm run verify:enterprise:production-release`, `npm run verify:enterprise-database-completion` |
 | 13 | P1 | Arendt | Remote RLS/grant drift and PostgreSQL-authoritative fallback closure | Not started | Remote forced RLS, tenant isolation, backup/app least privilege, credential isolation, and no production file fallback are proven live. | `npm run db:verify:live`, credential isolation live evidence verifier |
 | 14 | P2 | Fermat/Sagan | Worker monolith split after parity | Not started | Hono routers are split by domain without route inventory drift or auth/validation regressions. | Route inventory snapshot, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint` |
 | 15 | P2 | Arendt | Migration/history and Postgres major-version policy | Not started | Duplicate historical migrations are documented without mutating applied history; target Postgres major policy is explicit across local, CI, and managed DB. | `npm run db:verify`, migration verifier tests, restore drill |
@@ -469,12 +489,17 @@ Primary launch blockers:
   policy status/effect/severity/approval controls, policy effective-date and
   change-summary fields, `Save Policy` action evidence, policy PATCH endpoint
   hydration, success proof text, viewport, screenshot output, and clean
-  console/network behavior in `5dcf58c`.
-- Remaining UI verifiers outside Access Control, Security Settings, Roster
-  Management, Assignment Management, Data Governance, Reports, Billing, and
-  Cross-workflow, Role Journey, Session/Tenant Operation, District Launch, and
-  Compliance Policy still contain source/static pieces that need runtime
-  redaction/interaction evidence.
+  console/network behavior in `5dcf58c`; Admin Command Center UI now has
+  verifier-enforced runtime browser evidence for trust evidence export,
+  incident creation, audit search field evidence, export/filter controls,
+  endpoint hydration, success proof text, viewport, screenshot output, and clean
+  console/network behavior in `badc0c0`.
+- The local-safe read-model UI verifier source-fragment cleanup is now complete
+  for Access Control, Security Settings, Roster Management, Assignment
+  Management, Data Governance, Reports, Billing, Cross-workflow, Role Journey,
+  Session/Tenant Operation, District Launch, Compliance Policy, and Admin
+  Command Center. Remaining frontend evidence cleanup is outside that read-model
+  UI set, especially frontend auth-gating/current-env proof.
 - Static wiring evidence must be labeled separately from promotion-critical
   current-env/live evidence.
 
