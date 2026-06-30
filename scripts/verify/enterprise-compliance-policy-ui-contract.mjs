@@ -1,59 +1,59 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  assertEnterpriseUiSmokeBehaviorEvidence,
+  buildEnterpriseUiSmokeScreenshotPathSet,
+  enterpriseUiReadModelSmokeReportPath,
+  findEnterpriseUiSmokeResult,
+  observedEnterpriseUiSmokeResult,
+  readEnterpriseUiSmokeReport,
+  validateEnterpriseUiSmokeBehaviorEvidence
+} from "./enterprise-ui-smoke-behavior-evidence.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-compliance-policy-ui-report.json");
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
 
-const sourceContracts = [
-  {
-    file: "src/screens/CompliancePolicyScreen.tsx",
-    title: "Compliance Policy UI handles remediation queues and retryable network failures",
-    checks: [
-      {
-        name: "compliance-policy-remediation-pagination",
-        tokens: [
-          "violationFilters",
-          "violationPageSize",
-          "filteredViolations",
-          "visibleViolations",
-          "violationQueueStatus",
-          "Policy Remediation Queue",
-          "Previous",
-          "Next",
-          "No policy violations match this queue filter."
-        ]
-      },
-      {
-        name: "compliance-policy-retryable-network-state",
-        tokens: [
-          "Retry Last Action",
-          "failedAction",
-          "runComplianceMutation",
-          "accessibilityLiveRegion=\"assertive\"",
-          "accessibilityLiveRegion=\"polite\"",
-          "accessibilityLabel=\"Policy effective date\"",
-          "accessibilityLabel=\"Policy change summary\""
-        ]
-      }
-    ]
-  },
-  {
-    file: "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
-    title: "Enterprise UI E2E captures Compliance Policy remediation screenshot evidence",
-    checks: [
-      {
-        name: "compliance-policy-e2e-screenshot-case",
-        tokens: [
-          "expectedComplianceEndpoints",
-          "desktop-compliance-policy",
-          "enterprise-ui-read-model-compliance-policy-desktop.png",
-          "/compliance?qa=enterprise-ui-read-model-smoke",
-          "Policy Remediation Queue"
-        ]
-      }
-    ]
-  },
+const compliancePolicyBehaviorEvidence = {
+  expectedEndpoints: [
+    "/api/enterprise/audit-log",
+    "/api/enterprise/compliance/policies/policy_ai_generation_preflight",
+    "/api/enterprise/snapshot"
+  ],
+  interactionActions: [
+    "Create policy remediation work orders for open violations",
+    "Previous policy violations page",
+    "Next policy violations page",
+    "Set compliance policy effect block",
+    "Set compliance policy approval approved",
+    "Save Policy"
+  ],
+  interactionFieldLabels: ["Policy effective date", "Policy change summary"],
+  interactionProofAssertions: [
+    "Compliance policy was saved.",
+    "Policy Remediation Queue",
+    "Decision Ledger",
+    "Policy Audit"
+  ],
+  minTextLength: 1200,
+  name: "desktop-compliance-policy",
+  screenshotFileName: "enterprise-ui-read-model-compliance-policy-desktop.png",
+  textAssertions: [
+    "Compliance Policy",
+    "Policy Remediation Queue",
+    "Owner-tracked policy remediation work",
+    "Decision Ledger",
+    "Previous",
+    "Next"
+  ],
+  title: "Enterprise Compliance Policy UI",
+  violationPrefix: "compliance_policy_ui",
+  viewport: { height: 1100, width: 1440 }
+};
+
+const wiringContracts = [
   {
     file: "scripts/verify/enterprise-production-readiness.mjs",
     title: "Production readiness runs Compliance Policy UI contract",
@@ -93,6 +93,14 @@ const packageScripts = new Map([
 
 function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
+}
+
+export function validateCompliancePolicyUiBehaviorEvidence(report, options = {}) {
+  return validateEnterpriseUiSmokeBehaviorEvidence(report, compliancePolicyBehaviorEvidence, options);
+}
+
+export function assertCompliancePolicyUiBehaviorEvidence(report, options = {}) {
+  assertEnterpriseUiSmokeBehaviorEvidence(report, compliancePolicyBehaviorEvidence, options);
 }
 
 function pushResult(results, name, title, passed, details = {}) {
@@ -162,8 +170,38 @@ async function main() {
 
   const results = [];
   const compliancePolicyUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
+  const compliancePolicyResult = findEnterpriseUiSmokeResult(
+    readModelSmokeReport,
+    compliancePolicyBehaviorEvidence
+  );
+  const screenshotPaths = await buildEnterpriseUiSmokeScreenshotPathSet(
+    readModelSmokeReport,
+    compliancePolicyBehaviorEvidence
+  );
+  const behaviorViolations = validateCompliancePolicyUiBehaviorEvidence(readModelSmokeReport, {
+    screenshotExists: (screenshotPath) => screenshotPaths.has(path.resolve(screenshotPath))
+  });
 
-  for (const contract of sourceContracts) {
+  pushResult(
+    results,
+    "compliance-policy-ui-runtime-behavior-evidence",
+    "Compliance Policy UI verifier validates runtime browser evidence for policy save mutation proof, remediation queue controls, endpoint hydration, viewport, and screenshot output",
+    compliancePolicyUiReadModelSmokeRun.exitCode === 0 &&
+      !compliancePolicyUiReadModelSmokeRun.signal &&
+      !compliancePolicyUiReadModelSmokeRun.error &&
+      behaviorViolations.length === 0,
+    {
+      ...compliancePolicyUiReadModelSmokeRun,
+      behaviorEvidence: compliancePolicyBehaviorEvidence,
+      behaviorReportPath: readModelSmokeReportPath,
+      behaviorViolations,
+      observedCompliancePolicyResult: observedEnterpriseUiSmokeResult(compliancePolicyResult),
+      requiredScript: "test:e2e:enterprise-ui"
+    }
+  );
+
+  for (const contract of wiringContracts) {
     const absolutePath = path.join(rootDir, contract.file);
     const contents = await readText(absolutePath);
 
@@ -185,19 +223,6 @@ async function main() {
       });
     }
   }
-
-  pushResult(
-    results,
-    "compliance-policy-ui-read-model-smoke-e2e",
-    "Compliance Policy UI verifier executes the enterprise read-model smoke E2E for remediation queues, retry recovery, accessible policy actions, and screenshot evidence",
-    compliancePolicyUiReadModelSmokeRun.exitCode === 0 &&
-      !compliancePolicyUiReadModelSmokeRun.signal &&
-      !compliancePolicyUiReadModelSmokeRun.error,
-    {
-      ...compliancePolicyUiReadModelSmokeRun,
-      requiredScript: "test:e2e:enterprise-ui"
-    }
-  );
 
   const packageJson = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
 
@@ -251,7 +276,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.stack ?? error.message);
-  process.exit(1);
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error.stack ?? error.message);
+    process.exit(1);
+  });
+}

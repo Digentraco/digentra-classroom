@@ -420,6 +420,7 @@ export function CompliancePolicyScreen() {
                 <SelectChip
                   key={status}
                   label={status}
+                  accessibilityLabel={`Set compliance policy status ${status}`}
                   selected={ruleForm.status === status}
                   onPress={() => setRuleDraft((draft) => ({ ...draft, status }))}
                 />
@@ -434,6 +435,7 @@ export function CompliancePolicyScreen() {
                 <SelectChip
                   key={effect}
                   label={formatLabel(effect)}
+                  accessibilityLabel={`Set compliance policy effect ${effect}`}
                   selected={ruleForm.effect === effect}
                   onPress={() => setRuleDraft((draft) => ({ ...draft, effect }))}
                 />
@@ -448,6 +450,7 @@ export function CompliancePolicyScreen() {
                 <SelectChip
                   key={severity}
                   label={severity}
+                  accessibilityLabel={`Set compliance policy severity ${severity}`}
                   selected={ruleForm.severity === severity}
                   onPress={() => setRuleDraft((draft) => ({ ...draft, severity }))}
                 />
@@ -462,6 +465,7 @@ export function CompliancePolicyScreen() {
                 <SelectChip
                   key={approvalStatus}
                   label={formatLabel(approvalStatus)}
+                  accessibilityLabel={`Set compliance policy approval ${approvalStatus}`}
                   selected={ruleForm.approvalStatus === approvalStatus}
                   onPress={() => setRuleDraft((draft) => ({ ...draft, approvalStatus }))}
                 />
@@ -570,6 +574,7 @@ export function CompliancePolicyScreen() {
             <StatusPill label={`${filteredViolations.length} shown`} />
             <PrimaryButton
               label={isSaving ? "Creating..." : "Create Work Orders"}
+              accessibilityLabel="Create policy remediation work orders for open violations"
               variant="secondary"
               disabled={isSaving || !openViolations.length}
               onPress={() => void createRemediationWorkOrders()}
@@ -594,6 +599,7 @@ export function CompliancePolicyScreen() {
           <View style={styles.queuePager}>
             <PrimaryButton
               label="Previous"
+              accessibilityLabel="Previous policy violations page"
               variant="secondary"
               disabled={safeViolationPage <= 1}
               onPress={() => setViolationPage(Math.max(1, safeViolationPage - 1))}
@@ -604,6 +610,7 @@ export function CompliancePolicyScreen() {
             </Text>
             <PrimaryButton
               label="Next"
+              accessibilityLabel="Next policy violations page"
               variant="secondary"
               disabled={safeViolationPage >= violationTotalPages}
               onPress={() => setViolationPage(Math.min(violationTotalPages, safeViolationPage + 1))}

@@ -79,6 +79,7 @@ const expectedDistrictLaunchEndpoints = [
 ];
 const expectedComplianceEndpoints = [
   "/api/enterprise/audit-log",
+  "/api/enterprise/compliance/policies/policy_ai_generation_preflight",
   "/api/enterprise/snapshot"
 ];
 const expectedAdminCommandCenterEndpoints = [
@@ -389,6 +390,61 @@ async function validateDistrictLaunchActionEvidence(page) {
     ],
     proofAssertions,
     visibleActions
+  };
+}
+
+async function validateCompliancePolicyActionEvidence(page) {
+  const visibleActions = await Promise.all([
+    visibleButtonByAccessibleName(
+      page,
+      /Create policy remediation work orders for open violations/i,
+      "Create policy remediation work orders for open violations"
+    ),
+    visibleButtonByAccessibleName(page, /Previous policy violations page/i, "Previous policy violations page"),
+    visibleButtonByAccessibleName(page, /Next policy violations page/i, "Next policy violations page"),
+    visibleButtonByAccessibleName(
+      page,
+      /Set compliance policy effect block/i,
+      "Set compliance policy effect block"
+    ),
+    visibleButtonByAccessibleName(
+      page,
+      /Set compliance policy approval approved/i,
+      "Set compliance policy approval approved"
+    ),
+    visibleButtonByAccessibleName(page, /Save Policy/i, "Save Policy")
+  ]);
+  const visibleFields = await Promise.all([
+    visibleFieldByAccessibleLabel(page, /Policy effective date/i, "Policy effective date"),
+    visibleFieldByAccessibleLabel(page, /Policy change summary/i, "Policy change summary")
+  ]);
+  const proofAssertions = [
+    "Compliance policy was saved.",
+    "Policy Remediation Queue",
+    "Decision Ledger",
+    "Policy Audit"
+  ];
+
+  await clickButtonByAccessibleName(page, /Set compliance policy effect block/i);
+  await clickButtonByAccessibleName(page, /Set compliance policy approval approved/i);
+  await page.getByLabel(/Policy effective date/i).fill("2026-06-30T12:00:00.000Z");
+  await page.getByLabel(/Policy change summary/i).fill("E2E compliance policy runtime proof.");
+  await clickButtonByAccessibleName(page, /Save Policy/i);
+  await waitForBodyText(page, proofAssertions, 20_000);
+
+  return {
+    actions: [
+      "Create policy remediation work orders for open violations",
+      "Previous policy violations page",
+      "Next policy violations page",
+      "Set compliance policy effect block",
+      "Set compliance policy approval approved",
+      "Save Policy"
+    ],
+    fieldLabels: visibleFields.map((item) => item.label),
+    proofAssertions,
+    visibleActions,
+    visibleFields
   };
 }
 
@@ -880,6 +936,7 @@ async function main() {
       },
       {
         expectedEndpoints: expectedComplianceEndpoints,
+        interactions: validateCompliancePolicyActionEvidence,
         name: "desktop-compliance-policy",
         screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-compliance-policy-desktop.png"),
         textAssertions: [
