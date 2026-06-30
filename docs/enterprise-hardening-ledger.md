@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across the
+  approval and session policy exception write helper family. Commit `27f5dd8`
+  moves approval submission, approval status review, privileged session policy
+  exception approval creation, and privileged session policy exception status
+  review to `authorizeWorkerSessionForRoute`, centralizing required
+  session-proof presence, PostgreSQL `enterprise_sessions.token_hash`
+  authority, token payload/audience/tenant matching, RBAC checks, and
+  PostgreSQL tenant+actor route quota enforcement before policy decisions,
+  approval/review task writes, privileged-session exception records,
+  operational records, or audit SQL. A new negative behavior test proves
+  exhausted quota on `POST /api/enterprise/approvals` returns `429
+  worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and never reaches
+  `enterprise_policy_decisions`, `enterprise_operational_records`, or
+  `enterprise_audit_log`. The Cloudflare API Worker verifier now extracts the
+  selected approval/session-policy helper bodies and fails if the shared
+  auth/quota helper is missing. Verification before ledger logging: focused
+  approval submission tests passed 6/6; full `cloudflare/api-worker.test.ts`
+  passed 899/899; `npm run verify:cloudflare-api-worker` passed 8/8; `npm run
+  typecheck`, `npm run lint`, and `git diff --check` passed. No local or remote
+  PostgreSQL command and no Cloudflare remote resource was touched. Order 6
+  remains open for remaining non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export, non-approval/session-policy-exception
+  non-AI Worker write and other route classes plus live Clerk
+  issuer/JWKS/audience, session-exchange, and PostgreSQL `enterprise_sessions`
+  authority evidence.
+
 - 2026-06-30: Logged the Worker data-governance/report export write route quota
   coverage docs update in `3f2a121`. The execution backlog and current-state
   audit now record `040570f` as the generalized data-governance/report export
