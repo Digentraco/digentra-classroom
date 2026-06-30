@@ -32,6 +32,22 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Closed the runtime E2E manifest auth-gate evidence gap in code.
+  `verify:enterprise-runtime-e2e-evidence` now requires
+  `frontend-auth-gate-pre-sso` and `frontend-auth-gate-post-hydration`
+  `observedFlows`; the pre-SSO flow must prove Cloudflare edge plus IdP/JWKS
+  authority, `frontend-auth-required-before-sso`, and a positive
+  `blockedUnauthenticatedRequests` count, while the post-hydration flow must
+  prove signed-session plus PostgreSQL authority,
+  `frontend-session-hydrated-after-idp`, and a positive `hydratedSessions`
+  count. This prevents a runtime E2E manifest from passing by proving only API,
+  SSO, database, outbox, and mobile handoff flows while omitting the deployed
+  frontend auth gate. Verification before docs logging: focused runtime E2E
+  evidence contract tests passed 10/10; `npm run verify:enterprise-runtime-e2e-evidence`,
+  `npm run typecheck`, `npm run lint`, and `git diff --check` passed. No local
+  or remote PostgreSQL command and no Cloudflare remote resource was run for
+  this slice. Code commit: `c4c7ae6`.
+
 - 2026-06-30: Logged the Assignment Management UI behavior evidence docs update
   in `7a847a9`. The five-agent current-state audit and execution backlog now
   record `5b42e9a` as the accessible-action Assignment Management UI verifier

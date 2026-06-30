@@ -631,7 +631,12 @@ Production deployments must satisfy `.env.production.example`:
   `frontend-auth-gate-pre-sso`, and `frontend-auth-gate-post-hydration`, each
   with a real runtime request, signed-session or IdP proof, tenant isolation,
   no-demo-fallback, secret-redaction, artifact-digest, positive bounded
-  observation counts, and digest-checked `work/` artifacts; raw screenshots,
+  observation counts, and digest-checked `work/` artifacts. The pre-SSO
+  frontend auth-gate flow must also include `frontend-auth-required-before-sso`,
+  Cloudflare edge plus IdP/JWKS authorities, and a positive
+  `blockedUnauthenticatedRequests` count; the post-hydration flow must include
+  `frontend-session-hydrated-after-idp`, signed-session plus PostgreSQL
+  authorities, and a positive `hydratedSessions` count. Raw screenshots,
   videos, browser storage, cookies, headers, or API responses are never
   embedded; the manifest carries only `work/` artifact paths, SHA-256 digests,
   reviewer approval, bounded counts, and source report references.

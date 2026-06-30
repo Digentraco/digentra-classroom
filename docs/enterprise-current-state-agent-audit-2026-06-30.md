@@ -30,8 +30,8 @@ not ready.
 | 1 | Arendt | Database/Persistence | Red, external evidence blocked | Produce DigitalOcean provider recovery/PITR evidence or change the recovery policy, then refresh promotion evidence from the same managed database authority. |
 | 2 | Sagan | Cloudflare/Infrastructure/SecOps | Red, external evidence blocked | Execute the protected Cloudflare deployment/live-edge evidence path with real environment variables and inspect artifacts for secret-free version/route/status proof. |
 | 3 | Fermat | Backend/API/Auth/AI | Red, implementation blocked after edge proof | Finish Worker cutover/Express retirement evidence, then add Worker auth-negative and app-level rate-limit behavior tests. |
-| 4 | Planck | Frontend/Mobile | Red, deployed runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. Local/current-env frontend auth-gating now proves route classification, store authority promotion, Clerk public env, production API/SSO origins, and seed-id denial; the remaining Planck blocker is deployed browser/mobile artifact evidence. |
-| 5 | Ramanujan | Security/Test Evidence | Red, live evidence still blocked | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, Role Journey UI, Session/Tenant Operation UI, District Launch UI, Compliance Policy UI, Admin Command Center UI, and frontend auth-gating static/current-env policy are behavior-backed. Remaining proof gaps are live/deployed artifacts, especially provider PITR, protected Cloudflare/live-edge, Worker auth/rate-limit, deployed auth-gate E2E, Clerk live issuer/JWKS/session exchange, and mobile store/runtime evidence. |
+| 4 | Planck | Frontend/Mobile | Red, deployed runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. Local/current-env frontend auth-gating now proves route classification, store authority promotion, Clerk public env, production API/SSO origins, and seed-id denial; runtime E2E static contract now requires pre-SSO denial and post-hydration observed flows, so the remaining Planck blocker is producing real deployed browser/mobile artifacts. |
+| 5 | Ramanujan | Security/Test Evidence | Red, live evidence still blocked | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, Role Journey UI, Session/Tenant Operation UI, District Launch UI, Compliance Policy UI, Admin Command Center UI, frontend auth-gating static/current-env policy, and runtime E2E auth-gate manifest coverage are behavior-backed. Remaining proof gaps are live/deployed artifacts, especially provider PITR, protected Cloudflare/live-edge, Worker auth/rate-limit, deployed auth-gate E2E, Clerk live issuer/JWKS/session exchange, and mobile store/runtime evidence. |
 
 If rank 1 or rank 2 is waiting on provider credentials, protected workflow
 approval, or third-party resource creation, continue only with rank 5 local-safe
@@ -212,7 +212,8 @@ Primary blockers:
 - Production auth-gate behavior needs deployed runtime E2E proof.
 - Native iOS/Android SecureStore, SSO handoff, HTTPS enforcement, offline
   posture, and store artifact evidence need real build/device proof.
-- Runtime E2E evidence is still static-contract mode, not current-env proof.
+- Runtime E2E evidence still needs current-env proof, but the static contract now
+  requires deployed pre-SSO denial and post-hydration auth-gate observed flows.
 - `work/mobile-release-contract-report.json` is green, but store evidence was
   not required for that run.
 - Live API/Cloudflare/SSO/session-authority proof still gates customer release.
@@ -226,6 +227,10 @@ Strong evidence already present:
 - App config and EAS config enforce HTTPS API/SSO origins and separate
   preview/production app identity.
 - Native session runtime uses SecureStore and clears rejected/high-risk sessions.
+- `verify:enterprise-runtime-e2e-evidence` requires
+  `frontend-auth-gate-pre-sso` and `frontend-auth-gate-post-hydration`
+  observed-flow evidence with auth-gate-specific authorities, assertions, and
+  counts before a runtime manifest can pass.
 
 Priority actions:
 
