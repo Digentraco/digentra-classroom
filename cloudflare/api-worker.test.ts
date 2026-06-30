@@ -36477,6 +36477,77 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rate-limits Worker invitation creation before staff, role, invitation, or audit writes", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      workerAppRateLimitRows: [
+        {
+          requestCount: 2,
+          resetAt: new Date("2026-06-25T18:21:00.000Z")
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:20:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations", {
+        body: JSON.stringify({
+          email: "new.teacher@northview.edu",
+          expiresInDays: 7,
+          name: "New Teacher",
+          organizationUnitId: "org_school_northview_elementary",
+          roles: ["teacher"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_worker_invitation_create_rate_limit",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationCreateWritePreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const rateLimitCall = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+    const joinedSql = sql.join("\n");
+
+    expect(response.status).toBe(429);
+    expect(body).toEqual({
+      error: "worker_rate_limit_exceeded",
+      success: false
+    });
+    expect(rateLimitCall?.values?.slice(1, 9)).toEqual([
+      "tenant:tenant_northview:actor:user_admin:route:enterprise-api",
+      "tenant_northview",
+      "user_admin",
+      new Date("2026-06-25T18:20:00.000Z"),
+      new Date("2026-06-25T18:21:00.000Z"),
+      1,
+      60000,
+      "req_worker_invitation_create_rate_limit"
+    ]);
+    expect(joinedSql).not.toContain("pg_advisory_xact_lock");
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_users");
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_user_roles");
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_invitations");
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_audit_log");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
   it("rejects Worker invitation creation for disallowed email domains inside the PostgreSQL transaction", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();

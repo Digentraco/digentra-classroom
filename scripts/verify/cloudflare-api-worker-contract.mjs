@@ -2442,6 +2442,19 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "retryLmsSyncRunInPostgres",
     "hardenLmsReadinessInPostgres"
   ];
+  const enterpriseIdentityAccessWriteRateLimitedFunctions = [
+    "createEnterpriseInvitationInPostgres",
+    "createTeacherSeatInPostgres",
+    "createClassroomInPostgres",
+    "createStudentInPostgres",
+    "revokeEnterpriseInvitationInPostgres",
+    "createAccessReviewInPostgres",
+    "completeAccessReviewInPostgres",
+    "hardenAccessReviewReadinessInPostgres",
+    "updateUserRolesInPostgres",
+    "deprovisionEnterpriseUserInPostgres",
+    "updateRolePermissionsInPostgres"
+  ];
   const requiredWorkerFragments = [
     "function requiredWorkerSessionProof(request: Request): string",
     "async function authorizeWorkerSessionForRoute(input:",
@@ -2457,6 +2470,8 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "createTemplateVersionInPostgres",
     "createAssignmentInPostgres",
     "syncAssignmentToLmsInPostgres",
+    "createEnterpriseInvitationInPostgres",
+    "updateRolePermissionsInPostgres",
     "await enforceWorkerAppRateLimit({",
     "config: input.config",
     "now: input.now",
@@ -2469,12 +2484,14 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "rate-limits Worker analytics reads before tenant analytics SQL runs",
     "rate-limits Worker template publish before policy, template, or audit writes",
     "rate-limits Worker assignment creation before policy, resource, assignment, or audit writes",
+    "rate-limits Worker invitation creation before staff, role, invitation, or audit writes",
     "req_worker_ai_ops_rate_limit",
     "req_worker_ai_job_rate_limit",
     "req_worker_ai_outbox_claim_rate_limit",
     "req_worker_analytics_rate_limit",
     "req_worker_template_publish_rate_limit",
     "req_worker_assignment_create_rate_limit",
+    "req_worker_invitation_create_rate_limit",
     "INSERT INTO enterprise_rate_limit_counters",
     "worker_rate_limit_exceeded",
     "INSERT INTO enterprise_api_idempotency_keys",
@@ -2483,6 +2500,9 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "INSERT INTO enterprise_resource_templates",
     "INSERT INTO enterprise_resources",
     "INSERT INTO enterprise_assignments",
+    "INSERT INTO enterprise_users",
+    "INSERT INTO enterprise_user_roles",
+    "INSERT INTO enterprise_invitations",
     "INSERT INTO enterprise_policy_decisions",
     "INSERT INTO enterprise_audit_log",
     "record_type = 'analytics_snapshot'"
@@ -2491,7 +2511,8 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     ...aiRateLimitedFunctions,
     ...enterpriseReadRateLimitedFunctions,
     ...enterpriseTemplateWriteRateLimitedFunctions,
-    ...enterpriseAssignmentWriteRateLimitedFunctions
+    ...enterpriseAssignmentWriteRateLimitedFunctions,
+    ...enterpriseIdentityAccessWriteRateLimitedFunctions
   ].filter((functionName) => {
     const functionSource = topLevelFunctionSource(apiWorkerSource, functionName);
 
@@ -2524,10 +2545,12 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "GET /api/enterprise/analytics",
       "POST /api/enterprise/templates",
       "POST /api/enterprise/assignments",
+      "POST /api/enterprise/invitations",
       "AI read, model-config, media, budget, provider-credential, and outbox helpers",
       "Enterprise curriculum, risk, analytics, launch evidence, generated resources, and usage read helpers",
       "Enterprise template publish, governance, use, assignment, version, and rollback write helpers",
-      "Enterprise assignment creation, rubric, delivery, submission, review, LMS sync/retry, and LMS readiness write helpers"
+      "Enterprise assignment creation, rubric, delivery, submission, review, LMS sync/retry, and LMS readiness write helpers",
+      "Enterprise invitation, roster identity, access review, user lifecycle, and role permission write helpers"
     ],
     tests: path.relative(rootDir, apiWorkerTestPath)
   });
