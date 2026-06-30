@@ -32,6 +32,18 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker template write route quota coverage docs update
+  in `b44f2b4`. The execution backlog and current-state audit now record
+  `f9cb20c` as the generalized template write helper slice: template publish,
+  governance update, use tracking, assignment creation, version creation, and
+  rollback helpers share PostgreSQL session authority, token payload matching,
+  RBAC, and tenant+actor route quota enforcement before policy decisions,
+  template/resource writes, operational records, or audit SQL, while Order 6
+  remains open for remaining non-template non-AI Worker write/other route
+  classes and live Clerk/session authority evidence. This ledger-only follow-up
+  exists so `npm run verify:enterprise-continuity-ledger` can recover the docs
+  commit after context compaction.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across the
   template write helper family. Commit `f9cb20c` moves template publish,
   governance update, use tracking, assignment creation, version creation, and
