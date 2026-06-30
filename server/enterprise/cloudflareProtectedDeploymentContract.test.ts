@@ -360,6 +360,11 @@ jobs:
       - run: npm run verify:cloudflare-hyperdrive-live
       - run: npm run verify:enterprise-production-config:env
       - run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run
+      - run: npx wrangler@latest versions list --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-worker-versions-before.json
+      - run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --tag "$CLOUDFLARE_CHANGE_TICKET" --message "$CLOUDFLARE_CHANGE_TICKET protected production upload" --keep-vars --outdir work/cloudflare-worker-upload
+      - run: npx wrangler@latest versions list --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-worker-versions-after.json
+      - run: node scripts/deploy/resolve-cloudflare-worker-version-id.mjs
+      - run: npx wrangler@latest versions deploy "$CLOUDFLARE_WORKER_VERSION_ID@100" --env production --name "$CLOUDFLARE_WORKER_NAME" --message "$CLOUDFLARE_CHANGE_TICKET protected production deploy" --yes
       - run: npm run deploy:cloudflare-api:dry-run
       - run: npx wrangler@latest deployments status --env production --name "$CLOUDFLARE_WORKER_NAME" --json
       - name: Download production database release evidence packet
@@ -379,6 +384,9 @@ jobs:
             work/cloudflare-live-edge-evidence-report.json
             work/cloudflare-live-edge-evidence.json
             work/cloudflare-worker-dry-run
+            work/cloudflare-worker-version-capture.json
+            work/cloudflare-worker-versions-before.json
+            work/cloudflare-worker-versions-after.json
 `;
 
     expect(validateCloudflareProtectedDeploymentWorkflow(validWorkflow)).toEqual({

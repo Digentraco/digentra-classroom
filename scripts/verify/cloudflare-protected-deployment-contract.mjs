@@ -30,6 +30,11 @@ const requiredWorkflowTokens = [
   "npm run verify:cloudflare-hyperdrive-live",
   "npm run verify:enterprise-production-config:env",
   "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
+  "npx wrangler@latest versions list --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json > work/cloudflare-worker-versions-before.json",
+  "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --tag \"$CLOUDFLARE_CHANGE_TICKET\"",
+  "npx wrangler@latest versions list --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json > work/cloudflare-worker-versions-after.json",
+  "node scripts/deploy/resolve-cloudflare-worker-version-id.mjs",
+  "npx wrangler@latest versions deploy \"$CLOUDFLARE_WORKER_VERSION_ID@100\" --env production --name \"$CLOUDFLARE_WORKER_NAME\"",
   "npm run deploy:cloudflare-api:dry-run",
   "npx wrangler@latest deployments status --env production --name \"$CLOUDFLARE_WORKER_NAME\" --json",
   "npm run cloudflare:live-edge:evidence:collect",
@@ -40,7 +45,10 @@ const requiredWorkflowTokens = [
   "cloudflare-protected-deployment-evidence",
   "work/cloudflare-protected-deployment-report.json",
   "work/cloudflare-protected-deployment-evidence.json",
-  "work/cloudflare-worker-dry-run"
+  "work/cloudflare-worker-dry-run",
+  "work/cloudflare-worker-version-capture.json",
+  "work/cloudflare-worker-versions-after.json",
+  "work/cloudflare-worker-versions-before.json"
 ];
 const requiredSourceReports = [
   "work/enterprise-production-readiness-report.json",

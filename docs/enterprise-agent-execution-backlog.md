@@ -22,6 +22,24 @@ Recent completed slice:
   - Verified with focused Cloudflare protected/live-edge contract tests,
     `npm run verify:cloudflare-protected-deployment`, `npm run typecheck`,
     `npm run lint`, and `git diff --check`.
+  - Added `scripts/deploy/resolve-cloudflare-worker-version-id.mjs` so the
+    protected workflow resolves exactly one new Cloudflare Worker version from
+    before/after `wrangler versions list --json` artifacts and exports
+    `CLOUDFLARE_WORKER_VERSION_ID` through `$GITHUB_ENV`; ambiguous zero/multiple
+    new-version cases fail closed.
+  - Updated the protected Cloudflare workflow to run a preflight dry-run, capture
+    Worker versions before upload, perform a real protected `wrangler versions
+    upload`, capture Worker versions after upload, resolve the uploaded version
+    id, deploy that version with `wrangler versions deploy
+    "$CLOUDFLARE_WORKER_VERSION_ID@100"`, and then capture deployment status.
+  - Added version-capture artifacts to the protected deployment evidence packet:
+    `work/cloudflare-worker-version-capture.json`,
+    `work/cloudflare-worker-versions-before.json`, and
+    `work/cloudflare-worker-versions-after.json`.
+  - Verified the workflow/resolver slice with focused Cloudflare protected,
+    live-edge, and version-capture tests, `npm run
+    verify:cloudflare-protected-deployment`, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
 
 - `1d92ed4 fix: harden logical restore drill evidence`
   - Fixed the live restore drill path so local `pg_restore` receives the dump
@@ -187,9 +205,9 @@ promotion remains blocked until provider-level PITR/latest-restorable-time
 evidence exists or the recovery policy is explicitly changed. While that
 external provider decision is pending, continue with the next actionable P0:
 Order 3 protected Cloudflare production deployment proof. The next Order 3
-slice is to replace the protected workflow's dry-run-only Worker path with a
-real `wrangler versions upload`/`versions deploy` capture that exports
-`CLOUDFLARE_WORKER_VERSION_ID`, status JSON, and rollback version evidence
-without secret material. Do not start Worker monolith splitting, UI cleanup, or
-P2 migration policy until release-critical database backup/restore and
-Cloudflare evidence are no longer blocking the launch path.
+slice is to run the protected Cloudflare evidence path against real
+Cloudflare credentials/vars, collect the protected deployment evidence manifest,
+and close any live manifest violations without introducing secret material. Do
+not start Worker monolith splitting, UI cleanup, or P2 migration policy until
+release-critical database backup/restore and Cloudflare evidence are no longer
+blocking the launch path.
