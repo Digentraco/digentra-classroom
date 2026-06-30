@@ -2372,10 +2372,53 @@ function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
   });
 }
 
+function topLevelFunctionSource(source, functionName) {
+  const start = source.indexOf(`async function ${functionName}(`);
+
+  if (start === -1) {
+    return "";
+  }
+
+  const nextAsyncFunction = source.indexOf("\nasync function ", start + 1);
+  const nextFunction = source.indexOf("\nfunction ", start + 1);
+  const endCandidates = [nextAsyncFunction, nextFunction]
+    .filter((index) => index > start)
+    .sort((left, right) => left - right);
+  const end = endCandidates[0] ?? source.length;
+
+  return source.slice(start, end);
+}
+
 function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSource) {
-  const requiredWorkerFragments = [
+  const aiRateLimitedFunctions = [
+    "readAiSafetyEvaluationSummaryFromPostgres",
+    "readAiEvaluationRegressionReportFromPostgres",
+    "readAiPolicyDecisionsFromPostgres",
+    "readAiProviderCredentialsFromPostgres",
     "readAiOperationsEvidenceFromPostgres",
     "submitAiGenerationJobToPostgres",
+    "readAiGenerationJobsFromPostgres",
+    "readAiGenerationJobFromPostgres",
+    "readAiMediaAssetsFromPostgres",
+    "readAiMediaAssetForAccessFromPostgres",
+    "mutateAiMediaAssetLifecycleInPostgres",
+    "readAiOutboxEventsFromPostgres",
+    "claimAiOutboxEventsInPostgres",
+    "recordAiOutboxDispatchResultInPostgres",
+    "retryAiOutboxEventInPostgres",
+    "readAiBudgetFromPostgres",
+    "readAiModelConfigsFromPostgres",
+    "upsertAiModelConfigInPostgres",
+    "rollbackAiModelConfigPolicyInPostgres",
+    "upsertAiProviderCredentialInPostgres",
+    "readAiProviderObservabilityFromPostgres"
+  ];
+  const requiredWorkerFragments = [
+    "function requiredWorkerSessionProof(request: Request): string",
+    "async function authorizeWorkerSessionForRoute(input:",
+    "readAiOperationsEvidenceFromPostgres",
+    "submitAiGenerationJobToPostgres",
+    "claimAiOutboxEventsInPostgres",
     "await enforceWorkerAppRateLimit({",
     "config: input.config",
     "now: input.now",
@@ -2384,13 +2427,21 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
   const requiredTestFragments = [
     "rate-limits AI operations evidence reads before tenant evidence SQL runs",
     "rate-limits Worker AI job submission before idempotency, job, budget, or outbox writes",
+    "rate-limits Worker AI outbox claim before outbox events are locked or updated",
     "req_worker_ai_ops_rate_limit",
     "req_worker_ai_job_rate_limit",
+    "req_worker_ai_outbox_claim_rate_limit",
     "INSERT INTO enterprise_rate_limit_counters",
     "worker_rate_limit_exceeded",
     "INSERT INTO enterprise_api_idempotency_keys",
+    "UPDATE enterprise_outbox_events events",
     "INSERT INTO enterprise_outbox_events"
   ];
+  const missingRateLimitedFunctions = aiRateLimitedFunctions.filter((functionName) => {
+    const functionSource = topLevelFunctionSource(apiWorkerSource, functionName);
+
+    return !functionSource.includes("authorizeWorkerSessionForRoute({");
+  });
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
   );
@@ -2398,8 +2449,13 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     (fragment) => !apiWorkerTestSource.includes(fragment)
   );
 
-  if (missingWorkerFragments.length || missingTestFragments.length) {
+  if (
+    missingRateLimitedFunctions.length ||
+    missingWorkerFragments.length ||
+    missingTestFragments.length
+  ) {
     return failed("cloudflare-api-worker-rate-limit-route-boundary", {
+      missingRateLimitedFunctions,
       missingTestFragments,
       missingWorkerFragments
     });
@@ -2408,7 +2464,9 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
   return passed("cloudflare-api-worker-rate-limit-route-boundary", {
     routeClasses: [
       "GET /api/enterprise/ai/operations-evidence",
-      "POST /api/enterprise/ai/jobs"
+      "POST /api/enterprise/ai/jobs",
+      "POST /api/enterprise/ai/outbox-events/claim",
+      "AI read, model-config, media, budget, provider-credential, and outbox helpers"
     ],
     tests: path.relative(rootDir, apiWorkerTestPath)
   });
