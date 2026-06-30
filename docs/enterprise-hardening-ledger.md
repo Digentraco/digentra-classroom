@@ -32,6 +32,23 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker identity/access write route quota coverage docs
+  update in `6e263cf`. The execution backlog and current-state audit now
+  record `65caaa4` as the generalized identity/access write helper slice:
+  invitation create/revoke, teacher-seat creation, classroom creation, student
+  creation, access-review create/complete/hardening, user role updates, user
+  deprovisioning, and role-permission updates share PostgreSQL session
+  authority, token payload matching, RBAC, and tenant+actor route quota
+  enforcement before staff/user-role/invitation, classroom, student,
+  access-review, deprovisioning, operational, or audit SQL. The docs also
+  preserve the split that SSO session creation and invitation acceptance remain
+  bootstrap/session-exchange flows under the live Clerk evidence blocker. Order
+  6 remains open for remaining non-template, non-assignment,
+  non-identity/access non-AI Worker write/other route classes and live
+  Clerk/session authority evidence. This ledger-only follow-up exists so `npm
+  run verify:enterprise-continuity-ledger` can recover the docs commit after
+  context compaction.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across the
   identity and access-control write helper family. Commit `65caaa4` moves
   invitation create/revoke, teacher-seat creation, classroom creation, student
