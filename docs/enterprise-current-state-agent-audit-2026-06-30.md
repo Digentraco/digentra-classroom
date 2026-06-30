@@ -31,7 +31,7 @@ not ready.
 | 2 | Sagan | Cloudflare/Infrastructure/SecOps | Red, external evidence blocked | Execute the protected Cloudflare deployment/live-edge evidence path with real environment variables and inspect artifacts for secret-free version/route/status proof. |
 | 3 | Fermat | Backend/API/Auth/AI | Red, implementation blocked after edge proof | Finish Worker cutover/Express retirement evidence, then add Worker auth-negative and app-level rate-limit behavior tests. |
 | 4 | Planck | Frontend/Mobile | Red, runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. |
-| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, and Access Control UI are behavior-backed. Remaining UI source fragments are next. |
+| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, and Security Settings UI are behavior-backed. Remaining UI source fragments are next. |
 
 If rank 1 or rank 2 is waiting on provider credentials, protected workflow
 approval, or third-party resource creation, continue only with rank 5 local-safe
@@ -256,11 +256,19 @@ Completed in the current pass:
   review/security text assertions, viewport, non-empty screenshot evidence, and
   no console or response issues. This is committed in `5a460bd`, with focused
   contract coverage proving incomplete text or screenshot evidence is rejected.
+- `scripts/verify/enterprise-security-settings-ui-contract.mjs` now runs
+  `npm run test:e2e:enterprise-ui`, consumes
+  `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails unless the
+  desktop Security Settings browser result proves clean SSO/IdP/policy API
+  responses, expected security text assertions, viewport, non-empty screenshot
+  evidence, no console or response issues, and no visible webhook secret preview
+  text. This is committed in `a020f1e`, with focused contract coverage proving
+  visible or unasserted secret preview text is rejected.
 
 Remaining highest-risk conversions:
 
-1. UI verifier source fragments other than Access Control after the
-   runtime/security verifiers above.
+1. UI verifier source fragments other than Access Control and Security Settings
+   after the runtime/security verifiers above.
 
 Priority actions:
 

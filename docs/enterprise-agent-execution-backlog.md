@@ -111,6 +111,13 @@ Recent completed slice:
     desktop Access Control browser run proves expected API hydration, review
     text assertions, viewport, screenshot output, and clean console/network
     behavior.
+  - Converted `verify:enterprise-security-settings-ui` away from Security
+    Settings screen-token and E2E-script string checks. The verifier now shares
+    the enterprise UI smoke behavior helper, runs `npm run test:e2e:enterprise-ui`,
+    consumes `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails
+    unless the desktop Security Settings browser run proves SSO/IdP/policy text,
+    four expected API endpoints, viewport, screenshot output, clean
+    console/network behavior, and forbidden webhook secret preview text absence.
   - Verified with focused HTTP security headers tests and
     `npm run verify:enterprise-http-security-headers`, plus
     `npm run verify:cloudflare-api-worker`,
@@ -118,6 +125,8 @@ Recent completed slice:
     `npm run verify:enterprise-route-auth`,
     `npm run verify:enterprise-observability-privacy`, the focused Access
     Control UI contract test, `npm run verify:enterprise-access-control-ui`,
+    the focused Security Settings UI contract test,
+    `npm run verify:enterprise-security-settings-ui`,
     `npm run typecheck`, `npm run lint`, and wrapper-backed
     `node scripts/dev/run-with-env-file.mjs -- npm run verify:enterprise-database-completion`.
 
@@ -208,7 +217,7 @@ current item. The order is based on launch risk and dependency shape.
 | 9 | P1 | Fermat | Central API validation, idempotency, platform outbox | Not started | All mutating routes have body/query/params validation, idempotency policy, and transaction-bound outbox records or explicit exemptions. | Supertest/Worker bad-input tests, `npm run verify:enterprise-idempotency-keys` |
 | 10 | P1 | Fermat | AI sync generate failover and allow-list DTO redaction | Not started | Synchronous generation follows governed failover or fails closed; credential/session/webhook/provider DTOs return allow-listed fields only. | AI failover tests, `npm run verify:enterprise-live-response-redaction` |
 | 11 | P1 | Planck | Native mobile runtime and store evidence | Not started | iOS/Android smoke covers SSO handoff, SecureStore restore/clear, HTTPS enforcement, offline posture, signed checksum, and store build evidence. | Native smoke or EAS evidence, `npm run verify:mobile-release`, `npm run verify:enterprise-runtime-e2e-evidence:env` |
-| 12 | P1 | Sagan/Ramanujan | Static/live evidence separation and source-theater cleanup | In progress | Production release reports clearly distinguish static wiring from promotion-critical current-env/live evidence; source contracts are reduced to wiring-only checks. Access Control UI is now behavior-backed; remaining UI verifier source fragments still need conversion. | `npm run verify:enterprise-access-control-ui`, `npm run verify:enterprise:production-release`, `npm run verify:enterprise-database-completion` |
+| 12 | P1 | Sagan/Ramanujan | Static/live evidence separation and source-theater cleanup | In progress | Production release reports clearly distinguish static wiring from promotion-critical current-env/live evidence; source contracts are reduced to wiring-only checks. Access Control and Security Settings UI are now behavior-backed; remaining UI verifier source fragments still need conversion. | `npm run verify:enterprise-access-control-ui`, `npm run verify:enterprise-security-settings-ui`, `npm run verify:enterprise:production-release`, `npm run verify:enterprise-database-completion` |
 | 13 | P1 | Arendt | Remote RLS/grant drift and PostgreSQL-authoritative fallback closure | Not started | Remote forced RLS, tenant isolation, backup/app least privilege, credential isolation, and no production file fallback are proven live. | `npm run db:verify:live`, credential isolation live evidence verifier |
 | 14 | P2 | Fermat/Sagan | Worker monolith split after parity | Not started | Hono routers are split by domain without route inventory drift or auth/validation regressions. | Route inventory snapshot, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint` |
 | 15 | P2 | Arendt | Migration/history and Postgres major-version policy | Not started | Duplicate historical migrations are documented without mutating applied history; target Postgres major policy is explicit across local, CI, and managed DB. | `npm run db:verify`, migration verifier tests, restore drill |

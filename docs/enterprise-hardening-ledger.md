@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Closed the Security Settings UI verifier's source-token gap in
+  code. `scripts/verify/enterprise-security-settings-ui-contract.mjs` now keeps
+  source checks only for release wiring/docs and requires executable browser
+  evidence from `npm run test:e2e:enterprise-ui` before
+  `verify:enterprise-security-settings-ui` can pass. The verifier shares
+  `scripts/verify/enterprise-ui-smoke-behavior-evidence.mjs`, reads
+  `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails unless the
+  desktop Security Settings result proves clean audit-log, SSO-readiness,
+  IdP-directory-readiness, and snapshot API hydration; expected SSO/IdP/policy
+  text assertions; the expected 1440x1300 viewport; non-empty screenshot output;
+  no console or response issues; and no visible webhook secret preview text. The
+  E2E smoke report now records `forbiddenTextAssertions` and
+  `forbiddenTextViolations`, and the shared helper also reduced Access Control
+  verifier duplication while preserving its behavior gate. Verification before
+  docs logging: focused Access Control plus Security Settings contract tests
+  passed 6/6; `npm run verify:enterprise-security-settings-ui` passed 6/6 after
+  sandbox listen EPERM was rerun with the approved command prefix;
+  `npm run verify:enterprise-access-control-ui` passed 6/6; `npm run typecheck`,
+  `npm run lint`, and `git diff --check` passed. No local or remote PostgreSQL
+  command and no Cloudflare remote resource was run for this slice. Code commit:
+  `a020f1e`.
+
 - 2026-06-30: Logged the Access Control UI behavior evidence docs update in
   `4f1c60f`. The five-agent current-state audit and execution backlog now record
   `5a460bd` as the first completed behavior-backed UI verifier in the remaining
