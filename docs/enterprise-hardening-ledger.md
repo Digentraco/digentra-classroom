@@ -32,6 +32,36 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across SSO and
+  tenant security settings helpers. Commit `5ff53c9` moves
+  `updateSsoConfigurationInPostgres`, `hardenSsoReadinessInPostgres`,
+  `upsertSsoClaimMappingInPostgres`, `evaluateSsoClaimsInPostgres`, and
+  `updateTenantSecurityPolicyInPostgres` to `authorizeWorkerSessionForRoute`,
+  centralizing required session-proof presence, PostgreSQL
+  `enterprise_sessions.token_hash` authority, token payload/audience/tenant
+  matching, RBAC checks, and PostgreSQL tenant+actor route quota enforcement
+  before tenant settings `FOR UPDATE`, SSO/security policy updates,
+  SSO claim-mapping operational writes, claims-evaluation audit writes, or
+  sealed audit SQL. A new negative behavior test proves exhausted quota on
+  `PATCH /api/enterprise/sso` returns `429 worker_rate_limit_exceeded`, rolls
+  back, skips `COMMIT`, and never reaches tenant settings `SELECT settings`,
+  `UPDATE enterprise_tenants`, or `enterprise_audit_log`. Verification before
+  ledger logging: focused SSO tests passed 35/35; full
+  `cloudflare/api-worker.test.ts` passed 908/908; `npm run
+  verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL command,
+  no Clerk remote configuration, and no Cloudflare remote resource was touched.
+  Clerk remains the selected external identity provider, while live Clerk
+  issuer/JWKS/audience/secret/session-exchange evidence and PostgreSQL
+  `enterprise_sessions` authority evidence remain required before production
+  release. Order 6 remains open for remaining non-template, non-assignment,
+  non-identity/access, non-data-governance/report-export,
+  non-approval/session-policy-exception, non-incident, non-policy-violation,
+  non-launch-work-order, non-roster-operations, non-idp-directory,
+  non-session-lifecycle, non-tenant-customer-compliance,
+  non-readiness-hardening, non-sso-security non-AI Worker write and other route
+  classes.
+
 - 2026-06-30: Logged the Worker readiness hardening route quota coverage docs
   update in `d472cc4`. The execution backlog, current-state audit, hardening
   ledger, and security baseline now record `f3b0bb2` as the generalized launch
