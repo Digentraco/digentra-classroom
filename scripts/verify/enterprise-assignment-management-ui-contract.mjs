@@ -1,66 +1,46 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  assertEnterpriseUiSmokeBehaviorEvidence,
+  buildEnterpriseUiSmokeScreenshotPathSet,
+  enterpriseUiReadModelSmokeReportPath,
+  findEnterpriseUiSmokeResult,
+  observedEnterpriseUiSmokeResult,
+  readEnterpriseUiSmokeReport,
+  validateEnterpriseUiSmokeBehaviorEvidence
+} from "./enterprise-ui-smoke-behavior-evidence.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-assignment-management-ui-report.json");
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
 
-const sourceContracts = [
-  {
-    file: "src/screens/AssignmentManagementScreen.tsx",
-    title: "Assignment Management UI handles LMS recovery and accessible delivery controls",
-    checks: [
-      {
-        name: "assignment-management-retryable-network-state",
-        tokens: [
-          "FailedAssignmentAction",
-          "failedAction",
-          "runAssignmentMutation",
-          "Retry Last Assignment Action",
-          "Refresh Assignment Data",
-          "accessibilityLiveRegion={hasVisibleError ? \"assertive\" : \"polite\"}",
-          "accessibilityRole={hasVisibleError ? \"alert\" : \"summary\"}"
-        ]
-      },
-      {
-        name: "assignment-management-keyboard-focus-labels",
-        tokens: [
-          "accessibilityLabel={`Retry last assignment action: ${failedAction.label}`}",
-          "Review submission for",
-          "Retry LMS sync for",
-          "Attach rubric for",
-          "Sync assignment",
-          "Close assignment"
-        ]
-      },
-      {
-        name: "assignment-management-enterprise-surfaces",
-        tokens: [
-          "Submission Review Queue",
-          "LMS Sync Operations",
-          "Assignment Queue",
-          "Rubric & Standards",
-          "Compliance gate blocking delivery"
-        ]
-      }
-    ]
-  },
-  {
-    file: "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
-    title: "Enterprise UI E2E captures Assignment Management screenshot evidence",
-    checks: [
-      {
-        name: "assignment-management-e2e-screenshot-case",
-        tokens: [
-          "expectedAssignmentManagementEndpoints",
-          "desktop-assignment-management",
-          "enterprise-ui-read-model-assignment-management-desktop.png",
-          "/assignments?qa=enterprise-ui-read-model-smoke",
-          "LMS Sync Operations"
-        ]
-      }
-    ]
-  },
+const assignmentManagementBehaviorEvidence = {
+  expectedEndpoints: ["/api/enterprise/lms-sync-queue", "/api/enterprise/snapshot"],
+  interactionActions: [
+    "Review submission for",
+    "Retry LMS sync for",
+    "Attach rubric for",
+    "Sync assignment",
+    "Close assignment"
+  ],
+  minTextLength: 1800,
+  name: "desktop-assignment-management",
+  screenshotFileName: "enterprise-ui-read-model-assignment-management-desktop.png",
+  textAssertions: [
+    "Assignments",
+    "Submission Review Queue",
+    "LMS Sync Operations",
+    "Assignment Queue",
+    "Rubric & Standards"
+  ],
+  title: "Enterprise Assignment Management UI",
+  violationPrefix: "assignment_management_ui",
+  viewport: { height: 1300, width: 1440 }
+};
+
+const wiringContracts = [
   {
     file: "scripts/verify/enterprise-production-readiness.mjs",
     title: "Production readiness runs Assignment Management UI contract",
@@ -100,6 +80,14 @@ const packageScripts = new Map([
 
 function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
+}
+
+export function validateAssignmentManagementUiBehaviorEvidence(report, options = {}) {
+  return validateEnterpriseUiSmokeBehaviorEvidence(report, assignmentManagementBehaviorEvidence, options);
+}
+
+export function assertAssignmentManagementUiBehaviorEvidence(report, options = {}) {
+  assertEnterpriseUiSmokeBehaviorEvidence(report, assignmentManagementBehaviorEvidence, options);
 }
 
 function pushResult(results, name, title, passed, details = {}) {
@@ -169,8 +157,38 @@ async function main() {
 
   const results = [];
   const assignmentManagementUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
+  const assignmentManagementResult = findEnterpriseUiSmokeResult(
+    readModelSmokeReport,
+    assignmentManagementBehaviorEvidence
+  );
+  const screenshotPaths = await buildEnterpriseUiSmokeScreenshotPathSet(
+    readModelSmokeReport,
+    assignmentManagementBehaviorEvidence
+  );
+  const behaviorViolations = validateAssignmentManagementUiBehaviorEvidence(readModelSmokeReport, {
+    screenshotExists: (screenshotPath) => screenshotPaths.has(path.resolve(screenshotPath))
+  });
 
-  for (const contract of sourceContracts) {
+  pushResult(
+    results,
+    "assignment-management-ui-runtime-behavior-evidence",
+    "Assignment Management UI verifier validates runtime browser evidence for LMS sync, delivery recovery, accessible review/rubric actions, endpoint hydration, viewport, and screenshot output",
+    assignmentManagementUiReadModelSmokeRun.exitCode === 0 &&
+      !assignmentManagementUiReadModelSmokeRun.signal &&
+      !assignmentManagementUiReadModelSmokeRun.error &&
+      behaviorViolations.length === 0,
+    {
+      ...assignmentManagementUiReadModelSmokeRun,
+      behaviorEvidence: assignmentManagementBehaviorEvidence,
+      behaviorReportPath: readModelSmokeReportPath,
+      behaviorViolations,
+      observedAssignmentManagementResult: observedEnterpriseUiSmokeResult(assignmentManagementResult),
+      requiredScript: "test:e2e:enterprise-ui"
+    }
+  );
+
+  for (const contract of wiringContracts) {
     const absolutePath = path.join(rootDir, contract.file);
     const contents = await readText(absolutePath);
 
@@ -192,19 +210,6 @@ async function main() {
       });
     }
   }
-
-  pushResult(
-    results,
-    "assignment-management-ui-read-model-smoke-e2e",
-    "Assignment Management UI verifier executes the enterprise read-model smoke E2E for LMS sync, delivery recovery, accessible review actions, rubric controls, and screenshot evidence",
-    assignmentManagementUiReadModelSmokeRun.exitCode === 0 &&
-      !assignmentManagementUiReadModelSmokeRun.signal &&
-      !assignmentManagementUiReadModelSmokeRun.error,
-    {
-      ...assignmentManagementUiReadModelSmokeRun,
-      requiredScript: "test:e2e:enterprise-ui"
-    }
-  );
 
   const packageJson = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
 
@@ -258,7 +263,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.stack ?? error.message);
-  process.exit(1);
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error.stack ?? error.message);
+    process.exit(1);
+  });
+}

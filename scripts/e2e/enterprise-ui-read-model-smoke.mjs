@@ -275,6 +275,16 @@ async function clickButtonByAccessibleName(page, name) {
   await button.click();
 }
 
+async function visibleButtonByAccessibleName(page, name, action) {
+  const button = page.getByRole("button", { name }).first();
+  await button.waitFor({ state: "visible", timeout: 10_000 });
+
+  return {
+    action,
+    count: await page.getByRole("button", { name }).count()
+  };
+}
+
 async function validateRosterManagementImportProof(page) {
   const applyPayload = {
     source: "sis",
@@ -330,6 +340,21 @@ async function validateRosterManagementImportProof(page) {
   return {
     actions: ["Validate roster import dry run", "Apply roster import"],
     proofAssertions: [...new Set([...dryRunProofAssertions, ...applyProofAssertions])]
+  };
+}
+
+async function validateAssignmentManagementActionEvidence(page) {
+  const visibleActions = await Promise.all([
+    visibleButtonByAccessibleName(page, /Review submission for/i, "Review submission for"),
+    visibleButtonByAccessibleName(page, /Retry LMS sync for/i, "Retry LMS sync for"),
+    visibleButtonByAccessibleName(page, /Attach rubric for/i, "Attach rubric for"),
+    visibleButtonByAccessibleName(page, /Sync assignment .* to LMS/i, "Sync assignment"),
+    visibleButtonByAccessibleName(page, /Close assignment/i, "Close assignment")
+  ]);
+
+  return {
+    actions: visibleActions.map((item) => item.action),
+    visibleActions
   };
 }
 
@@ -566,6 +591,7 @@ async function main() {
       },
       {
         expectedEndpoints: expectedAssignmentManagementEndpoints,
+        interactions: validateAssignmentManagementActionEvidence,
         name: "desktop-assignment-management",
         screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-assignment-management-desktop.png"),
         textAssertions: [
