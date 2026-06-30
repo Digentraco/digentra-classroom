@@ -14339,3 +14339,18 @@ context compaction.
   retirement, Worker auth-negative/rate-limit proof, Clerk live
   issuer/JWKS/session-exchange evidence, and frontend/mobile runtime/store
   evidence as launch-order gates.
+
+- 2026-06-30: Promoted Cross-workflow UI verification from E2E-script/source
+  token evidence to canonical runtime artifact evidence in `26de9f7`.
+  `verify:enterprise-cross-workflow-ui` now runs
+  `npm run test:e2e:enterprise-ui-cross-workflow`, reads
+  `work/e2e/enterprise-ui-cross-workflow-report.json`, and fails closed unless
+  desktop Assignment and mobile Data Governance responsive controls, Reports
+  and Billing keyboard activation, injected 503 recovery evidence, successful
+  endpoint hydration, clean console/network behavior, non-empty screenshots,
+  and the expected cross-workflow screenshot files are present. Verification
+  before ledger logging: focused Cross-workflow, Billing, and Reports UI
+  contract tests passed 18/18; `npm run verify:enterprise-cross-workflow-ui`,
+  `npm run verify:enterprise-billing-ui`, `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed. No local or remote PostgreSQL database and no
+  Cloudflare remote resource was touched.

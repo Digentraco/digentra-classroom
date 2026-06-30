@@ -31,7 +31,7 @@ not ready.
 | 2 | Sagan | Cloudflare/Infrastructure/SecOps | Red, external evidence blocked | Execute the protected Cloudflare deployment/live-edge evidence path with real environment variables and inspect artifacts for secret-free version/route/status proof. |
 | 3 | Fermat | Backend/API/Auth/AI | Red, implementation blocked after edge proof | Finish Worker cutover/Express retirement evidence, then add Worker auth-negative and app-level rate-limit behavior tests. |
 | 4 | Planck | Frontend/Mobile | Red, runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. |
-| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, and Billing UI are behavior-backed. Remaining UI source fragments are next. |
+| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, Billing UI, and Cross-workflow UI are behavior-backed. Remaining UI source fragments are next. |
 
 If rank 1 or rank 2 is waiting on provider credentials, protected workflow
 approval, or third-party resource creation, continue only with rank 5 local-safe
@@ -100,6 +100,12 @@ Strong evidence already present:
 - Product owner confirmed the Clerk subscription is active on 2026-06-30; the
   remaining auth blocker is live Clerk issuer/JWKS/audience/secret evidence and
   session exchange proof, not provider selection.
+- `enterprise-cross-workflow-ui-contract.mjs` now validates
+  `work/e2e/enterprise-ui-cross-workflow-report.json` instead of accepting
+  cross-workflow E2E source-token presence. It rejects missing runtime
+  scenarios, responsive controls, keyboard activation, injected failure
+  responses, endpoint hydration, screenshots, and console/network cleanliness
+  evidence.
 - Node and Worker session authority both validate signed session proof, token
   hash, active/non-expired/non-revoked session, tenant scope, and PostgreSQL row
   authority.
