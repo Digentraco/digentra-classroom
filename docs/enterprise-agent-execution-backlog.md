@@ -8,6 +8,23 @@ status and commit the change.
 Recent completed slice:
 
 - Current Order 6 slice
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across the
+    risk remediation plan write helper in `eff662a`: this helper now shares
+    `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup and
+    before tenant-profile locks, risk-register reads, active notification
+    locks, operational-record writes, or sealed audit SQL.
+  - Added a risk remediation plan negative test for
+    `POST /api/enterprise/risk-register/remediation-plan` proving exhausted
+    PostgreSQL route quota returns `429 worker_rate_limit_exceeded`, rolls
+    back, skips `COMMIT`, and never reaches tenant `FOR UPDATE`, risk
+    operational reads, active notification `FOR UPDATE OF records`,
+    operational-record writes, or audit SQL. The Cloudflare API Worker verifier
+    now extracts the risk remediation helper body and fails unless it calls the
+    shared route authorization/quota helper.
+  - Verified with focused risk remediation tests 5/5, full
+    `cloudflare/api-worker.test.ts` 914/914,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
   - Generalized the Worker app-level PostgreSQL quota/auth helper across
     curriculum standard create/update write helpers in `a6b49e8`: these helpers
     now share `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup
@@ -417,8 +434,8 @@ Recent completed slice:
     `npm run lint`, and `git diff --check`. No local/remote PostgreSQL command
     and no Cloudflare remote resource was run for this slice.
   - Order 6 remains in progress: the same auth-negative/quota proof must still
-    be covered across the remaining non-curriculum-standard, non-template,
-    non-assignment,
+    be covered across the remaining non-risk-remediation,
+    non-curriculum-standard, non-template, non-assignment,
     non-identity/access, non-data-governance/report-export,
     non-approval/session-policy-exception, non-incident, non-policy-violation,
     non-launch-work-order, non-launch-approval-operations,

@@ -32,6 +32,35 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across the risk
+  remediation plan write helper. Commit `eff662a` moves
+  `createRiskRemediationPlanInPostgres` to `authorizeWorkerSessionForRoute`,
+  centralizing required session-proof presence, PostgreSQL
+  `enterprise_sessions.token_hash` authority, token payload/audience/tenant
+  matching, RBAC checks, and PostgreSQL tenant+actor route quota enforcement
+  before tenant-profile locks, risk-register operational reads, active
+  notification `FOR UPDATE OF records` locks, operational-record writes, or
+  sealed audit SQL. A new negative behavior test proves exhausted quota on
+  `POST /api/enterprise/risk-register/remediation-plan` returns
+  `429 worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and never
+  reaches tenant `FOR UPDATE`, risk operational reads, active notification
+  locks, operational-record writes, or audit SQL. Verification before ledger
+  logging: focused risk remediation tests passed 5/5; full
+  `cloudflare/api-worker.test.ts` passed 914/914; `npm run
+  verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL command,
+  no Clerk remote configuration, and no Cloudflare remote resource was touched.
+  Order 6 remains open for remaining non-risk-remediation,
+  non-curriculum-standard, non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export, non-approval/session-policy-exception,
+  non-incident, non-policy-violation, non-launch-work-order,
+  non-launch-approval-operations, non-roster-operations, non-idp-directory,
+  non-session-lifecycle, non-tenant-customer-compliance,
+  non-readiness-hardening, non-sso-security, non-tenant-admin-settings,
+  non-security-hardening non-AI Worker write and other route classes plus live
+  Clerk issuer/JWKS/audience/session exchange and PostgreSQL
+  `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker curriculum standard route quota coverage docs
   update in `7659738`. The execution backlog, current-state audit, hardening
   ledger, and security baseline now record `a6b49e8` as the generalized
