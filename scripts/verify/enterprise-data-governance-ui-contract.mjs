@@ -1,68 +1,66 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  assertEnterpriseUiSmokeBehaviorEvidence,
+  buildEnterpriseUiSmokeScreenshotPathSet,
+  enterpriseUiReadModelSmokeReportPath,
+  findEnterpriseUiSmokeResult,
+  observedEnterpriseUiSmokeResult,
+  readEnterpriseUiSmokeReport,
+  validateEnterpriseUiSmokeBehaviorEvidence
+} from "./enterprise-ui-smoke-behavior-evidence.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-data-governance-ui-report.json");
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
 
-const sourceContracts = [
-  {
-    file: "src/screens/DataGovernanceScreen.tsx",
-    title: "Data Governance UI handles export, retention, and DSR recovery",
-    checks: [
-      {
-        name: "data-governance-retryable-network-state",
-        tokens: [
-          "FailedDataGovernanceAction",
-          "failedAction",
-          "runDataGovernanceMutation",
-          "Retry Last Data Governance Action",
-          "Refresh Data Governance Data",
-          "accessibilityLiveRegion={hasVisibleError ? \"assertive\" : \"polite\"}",
-          "accessibilityRole={hasVisibleError ? \"alert\" : \"summary\"}"
-        ]
-      },
-      {
-        name: "data-governance-keyboard-focus-labels",
-        tokens: [
-          "accessibilityLabel={`Retry last data governance action: ${failedAction.label}`}",
-          "Select data export scope",
-          "Select data export format",
-          "Data subject request requester name",
-          "Data subject request reason",
-          "Set ${request.studentName} data request status"
-        ]
-      },
-      {
-        name: "data-governance-enterprise-surfaces",
-        tokens: [
-          "Data Export",
-          "Retention Policy",
-          "Student Data Request",
-          "Recent Exports",
-          "Retention Runs",
-          "Student Data Requests",
-          "Governance Audit"
-        ]
-      }
-    ]
-  },
-  {
-    file: "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
-    title: "Enterprise UI E2E captures Data Governance screenshot evidence",
-    checks: [
-      {
-        name: "data-governance-e2e-screenshot-case",
-        tokens: [
-          "expectedDataGovernanceEndpoints",
-          "desktop-data-governance",
-          "enterprise-ui-read-model-data-governance-desktop.png",
-          "/data-governance?qa=enterprise-ui-read-model-smoke",
-          "Governance Audit"
-        ]
-      }
-    ]
-  },
+const dataGovernanceBehaviorEvidence = {
+  expectedEndpoints: [
+    "/api/enterprise/audit-log",
+    "/api/enterprise/data-governance/exports",
+    "/api/enterprise/data-governance/retention-runs",
+    "/api/enterprise/data-governance/subject-requests",
+    "/api/enterprise/snapshot"
+  ],
+  interactionActions: [
+    "Record tenant data export as JSON",
+    "Run data retention dry run",
+    "Create access data subject request",
+    "Select data export scope tenant",
+    "Select data export format JSON",
+    "Set data request status to in review"
+  ],
+  interactionFieldLabels: [
+    "Data subject request requester name",
+    "Data subject request reason"
+  ],
+  interactionProofAssertions: [
+    "Data export was recorded.",
+    "Retention dry run was recorded.",
+    "Student data request was created.",
+    "Recent Exports",
+    "Retention Runs",
+    "Student Data Requests",
+    "Governance Audit"
+  ],
+  minTextLength: 1400,
+  name: "desktop-data-governance",
+  screenshotFileName: "enterprise-ui-read-model-data-governance-desktop.png",
+  textAssertions: [
+    "Data Governance",
+    "Data Export",
+    "Retention Policy",
+    "Student Data Request",
+    "Governance Audit"
+  ],
+  title: "Enterprise Data Governance UI",
+  violationPrefix: "data_governance_ui",
+  viewport: { height: 1300, width: 1440 }
+};
+
+const wiringContracts = [
   {
     file: "scripts/verify/enterprise-production-readiness.mjs",
     title: "Production readiness runs Data Governance UI contract",
@@ -102,6 +100,14 @@ const packageScripts = new Map([
 
 function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
+}
+
+export function validateDataGovernanceUiBehaviorEvidence(report, options = {}) {
+  return validateEnterpriseUiSmokeBehaviorEvidence(report, dataGovernanceBehaviorEvidence, options);
+}
+
+export function assertDataGovernanceUiBehaviorEvidence(report, options = {}) {
+  assertEnterpriseUiSmokeBehaviorEvidence(report, dataGovernanceBehaviorEvidence, options);
 }
 
 function pushResult(results, name, title, passed, details = {}) {
@@ -171,8 +177,38 @@ async function main() {
 
   const results = [];
   const dataGovernanceUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
+  const dataGovernanceResult = findEnterpriseUiSmokeResult(
+    readModelSmokeReport,
+    dataGovernanceBehaviorEvidence
+  );
+  const screenshotPaths = await buildEnterpriseUiSmokeScreenshotPathSet(
+    readModelSmokeReport,
+    dataGovernanceBehaviorEvidence
+  );
+  const behaviorViolations = validateDataGovernanceUiBehaviorEvidence(readModelSmokeReport, {
+    screenshotExists: (screenshotPath) => screenshotPaths.has(path.resolve(screenshotPath))
+  });
 
-  for (const contract of sourceContracts) {
+  pushResult(
+    results,
+    "data-governance-ui-runtime-behavior-evidence",
+    "Data Governance UI verifier validates runtime browser evidence for export, retention dry-run, DSR creation, accessible privacy controls, endpoint hydration, viewport, and screenshot output",
+    dataGovernanceUiReadModelSmokeRun.exitCode === 0 &&
+      !dataGovernanceUiReadModelSmokeRun.signal &&
+      !dataGovernanceUiReadModelSmokeRun.error &&
+      behaviorViolations.length === 0,
+    {
+      ...dataGovernanceUiReadModelSmokeRun,
+      behaviorEvidence: dataGovernanceBehaviorEvidence,
+      behaviorReportPath: readModelSmokeReportPath,
+      behaviorViolations,
+      observedDataGovernanceResult: observedEnterpriseUiSmokeResult(dataGovernanceResult),
+      requiredScript: "test:e2e:enterprise-ui"
+    }
+  );
+
+  for (const contract of wiringContracts) {
     const absolutePath = path.join(rootDir, contract.file);
     const contents = await readText(absolutePath);
 
@@ -194,19 +230,6 @@ async function main() {
       });
     }
   }
-
-  pushResult(
-    results,
-    "data-governance-ui-read-model-smoke-e2e",
-    "Data Governance UI verifier executes the enterprise read-model smoke E2E for export, retention, DSR recovery, and screenshot evidence",
-    dataGovernanceUiReadModelSmokeRun.exitCode === 0 &&
-      !dataGovernanceUiReadModelSmokeRun.signal &&
-      !dataGovernanceUiReadModelSmokeRun.error,
-    {
-      ...dataGovernanceUiReadModelSmokeRun,
-      requiredScript: "test:e2e:enterprise-ui"
-    }
-  );
 
   const packageJson = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
 
@@ -260,7 +283,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.stack ?? error.message);
-  process.exit(1);
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error.stack ?? error.message);
+    process.exit(1);
+  });
+}

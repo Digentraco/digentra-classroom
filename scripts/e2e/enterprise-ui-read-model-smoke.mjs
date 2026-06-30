@@ -46,6 +46,9 @@ const expectedAssignmentManagementEndpoints = [
 ];
 const expectedDataGovernanceEndpoints = [
   "/api/enterprise/audit-log",
+  "/api/enterprise/data-governance/exports",
+  "/api/enterprise/data-governance/retention-runs",
+  "/api/enterprise/data-governance/subject-requests",
   "/api/enterprise/snapshot"
 ];
 const expectedReportsEndpoints = [
@@ -358,6 +361,64 @@ async function validateAssignmentManagementActionEvidence(page) {
   };
 }
 
+async function visibleFieldByAccessibleLabel(page, name, label) {
+  const field = page.getByLabel(name).first();
+  await field.waitFor({ state: "visible", timeout: 10_000 });
+
+  return {
+    count: await page.getByLabel(name).count(),
+    label
+  };
+}
+
+async function validateDataGovernanceActionEvidence(page) {
+  const visibleActions = await Promise.all([
+    visibleButtonByAccessibleName(page, /Record tenant data export as JSON/i, "Record tenant data export as JSON"),
+    visibleButtonByAccessibleName(page, /Run data retention dry run/i, "Run data retention dry run"),
+    visibleButtonByAccessibleName(page, /Create access data subject request/i, "Create access data subject request"),
+    visibleButtonByAccessibleName(page, /Select data export scope tenant/i, "Select data export scope tenant"),
+    visibleButtonByAccessibleName(page, /Select data export format JSON/i, "Select data export format JSON"),
+    visibleButtonByAccessibleName(page, /Set .* data request status to in review/i, "Set data request status to in review")
+  ]);
+  const visibleFields = await Promise.all([
+    visibleFieldByAccessibleLabel(page, /Data subject request requester name/i, "Data subject request requester name"),
+    visibleFieldByAccessibleLabel(page, /Data subject request reason/i, "Data subject request reason")
+  ]);
+  const proofAssertions = [
+    "Data export was recorded.",
+    "Retention dry run was recorded.",
+    "Student data request was created.",
+    "Recent Exports",
+    "Retention Runs",
+    "Student Data Requests",
+    "Governance Audit"
+  ];
+
+  await clickButtonByAccessibleName(page, /Record tenant data export as JSON/i);
+  await waitForBodyText(page, ["Data export was recorded.", "Recent Exports"], 20_000);
+
+  await clickButtonByAccessibleName(page, /Run data retention dry run/i);
+  await waitForBodyText(page, ["Retention dry run was recorded.", "Retention Runs"], 20_000);
+
+  await clickButtonByAccessibleName(page, /Create access data subject request/i);
+  await waitForBodyText(page, ["Student data request was created.", "Student Data Requests"], 20_000);
+
+  return {
+    actions: [
+      "Record tenant data export as JSON",
+      "Run data retention dry run",
+      "Create access data subject request",
+      "Select data export scope tenant",
+      "Select data export format JSON",
+      "Set data request status to in review"
+    ],
+    fieldLabels: visibleFields.map((item) => item.label),
+    proofAssertions,
+    visibleActions,
+    visibleFields
+  };
+}
+
 function isTransientDevServerError(message) {
   return (
     message.includes("ERR_EMPTY_RESPONSE") ||
@@ -606,6 +667,7 @@ async function main() {
       },
       {
         expectedEndpoints: expectedDataGovernanceEndpoints,
+        interactions: validateDataGovernanceActionEvidence,
         name: "desktop-data-governance",
         screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-data-governance-desktop.png"),
         textAssertions: [

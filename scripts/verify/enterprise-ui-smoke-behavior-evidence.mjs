@@ -132,6 +132,15 @@ export function validateEnterpriseUiSmokeBehaviorEvidence(
     violations.push(violationName(evidence, "interaction_proof_missing"));
   }
 
+  const expectedInteractionFieldLabels = evidence.interactionFieldLabels ?? [];
+  const observedInteractionFieldLabels = result.interactionEvidence?.fieldLabels ?? [];
+  const missingInteractionFieldLabels = expectedInteractionFieldLabels.filter(
+    (label) => !observedInteractionFieldLabels.includes(label)
+  );
+  if (missingInteractionFieldLabels.length > 0) {
+    violations.push(violationName(evidence, "interaction_field_missing"));
+  }
+
   const expectedForbiddenTextAssertions = evidence.forbiddenTextAssertions ?? [];
   const missingForbiddenTextAssertions = expectedForbiddenTextAssertions.filter(
     (assertion) => !result.forbiddenTextAssertions?.includes(assertion)
