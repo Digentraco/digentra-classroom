@@ -58300,6 +58300,70 @@ describe("Cloudflare API Worker", () => {
     expect(sql).not.toContain("COMMIT");
   });
 
+  it("rate-limits Worker assignment creation before policy, resource, assignment, or audit writes", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })],
+      workerAppRateLimitRows: [
+        {
+          requestCount: 2,
+          resetAt: new Date("2026-06-25T18:11:00.000Z")
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:10:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/assignments", {
+        body: JSON.stringify(assignmentCreationRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_worker_assignment_create_rate_limit",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      assignmentCreationPreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const rateLimitCall = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+    const joinedSql = sql.join("\n");
+
+    expect(response.status).toBe(429);
+    expect(body).toEqual({
+      error: "worker_rate_limit_exceeded",
+      success: false
+    });
+    expect(rateLimitCall?.values?.slice(1, 9)).toEqual([
+      "tenant:tenant_northview:actor:user_admin:route:enterprise-api",
+      "tenant_northview",
+      "user_admin",
+      new Date("2026-06-25T18:10:00.000Z"),
+      new Date("2026-06-25T18:11:00.000Z"),
+      1,
+      60000,
+      "req_worker_assignment_create_rate_limit"
+    ]);
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_policy_decisions");
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_resources");
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_assignments");
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_audit_log");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
   it("rejects Worker assignment creation for teachers outside their classroom", async () => {
     const sessionProof = createWorkerSessionProof({
       userId: "teacher_northview_001"
@@ -61055,6 +61119,11 @@ describe("Cloudflare API Worker", () => {
       "implementation.manage"
     ]);
     expect(writerCalls[4]?.values).toEqual([
+      expectedTenantUuid,
+      ["owner"],
+      "implementation.manage"
+    ]);
+    expect(writerCalls[5]?.values).toEqual([
       expectedTenantUuid,
       ["owner"],
       "assignment.lms_sync"
