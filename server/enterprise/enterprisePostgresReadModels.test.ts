@@ -1626,7 +1626,7 @@ describe("PostgreSQL assignment hydration source authority", () => {
 });
 
 describe("PostgreSQL roster hydration source authority", () => {
-  it("hydrates roster rows from PostgreSQL row authority without JSON teacher/student fallbacks", () => {
+  it("does not use JSON teacher/student fallback payloads in PostgreSQL roster hydration", () => {
     const teacher = mapTeacherSeat(
       {
         id: "00000000-0000-4000-8000-000000000010",
@@ -1754,6 +1754,10 @@ describe("PostgreSQL roster hydration source authority", () => {
     expect(sql).toContain("AND actors.tenant_id = decisions.tenant_id");
     expect(sql).toContain("AND tenants.deleted_at IS NULL");
     expect(sql).toContain("AND users.tenant_id = audit.tenant_id");
+    expect(sql).toContain("AND users.tenant_id = sessions.tenant_id");
+    expect(sql).toContain("AND users.deleted_at IS NULL");
+    expect(sql).toContain("AND teachers.tenant_id = classrooms.tenant_id");
+    expect(sql).toContain("AND teachers.deleted_at IS NULL");
   });
 
   it("keeps every executed current PostgreSQL relationship join tenant and lifecycle scoped", async () => {
@@ -1806,7 +1810,7 @@ describe("PostgreSQL roster hydration source authority", () => {
 });
 
 describe("PostgreSQL session hydration source authority", () => {
-  it("hydrates sessions from PostgreSQL row authority without JSON metadata fallbacks", () => {
+  it("does not use JSON session metadata fallback payloads in PostgreSQL session hydration", () => {
     const session = mapSession(
       {
         id: "00000000-0000-4000-8000-000000000020",
@@ -1945,7 +1949,7 @@ describe("PostgreSQL session hydration source authority", () => {
 });
 
 describe("PostgreSQL invitation hydration source authority", () => {
-  it("hydrates invitations from PostgreSQL inviter authority without metadata fallbacks", () => {
+  it("does not use JSON invitation metadata fallback payloads in PostgreSQL invitation hydration", () => {
     const invitation = mapInvitation(
       {
         id: "00000000-0000-4000-8000-000000000030",
@@ -2045,7 +2049,7 @@ describe("PostgreSQL invitation hydration source authority", () => {
 });
 
 describe("PostgreSQL classroom hydration source authority", () => {
-  it("hydrates classrooms from PostgreSQL teacher authority without empty teacher fallbacks", () => {
+  it("does not use empty teacher fallback payloads in PostgreSQL classroom hydration", () => {
     const classroom = mapClassroom(
       {
         id: "00000000-0000-4000-8000-000000000040",
@@ -2102,7 +2106,7 @@ describe("PostgreSQL classroom hydration source authority", () => {
 });
 
 describe("PostgreSQL access-review hydration source authority", () => {
-  it("hydrates access reviews from PostgreSQL reviewer authority without empty reviewer fallbacks", () => {
+  it("does not use empty reviewer fallback payloads in PostgreSQL access-review hydration", () => {
     const accessReview = mapAccessReview(
       {
         id: "00000000-0000-4000-8000-000000000050",
@@ -2187,7 +2191,7 @@ describe("PostgreSQL access-review hydration source authority", () => {
 });
 
 describe("PostgreSQL audit-log hydration source authority", () => {
-  it("hydrates audit entries from PostgreSQL actor authority without metadata fallbacks", () => {
+  it("does not use audit metadata actor fallback payloads in PostgreSQL audit hydration", () => {
     const auditEntry = mapAuditEntry(
       {
         id: "00000000-0000-4000-8000-000000000060",
@@ -2274,7 +2278,7 @@ describe("PostgreSQL audit-log hydration source authority", () => {
 });
 
 describe("PostgreSQL submission hydration source authority", () => {
-  it("hydrates submissions from PostgreSQL relationship/name authority without placeholder fallbacks", () => {
+  it("does not use placeholder or feedback fallback names in PostgreSQL submission hydration", () => {
     const submission = mapStudentSubmission(
       {
         id: "00000000-0000-4000-8000-000000000070",
@@ -2450,7 +2454,7 @@ describe("PostgreSQL template owner hydration source authority", () => {
 });
 
 describe("PostgreSQL tenant and root-user hydration source authority", () => {
-  it("hydrates tenant and root user from PostgreSQL authority without JSON fallback payloads", () => {
+  it("does not spread the JSON base snapshot into PostgreSQL hydration and does not use JSON tenant/root-user fallback payloads in PostgreSQL hydration", () => {
     const tenant = mapTenant(
       {
         id: "00000000-0000-4000-8000-000000000080",
@@ -2589,7 +2593,7 @@ describe("PostgreSQL tenant and root-user hydration source authority", () => {
 });
 
 describe("PostgreSQL integration hydration source authority", () => {
-  it("hydrates integrations from PostgreSQL row authority without config fallback payloads", () => {
+  it("does not use JSON integration fallback payloads in PostgreSQL integration hydration", () => {
     const integration = mapIntegration(
       {
         id: "00000000-0000-4000-8000-000000000090",
@@ -2674,7 +2678,7 @@ describe("PostgreSQL integration hydration source authority", () => {
 });
 
 describe("PostgreSQL governance hydration source authority", () => {
-  it("hydrates AI safety evaluations from PostgreSQL requester and output authority", () => {
+  it("does not use JSON AI-safety/policy fallback payloads in PostgreSQL governance hydration for AI safety evaluations", () => {
     const evaluation = mapAiSafetyEvaluation(
       {
         id: "00000000-0000-4000-8000-000000000100",
@@ -2953,7 +2957,7 @@ describe("PostgreSQL governance hydration source authority", () => {
     ).toThrow("PostgreSQL enterprise policy decision reasons authority is required");
   });
 
-  it("requires PostgreSQL operational compliance policy authority", () => {
+  it("does not use JSON compliance-policy fallback payloads in PostgreSQL governance hydration", () => {
     const policies = [
       {
         id: "policy_pg_authority",
@@ -3006,7 +3010,7 @@ describe("PostgreSQL governance hydration source authority", () => {
     ).toThrow("PostgreSQL enterprise compliance policy authority is required");
   });
 
-  it("requires PostgreSQL operational singleton authority for every singleton read-model field", () => {
+  it("does not use JSON operational singleton fallback payloads in PostgreSQL hydration", () => {
     const singletonPatch = Object.fromEntries(
       OPERATIONAL_SINGLETON_DEFINITIONS.map((definition) => [
         definition.field,

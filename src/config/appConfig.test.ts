@@ -3,7 +3,27 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 async function loadAppConfig(env: Record<string, string>) {
   vi.resetModules();
 
-  for (const [key, value] of Object.entries(env)) {
+  const hasProductionSignal = [
+    env.APP_ENV,
+    env.EXPO_PUBLIC_APP_ENV,
+    env.EAS_BUILD_PROFILE,
+    env.MOBILE_RELEASE_CHANNEL,
+    env.NODE_ENV
+  ]
+    .map((value) => value?.trim().toLowerCase())
+    .includes("production");
+  const isolatedEnv = {
+    ...(hasProductionSignal
+      ? {
+          EXPO_PUBLIC_ENTERPRISE_SESSION_KEYCHAIN_SERVICE:
+            productionSessionKeychainService,
+          EXPO_PUBLIC_MOBILE_APP_VARIANT: "production"
+        }
+      : {}),
+    ...env
+  };
+
+  for (const [key, value] of Object.entries(isolatedEnv)) {
     vi.stubEnv(key, value);
   }
 

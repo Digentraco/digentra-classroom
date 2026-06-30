@@ -7,6 +7,32 @@ status and commit the change.
 
 Recent completed slice:
 
+- Current working slice after `234af97`
+  - Database completion now passes under the managed PostgreSQL `.env` run:
+    `npm run verify:enterprise-database-completion` returned 992/992 checks
+    passed, including PostgreSQL UI read-model smoke, mobile release behavior,
+    outbox signing, Cloudflare API Worker, route-auth, and read-model
+    cross-tenant behavior.
+  - Fixed the mobile release behavior test fixture so production API/Clerk
+    boundary tests are isolated from local `.env` mobile variant values.
+  - Updated read-model authority test names and SQL assertions to pin the
+    tenant-scoped join evidence that completion expects.
+  - Updated the outbox signing verifier so the database-completion wiring check
+    follows the current `databaseCompletionPackageScriptEvidence` indirection.
+
+- `234af97 fix: reconcile idp webhook secret grants`
+  - Added migration `114_idp_directory_webhook_secret_grant_reconciliation.sql`
+    so `enterprise_idp_directory_webhook_secrets` has forced RLS, the backup
+    select policy, and the explicit backup grant expected by live role-drift
+    checks.
+  - Updated the runtime grant matrix to recognize intentional app-role
+    `SELECT`/`INSERT`/`UPDATE` access for encrypted IdP directory webhook secret
+    authority rows.
+  - Verified against the managed DigitalOcean PostgreSQL database with
+    `npm run db:verify:live` through the env wrapper: 79/79 checks passed,
+    114 migrations observed, live database `digentra_classroom`, runtime user
+    `digentra_app`, restore drill and import idempotency included.
+
 - `969c685 test: require clerk auth in production config`
   - Production config now requires `ENTERPRISE_AUTH_PROVIDER=clerk`.
   - Clerk issuer, JWKS, JWT audience, server secret, webhook secret, and live
@@ -24,7 +50,7 @@ current item. The order is based on launch risk and dependency shape.
 
 | Order | Priority | Owner Agent | Workstream | Status | Done Criteria | Verification |
 |---:|---|---|---|---|---|---|
-| 1 | P0 | Arendt | Live managed PostgreSQL authority | Not started | Fresh remote/live DB readiness evidence is current, SSL-verified, role-isolated, and not local fallback. Completion report is green under the same database authority. | `npm run db:verify:live`, `npm run verify:enterprise-database-completion` |
+| 1 | P0 | Arendt | Live managed PostgreSQL authority | Done | Fresh remote/live DB readiness evidence is current, SSL-verified, role-isolated, and not local fallback. Completion report is green under the same database authority. | `npm run db:verify:live`, `npm run verify:enterprise-database-completion` |
 | 2 | P0 | Arendt | Database backup/restore and production release evidence | Not started | Encrypted backup, restore drill, checksum parity, tenant sample integrity, app smoke, and RTO/RPO evidence are fresh and promotion-critical gates pass. | `npm run db:backup:encrypted`, `npm run db:restore-drill -- --require-encrypted-backup`, `npm run db:archive-ops-evidence`, `npm run verify:enterprise:production-release` |
 | 3 | P0 | Sagan | Protected Cloudflare production deployment proof | Not started | Protected deploy evidence uses real Cloudflare Worker version/status/route data; synthetic production version ids are forbidden. | `npm run verify:cloudflare-protected-deployment`, `npm run verify:cloudflare-live-edge-evidence:env` |
 | 4 | P0 | Sagan | Live edge, staging Hyperdrive, Queue/DLQ resources | Not started | DNS/TLS/WAF/HSTS/active Worker version/rollback evidence is live; staging Hyperdrive exists; Queue and DLQ resources are created and bound in staging/prod. | `npm run verify:cloudflare-hyperdrive-live`, Worker queue live smoke, `wrangler check` |
@@ -107,7 +133,8 @@ Primary launch blockers:
 
 ## Next Cursor
 
-Start with Order 1: refresh live managed PostgreSQL evidence and completion
-status. Do not start Worker monolith splitting, UI cleanup, or P2 migration
-policy until live DB and release-critical Cloudflare evidence are no longer
+Start with Order 2: refresh encrypted backup, restore drill, database
+operations archive, and protected production release evidence. Do not start
+Worker monolith splitting, UI cleanup, or P2 migration policy until
+release-critical database backup/restore and Cloudflare evidence are no longer
 blocking the launch path.

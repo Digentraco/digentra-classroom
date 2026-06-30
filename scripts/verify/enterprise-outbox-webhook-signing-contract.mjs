@@ -116,7 +116,8 @@ const sourceContracts = [
       {
         name: "database-completion-requires-outbox-webhook-signing",
         tokens: [
-          "runPackageScript(\"verify:enterprise-outbox-webhook-signing\")",
+          "enterpriseOutboxWebhookSigning: \"verify:enterprise-outbox-webhook-signing\"",
+          "runPackageScript(databaseCompletionPackageScriptEvidence.enterpriseOutboxWebhookSigning)",
           "database-completion-enterprise-outbox-webhook-signing",
           "requiredScript: \"verify:enterprise-outbox-webhook-signing\""
         ]
