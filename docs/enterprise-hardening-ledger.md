@@ -32,6 +32,21 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker launch work-order route quota coverage docs
+  update in `222c627`. The execution backlog and current-state audit now
+  record `f829ae1` as the generalized launch work-order update, SLA review, and
+  SLA monitor helper slice: those writes share PostgreSQL session authority,
+  token payload matching, RBAC, and tenant+actor route quota enforcement before
+  launch work-order reads, owner lookup, organization-unit resolution, SLA
+  operational writes, monitor digest writes, policy-violation resolution, or
+  audit SQL. Order 6 remains open for remaining non-template, non-assignment,
+  non-identity/access, non-data-governance/report-export,
+  non-approval/session-policy-exception, non-incident, non-policy-violation,
+  non-launch-work-order non-AI Worker write/other route classes and live
+  Clerk/session authority evidence. This ledger-only follow-up exists so `npm
+  run verify:enterprise-continuity-ledger` can recover the docs commit after
+  context compaction.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across the
   launch work-order update, SLA review, and SLA monitor write helper family.
   Commit `f829ae1` moves launch work-order updates, launch work-order SLA
