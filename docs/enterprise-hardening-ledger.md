@@ -32,6 +32,21 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker data-governance/report export write route quota
+  coverage docs update in `3f2a121`. The execution backlog and current-state
+  audit now record `040570f` as the generalized data-governance/report export
+  write helper slice: data retention runs, data exports, report exports,
+  data-subject request creation/status updates, and data-governance readiness
+  hardening share PostgreSQL session authority, token payload matching, RBAC,
+  and tenant+actor route quota enforcement before privacy scope checks,
+  export/report operational writes, data-subject request writes, readiness
+  hardening, or audit SQL. Order 6 remains open for remaining non-template,
+  non-assignment, non-identity/access, non-data-governance/report-export non-AI
+  Worker write/other route classes and live Clerk/session authority evidence.
+  This ledger-only follow-up exists so `npm run
+  verify:enterprise-continuity-ledger` can recover the docs commit after context
+  compaction.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across the
   data-governance and report export write helper family. Commit `040570f` moves
   data retention runs, data export creation, report export creation,
