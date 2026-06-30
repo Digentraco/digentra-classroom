@@ -1,9 +1,21 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-observability-privacy-report.json");
+const behaviorReportPath = path.join(
+  rootDir,
+  "work",
+  "enterprise-observability-privacy-behavior-report.json"
+);
+const behaviorTestCommandPaths = [
+  path.join("server", "observability", "httpMetrics.test.ts"),
+  path.join("server", "api", "generate-resource.metricsBoundary.test.ts"),
+  path.join("server", "api", "enterpriseRuntimeReadiness.test.ts")
+];
+const minimumBehaviorTestCount = 11;
 
 const forbiddenHttpMetricsTokens = [
   "tenantId: request.header(\"x-digentra-tenant-id\")",
@@ -186,8 +198,137 @@ async function readText(filePath) {
   }
 }
 
+function truncateOutput(value, maxLength = 8000) {
+  if (typeof value !== "string") {
+    return "";
+  }
+
+  return value.length > maxLength ? `${value.slice(0, maxLength)}...<truncated>` : value;
+}
+
+function redactBehaviorOutput(value) {
+  return truncateOutput(value)
+    .replace(/(authorization|cookie|set-cookie|x-digentra-metrics-token)[:=]\s*[^\s,'"<>]+/gi, "$1=[REDACTED]")
+    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{6,}\b/gi, "Bearer [REDACTED]")
+    .replace(/fixture-[A-Za-z0-9-]*credential[A-Za-z0-9-]*/gi, "[REDACTED]")
+    .replace(/postgres:\/\/[^\s,'"<>]+/gi, "postgres://[REDACTED]");
+}
+
+function extractVitestDotSummary(stdout) {
+  const testFilesMatch = stdout.match(/Test Files\s+(\d+)\s+passed\s+\((\d+)\)/);
+  const testsMatch = stdout.match(/Tests\s+(\d+)\s+passed\s+\((\d+)\)/);
+
+  return {
+    testFilesPassed: testFilesMatch ? Number(testFilesMatch[1]) : 0,
+    testFilesTotal: testFilesMatch ? Number(testFilesMatch[2]) : 0,
+    testsPassed: testsMatch ? Number(testsMatch[1]) : 0,
+    testsTotal: testsMatch ? Number(testsMatch[2]) : 0
+  };
+}
+
+export function assertObservabilityPrivacyBehavior(report) {
+  const summary = report?.summary ?? {};
+  const violations = [];
+
+  if (report?.exitCode !== 0 || report?.signal || report?.error) {
+    violations.push("observability_privacy_behavior_command_failed");
+  }
+
+  if (summary.testFilesPassed !== behaviorTestCommandPaths.length) {
+    violations.push("observability_privacy_behavior_test_files_missing");
+  }
+
+  if (summary.testFilesTotal !== behaviorTestCommandPaths.length) {
+    violations.push("observability_privacy_behavior_test_file_total_mismatch");
+  }
+
+  if (
+    summary.testsPassed < minimumBehaviorTestCount ||
+    summary.testsTotal < minimumBehaviorTestCount ||
+    summary.testsPassed !== summary.testsTotal
+  ) {
+    violations.push("observability_privacy_behavior_tests_incomplete");
+  }
+
+  if (violations.length > 0) {
+    throw new Error(`Enterprise observability privacy behavior failed: ${violations.join(", ")}`);
+  }
+}
+
+async function runObservabilityPrivacyBehaviorTests() {
+  const args = [
+    "run",
+    "test:unit",
+    "--",
+    "--run",
+    ...behaviorTestCommandPaths,
+    "--reporter=dot"
+  ];
+  const childResult = await new Promise((resolve) => {
+    const child = spawn("npm", args, {
+      cwd: rootDir,
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stdout = "";
+    let stderr = "";
+
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+    });
+    child.on("close", (exitCode, signal) => {
+      resolve({
+        exitCode,
+        signal,
+        stderr: redactBehaviorOutput(stderr),
+        stdout: redactBehaviorOutput(stdout)
+      });
+    });
+    child.on("error", (error) => {
+      resolve({
+        error: error.message,
+        exitCode: 1,
+        signal: undefined,
+        stderr: "",
+        stdout: ""
+      });
+    });
+  });
+  const behaviorReport = {
+    command: ["npm", ...args].join(" "),
+    error: childResult.error,
+    exitCode: childResult.exitCode,
+    generatedAt: new Date().toISOString(),
+    minimumBehaviorTestCount,
+    reportPath: behaviorReportPath,
+    schema: "digentra-enterprise-observability-privacy-behavior-v1",
+    signal: childResult.signal,
+    stderr: childResult.stderr,
+    stdout: childResult.stdout,
+    summary: extractVitestDotSummary(childResult.stdout),
+    testCommandPaths: behaviorTestCommandPaths,
+    testPaths: behaviorTestCommandPaths.map((testPath) => path.join(rootDir, testPath))
+  };
+
+  try {
+    assertObservabilityPrivacyBehavior(behaviorReport);
+    behaviorReport.valid = true;
+  } catch (error) {
+    behaviorReport.valid = false;
+    behaviorReport.validationError = error.message;
+  }
+
+  await fs.writeFile(behaviorReportPath, `${JSON.stringify(behaviorReport, null, 2)}\n`, "utf8");
+
+  return behaviorReport;
+}
+
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
+  const behaviorReport = await runObservabilityPrivacyBehaviorTests();
 
   const httpMetricsPath = path.join(rootDir, "server", "observability", "httpMetrics.ts");
   const testPath = path.join(rootDir, "server", "observability", "httpMetrics.test.ts");
@@ -277,6 +418,19 @@ async function main() {
 
   pushResult(
     results,
+    "observability-privacy-behavior-tests",
+    "Verifier executes runtime request log privacy, metrics access, and readiness redaction behavior tests",
+    behaviorReport.valid,
+    {
+      command: behaviorReport.command,
+      reportPath: behaviorReportPath,
+      summary: behaviorReport.summary,
+      testCommandPaths: behaviorReport.testCommandPaths,
+      validationError: behaviorReport.validationError
+    }
+  );
+  pushResult(
+    results,
     "runtime-does-not-log-spoofable-identity-headers",
     "HTTP request logs do not read spoofable tenant/user identity headers",
     !validation.violations.includes("observability_must_not_log_spoofable_identity_headers"),
@@ -352,6 +506,11 @@ async function main() {
   const failed = results.filter((result) => result.status === "failed");
   const report = {
     generatedAt: new Date().toISOString(),
+    behaviorReport: {
+      reportPath: behaviorReportPath,
+      summary: behaviorReport.summary,
+      valid: behaviorReport.valid
+    },
     ok: failed.length === 0,
     reportPath,
     results,

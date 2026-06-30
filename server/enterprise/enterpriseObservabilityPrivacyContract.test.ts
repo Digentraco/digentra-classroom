@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { validateObservabilityPrivacySources } from "../../scripts/verify/enterprise-observability-privacy-contract.mjs";
+import {
+  assertObservabilityPrivacyBehavior,
+  validateObservabilityPrivacySources
+} from "../../scripts/verify/enterprise-observability-privacy-contract.mjs";
 
 const validHttpMetricsSource = [
   "export interface HttpRequestLogEntry",
@@ -149,5 +152,35 @@ describe("enterprise observability privacy contract", () => {
         "deployment_doc_missing"
       ])
     );
+  });
+
+  it("requires executable observability privacy behavior evidence", () => {
+    expect(() =>
+      assertObservabilityPrivacyBehavior({
+        exitCode: 0,
+        signal: null,
+        summary: {
+          testFilesPassed: 3,
+          testFilesTotal: 3,
+          testsPassed: 11,
+          testsTotal: 11
+        }
+      })
+    ).not.toThrow();
+  });
+
+  it("rejects incomplete observability privacy behavior evidence", () => {
+    expect(() =>
+      assertObservabilityPrivacyBehavior({
+        exitCode: 0,
+        signal: null,
+        summary: {
+          testFilesPassed: 2,
+          testFilesTotal: 3,
+          testsPassed: 10,
+          testsTotal: 11
+        }
+      })
+    ).toThrow("observability_privacy_behavior_test_files_missing");
   });
 });

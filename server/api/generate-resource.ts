@@ -83,7 +83,7 @@ function tokensMatch(provided: string | undefined, expected: string | undefined)
   );
 }
 
-function authorizeMetricsRequest(request: Request, response: Response): boolean {
+export function authorizeMetricsRequest(request: Request, response: Response): boolean {
   if (!runtimeConfig.isProduction) {
     return true;
   }
