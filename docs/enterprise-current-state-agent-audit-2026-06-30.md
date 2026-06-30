@@ -198,22 +198,26 @@ Strong evidence already present:
 
 Highest-risk source-theater conversions:
 
-1. `scripts/verify/enterprise-http-security-headers-contract.mjs`
-2. `scripts/verify/cloudflare-api-worker-contract.mjs`
-3. `scripts/verify/cloudflare-deployment-contract.mjs`
-4. `scripts/verify/enterprise-route-auth-coverage.mjs`
-5. `scripts/verify/enterprise-observability-privacy-contract.mjs`
-6. UI verifier source fragments after the runtime/security verifiers above.
+Completed in the current pass:
+
+- `scripts/verify/enterprise-http-security-headers-contract.mjs` now runs
+  focused behavior tests before reporting success.
+
+Remaining highest-risk conversions:
+
+1. `scripts/verify/cloudflare-api-worker-contract.mjs`
+2. `scripts/verify/cloudflare-deployment-contract.mjs`
+3. `scripts/verify/enterprise-route-auth-coverage.mjs`
+4. `scripts/verify/enterprise-observability-privacy-contract.mjs`
+5. UI verifier source fragments after the runtime/security verifiers above.
 
 Priority actions:
 
-1. Convert HTTP security headers to real Express/Supertest and Worker/edge
-   preview response assertions.
-2. Convert Cloudflare API Worker contract to execute the Worker test suite and
+1. Convert Cloudflare API Worker contract to execute the Worker test suite and
    parse actual results.
-3. Convert Cloudflare deployment contract to consume actual edge preview,
+2. Convert Cloudflare deployment contract to consume actual edge preview,
    dry-run, protected, and live reports.
-4. Replace route-auth source coverage with Supertest/Worker denial evidence,
+3. Replace route-auth source coverage with Supertest/Worker denial evidence,
    keeping the analyzer as inventory only.
 
 ## Current Implementation Order
@@ -222,7 +226,8 @@ Priority actions:
 2. Complete protected Cloudflare production deployment/live-edge evidence.
 3. Retire Express from any production path after Worker runtime E2E parity.
 4. Add Worker auth-negative/rate-limit behavior proof.
-5. Convert the high-risk source-theater verifiers to behavior-driven checks.
+5. Continue converting the remaining high-risk source-theater verifiers to
+   behavior-driven checks.
 6. Produce frontend/mobile runtime and store evidence.
 
 Do not skip ahead to cosmetic refactors or monolith splitting before the open P0

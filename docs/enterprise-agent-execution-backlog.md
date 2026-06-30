@@ -71,6 +71,18 @@ Recent completed slice:
     `npm run verify:cloudflare-protected-deployment`, `npm run typecheck`,
     `npm run lint`, and `git diff --check`.
 
+- Current Order 8 slice
+  - Converted `verify:enterprise-http-security-headers` from source-token-only
+    evidence to a behavior-backed gate. The verifier now runs the focused
+    `enterpriseHttpSecurityHeadersContract.test.ts` suite and records a
+    secret-free runtime behavior artifact before the HTTP security headers
+    report can pass.
+  - Added runtime assertions for the actual Express security-header middleware
+    and the Cloudflare edge router `fetch` response, while keeping source checks
+    as wiring/inventory coverage.
+  - Verified with focused HTTP security headers tests and
+    `npm run verify:enterprise-http-security-headers`.
+
 - `1d92ed4 fix: harden logical restore drill evidence`
   - Fixed the live restore drill path so local `pg_restore` receives the dump
     file as an explicit argument instead of a stdin stream that can trigger
@@ -154,7 +166,7 @@ current item. The order is based on launch risk and dependency shape.
 | 5 | P0 | Fermat | Worker cutover matrix and Express production retirement | Not started | Route migration matrix is current; read/write routes are enabled domain-by-domain in Worker; Node Express is local/dev-only or explicitly non-production. | `npm run verify:cloudflare-api-worker`, `npm run smoke:cloudflare-edge-preview`, live Worker route E2E |
 | 6 | P0 | Fermat | Worker app-level rate limit and auth negative evidence | Not started | Worker routes enforce tenant/user/session/route quotas and reject spoofed, expired, revoked, and cross-tenant credentials at runtime. | Worker 429 tests, `npm run verify:enterprise-route-auth`, `npm run smoke:enterprise-route-auth-boundary`, session authority live evidence |
 | 7 | P0 | Planck | Frontend production auth gate and snapshot authority | Not started | Production UI does not render protected tenant data before verified API/session hydration; local/mock snapshot fallback cannot become verified in production. | New production auth-gate E2E, `npm run verify:enterprise-frontend-auth-gating` |
-| 8 | P0 | Ramanujan | Runtime security headers and Cloudflare verifier behavior gates | Not started | HTTP security headers and Cloudflare Worker/deployment contracts execute real runtime tests instead of passing on source-token presence. | `npm run verify:enterprise-http-security-headers`, `npm run verify:cloudflare-api-worker`, `npm run verify:cloudflare-deployment` |
+| 8 | P0 | Ramanujan | Runtime security headers and Cloudflare verifier behavior gates | In progress | HTTP security headers and Cloudflare Worker/deployment contracts execute real runtime tests instead of passing on source-token presence. HTTP security header runtime proof is behavior-backed; Cloudflare API Worker/deployment verifier conversions remain. | `npm run verify:enterprise-http-security-headers`, `npm run verify:cloudflare-api-worker`, `npm run verify:cloudflare-deployment` |
 | 9 | P1 | Fermat | Central API validation, idempotency, platform outbox | Not started | All mutating routes have body/query/params validation, idempotency policy, and transaction-bound outbox records or explicit exemptions. | Supertest/Worker bad-input tests, `npm run verify:enterprise-idempotency-keys` |
 | 10 | P1 | Fermat | AI sync generate failover and allow-list DTO redaction | Not started | Synchronous generation follows governed failover or fails closed; credential/session/webhook/provider DTOs return allow-listed fields only. | AI failover tests, `npm run verify:enterprise-live-response-redaction` |
 | 11 | P1 | Planck | Native mobile runtime and store evidence | Not started | iOS/Android smoke covers SSO handoff, SecureStore restore/clear, HTTPS enforcement, offline posture, signed checksum, and store build evidence. | Native smoke or EAS evidence, `npm run verify:mobile-release`, `npm run verify:enterprise-runtime-e2e-evidence:env` |
@@ -219,8 +231,8 @@ Primary launch blockers:
 
 Primary launch blockers:
 
-- HTTP security headers contract is source-token based instead of asserting
-  real runtime responses.
+- HTTP security headers now have focused behavior proof, but Cloudflare API
+  Worker and deployment contracts still have source-token/static pieces.
 - Cloudflare API Worker contract checks some test source fragments instead of
   running the Worker test suite.
 - Cloudflare deployment contract contains source-only smoke/edge assertions that

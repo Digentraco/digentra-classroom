@@ -1,9 +1,26 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-http-security-headers-report.json");
+const behaviorReportPath = path.join(
+  rootDir,
+  "work",
+  "enterprise-http-security-headers-vitest-report.json"
+);
+const behaviorTestPath = path.join(
+  rootDir,
+  "server",
+  "enterprise",
+  "enterpriseHttpSecurityHeadersContract.test.ts"
+);
+const behaviorTestCommandPath = path.join(
+  "server",
+  "enterprise",
+  "enterpriseHttpSecurityHeadersContract.test.ts"
+);
 
 const requiredApiHeaderTokens = [
   ["api_x_content_type_options", "X-Content-Type-Options", "nosniff"],
@@ -165,6 +182,117 @@ async function readText(filePath) {
   }
 }
 
+function truncateOutput(value, maxLength = 8000) {
+  if (typeof value !== "string") {
+    return "";
+  }
+
+  return value.length > maxLength ? `${value.slice(0, maxLength)}...<truncated>` : value;
+}
+
+function isFailedAssertion(assertion) {
+  return ["failed", "fail"].includes(String(assertion?.status ?? "").toLowerCase());
+}
+
+function evaluateVitestJsonReport(report) {
+  const testResults = Array.isArray(report?.testResults) ? report.testResults : [];
+  const failedAssertions = testResults.flatMap((testFile) =>
+    Array.isArray(testFile?.assertionResults)
+      ? testFile.assertionResults.filter(isFailedAssertion)
+      : []
+  );
+  const failedTestFiles = testResults.filter((testFile) =>
+    ["failed", "fail"].includes(String(testFile?.status ?? "").toLowerCase())
+  );
+  const totalTests =
+    Number.isFinite(Number(report?.numTotalTests)) && Number(report?.numTotalTests) >= 0
+      ? Number(report.numTotalTests)
+      : testResults.reduce(
+          (total, testFile) =>
+            total + (Array.isArray(testFile?.assertionResults) ? testFile.assertionResults.length : 0),
+          0
+        );
+  const failedTests =
+    Number.isFinite(Number(report?.numFailedTests)) && Number(report?.numFailedTests) >= 0
+      ? Number(report.numFailedTests)
+      : failedAssertions.length;
+  const failedSuites =
+    Number.isFinite(Number(report?.numFailedTestSuites)) &&
+    Number(report?.numFailedTestSuites) >= 0
+      ? Number(report.numFailedTestSuites)
+      : failedTestFiles.length;
+  const success = report?.success !== false && failedTests === 0 && failedSuites === 0 && totalTests > 0;
+
+  return {
+    failedAssertions: failedAssertions.map((assertion) => assertion.fullName ?? assertion.title),
+    failedSuites,
+    failedTests,
+    totalTests,
+    valid: success
+  };
+}
+
+async function runHttpSecurityHeaderBehaviorTests() {
+  const args = [
+    "run",
+    "test:unit",
+    "--",
+    "--run",
+    behaviorTestCommandPath,
+    "--reporter=dot"
+  ];
+  const childResult = await new Promise((resolve) => {
+    const child = spawn("npm", args, {
+      cwd: rootDir,
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stdout = "";
+    let stderr = "";
+
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+    });
+    child.on("close", (exitCode, signal) => {
+      resolve({
+        exitCode,
+        signal,
+        stderr: truncateOutput(stderr),
+        stdout: truncateOutput(stdout)
+      });
+    });
+    child.on("error", (error) => {
+      resolve({
+        error: error.message,
+        exitCode: 1,
+        signal: undefined,
+        stderr: "",
+        stdout: ""
+      });
+    });
+  });
+
+  const behaviorReport = {
+    command: ["npm", ...args].join(" "),
+    exitCode: childResult.exitCode,
+    generatedAt: new Date().toISOString(),
+    reportPath: behaviorReportPath,
+    schema: "digentra-http-security-headers-runtime-behavior-v1",
+    stderr: childResult.stderr,
+    stdout: childResult.stdout,
+    testCommandPath: behaviorTestCommandPath,
+    testPath: behaviorTestPath,
+    valid: childResult.exitCode === 0
+  };
+
+  await fs.writeFile(behaviorReportPath, `${JSON.stringify(behaviorReport, null, 2)}\n`);
+
+  return behaviorReport;
+}
+
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
@@ -257,6 +385,15 @@ async function main() {
     { path: baselinePath }
   );
 
+  const runtimeBehavior = await runHttpSecurityHeaderBehaviorTests();
+  pushResult(
+    results,
+    "runtime-security-header-behavior",
+    "Focused runtime tests prove Express and Cloudflare responses emit the required security headers",
+    runtimeBehavior.valid,
+    runtimeBehavior
+  );
+
   const failed = results.filter((result) => result.status === "failed");
   const report = {
     generatedAt: new Date().toISOString(),
@@ -268,6 +405,7 @@ async function main() {
       passed: results.length - failed.length,
       total: results.length
     },
+    runtimeBehavior,
     validation
   };
 
@@ -286,4 +424,9 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   });
 }
 
-export { validateApiMiddlewareOrder, validateHttpSecurityHeaderSources };
+export {
+  evaluateVitestJsonReport,
+  runHttpSecurityHeaderBehaviorTests,
+  validateApiMiddlewareOrder,
+  validateHttpSecurityHeaderSources
+};
