@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across the
+  assignment write helper family. Commit `1aab95b` moves direct assignment
+  creation, rubric upsert, delivery update, student submission, submission
+  review, assignment LMS sync, LMS sync retry, and LMS readiness hardening
+  helpers to `authorizeWorkerSessionForRoute`, centralizing required
+  session-proof presence, PostgreSQL `enterprise_sessions.token_hash`
+  authority, token payload/audience/tenant matching, RBAC checks, and
+  PostgreSQL tenant+actor route quota enforcement before policy decisions,
+  resource/assignment/submission writes, operational records, or audit SQL. A
+  new negative behavior test proves exhausted quota on
+  `POST /api/enterprise/assignments` returns `429
+  worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and never reaches
+  `enterprise_policy_decisions`, `enterprise_resources`,
+  `enterprise_assignments`, or `enterprise_audit_log`. The Cloudflare API
+  Worker verifier now extracts the selected assignment write helper bodies and
+  fails if the shared auth/quota helper is missing. Verification before ledger
+  logging: focused assignment creation tests passed 8/8; full
+  `cloudflare/api-worker.test.ts` passed 896/896; `npm run
+  verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL command
+  and no Cloudflare remote resource was touched. Order 6 remains open for the
+  remaining non-template, non-assignment non-AI Worker write and other route
+  classes plus live Clerk issuer/JWKS/audience, session-exchange, and
+  PostgreSQL `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker template write route quota coverage docs update
   in `b44f2b4`. The execution backlog and current-state audit now record
   `f9cb20c` as the generalized template write helper slice: template publish,
