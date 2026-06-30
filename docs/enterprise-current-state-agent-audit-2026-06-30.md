@@ -31,7 +31,7 @@ not ready.
 | 2 | Sagan | Cloudflare/Infrastructure/SecOps | Red, external evidence blocked | Execute the protected Cloudflare deployment/live-edge evidence path with real environment variables and inspect artifacts for secret-free version/route/status proof. |
 | 3 | Fermat | Backend/API/Auth/AI | Red, implementation blocked after edge proof | Finish Worker cutover/Express retirement evidence, then add Worker auth-negative and app-level rate-limit behavior tests. |
 | 4 | Planck | Frontend/Mobile | Red, runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. |
-| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, Billing UI, and Cross-workflow UI are behavior-backed. Remaining UI source fragments are next. |
+| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, and Role Journey UI are behavior-backed. Remaining UI source fragments are next. |
 
 If rank 1 or rank 2 is waiting on provider credentials, protected workflow
 approval, or third-party resource creation, continue only with rank 5 local-safe
@@ -106,6 +106,12 @@ Strong evidence already present:
   scenarios, responsive controls, keyboard activation, injected failure
   responses, endpoint hydration, screenshots, and console/network cleanliness
   evidence.
+- `enterprise-role-journey-ui-contract.mjs` now validates
+  `work/e2e/enterprise-role-journey-report.json` instead of accepting role
+  persona/route/API/screenshot source-token presence. It rejects missing
+  launch-owner, teacher, school-admin, and district-admin journeys, missing
+  route visits, missing QA URLs, missing text assertions, missing endpoint
+  hydration, screenshots, response issues, and console errors.
 - Node and Worker session authority both validate signed session proof, token
   hash, active/non-expired/non-revoked session, tenant scope, and PostgreSQL row
   authority.

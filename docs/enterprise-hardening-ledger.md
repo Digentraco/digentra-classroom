@@ -14368,3 +14368,17 @@ context compaction.
   Worker/Express production retirement, Worker auth-negative/rate-limit proof,
   Clerk live issuer/JWKS/session-exchange evidence, and frontend/mobile
   runtime/store evidence as launch-order gates.
+
+- 2026-06-30: Promoted Role Journey UI verification from persona/route/API/
+  screenshot source-token evidence to canonical runtime artifact evidence in
+  `dcea171`. `verify:enterprise-role-journey-ui` now runs
+  `npm run test:e2e:enterprise-role-journey`, reads
+  `work/e2e/enterprise-role-journey-report.json`, and fails closed unless
+  launch-owner, teacher, school-admin, and district-admin journeys prove
+  required route visits, QA URLs, page text assertions, endpoint hydration,
+  clean console/network behavior, non-empty screenshots, and expected screenshot
+  file paths. Verification before ledger logging: focused Role Journey,
+  Cross-workflow, and Billing UI contract tests passed 20/20; `npm run
+  verify:enterprise-role-journey-ui`, `npm run typecheck`, `npm run lint`, and
+  `git diff --check` passed. No local or remote PostgreSQL database and no
+  Cloudflare remote resource was touched.
