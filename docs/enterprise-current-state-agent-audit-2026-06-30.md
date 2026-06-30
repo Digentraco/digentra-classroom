@@ -31,7 +31,7 @@ not ready.
 | 2 | Sagan | Cloudflare/Infrastructure/SecOps | Red, external evidence blocked | Execute the protected Cloudflare deployment/live-edge evidence path with real environment variables and inspect artifacts for secret-free version/route/status proof. |
 | 3 | Fermat | Backend/API/Auth/AI | Red, implementation blocked after edge proof | Finish Worker cutover/Express retirement evidence, then add Worker auth-negative and app-level rate-limit behavior tests. |
 | 4 | Planck | Frontend/Mobile | Red, runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. |
-| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, Role Journey UI, Session/Tenant Operation UI, and District Launch UI are behavior-backed. Remaining UI source fragments are next. |
+| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, Role Journey UI, Session/Tenant Operation UI, District Launch UI, and Compliance Policy UI are behavior-backed. Remaining UI source fragments are next. |
 
 If rank 1 or rank 2 is waiting on provider credentials, protected workflow
 approval, or third-party resource creation, continue only with rank 5 local-safe
@@ -125,6 +125,12 @@ Strong evidence already present:
   controls, accessible work-order actions, launch work-order mutation proof,
   PATCH endpoint hydration, screenshot, viewport, text-length, response, or
   console evidence.
+- `enterprise-compliance-policy-ui-contract.mjs` now validates
+  `work/e2e/enterprise-ui-read-model-smoke-report.json` instead of accepting
+  Compliance Policy source-token presence. It rejects missing remediation queue
+  controls, accessible policy actions, policy form fields, policy-save mutation
+  proof, PATCH endpoint hydration, screenshot, viewport, text-length, response,
+  or console evidence.
 - Node and Worker session authority both validate signed session proof, token
   hash, active/non-expired/non-revoked session, tenant scope, and PostgreSQL row
   authority.
@@ -374,13 +380,25 @@ Completed in the current pass:
   non-empty screenshot evidence, and clean console/network behavior. This is
   committed in `144fd60`, with focused contract coverage proving missing
   endpoint, accessible action, proof text, or screenshot evidence is rejected.
+- `scripts/verify/enterprise-compliance-policy-ui-contract.mjs` now runs
+  `npm run test:e2e:enterprise-ui`, consumes
+  `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails unless the
+  desktop Compliance Policy browser result proves remediation queue controls,
+  accessible policy status/effect/severity/approval controls, policy
+  effective-date/change-summary fields, `Save Policy` action evidence, PATCH
+  hydration for
+  `/api/enterprise/compliance/policies/policy_ai_generation_preflight`, success
+  proof text, viewport, non-empty screenshot evidence, and clean
+  console/network behavior. This is committed in `5dcf58c`, with focused
+  contract coverage proving missing endpoint, accessible action, field, proof
+  text, or screenshot evidence is rejected.
 
 Remaining highest-risk conversions:
 
 1. UI verifier source fragments other than Access Control, Security Settings,
    Roster Management, Assignment Management, Data Governance, Reports, Billing,
-   Cross-workflow, Role Journey, Session/Tenant Operation, and District Launch
-   after the runtime/security verifiers above.
+   Cross-workflow, Role Journey, Session/Tenant Operation, District Launch, and
+   Compliance Policy after the runtime/security verifiers above.
 
 Priority actions:
 

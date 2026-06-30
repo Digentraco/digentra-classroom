@@ -14464,3 +14464,22 @@ context compaction.
   Worker/Express production retirement, Worker auth-negative/rate-limit proof,
   Clerk live issuer/JWKS/session-exchange evidence, and frontend/mobile
   runtime/store evidence as launch-order gates.
+
+- 2026-06-30: Promoted Compliance Policy UI verification from source-token
+  checks plus generic E2E execution to runtime browser artifact evidence in
+  `5dcf58c`. `verify:enterprise-compliance-policy-ui` now runs
+  `npm run test:e2e:enterprise-ui`, reads
+  `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails closed unless
+  Compliance Policy remediation queue controls, accessible policy
+  status/effect/severity/approval controls, policy effective-date and
+  change-summary fields, `Save Policy` action evidence, PATCH hydration for
+  `/api/enterprise/compliance/policies/policy_ai_generation_preflight`, success
+  proof text, viewport, non-empty screenshot evidence, and clean console/network
+  behavior are present. The UI now exposes unique accessible labels for policy
+  chips and remediation queue pagination so runtime tests and assistive
+  technology can target concrete policy actions instead of repeated visual chip
+  text. Verification before ledger logging: focused Compliance Policy, District
+  Launch, and Data Governance UI contract tests passed 17/17; `npm run
+  verify:enterprise-compliance-policy-ui`, `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed. No local or remote PostgreSQL database and no
+  Cloudflare remote resource was touched.
