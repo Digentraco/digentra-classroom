@@ -32,6 +32,36 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across tenant
+  and admin settings helpers. Commit `806e3ea` moves
+  `updateTenantPlanInPostgres`, `createOrganizationUnitInPostgres`,
+  `updateOrganizationUnitInPostgres`, `updateSchoolBrandingInPostgres`,
+  `updateWorkspaceModeInPostgres`, `updateTenantExportPolicyInPostgres`, and
+  `updateLaunchOperationsPolicyInPostgres` to `authorizeWorkerSessionForRoute`,
+  centralizing required session-proof presence, PostgreSQL
+  `enterprise_sessions.token_hash` authority, token payload/audience/tenant
+  matching, RBAC checks, and PostgreSQL tenant+actor route quota enforcement
+  before tenant plan `FOR UPDATE`, live usage SQL, organization-unit
+  parent/admin/usage checks, branding/workspace metadata writes, export/launch
+  policy updates, or sealed audit SQL. A new negative behavior test proves
+  exhausted quota on `PATCH /api/enterprise/billing/plan` returns `429
+  worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and never reaches
+  tenant plan `FOR UPDATE`, live usage SQL, `UPDATE enterprise_tenants`, or
+  `enterprise_audit_log`. Verification before ledger logging: focused tenant
+  plan tests passed 10/10; full `cloudflare/api-worker.test.ts` passed 909/909;
+  `npm run verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`,
+  `npm run lint`, and `git diff --check` passed. No local or remote PostgreSQL
+  command, no Clerk remote configuration, and no Cloudflare remote resource was
+  touched. Order 6 remains open for remaining non-template, non-assignment,
+  non-identity/access, non-data-governance/report-export,
+  non-approval/session-policy-exception, non-incident, non-policy-violation,
+  non-launch-work-order, non-roster-operations, non-idp-directory,
+  non-session-lifecycle, non-tenant-customer-compliance,
+  non-readiness-hardening, non-sso-security, non-tenant-admin-settings non-AI
+  Worker write and other route classes plus live Clerk
+  issuer/JWKS/audience/secret/session exchange and PostgreSQL
+  `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker SSO/security settings route quota coverage docs
   update in `f621c18`. The execution backlog, current-state audit, hardening
   ledger, and security baseline now record `5ff53c9` as the generalized SSO
@@ -46,8 +76,9 @@ context compaction.
   non-data-governance/report-export, non-approval/session-policy-exception,
   non-incident, non-policy-violation, non-launch-work-order,
   non-roster-operations, non-idp-directory, non-session-lifecycle,
-  non-tenant-customer-compliance, non-readiness-hardening, non-sso-security
-  non-AI Worker write and other route classes plus live Clerk
+  non-tenant-customer-compliance, non-readiness-hardening, non-sso-security,
+  non-tenant-admin-settings non-AI Worker write and other route classes plus
+  live Clerk
   issuer/JWKS/audience/session exchange and PostgreSQL `enterprise_sessions`
   authority evidence.
 
@@ -78,8 +109,8 @@ context compaction.
   non-approval/session-policy-exception, non-incident, non-policy-violation,
   non-launch-work-order, non-roster-operations, non-idp-directory,
   non-session-lifecycle, non-tenant-customer-compliance,
-  non-readiness-hardening, non-sso-security non-AI Worker write and other route
-  classes.
+  non-readiness-hardening, non-sso-security, non-tenant-admin-settings non-AI
+  Worker write and other route classes.
 
 - 2026-06-30: Logged the Worker readiness hardening route quota coverage docs
   update in `d472cc4`. The execution backlog, current-state audit, hardening
