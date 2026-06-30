@@ -269,6 +269,70 @@ async function waitForBodyText(page, assertions, timeoutMs = 15_000) {
   );
 }
 
+async function clickButtonByAccessibleName(page, name) {
+  const button = page.getByRole("button", { name });
+  await button.waitFor({ state: "visible", timeout: 10_000 });
+  await button.click();
+}
+
+async function validateRosterManagementImportProof(page) {
+  const applyPayload = {
+    source: "sis",
+    idempotencyKey: "sis-import-2026-06-14-apply",
+    teachers: [
+      {
+        name: "Elena Rossi",
+        email: "elena.rossi@northview.edu",
+        roles: ["teacher"]
+      }
+    ],
+    classrooms: [
+      {
+        name: "Grade 6 Geography Lab",
+        gradeLevel: "Grade 6",
+        teacherEmail: "elena.rossi@northview.edu",
+        subjectFocus: ["geography"]
+      }
+    ],
+    students: [
+      {
+        name: "Iris M.",
+        gradeLevel: "Grade 6",
+        classroomName: "Grade 6 Geography Lab"
+      },
+      {
+        name: "Jonah S.",
+        gradeLevel: "Grade 6",
+        classroomName: "Grade 6 Geography Lab"
+      }
+    ]
+  };
+  const dryRunProofAssertions = [
+    "Roster import dry run finished.",
+    "Latest import",
+    "Idempotency key",
+    "Payload hash"
+  ];
+  const applyProofAssertions = [
+    "Roster import was applied or recorded with validation issues.",
+    "Latest import",
+    "Idempotency key",
+    "Payload hash"
+  ];
+
+  await clickButtonByAccessibleName(page, /Validate roster import dry run/i);
+  await waitForBodyText(page, dryRunProofAssertions, 20_000);
+
+  await page.getByLabel(/Roster import payload JSON/i).fill(JSON.stringify(applyPayload, null, 2));
+  await clickButtonByAccessibleName(page, /Apply roster import/i);
+  await waitForBodyText(page, applyProofAssertions, 20_000);
+
+  return {
+    actions: ["Validate roster import dry run", "Apply roster import"],
+    proofAssertions: [...new Set([...dryRunProofAssertions, ...applyProofAssertions])]
+  };
+}
+
 function isTransientDevServerError(message) {
   return (
     message.includes("ERR_EMPTY_RESPONSE") ||
@@ -332,6 +396,7 @@ async function validatePage({
   browser,
   expectedEndpoints,
   forbiddenTextAssertions = [],
+  interactions,
   name,
   screenshotPath,
   textAssertions,
@@ -376,6 +441,7 @@ async function validatePage({
     await gotoReadModelPage(page, url, {
       isServerAlive: () => webProcess?.exitCode === null
     });
+    const interactionEvidence = interactions ? await interactions(page) : undefined;
     const bodyText = await waitForBodyText(page, textAssertions);
     const forbiddenTextViolations = forbiddenTextAssertions.filter((assertion) =>
       bodyText.includes(assertion)
@@ -389,6 +455,7 @@ async function validatePage({
       expectedEndpoints,
       forbiddenTextAssertions,
       forbiddenTextViolations,
+      interactionEvidence,
       name,
       responseIssues: responses.filter((response) => response.status >= 400),
       responses,
@@ -460,11 +527,15 @@ async function main() {
       },
       {
         expectedEndpoints: expectedRosterEndpoints,
+        interactions: validateRosterManagementImportProof,
         name: "desktop-roster-management",
         screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-roster-management-desktop.png"),
         textAssertions: [
           "Roster Management",
           "Bulk Roster Import",
+          "Latest import",
+          "Idempotency key",
+          "Payload hash",
           "Scheduled SIS Sync",
           "Import Issue Queue",
           "Deprovision Access"

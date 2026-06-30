@@ -1,66 +1,50 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  assertEnterpriseUiSmokeBehaviorEvidence,
+  buildEnterpriseUiSmokeScreenshotPathSet,
+  enterpriseUiReadModelSmokeReportPath,
+  findEnterpriseUiSmokeResult,
+  observedEnterpriseUiSmokeResult,
+  readEnterpriseUiSmokeReport,
+  validateEnterpriseUiSmokeBehaviorEvidence
+} from "./enterprise-ui-smoke-behavior-evidence.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-roster-management-ui-report.json");
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
 
-const sourceContracts = [
-  {
-    file: "src/screens/RosterManagementScreen.tsx",
-    title: "Roster Management UI handles retryable recovery and accessible roster operations",
-    checks: [
-      {
-        name: "roster-management-retryable-network-state",
-        tokens: [
-          "FailedRosterAction",
-          "failedAction",
-          "runRosterMutation",
-          "Retry Last Roster Action",
-          "Refresh Roster Data",
-          "accessibilityLiveRegion={hasVisibleError ? \"assertive\" : \"polite\"}",
-          "accessibilityRole={hasVisibleError ? \"alert\" : \"summary\"}"
-        ]
-      },
-      {
-        name: "roster-management-keyboard-focus-labels",
-        tokens: [
-          "accessibilityLabel=\"Roster import payload JSON\"",
-          "Roster frequency option",
-          "Roster deprovision target",
-          "accessibilityLabel=\"Roster deprovision audit reason\"",
-          "accessibilityLabel={`Retry last roster action: ${failedAction.label}`}"
-        ]
-      },
-      {
-        name: "roster-management-idempotent-import-proof",
-        tokens: [
-          "idempotencyKey: parsed.idempotencyKey",
-          "Payload hash",
-          "Idempotency key",
-          "Validate Dry Run",
-          "Apply Import"
-        ]
-      }
-    ]
-  },
-  {
-    file: "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
-    title: "Enterprise UI E2E captures Roster Management screenshot evidence",
-    checks: [
-      {
-        name: "roster-management-e2e-screenshot-case",
-        tokens: [
-          "expectedRosterEndpoints",
-          "desktop-roster-management",
-          "enterprise-ui-read-model-roster-management-desktop.png",
-          "/roster?qa=enterprise-ui-read-model-smoke",
-          "Bulk Roster Import",
-          "Deprovision Access"
-        ]
-      }
-    ]
-  },
+const rosterManagementBehaviorEvidence = {
+  expectedEndpoints: ["/api/enterprise/audit-log", "/api/enterprise/snapshot"],
+  interactionActions: ["Validate roster import dry run", "Apply roster import"],
+  interactionProofAssertions: [
+    "Roster import dry run finished.",
+    "Roster import was applied or recorded with validation issues.",
+    "Latest import",
+    "Idempotency key",
+    "Payload hash"
+  ],
+  minTextLength: 1000,
+  name: "desktop-roster-management",
+  screenshotFileName: "enterprise-ui-read-model-roster-management-desktop.png",
+  textAssertions: [
+    "Roster Management",
+    "Bulk Roster Import",
+    "Latest import",
+    "Idempotency key",
+    "Payload hash",
+    "Scheduled SIS Sync",
+    "Import Issue Queue",
+    "Deprovision Access"
+  ],
+  title: "Enterprise Roster Management UI",
+  violationPrefix: "roster_management_ui",
+  viewport: { height: 1200, width: 1440 }
+};
+
+const wiringContracts = [
   {
     file: "scripts/verify/enterprise-production-readiness.mjs",
     title: "Production readiness runs Roster Management UI contract",
@@ -100,6 +84,14 @@ const packageScripts = new Map([
 
 function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
+}
+
+export function validateRosterManagementUiBehaviorEvidence(report, options = {}) {
+  return validateEnterpriseUiSmokeBehaviorEvidence(report, rosterManagementBehaviorEvidence, options);
+}
+
+export function assertRosterManagementUiBehaviorEvidence(report, options = {}) {
+  assertEnterpriseUiSmokeBehaviorEvidence(report, rosterManagementBehaviorEvidence, options);
 }
 
 function pushResult(results, name, title, passed, details = {}) {
@@ -169,8 +161,38 @@ async function main() {
 
   const results = [];
   const rosterManagementUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
+  const rosterManagementResult = findEnterpriseUiSmokeResult(
+    readModelSmokeReport,
+    rosterManagementBehaviorEvidence
+  );
+  const screenshotPaths = await buildEnterpriseUiSmokeScreenshotPathSet(
+    readModelSmokeReport,
+    rosterManagementBehaviorEvidence
+  );
+  const behaviorViolations = validateRosterManagementUiBehaviorEvidence(readModelSmokeReport, {
+    screenshotExists: (screenshotPath) => screenshotPaths.has(path.resolve(screenshotPath))
+  });
 
-  for (const contract of sourceContracts) {
+  pushResult(
+    results,
+    "roster-management-ui-runtime-behavior-evidence",
+    "Roster Management UI verifier validates runtime browser evidence for import idempotency proof, roster/deprovision controls, endpoint hydration, viewport, and screenshot output",
+    rosterManagementUiReadModelSmokeRun.exitCode === 0 &&
+      !rosterManagementUiReadModelSmokeRun.signal &&
+      !rosterManagementUiReadModelSmokeRun.error &&
+      behaviorViolations.length === 0,
+    {
+      ...rosterManagementUiReadModelSmokeRun,
+      behaviorEvidence: rosterManagementBehaviorEvidence,
+      behaviorReportPath: readModelSmokeReportPath,
+      behaviorViolations,
+      observedRosterManagementResult: observedEnterpriseUiSmokeResult(rosterManagementResult),
+      requiredScript: "test:e2e:enterprise-ui"
+    }
+  );
+
+  for (const contract of wiringContracts) {
     const absolutePath = path.join(rootDir, contract.file);
     const contents = await readText(absolutePath);
 
@@ -192,19 +214,6 @@ async function main() {
       });
     }
   }
-
-  pushResult(
-    results,
-    "roster-management-ui-read-model-smoke-e2e",
-    "Roster Management UI verifier executes the enterprise read-model smoke E2E for retryable roster operations, idempotent import proof, deprovision controls, and screenshot evidence",
-    rosterManagementUiReadModelSmokeRun.exitCode === 0 &&
-      !rosterManagementUiReadModelSmokeRun.signal &&
-      !rosterManagementUiReadModelSmokeRun.error,
-    {
-      ...rosterManagementUiReadModelSmokeRun,
-      requiredScript: "test:e2e:enterprise-ui"
-    }
-  );
 
   const packageJson = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
 
@@ -258,7 +267,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.stack ?? error.message);
-  process.exit(1);
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error.stack ?? error.message);
+    process.exit(1);
+  });
+}

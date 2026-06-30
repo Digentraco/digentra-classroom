@@ -114,6 +114,24 @@ export function validateEnterpriseUiSmokeBehaviorEvidence(
     violations.push(violationName(evidence, "text_assertion_missing"));
   }
 
+  const expectedInteractionActions = evidence.interactionActions ?? [];
+  const observedInteractionActions = result.interactionEvidence?.actions ?? [];
+  const missingInteractionActions = expectedInteractionActions.filter(
+    (action) => !observedInteractionActions.includes(action)
+  );
+  if (missingInteractionActions.length > 0) {
+    violations.push(violationName(evidence, "interaction_action_missing"));
+  }
+
+  const expectedInteractionProofAssertions = evidence.interactionProofAssertions ?? [];
+  const observedInteractionProofAssertions = result.interactionEvidence?.proofAssertions ?? [];
+  const missingInteractionProofAssertions = expectedInteractionProofAssertions.filter(
+    (assertion) => !observedInteractionProofAssertions.includes(assertion)
+  );
+  if (missingInteractionProofAssertions.length > 0) {
+    violations.push(violationName(evidence, "interaction_proof_missing"));
+  }
+
   const expectedForbiddenTextAssertions = evidence.forbiddenTextAssertions ?? [];
   const missingForbiddenTextAssertions = expectedForbiddenTextAssertions.filter(
     (assertion) => !result.forbiddenTextAssertions?.includes(assertion)
@@ -164,6 +182,7 @@ export function observedEnterpriseUiSmokeResult(result) {
         expectedEndpoints: result.expectedEndpoints,
         forbiddenTextAssertions: result.forbiddenTextAssertions,
         forbiddenTextViolations: result.forbiddenTextViolations,
+        interactionEvidence: result.interactionEvidence,
         name: result.name,
         responseIssues: result.responseIssues,
         responses: result.responses,
