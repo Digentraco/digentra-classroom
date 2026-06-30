@@ -5,8 +5,13 @@ import {
   buildRestoreTimingEvidence,
   isProductionRestoreMode,
   parseRestoreDrillArgs,
+  pgRestoreInvocation,
+  pgRestoreListInvocation,
   redactRestoreDrillText,
+  restoreDatabaseProvisioningSql,
+  restoreEvidenceReadConnection,
   resolveRestoreDrillConnectionUrls,
+  selectTenantSampleForAppSmoke,
   restoreDrillDatabaseSummary,
   restoreDrillEvidencePath,
   validateEvidence
@@ -88,6 +93,73 @@ describe("logical restore drill safety", () => {
     });
   });
 
+  it("provisions disposable restore databases without making the restore role a database creator", () => {
+    const plan = restoreDatabaseProvisioningSql(
+      "digentra_restore_drill_test_12345678",
+      "digentra_restore"
+    );
+
+    expect(plan.createDatabase).toBe('CREATE DATABASE "digentra_restore_drill_test_12345678"');
+    expect(plan.createDatabase).not.toContain("OWNER");
+    expect(plan.revokePublicDatabaseAccess).toBe(
+      'REVOKE ALL ON DATABASE "digentra_restore_drill_test_12345678" FROM PUBLIC'
+    );
+    expect(plan.grantRestoreDatabaseAccess).toBe(
+      'GRANT CONNECT, TEMPORARY, CREATE ON DATABASE "digentra_restore_drill_test_12345678" TO "digentra_restore"'
+    );
+    expect(plan.targetSchemaStatements).toEqual([
+      "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
+      "REVOKE USAGE ON SCHEMA public FROM PUBLIC",
+      'GRANT USAGE, CREATE ON SCHEMA public TO "digentra_restore"'
+    ]);
+  });
+
+  it("scopes backup evidence reads to the disposable restore database", () => {
+    const plan = restoreDatabaseProvisioningSql(
+      "digentra_restore_drill_test_12345678",
+      "digentra_restore",
+      "digentra_backup"
+    );
+    const read = restoreEvidenceReadConnection("digentra_restore_drill_test_12345678", {
+      APP_ENV: "production",
+      DATABASE_BACKUP_URL: "postgres://digentra_backup:secret@db.example:5432/digentra_classroom",
+      NODE_ENV: "production"
+    });
+
+    expect(plan.grantEvidenceDatabaseAccess).toBe(
+      'GRANT CONNECT ON DATABASE "digentra_restore_drill_test_12345678" TO "digentra_backup"'
+    );
+    expect(plan.targetSchemaStatements).toContain(
+      'GRANT USAGE ON SCHEMA public TO "digentra_backup"'
+    );
+    expect(read).toEqual({
+      readRole: "digentra_backup",
+      readUrl: "postgres://digentra_backup:secret@db.example:5432/digentra_restore_drill_test_12345678"
+    });
+  });
+
+  it("requires backup-role evidence reads in production restore drills", () => {
+    expect(() =>
+      restoreEvidenceReadConnection("digentra_restore_drill_test_12345678", productionEnv)
+    ).toThrow("DATABASE_BACKUP_URL is required for production restore drill evidence reads.");
+  });
+
+  it("uses a tenant sample with users for restored app smoke checks", () => {
+    const emptyTenant = { tenantIdSha256: `sha256:${"a".repeat(64)}`, userCount: 0 };
+    const populatedTenant = { tenantIdSha256: `sha256:${"b".repeat(64)}`, userCount: 3 };
+
+    expect(
+      selectTenantSampleForAppSmoke({
+        samples: [emptyTenant, populatedTenant]
+      })
+    ).toBe(populatedTenant);
+    expect(
+      selectTenantSampleForAppSmoke({
+        samples: [emptyTenant]
+      })
+    ).toBe(emptyTenant);
+  });
+
   it("redacts restore drill URLs, credentials, and absolute paths before report persistence", () => {
     const standaloneCredentialUrl =
       "postgresql://reader:" + "token" + "@db.internal.example:5432/prod";
@@ -104,6 +176,60 @@ describe("logical restore drill safety", () => {
     expect(redacted).not.toContain("db.internal.example");
     expect(redacted).not.toContain("/Users/operator");
     expect(redacted).not.toContain("reader:token");
+  });
+
+  it("passes local pg_restore dump files as explicit arguments instead of stdin", () => {
+    const dumpPath = "/tmp/digentra.restore.dump";
+    const targetUrl = "postgres://restore:secret@db.internal.example:5432/restore_drill";
+    const toc = pgRestoreListInvocation("pg_restore", dumpPath);
+    const restore = pgRestoreInvocation("pg_restore", dumpPath, targetUrl);
+
+    expect(toc).toEqual({
+      args: ["--list", dumpPath],
+      command: "pg_restore",
+      options: {}
+    });
+    expect(restore.command).toBe("pg_restore");
+    expect(restore.args).toEqual([
+      "--dbname",
+      targetUrl,
+      "--no-owner",
+      "--no-privileges",
+      "--single-transaction",
+      "--exit-on-error",
+      "--verbose",
+      dumpPath
+    ]);
+    expect(restore.options).toEqual({});
+  });
+
+  it("keeps Docker restore drills streaming backups through stdin", () => {
+    const dumpPath = "/tmp/digentra.restore.dump";
+    const targetUrl = "postgres://restore:secret@db.internal.example:5432/restore_drill";
+    const toc = pgRestoreListInvocation("docker", dumpPath);
+    const restore = pgRestoreInvocation("docker", dumpPath, targetUrl);
+
+    expect(toc).toEqual({
+      args: ["compose", "exec", "-T", "postgres", "pg_restore", "--list"],
+      command: "docker",
+      options: { inputPath: dumpPath }
+    });
+    expect(restore.command).toBe("docker");
+    expect(restore.args).toEqual([
+      "compose",
+      "exec",
+      "-T",
+      "postgres",
+      "pg_restore",
+      "--dbname",
+      targetUrl,
+      "--no-owner",
+      "--no-privileges",
+      "--single-transaction",
+      "--exit-on-error",
+      "--verbose"
+    ]);
+    expect(restore.options).toEqual({ inputPath: dumpPath });
   });
 
   it("keeps restore drill evidence paths workspace-relative or external-basename only", () => {

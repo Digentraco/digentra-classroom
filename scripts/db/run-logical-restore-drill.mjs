@@ -22,6 +22,7 @@ const secretAssignmentPattern =
 const absolutePathPattern = /(?:[A-Za-z]:\\|\/(?:Users|private|var\/folders|tmp|repo)\/)[^\s"',)]*/g;
 const enterpriseTenantStatuses = new Set(["implementation", "active", "suspended"]);
 const enterpriseTenantPlans = new Set(["pilot", "school", "district", "enterprise"]);
+const tenantSampleId = Symbol("tenantSampleId");
 
 export function isProductionRestoreMode(env = process.env) {
   return env.APP_ENV === "production" || env.NODE_ENV === "production";
@@ -191,6 +192,28 @@ export function resolveRestoreDrillConnectionUrls(env = process.env) {
   };
 }
 
+export function restoreEvidenceReadConnection(databaseName, env = process.env) {
+  const backupUrl = env.DATABASE_BACKUP_URL?.trim();
+
+  if (!backupUrl) {
+    if (isProductionRestoreMode(env)) {
+      throw new Error(
+        "DATABASE_BACKUP_URL is required for production restore drill evidence reads."
+      );
+    }
+
+    return {
+      readRole: undefined,
+      readUrl: undefined
+    };
+  }
+
+  return {
+    readRole: postgresUrlUsername(backupUrl),
+    readUrl: databaseUrlForName(backupUrl, databaseName)
+  };
+}
+
 export function redactRestoreDrillText(value) {
   return String(value ?? "")
     .replace(secretAssignmentPattern, (_match, key) => `${key}=${redactedValue}`)
@@ -249,6 +272,31 @@ function generatedRestoreDatabaseName() {
   return `digentra_restore_drill_${timestamp}_${random}`;
 }
 
+export function restoreDatabaseProvisioningSql(databaseName, restoreRole, evidenceReadRole) {
+  assertSafeRestoreDatabaseName(databaseName);
+
+  const databaseIdentifier = sqlIdentifier(databaseName);
+  const roleIdentifier = restoreRole ? sqlIdentifier(restoreRole) : undefined;
+  const evidenceRoleIdentifier = evidenceReadRole ? sqlIdentifier(evidenceReadRole) : undefined;
+
+  return {
+    createDatabase: `CREATE DATABASE ${databaseIdentifier}`,
+    grantEvidenceDatabaseAccess: evidenceRoleIdentifier
+      ? `GRANT CONNECT ON DATABASE ${databaseIdentifier} TO ${evidenceRoleIdentifier}`
+      : undefined,
+    grantRestoreDatabaseAccess: roleIdentifier
+      ? `GRANT CONNECT, TEMPORARY, CREATE ON DATABASE ${databaseIdentifier} TO ${roleIdentifier}`
+      : undefined,
+    revokePublicDatabaseAccess: `REVOKE ALL ON DATABASE ${databaseIdentifier} FROM PUBLIC`,
+    targetSchemaStatements: [
+      "REVOKE CREATE ON SCHEMA public FROM PUBLIC",
+      "REVOKE USAGE ON SCHEMA public FROM PUBLIC",
+      roleIdentifier ? `GRANT USAGE, CREATE ON SCHEMA public TO ${roleIdentifier}` : undefined,
+      evidenceRoleIdentifier ? `GRANT USAGE ON SCHEMA public TO ${evidenceRoleIdentifier}` : undefined
+    ].filter(Boolean)
+  };
+}
+
 function runCommand(command, args, options = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
@@ -287,7 +335,8 @@ function runCommand(command, args, options = {}) {
       if (code === 0) {
         resolve({ stderr, stdout });
       } else {
-        reject(new Error(`${command} ${args.join(" ")} exited with code ${code}.\n${stderr}`));
+        const commandLine = redactRestoreDrillText(`${command} ${args.join(" ")}`);
+        reject(new Error(`${commandLine} exited with code ${code}.\n${redactRestoreDrillText(stderr)}`));
       }
     });
 
@@ -584,7 +633,9 @@ async function withPgClient(connectionString, callback) {
   }
 }
 
-async function createRestoreDatabase(adminUrl, databaseName, ownerRole) {
+async function createRestoreDatabase(adminUrl, databaseName, ownerRole, evidenceReadRole) {
+  const provisioning = restoreDatabaseProvisioningSql(databaseName, ownerRole, evidenceReadRole);
+
   await withPgClient(adminUrl, async (client) => {
     await client.query(
       `
@@ -596,8 +647,38 @@ async function createRestoreDatabase(adminUrl, databaseName, ownerRole) {
       [databaseName]
     );
     await client.query(`DROP DATABASE IF EXISTS ${sqlIdentifier(databaseName)}`);
-    const ownerClause = ownerRole ? ` OWNER ${sqlIdentifier(ownerRole)}` : "";
-    await client.query(`CREATE DATABASE ${sqlIdentifier(databaseName)}${ownerClause}`);
+    await client.query(provisioning.createDatabase);
+    await client.query(provisioning.revokePublicDatabaseAccess);
+
+    if (provisioning.grantRestoreDatabaseAccess) {
+      await client.query(provisioning.grantRestoreDatabaseAccess);
+    }
+    if (provisioning.grantEvidenceDatabaseAccess) {
+      await client.query(provisioning.grantEvidenceDatabaseAccess);
+    }
+  });
+
+  if (!provisioning.targetSchemaStatements.length) {
+    return;
+  }
+
+  await withPgClient(databaseUrlForName(adminUrl, databaseName), async (client) => {
+    for (const statement of provisioning.targetSchemaStatements) {
+      await client.query(statement);
+    }
+  });
+}
+
+async function grantRestoredEvidenceTableAccess(targetUrl, evidenceReadRole) {
+  if (!evidenceReadRole) {
+    return;
+  }
+
+  const roleIdentifier = sqlIdentifier(evidenceReadRole);
+
+  await withPgClient(targetUrl, async (client) => {
+    await client.query(`GRANT SELECT ON ALL TABLES IN SCHEMA public TO ${roleIdentifier}`);
+    await client.query(`GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO ${roleIdentifier}`);
   });
 }
 
@@ -616,14 +697,18 @@ async function dropRestoreDatabase(adminUrl, databaseName) {
   });
 }
 
-async function runPgRestoreList(driver, backupFilePath) {
-  const commandSpec = pgRestoreCommand(driver, ["--list"]);
+export function pgRestoreListInvocation(driver, backupFilePath) {
+  const args = driver === "pg_restore" ? ["--list", backupFilePath] : ["--list"];
+  const commandSpec = pgRestoreCommand(driver, args);
 
-  return runCommand(commandSpec.command, commandSpec.args, { inputPath: backupFilePath });
+  return {
+    ...commandSpec,
+    options: driver === "pg_restore" ? {} : { inputPath: backupFilePath }
+  };
 }
 
-async function runPgRestore(driver, backupFilePath, targetUrl) {
-  const commandSpec = pgRestoreCommand(driver, [
+export function pgRestoreInvocation(driver, backupFilePath, targetUrl) {
+  const args = [
     "--dbname",
     targetUrl,
     "--no-owner",
@@ -631,9 +716,30 @@ async function runPgRestore(driver, backupFilePath, targetUrl) {
     "--single-transaction",
     "--exit-on-error",
     "--verbose"
-  ]);
+  ];
 
-  return runCommand(commandSpec.command, commandSpec.args, { inputPath: backupFilePath });
+  if (driver === "pg_restore") {
+    args.push(backupFilePath);
+  }
+
+  const commandSpec = pgRestoreCommand(driver, args);
+
+  return {
+    ...commandSpec,
+    options: driver === "pg_restore" ? {} : { inputPath: backupFilePath }
+  };
+}
+
+async function runPgRestoreList(driver, backupFilePath) {
+  const invocation = pgRestoreListInvocation(driver, backupFilePath);
+
+  return runCommand(invocation.command, invocation.args, invocation.options);
+}
+
+async function runPgRestore(driver, backupFilePath, targetUrl) {
+  const invocation = pgRestoreInvocation(driver, backupFilePath, targetUrl);
+
+  return runCommand(invocation.command, invocation.args, invocation.options);
 }
 
 function sha256(value) {
@@ -733,26 +839,23 @@ async function tenantSampleIntegrityEvidence(client) {
   const samples = [];
 
   for (const row of tenantResult.rows) {
-    const [users, organizationUnits, resources, assignments] = await Promise.all([
-      client.query(
-        "SELECT COUNT(*)::TEXT AS count FROM enterprise_users WHERE tenant_id = $1 AND deleted_at IS NULL",
-        [row.id]
-      ),
-      client.query(
-        "SELECT COUNT(*)::TEXT AS count FROM enterprise_organization_units WHERE tenant_id = $1 AND deleted_at IS NULL",
-        [row.id]
-      ),
-      client.query(
-        "SELECT COUNT(*)::TEXT AS count FROM enterprise_resources WHERE tenant_id = $1 AND deleted_at IS NULL",
-        [row.id]
-      ),
-      client.query(
-        "SELECT COUNT(*)::TEXT AS count FROM enterprise_assignments WHERE tenant_id = $1 AND deleted_at IS NULL",
-        [row.id]
-      )
-    ]);
-
-    samples.push({
+    const users = await client.query(
+      "SELECT COUNT(*)::TEXT AS count FROM enterprise_users WHERE tenant_id = $1 AND deleted_at IS NULL",
+      [row.id]
+    );
+    const organizationUnits = await client.query(
+      "SELECT COUNT(*)::TEXT AS count FROM enterprise_organization_units WHERE tenant_id = $1 AND deleted_at IS NULL",
+      [row.id]
+    );
+    const resources = await client.query(
+      "SELECT COUNT(*)::TEXT AS count FROM enterprise_resources WHERE tenant_id = $1 AND deleted_at IS NULL",
+      [row.id]
+    );
+    const assignments = await client.query(
+      "SELECT COUNT(*)::TEXT AS count FROM enterprise_assignments WHERE tenant_id = $1 AND deleted_at IS NULL",
+      [row.id]
+    );
+    const sample = {
       assignmentCount: Number(assignments.rows[0]?.count ?? 0),
       externalKeySha256: `sha256:${sha256(row.external_key)}`,
       organizationUnitCount: Number(organizationUnits.rows[0]?.count ?? 0),
@@ -761,7 +864,13 @@ async function tenantSampleIntegrityEvidence(client) {
       status: row.status,
       tenantIdSha256: `sha256:${sha256(row.id)}`,
       userCount: Number(users.rows[0]?.count ?? 0)
+    };
+
+    Object.defineProperty(sample, tenantSampleId, {
+      enumerable: false,
+      value: row.id
     });
+    samples.push(sample);
   }
 
   const issues = [
@@ -787,8 +896,16 @@ async function tenantSampleIntegrityEvidence(client) {
   };
 }
 
+export function selectTenantSampleForAppSmoke(tenantSampleIntegrity = {}) {
+  const samples = Array.isArray(tenantSampleIntegrity.samples)
+    ? tenantSampleIntegrity.samples
+    : [];
+
+  return samples.find((sample) => Number(sample.userCount ?? 0) > 0) ?? samples[0];
+}
+
 async function restoredAppSmokeEvidence(client, tenantSampleIntegrity) {
-  const sample = tenantSampleIntegrity.samples?.[0];
+  const sample = selectTenantSampleForAppSmoke(tenantSampleIntegrity);
 
   if (!sample) {
     return {
@@ -797,21 +914,11 @@ async function restoredAppSmokeEvidence(client, tenantSampleIntegrity) {
     };
   }
 
-  const tenantResult = await client.query(
-    `
-      SELECT id::TEXT AS id
-      FROM enterprise_tenants
-      WHERE encode(digest(id::TEXT, 'sha256'), 'hex') = $1
-        AND deleted_at IS NULL
-      LIMIT 1
-    `,
-    [sample.tenantIdSha256.replace(/^sha256:/, "")]
-  );
-  const tenantId = tenantResult.rows[0]?.id;
+  const tenantId = sample[tenantSampleId];
 
   if (!tenantId) {
     return {
-      issues: ["sample-tenant-not-found"],
+      issues: ["missing-internal-tenant-sample-id"],
       status: "invalid"
     };
   }
@@ -821,32 +928,30 @@ async function restoredAppSmokeEvidence(client, tenantSampleIntegrity) {
   const currentTenant = await client.query(
     "SELECT digentra_current_tenant_id()::TEXT AS tenant_id"
   );
-  const [tenantRead, userRead, orgRead] = await Promise.all([
-    client.query(
-      `
-        SELECT COUNT(*)::TEXT AS count
-        FROM enterprise_tenants
-        WHERE id = digentra_current_tenant_id()
-          AND deleted_at IS NULL
-      `
-    ),
-    client.query(
-      `
-        SELECT COUNT(*)::TEXT AS count
-        FROM enterprise_users
-        WHERE tenant_id = digentra_current_tenant_id()
-          AND deleted_at IS NULL
-      `
-    ),
-    client.query(
-      `
-        SELECT COUNT(*)::TEXT AS count
-        FROM enterprise_organization_units
-        WHERE tenant_id = digentra_current_tenant_id()
-          AND deleted_at IS NULL
-      `
-    )
-  ]);
+  const tenantRead = await client.query(
+    `
+      SELECT COUNT(*)::TEXT AS count
+      FROM enterprise_tenants
+      WHERE id = digentra_current_tenant_id()
+        AND deleted_at IS NULL
+    `
+  );
+  const userRead = await client.query(
+    `
+      SELECT COUNT(*)::TEXT AS count
+      FROM enterprise_users
+      WHERE tenant_id = digentra_current_tenant_id()
+        AND deleted_at IS NULL
+    `
+  );
+  const orgRead = await client.query(
+    `
+      SELECT COUNT(*)::TEXT AS count
+      FROM enterprise_organization_units
+      WHERE tenant_id = digentra_current_tenant_id()
+        AND deleted_at IS NULL
+    `
+  );
   const tenantMatches = `sha256:${sha256(currentTenant.rows[0]?.tenant_id)}` === sample.tenantIdSha256;
   const tenantCount = Number(tenantRead.rows[0]?.count ?? 0);
   const userCount = Number(userRead.rows[0]?.count ?? 0);
@@ -901,8 +1006,8 @@ export function buildRestoreTimingEvidence(input = {}) {
   };
 }
 
-async function restoredDatabaseEvidence(targetUrl) {
-  return withPgClient(targetUrl, async (client) => {
+async function restoredDatabaseEvidence(targetUrl, evidenceReadUrl = targetUrl) {
+  return withPgClient(evidenceReadUrl, async (client) => {
     const tableCount = await client.query(
       `
         SELECT COUNT(*)::TEXT AS count
@@ -970,7 +1075,9 @@ async function restoredDatabaseEvidence(targetUrl) {
       expectedMigrations
     });
     const tenantSampleIntegrity = await tenantSampleIntegrityEvidence(client);
-    const appSmoke = await restoredAppSmokeEvidence(client, tenantSampleIntegrity);
+    const appSmoke = await withPgClient(targetUrl, (targetClient) =>
+      restoredAppSmokeEvidence(targetClient, tenantSampleIntegrity)
+    );
 
     return {
       appSmoke,
@@ -1024,6 +1131,7 @@ async function main() {
   assertSafeRestoreDatabaseName(databaseName);
 
   const targetUrl = databaseUrlForName(restoreConnections.restoreUrl, databaseName);
+  const evidenceRead = restoreEvidenceReadConnection(databaseName);
   const reportPath = path.join(args.outputDir, `${databaseName}.manifest.json`);
   const backupSource = await resolveBackupSource(args);
 
@@ -1046,11 +1154,20 @@ async function main() {
     const restoreStartedAt = new Date().toISOString();
     const restoreStartedMs = performance.now();
 
-    await createRestoreDatabase(adminUrl, databaseName, restoreConnections.restoreRole);
+    await createRestoreDatabase(
+      adminUrl,
+      databaseName,
+      restoreConnections.restoreRole,
+      evidenceRead.readRole
+    );
     databaseCreated = true;
 
     const restore = await runPgRestore(driver, backupSource.backupFilePath, targetUrl);
-    const restoredEvidence = await restoredDatabaseEvidence(targetUrl);
+    await grantRestoredEvidenceTableAccess(targetUrl, evidenceRead.readRole);
+    const restoredEvidence = await restoredDatabaseEvidence(
+      targetUrl,
+      evidenceRead.readUrl ?? targetUrl
+    );
     const restoreCompletedAt = new Date().toISOString();
     const restoreTiming = buildRestoreTimingEvidence({
       completedAt: restoreCompletedAt,
