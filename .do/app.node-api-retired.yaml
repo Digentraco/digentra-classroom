@@ -1,4 +1,7 @@
-name: digentra-classroom-api
+# Retired reference only.
+# Digentra Classroom production API traffic must run on Cloudflare Workers.
+# DigitalOcean remains approved for managed PostgreSQL, not a Node/Express API app.
+name: digentra-classroom-api-retired
 region: ${DIGITALOCEAN_REGION}
 
 alerts:

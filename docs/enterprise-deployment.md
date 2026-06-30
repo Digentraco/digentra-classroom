@@ -828,15 +828,16 @@ Production deployments must satisfy `.env.production.example`:
   response redaction, fal.ai webhook persistence redaction, repository raw
   metadata redaction, repository error redaction, production env contract, and
   this deployment runbook.
-- `npm run verify:enterprise-ai-worker` checks the standalone production AI
-  worker process before release. The verifier runs focused worker/runtime config
-  tests, requires `start:ai-worker` to launch
+- `npm run verify:enterprise-ai-worker` checks the standalone AI worker process
+  before release. The verifier runs focused worker/runtime config tests,
+  requires `start:ai-worker` to launch
   `node dist/server/ai/enterpriseAiWorker.js`, proves the build emits
   `dist/server/ai/enterpriseAiWorker.js`, verifies tenant-scoped
-  `ENTERPRISE_AI_WORKER_TENANTS`, and parses `.do/app.yaml` to ensure
-  DigitalOcean deploys a separate `ai-worker` component from the same immutable
-  GHCR image digest with `DATABASE_URL`, Gemini/OpenAI/fal.ai keys, and
-  `ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET` supplied as secret-manager values.
+  `ENTERPRISE_AI_WORKER_TENANTS`, and now fails unless the old DigitalOcean App
+  Platform spec is archived as `.do/app.node-api-retired.yaml` with no active
+  `.do/app.yaml`. Production API execution remains Cloudflare Worker-first; any
+  remote AI worker/queue deployment must be approved as its own infrastructure
+  action.
   Production must keep `ENTERPRISE_AI_WORKER_ENABLED=true`,
   `ENTERPRISE_AI_WORKER_POLL_PROVIDER_JOBS=true`, positive worker interval and
   limit values, and a non-empty tenant allowlist before provider polling or AI

@@ -82,8 +82,12 @@ Status: Red.
 
 Primary blockers:
 
-- Worker route parity is strong locally, but Express is still production-capable
-  through legacy scripts and `Dockerfile.api`.
+- Worker route parity is strong locally, and Express is now being forced into a
+  legacy local harness posture: production start signals fail closed, the Node
+  API Dockerfile is a retired sentinel, and the DigitalOcean Node API app spec
+  is archived. Remaining closure is protected Cloudflare/live-edge evidence and
+  deleting the legacy Express harness after local smoke/e2e dependencies are
+  fully Worker-native.
 - Worker app-level rate-limit and auth-negative evidence is proven for the
   snapshot read-model route, the first representative read/write route classes
   (`GET /api/enterprise/ai/operations-evidence` and

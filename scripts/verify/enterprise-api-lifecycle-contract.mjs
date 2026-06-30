@@ -106,6 +106,8 @@ export async function evaluateApiLifecycleContract(options = {}) {
   });
 
   const apiEntryMissing = hasAll(sources.apiEntry, [
+    "assertLegacyExpressApiProductionStartAllowed",
+    "Legacy Express API production start is retired; deploy the Cloudflare API Worker instead.",
     "isApiDraining()",
     "registerGracefulShutdown(server)",
     "startApiServer",
@@ -127,11 +129,10 @@ export async function evaluateApiLifecycleContract(options = {}) {
   );
 
   const nodeArtifactMissing = hasAll(sources.nodeApiArtifact, [
-    "node-api-graceful-shutdown-and-readiness-drain",
-    "closePostgresPool",
-    "SIGTERM",
-    "SIGINT",
-    "Digentra Classroom API is draining."
+    "digentra-retired-node-api-artifact-contract-v1",
+    "legacy-express-production-start-fail-closed",
+    "node-api-dockerfile-retired-sentinel",
+    "workflow-does-not-deploy-node-api"
   ]);
   pushResult(results, "node-api-artifact-pins-lifecycle", nodeArtifactMissing.length === 0, {
     missing: nodeArtifactMissing
@@ -157,6 +158,7 @@ export async function evaluateApiLifecycleContract(options = {}) {
     [
       "P1-01",
       "verify:enterprise-api-lifecycle",
+      "Worker/Express production retirement",
       "shutdown drain",
       "closePostgresPool"
     ]

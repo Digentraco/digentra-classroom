@@ -15621,3 +15621,21 @@ context compaction.
   Cloudflare/live-edge evidence, Worker/Express production retirement, live
   Clerk/session exchange evidence, frontend runtime evidence, and native
   mobile/store evidence as launch-order gates.
+
+- 2026-06-30: Retired the Express/Node production API surface locally. The
+  legacy Express entrypoint now fails closed before boot when production
+  deployment signals are present, while local/dev imports still support the
+  remaining regression harness. `Dockerfile.api` is no longer a buildable
+  production image and instead documents the Cloudflare Worker-only production
+  path; `legacy:api:docker:build` and `legacy:api:image:scan` route to a
+  fail-closed retirement helper; `.do/app.yaml` was removed and the old
+  DigitalOcean App Platform spec was archived as `.do/app.node-api-retired.yaml`
+  with an explicit managed-PostgreSQL-only warning. The Node API artifact and
+  DigitalOcean hosting verifiers now prove retirement rather than deployability,
+  API lifecycle evidence pins the production start guard, and the AI worker
+  verifier now accepts the retired DigitalOcean App Platform posture while
+  continuing to run behavior-backed worker/runtime config tests. Remaining
+  closure after this slice is to keep protected Cloudflare/live-edge, live
+  Clerk/session exchange, runtime E2E, frontend, and mobile/store evidence
+  green, then delete the legacy Express harness once all local smoke/e2e
+  dependencies are Worker-native.

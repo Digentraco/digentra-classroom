@@ -59,8 +59,9 @@ protocol before selecting the next enterprise slice:
 5. Cloudflare production: Cloudflare remains the front door for DNS, TLS, WAF,
    CDN, bot/rate protection, Worker routing, security headers, and edge policy.
    PostgreSQL remains the primary data plane; API execution is migrating into a
-   Hono Cloudflare API Worker through Hyperdrive while Express/Node remains the
-   temporary legacy origin.
+   Hono Cloudflare API Worker through Hyperdrive while Express/Node is retired
+   from production and remains only a legacy local regression harness until it
+   can be deleted.
 6. CI/CD, SecOps, and production: readiness gates, audit, deployment evidence,
    observability, incident response, rollback, backup drills, and procurement
    trust evidence must be repeatable and reviewable.
@@ -69,6 +70,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `834dfea` | Worker/Express production retirement guard | Forced the legacy Express API into a local-harness-only posture: direct production starts now fail closed on `APP_ENV`, `NODE_ENV`, `CLOUDFLARE_ENV`, or `DEPLOYMENT_TARGET` production signals; legacy Docker/image-scan package commands route to a fail-closed retirement helper; `Dockerfile.api` is a non-buildable sentinel; `.do/app.yaml` was removed and the old App Platform spec archived as `.do/app.node-api-retired.yaml`; the Node API/DigitalOcean hosting verifiers now prove retirement instead of production deployability; and the AI worker verifier no longer requires a DigitalOcean App Platform component while still behavior-testing the worker runtime. |
 | `1b6c100` | Worker generate-resource quota ledger continuity | Logged `8fd6cfe` across the execution backlog, current-state audit, hardening ledger, and this security baseline so the generate-resource initialization auth/quota coverage, verification evidence, and remaining provider PITR, protected Cloudflare/live-edge, Worker/Express production retirement, live Clerk/session exchange, frontend runtime, and mobile/store evidence gates remain recoverable after context compaction. |
 | `8fd6cfe` | Worker generate-resource route quota coverage | Generalized Worker app-level PostgreSQL route authorization and quota enforcement across `initializeGenerateResourceInPostgres` for `POST /api/generate-resource`. The path now requires a session proof, validates PostgreSQL `enterprise_sessions.token_hash`, checks token payload/audience/tenant authority, enforces `resource.generate`, and increments the tenant+actor route quota before idempotency claims, AI policy decisions, AI generation jobs, budget reservations, provider credential updates, resource writes, or sealed audit SQL. A new negative test proves quota exhaustion returns `429 worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, closes the client, does not invoke the model executor, and never reaches idempotency, policy, job, budget, credential, resource, or audit writes. The Cloudflare API Worker verifier now fails if `initializeGenerateResourceInPostgres` omits the shared route auth/quota helper. Focused generate-resource rate-limit test passed 1/1; full Worker unit passed 916/916; `verify:cloudflare-api-worker` passed 8/8; `typecheck`, `lint`, and `git diff --check` passed. |
 | `88cfe66` | Worker operational read quota ledger continuity | Logged `a50d968` across the execution backlog, current-state audit, hardening ledger, and this security baseline so the generalized Worker operational/audit/readiness/queue/lineage read helper auth/quota coverage, verification evidence, and remaining non-operational-read Worker plus live Clerk/session authority Order 6 scope remain recoverable after context compaction. |

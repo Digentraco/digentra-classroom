@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from "vitest";
 import {
+  assertLegacyExpressApiProductionStartAllowed,
   buildApiHealthResponse,
-  buildApiReadinessResponse
+  buildApiReadinessResponse,
+  legacyExpressApiProductionSignals
 } from "./generate-resource";
 import {
   beginApiDraining,
@@ -35,5 +37,30 @@ describe("generate resource API lifecycle", () => {
         })
       ])
     });
+  });
+
+  it("refuses to start the legacy Express API under production deployment signals", () => {
+    expect(() =>
+      assertLegacyExpressApiProductionStartAllowed({
+        APP_ENV: "production",
+        NODE_ENV: "test"
+      })
+    ).toThrow("Legacy Express API production start is retired");
+
+    expect(() =>
+      assertLegacyExpressApiProductionStartAllowed({
+        DEPLOYMENT_TARGET: "cloudflare-production",
+        NODE_ENV: "test"
+      })
+    ).toThrow("Legacy Express API production start is retired");
+
+    expect(
+      legacyExpressApiProductionSignals({
+        APP_ENV: "development",
+        CLOUDFLARE_ENV: "preview",
+        DEPLOYMENT_TARGET: "local-dev",
+        NODE_ENV: "test"
+      })
+    ).toEqual([]);
   });
 });

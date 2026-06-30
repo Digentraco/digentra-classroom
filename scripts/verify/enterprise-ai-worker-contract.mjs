@@ -2,11 +2,11 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
-import { parseDocument } from "yaml";
 
 const rootDir = process.cwd();
 const packagePath = path.join(rootDir, "package.json");
-const appSpecPath = path.join(rootDir, ".do", "app.yaml");
+const activeAppSpecPath = path.join(rootDir, ".do", "app.yaml");
+const retiredAppSpecPath = path.join(rootDir, ".do", "app.node-api-retired.yaml");
 const envExamplePath = path.join(rootDir, ".env.production.example");
 const workerPath = path.join(rootDir, "server", "ai", "enterpriseAiWorker.ts");
 const repositoryPath = path.join(rootDir, "server", "ai", "aiJobRepository.ts");
@@ -61,15 +61,6 @@ export function runEnterpriseAiWorkerBehaviorTests(
   ]);
 }
 
-function isRecord(value) {
-  return Boolean(value) && typeof value === "object" && !Array.isArray(value);
-}
-
-function envMap(component) {
-  const envs = Array.isArray(component?.envs) ? component.envs : [];
-  return new Map(envs.map((env) => [env?.key, env]));
-}
-
 function parseDotEnv(contents) {
   const env = {};
 
@@ -99,12 +90,25 @@ function containsAll(source, tokens) {
   return tokens.every((token) => source.includes(token));
 }
 
+async function readOptional(filePath) {
+  try {
+    return await fs.readFile(filePath, "utf8");
+  } catch (error) {
+    if (error?.code === "ENOENT") {
+      return "";
+    }
+
+    throw error;
+  }
+}
+
 export async function evaluateEnterpriseAiWorkerContract(options = {}) {
   const results = [];
   const runBehaviorTests = options.runBehaviorTests ?? runEnterpriseAiWorkerBehaviorTests;
   const [
     packageJsonText,
-    appSpecText,
+    activeAppSpecText,
+    retiredAppSpecText,
     envExampleText,
     workerSource,
     repositorySource,
@@ -112,7 +116,8 @@ export async function evaluateEnterpriseAiWorkerContract(options = {}) {
     runtimeConfigSource
   ] = await Promise.all([
     fs.readFile(packagePath, "utf8"),
-    fs.readFile(appSpecPath, "utf8"),
+    readOptional(activeAppSpecPath),
+    fs.readFile(retiredAppSpecPath, "utf8"),
     fs.readFile(envExamplePath, "utf8"),
     fs.readFile(workerPath, "utf8"),
     fs.readFile(repositoryPath, "utf8"),
@@ -121,12 +126,6 @@ export async function evaluateEnterpriseAiWorkerContract(options = {}) {
   ]);
   const packageJson = JSON.parse(packageJsonText);
   const envExample = parseDotEnv(envExampleText);
-  const appDocument = parseDocument(appSpecText);
-  const appSpec = appDocument.errors.length === 0 ? appDocument.toJSON() : undefined;
-  const worker = Array.isArray(appSpec?.workers)
-    ? appSpec.workers.find((candidate) => candidate?.name === "ai-worker")
-    : undefined;
-  const workerEnv = envMap(worker);
   const focusedTests = runBehaviorTests(enterpriseAiWorkerBehaviorTestFiles);
 
   pushResult(
@@ -215,18 +214,16 @@ export async function evaluateEnterpriseAiWorkerContract(options = {}) {
 
   pushResult(
     results,
-    "ai-worker-digitalocean-component",
-    isRecord(worker) &&
-      worker.run_command === "node dist/server/ai/enterpriseAiWorker.js" &&
-      worker.instance_count >= 1 &&
-      worker.image?.digest === "${DIGENTRA_API_IMAGE_DIGEST}" &&
-      workerEnv.get("ENTERPRISE_AI_WORKER_ENABLED")?.value === "true" &&
-      workerEnv.get("ENTERPRISE_AI_WORKER_TENANTS")?.value === "${ENTERPRISE_AI_WORKER_TENANTS}" &&
-      workerEnv.get("DATABASE_URL")?.type === "SECRET" &&
-      workerEnv.get("FAL_KEY")?.type === "SECRET" &&
-      workerEnv.get("ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET")?.type === "SECRET",
+    "ai-worker-digitalocean-component-retired",
+    activeAppSpecText.length === 0 &&
+      containsAll(retiredAppSpecText, [
+        "Retired reference only",
+        "Digentra Classroom production API traffic must run on Cloudflare Workers",
+        "DigitalOcean remains approved for managed PostgreSQL, not a Node/Express API app"
+      ]),
     {
-      worker
+      activeAppSpecPresent: activeAppSpecText.length > 0,
+      retiredAppSpecPath: ".do/app.node-api-retired.yaml"
     }
   );
 

@@ -34,6 +34,49 @@ import {
 } from "./apiServerLifecycle";
 import { buildEnterpriseRuntimeReadinessChecks } from "./enterpriseRuntimeReadiness";
 
+const legacyExpressApiProductionSignalKeys = [
+  "APP_ENV",
+  "NODE_ENV",
+  "CLOUDFLARE_ENV",
+  "DEPLOYMENT_TARGET"
+] as const;
+
+function isProductionSignal(value: string | undefined): boolean {
+  const normalized = value?.trim().toLowerCase();
+
+  return Boolean(
+    normalized &&
+      (normalized === "production" ||
+        normalized === "prod" ||
+        normalized.endsWith("-production") ||
+        normalized.includes("production"))
+  );
+}
+
+export function legacyExpressApiProductionSignals(
+  env: Record<string, string | undefined> = process.env
+): string[] {
+  return legacyExpressApiProductionSignalKeys.filter((key) => isProductionSignal(env[key]));
+}
+
+export function assertLegacyExpressApiProductionStartAllowed(
+  env: Record<string, string | undefined> = process.env
+): void {
+  const signals = legacyExpressApiProductionSignals(env);
+
+  if (signals.length > 0) {
+    throw new Error(
+      `Legacy Express API production start is retired; deploy the Cloudflare API Worker instead. Production signals: ${signals.join(
+        ", "
+      )}.`
+    );
+  }
+}
+
+if (require.main === module) {
+  assertLegacyExpressApiProductionStartAllowed();
+}
+
 const runtimeConfig = loadRuntimeConfig();
 const app = express();
 const port = runtimeConfig.port;
@@ -246,6 +289,8 @@ registerResourceGenerationRoutes(app, {
 });
 
 export function startApiServer(): Server {
+  assertLegacyExpressApiProductionStartAllowed();
+
   const server = app.listen(port, () => {
     console.log(`Digentra Classroom API listening on http://localhost:${port}`);
   });
