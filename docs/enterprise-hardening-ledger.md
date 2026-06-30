@@ -32,6 +32,23 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker tenant/customer/compliance route quota coverage
+  docs update in `23088f6`. The execution backlog, current-state audit,
+  hardening ledger, and security baseline now record `772f9fc` as the
+  generalized tenant health, customer success milestone, and compliance policy
+  auth/quota helper slice, including the 10/10 focused compliance policy tests,
+  906/906 full Worker unit run, `verify:cloudflare-api-worker` 8/8,
+  `typecheck`, `lint`, and `git diff --check` evidence. This ledger-only
+  follow-up exists so `npm run verify:enterprise-continuity-ledger` can recover
+  the docs commit after context compaction while preserving the remaining Order
+  6 scope: non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export, non-approval/session-policy-exception,
+  non-incident, non-policy-violation, non-launch-work-order,
+  non-roster-operations, non-idp-directory, non-session-lifecycle,
+  non-tenant-customer-compliance non-AI Worker write and other route classes
+  plus live Clerk issuer/JWKS/audience/session exchange and PostgreSQL
+  `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across tenant
   health, customer success milestone, and compliance policy write helpers.
   Commit `772f9fc` moves `reviewTenantHealthInPostgres`,
