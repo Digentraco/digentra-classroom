@@ -1,0 +1,229 @@
+# Enterprise Current-State Agent Audit - 2026-06-30
+
+This audit captures the five read-only agent reports requested for the next
+enterprise hardening pass. Treat this file as the current evidence map. The
+implementation order remains the first open P0 item in
+`docs/enterprise-agent-execution-backlog.md`.
+
+## Executive Status
+
+Overall status: Red for production launch.
+
+Reason: the codebase has strong local contracts and several live PostgreSQL
+artifacts, but launch is still blocked by missing provider PITR evidence, real
+Cloudflare protected deployment/live-edge evidence, runtime E2E current-env
+evidence, mobile store evidence, and a small set of high-risk source-theater
+verifiers that still need behavior proof.
+
+## Ordered Agent Reports
+
+### 1. Database/Persistence
+
+Status: Red.
+
+Primary blockers:
+
+- Provider recovery/PITR evidence is the main database blocker. The current
+  provider report fails on latest-restorable-time outside the configured RPO.
+- `verify:enterprise-database-promotion-evidence` is red because several
+  generated artifacts are stale or provenance-mismatched.
+- Production readiness output is stale/red for live DB, logical restore drill,
+  and operations evidence archive checks.
+- Credential isolation live evidence is wired but the live artifact is missing.
+
+Strong evidence already present:
+
+- `work/enterprise-database-readiness-report.json` is green for the managed
+  `digentra_classroom` database with 114 migrations and 25 RLS tables.
+- `work/enterprise-database-completion-report.json` is green with 992 checks.
+- The encrypted restore drill artifact is green, including checksum parity,
+  tenant sample/app smoke, RLS validation, and RTO under target.
+- File/JSON state is fenced as local-only; production PostgreSQL authority is
+  enforced by runtime and tests.
+
+Priority actions:
+
+1. Produce real DigitalOcean provider recovery evidence with a valid
+   latest-restorable-time or explicitly change the recovery policy.
+2. Run `npm run db:provider-recovery-evidence:write`, then
+   `npm run verify:enterprise-database-provider-recovery-evidence`.
+3. Refresh the same-provenance promotion chain:
+   `npm run db:verify:live`,
+   `npm run verify:enterprise-database-completion`,
+   `npm run db:archive-ai-ops-evidence`,
+   `npm run verify:enterprise-database-promotion-evidence`.
+4. Generate and verify credential isolation live evidence.
+
+### 2. Backend/API/Auth/AI
+
+Status: Red.
+
+Primary blockers:
+
+- Worker route parity is strong locally, but Express is still production-capable
+  through legacy scripts and `Dockerfile.api`.
+- Worker app-level rate-limit and auth-negative evidence is not complete.
+- Worker write flags are still disabled broadly in production config.
+- Worker queue/provider dispatch execution is not implemented when enabled.
+- AI provider configuration is well modeled, but Worker-side execution/failover
+  still needs production evidence before enabling.
+
+Strong evidence already present:
+
+- Hono/Worker route inventory expects 141 canonical routes moved and no missing
+  write routes.
+- Worker secret posture forbids raw DB/provider/session secrets in Worker vars.
+- Auth model is clear: Clerk proves external identity; PostgreSQL
+  `enterprise_sessions` remains product/session/tenant authority.
+- Node and Worker session authority both validate signed session proof, token
+  hash, active/non-expired/non-revoked session, tenant scope, and PostgreSQL row
+  authority.
+- Backend AI provider resilience exists for provider order, retries, timeout,
+  circuit/bulkhead, and failover.
+
+Priority actions:
+
+1. Finish Worker cutover and Express retirement evidence.
+2. Add Worker runtime auth-negative tests for spoofed headers, expired tokens,
+   revoked sessions, cross-tenant access, and route quota 429s.
+3. Bind Worker auth/rate-limit tests into `npm run verify:cloudflare-api-worker`
+   and `npm run verify:enterprise-route-auth`.
+4. Keep AI Worker dispatch and sync generation disabled in production until
+   provider executor/failover/credential evidence is proven.
+
+### 3. Cloudflare/Infrastructure/SecOps
+
+Status: Red.
+
+Primary blockers:
+
+- No real `work/cloudflare-protected-deployment-evidence.json`,
+  `work/cloudflare-live-edge-evidence.json`, Worker version capture, or
+  deployment-status artifact exists in the workspace.
+- Live DNS/TLS/WAF/HSTS/API Shield/active Worker evidence is not captured.
+- Hono API Worker evidence is still dry-run only.
+- Staging Hyperdrive rehearsal is missing.
+- Queue/DLQ resources are declared but remote creation/binding proof is missing.
+- Provider PITR evidence remains a separate protected-release blocker.
+
+Strong evidence already present:
+
+- `work/cloudflare-api-worker-contract-report.json` is green for route inventory,
+  Hono/API Worker config, queue boundary, tests, and package scripts.
+- `work/cloudflare-hyperdrive-live-report.json` is green for the production
+  Hyperdrive binding with SSL required and tenant query cache disabled.
+- Protected workflow semantics include manual dispatch, protected environment,
+  database/session/credential dependencies, signed artifact gates, Worker
+  version upload/list/deploy/status capture, and env verifiers.
+- Live edge collector avoids raw secret material and validates DNS, TLS,
+  headers, WAF/rulesets, rate limits, API Shield, Worker version, and rollback.
+
+Priority actions:
+
+1. Execute the protected workflow only after explicit approval and real
+   Cloudflare/GitHub environment variables are present.
+2. Inspect protected artifacts, then run
+   `npm run verify:cloudflare-protected-deployment:env` and
+   `npm run verify:cloudflare-live-edge-evidence:env`.
+3. Add real API Worker production deployment evidence, not only dry-run output.
+4. Provision/verify staging Hyperdrive and Cloudflare Queue/DLQ resources after
+   explicit infrastructure approval.
+5. Replace placeholder `.example` host/origin values before any route promotion.
+
+Implemented during this pass:
+
+- The protected Cloudflare deployment workflow now runs
+  `npm run verify:enterprise:production-release` instead of the weaker
+  `npm run verify:enterprise`.
+- Cloudflare protected deployment and signed-artifact contracts now require the
+  production-release command.
+
+### 4. Frontend/Mobile
+
+Status: Red.
+
+Primary blockers:
+
+- Production auth-gate behavior needs deployed runtime E2E proof.
+- Native iOS/Android SecureStore, SSO handoff, HTTPS enforcement, offline
+  posture, and store artifact evidence need real build/device proof.
+- Runtime E2E evidence is still static-contract mode, not current-env proof.
+- `work/mobile-release-contract-report.json` is green, but store evidence was
+  not required for that run.
+- Live API/Cloudflare/SSO/session-authority proof still gates customer release.
+
+Strong evidence already present:
+
+- `src/app/_layout.tsx` wraps the app in `EnterpriseRouteGuard`.
+- `enterpriseRouteGuard` blocks protected production routes unless
+  `snapshotAuthority` is verified.
+- Snapshot authority starts unverified and promotes only after API hydration.
+- App config and EAS config enforce HTTPS API/SSO origins and separate
+  preview/production app identity.
+- Native session runtime uses SecureStore and clears rejected/high-risk sessions.
+
+Priority actions:
+
+1. Produce deployed production auth-gate E2E evidence for pre-SSO blocked state
+   and post-hydration tenant UI.
+2. Produce real `work/enterprise-runtime-e2e-evidence.json` and run
+   `npm run verify:enterprise-runtime-e2e-evidence:env`.
+3. Generate fresh iOS/Android EAS artifacts, complete
+   `work/mobile-store-release-evidence.json`, and run
+   `REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE=true npm run verify:mobile-release`.
+4. Close live SSO/session/Cloudflare evidence gates.
+
+### 5. Security/Test Evidence
+
+Status: Red.
+
+Primary blockers:
+
+- Provider PITR, protected Cloudflare deployment, live edge, runtime E2E, and
+  mobile store evidence still need current-env execution.
+- Worker auth-negative and 429 runtime behavior tests are not complete.
+- Several high-risk verifiers still include source-token/static checks.
+
+Strong evidence already present:
+
+- Protected release gate semantics are fail-closed.
+- Runtime/current-env evidence manifests check flows, digests, freshness,
+  authorities, and secret-free evidence.
+- Cloudflare live edge evidence contract validates real edge posture without
+  storing raw responses or secrets.
+- SAST/security scanner gates execute real scanners and fail when required tools
+  are missing.
+- Legacy rate-limit behavior tests are strong for spoofed headers,
+  signed-session quota keys, fail-closed store outage, and PostgreSQL upserts.
+
+Highest-risk source-theater conversions:
+
+1. `scripts/verify/enterprise-http-security-headers-contract.mjs`
+2. `scripts/verify/cloudflare-api-worker-contract.mjs`
+3. `scripts/verify/cloudflare-deployment-contract.mjs`
+4. `scripts/verify/enterprise-route-auth-coverage.mjs`
+5. `scripts/verify/enterprise-observability-privacy-contract.mjs`
+6. UI verifier source fragments after the runtime/security verifiers above.
+
+Priority actions:
+
+1. Convert HTTP security headers to real Express/Supertest and Worker/edge
+   preview response assertions.
+2. Convert Cloudflare API Worker contract to execute the Worker test suite and
+   parse actual results.
+3. Convert Cloudflare deployment contract to consume actual edge preview,
+   dry-run, protected, and live reports.
+4. Replace route-auth source coverage with Supertest/Worker denial evidence,
+   keeping the analyzer as inventory only.
+
+## Current Implementation Order
+
+1. Finish provider PITR/recovery evidence or decide the recovery policy change.
+2. Complete protected Cloudflare production deployment/live-edge evidence.
+3. Retire Express from any production path after Worker runtime E2E parity.
+4. Add Worker auth-negative/rate-limit behavior proof.
+5. Convert the high-risk source-theater verifiers to behavior-driven checks.
+6. Produce frontend/mobile runtime and store evidence.
+
+Do not skip ahead to cosmetic refactors or monolith splitting before the open P0
+launch blockers above are closed.

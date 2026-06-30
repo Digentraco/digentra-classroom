@@ -8,6 +8,13 @@ status and commit the change.
 Recent completed slice:
 
 - Current Order 3 slice
+  - Hardened the protected Cloudflare workflow so the production deployment job
+    runs `npm run verify:enterprise:production-release` instead of the weaker
+    local/static `npm run verify:enterprise` path before Cloudflare promotion
+    evidence is built.
+  - Updated the Cloudflare protected deployment contract and signed-artifact
+    protected-release contract so this stricter production-release command is
+    required and covered by focused tests.
   - Protected Cloudflare deployment evidence no longer accepts synthetic
     `worker_version_*` ids. Protected deployment and live-edge contracts now
     require Cloudflare-style UUID Worker version ids.

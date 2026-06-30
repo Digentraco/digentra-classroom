@@ -905,7 +905,7 @@ jobs:
       - name: Run enterprise signed artifact gate with production evidence
         run: npm run verify:enterprise-signed-artifacts
       - name: Run enterprise release gate
-        run: npm run verify:enterprise
+        run: npm run verify:enterprise:production-release
       - name: Build Cloudflare protected deployment evidence
         run: node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs
 `;
@@ -933,7 +933,9 @@ jobs:
         "Download signed artifact evidence manifest",
         "protected_release_signed_artifact_evidence_download_step",
         "Run enterprise signed artifact gate with production evidence",
-        "protected_release_signed_artifact_gate_run_command"
+        "protected_release_signed_artifact_gate_run_command",
+        "npm run verify:enterprise:production-release",
+        "protected_release_gate_must_run_production_release_command"
       ]),
       orderViolations: expect.arrayContaining([
         "signed_artifact_evidence_must_be_downloaded_before_gate",

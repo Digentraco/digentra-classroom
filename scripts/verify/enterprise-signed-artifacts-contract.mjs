@@ -65,7 +65,7 @@ const requiredProtectedReleaseWorkflowTokens = [
   protectedReleaseSignedArtifactGateStep,
   "npm run verify:enterprise-signed-artifacts",
   protectedReleaseGateStep,
-  "npm run verify:enterprise"
+  "npm run verify:enterprise:production-release"
 ];
 const requiredSourceReports = [
   "work/enterprise-production-readiness-report.json",
@@ -442,6 +442,7 @@ export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
   const signedArtifactEvidenceDownloadStepBody =
     stepBody(protectedJob, protectedReleaseEvidenceDownloadStep);
   const signedArtifactGateStepBody = stepBody(protectedJob, protectedReleaseSignedArtifactGateStep);
+  const releaseGateStepBody = stepBody(protectedJob, protectedReleaseGateStep);
   const missing = requiredProtectedReleaseWorkflowTokens.filter((token) => !protectedJob.includes(token));
   const orderViolations = [];
 
@@ -497,6 +498,10 @@ export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
 
   if (!signedArtifactGateStepBody?.includes("npm run verify:enterprise-signed-artifacts")) {
     missing.push("protected_release_signed_artifact_gate_run_command");
+  }
+
+  if (!releaseGateStepBody?.includes("npm run verify:enterprise:production-release")) {
+    missing.push("protected_release_gate_must_run_production_release_command");
   }
 
   return {
