@@ -14277,3 +14277,23 @@ context compaction.
   auth-negative/rate-limit proof, and frontend/mobile runtime/store evidence as
   the launch-order blockers. The docs update also records the product owner's
   Clerk subscription confirmation without storing any provider secret material.
+
+- 2026-06-30: Promoted Reports UI verification from screen-token/source evidence
+  to runtime browser action evidence in `96058bc`. `verify:enterprise-reports-ui`
+  now runs the real enterprise UI smoke, reads
+  `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails closed unless
+  the desktop Reports result proves clean audit-log/report API hydration,
+  required Reports/Renewal/Export text, expected viewport, non-empty screenshot
+  output, clean console/network behavior, accessible report type and export
+  format controls, Audit Activity JSON export creation, renewal evidence packet
+  export creation, POST hydration for `/api/enterprise/reports/exports`, and
+  runtime success proof text. Verification before ledger logging: focused
+  Reports, Data Governance, and Assignment Management UI contract tests passed
+  15/15; `npm run verify:enterprise-reports-ui`, `npm run
+  verify:enterprise-data-governance-ui`, `npm run
+  verify:enterprise-assignment-management-ui`, `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL database
+  and no Cloudflare remote resource was touched. Clerk remains the selected
+  external auth provider path after the subscription confirmation, with live
+  issuer/JWKS/audience/secret/session-exchange evidence still required before
+  production auth closure.

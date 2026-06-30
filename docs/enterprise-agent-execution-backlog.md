@@ -149,6 +149,16 @@ Recent completed slice:
     screenshot output, clean console/network behavior, accessible data export,
     retention dry-run, DSR creation, scope/format/status controls, DSR form
     field labels, and runtime success proof text.
+  - Converted `verify:enterprise-reports-ui` away from Reports screen-token and
+    E2E-script string evidence. The verifier now shares the enterprise UI smoke
+    behavior helper, runs `npm run test:e2e:enterprise-ui`, consumes
+    `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails unless the
+    desktop Reports browser run proves audit-log/report API hydration,
+    report/renewal/export text assertions, viewport, screenshot output, clean
+    console/network behavior, accessible report-type/export-format controls,
+    Audit Activity JSON export creation, renewal evidence export creation, POST
+    hydration for `/api/enterprise/reports/exports`, and runtime success proof
+    text.
   - Verified with focused HTTP security headers tests and
     `npm run verify:enterprise-http-security-headers`, plus
     `npm run verify:cloudflare-api-worker`,
@@ -163,6 +173,8 @@ Recent completed slice:
     `npm run verify:enterprise-assignment-management-ui`,
     the focused Data Governance UI contract test,
     `npm run verify:enterprise-data-governance-ui`,
+    the focused Reports UI contract test,
+    `npm run verify:enterprise-reports-ui`,
     `npm run typecheck`, `npm run lint`, and wrapper-backed
     `node scripts/dev/run-with-env-file.mjs -- npm run verify:enterprise-database-completion`.
 
@@ -258,7 +270,7 @@ current item. The order is based on launch risk and dependency shape.
 | 9 | P1 | Fermat | Central API validation, idempotency, platform outbox | Not started | All mutating routes have body/query/params validation, idempotency policy, and transaction-bound outbox records or explicit exemptions. | Supertest/Worker bad-input tests, `npm run verify:enterprise-idempotency-keys` |
 | 10 | P1 | Fermat | AI sync generate failover and allow-list DTO redaction | Not started | Synchronous generation follows governed failover or fails closed; credential/session/webhook/provider DTOs return allow-listed fields only. | AI failover tests, `npm run verify:enterprise-live-response-redaction` |
 | 11 | P1 | Planck | Native mobile runtime and store evidence | Not started | iOS/Android smoke covers SSO handoff, SecureStore restore/clear, HTTPS enforcement, offline posture, signed checksum, and store build evidence. | Native smoke or EAS evidence, `npm run verify:mobile-release`, `npm run verify:enterprise-runtime-e2e-evidence:env` |
-| 12 | P1 | Sagan/Ramanujan | Static/live evidence separation and source-theater cleanup | In progress | Production release reports clearly distinguish static wiring from promotion-critical current-env/live evidence; source contracts are reduced to wiring-only checks. Access Control, Security Settings, Roster Management, Assignment Management, and Data Governance UI are now behavior-backed; remaining UI verifier source fragments still need conversion. | `npm run verify:enterprise-access-control-ui`, `npm run verify:enterprise-security-settings-ui`, `npm run verify:enterprise-roster-management-ui`, `npm run verify:enterprise-assignment-management-ui`, `npm run verify:enterprise-data-governance-ui`, `npm run verify:enterprise:production-release`, `npm run verify:enterprise-database-completion` |
+| 12 | P1 | Sagan/Ramanujan | Static/live evidence separation and source-theater cleanup | In progress | Production release reports clearly distinguish static wiring from promotion-critical current-env/live evidence; source contracts are reduced to wiring-only checks. Access Control, Security Settings, Roster Management, Assignment Management, Data Governance UI, and Reports UI are now behavior-backed; remaining UI verifier source fragments still need conversion. | `npm run verify:enterprise-access-control-ui`, `npm run verify:enterprise-security-settings-ui`, `npm run verify:enterprise-roster-management-ui`, `npm run verify:enterprise-assignment-management-ui`, `npm run verify:enterprise-data-governance-ui`, `npm run verify:enterprise-reports-ui`, `npm run verify:enterprise:production-release`, `npm run verify:enterprise-database-completion` |
 | 13 | P1 | Arendt | Remote RLS/grant drift and PostgreSQL-authoritative fallback closure | Not started | Remote forced RLS, tenant isolation, backup/app least privilege, credential isolation, and no production file fallback are proven live. | `npm run db:verify:live`, credential isolation live evidence verifier |
 | 14 | P2 | Fermat/Sagan | Worker monolith split after parity | Not started | Hono routers are split by domain without route inventory drift or auth/validation regressions. | Route inventory snapshot, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint` |
 | 15 | P2 | Arendt | Migration/history and Postgres major-version policy | Not started | Duplicate historical migrations are documented without mutating applied history; target Postgres major policy is explicit across local, CI, and managed DB. | `npm run db:verify`, migration verifier tests, restore drill |
@@ -346,9 +358,11 @@ Primary launch blockers:
   viewport, and screenshot output in `5b42e9a`; Data Governance UI now has
   verifier-enforced browser action evidence for export, retention dry-run, DSR
   creation, form accessibility, POST endpoint hydration, viewport, and
-  screenshot output in `2a962f0`.
+  screenshot output in `2a962f0`; Reports UI now has verifier-enforced browser
+  action evidence for Audit Activity export, renewal evidence export, POST
+  report-export hydration, viewport, and screenshot output in `96058bc`.
 - Remaining UI verifiers outside Access Control, Security Settings, Roster
-  Management, Assignment Management, and Data Governance still contain
+  Management, Assignment Management, Data Governance, and Reports still contain
   source/static pieces that need runtime redaction/interaction evidence.
 - Static wiring evidence must be labeled separately from promotion-critical
   current-env/live evidence.
