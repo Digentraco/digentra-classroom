@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Assignment Management UI behavior evidence docs update
+  in `7a847a9`. The five-agent current-state audit and execution backlog now
+  record `5b42e9a` as the accessible-action Assignment Management UI verifier
+  hardening: review, LMS retry, rubric attachment, LMS sync, and close-assignment
+  controls are proven in the browser before the verifier can pass. The remaining
+  UI verifier cursor is narrowed to contracts outside Access Control, Security
+  Settings, Roster Management, and Assignment Management. This ledger-only
+  follow-up exists so `npm run verify:enterprise-continuity-ledger` can recover
+  the docs commit after context compaction.
+
 - 2026-06-30: Closed the Assignment Management UI verifier's source-token and
   weak E2E evidence gap in code. `scripts/verify/enterprise-assignment-management-ui-contract.mjs`
   now keeps source checks only for release wiring/docs and requires executable
