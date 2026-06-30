@@ -8,6 +8,26 @@ status and commit the change.
 Recent completed slice:
 
 - Current Order 6 slice
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across roster
+    import issue status updates, roster sync job upserts/runs, direct roster
+    imports, admin notification status updates, and implementation checklist
+    status updates in `5b7f293`: these helpers now share
+    `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup and
+    before roster job locks, roster entity writes, snapshot response hydration,
+    admin notification reads/writes, implementation-checklist reads/writes,
+    operational records, or audit SQL.
+  - Added a roster sync job negative test for
+    `POST /api/enterprise/roster/sync-jobs` proving exhausted PostgreSQL route
+    quota returns `429 worker_rate_limit_exceeded`, rolls back, opens no
+    snapshot response client, skips `COMMIT`, and never reaches roster sync job
+    rows, `enterprise_operational_records`, or `enterprise_audit_log`. The
+    Cloudflare API Worker verifier now extracts the selected
+    roster/admin/implementation helper bodies and fails unless each calls the
+    shared route authorization/quota helper.
+  - Verified with focused roster sync job tests 11/11, full
+    `cloudflare/api-worker.test.ts` 903/903,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
   - Generalized the Worker app-level PostgreSQL quota/auth helper across the
     launch work-order update, SLA review, and SLA monitor write family in
     `f829ae1`: launch work-order updates, launch work-order SLA reviews, and
@@ -232,9 +252,9 @@ Recent completed slice:
     be covered across the remaining non-template, non-assignment,
     non-identity/access, non-data-governance/report-export,
     non-approval/session-policy-exception, non-incident, non-policy-violation,
-    non-launch-work-order non-AI Worker write and other route classes, then
-    backed by live Clerk issuer/JWKS/audience/session exchange plus PostgreSQL
-    `enterprise_sessions` authority evidence.
+    non-launch-work-order, non-roster-operations non-AI Worker write and other
+    route classes, then backed by live Clerk issuer/JWKS/audience/session
+    exchange plus PostgreSQL `enterprise_sessions` authority evidence.
 
 - Current Order 12 slice
   - Converted `verify:enterprise-admin-command-center-ui` away from Admin

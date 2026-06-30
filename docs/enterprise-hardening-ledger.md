@@ -32,6 +32,34 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across roster
+  import issue status updates, roster sync job upserts/runs, direct roster
+  imports, admin notification status updates, and implementation checklist
+  status updates. Commit `5b7f293` moves those helpers to
+  `authorizeWorkerSessionForRoute`, centralizing required session-proof
+  presence, PostgreSQL `enterprise_sessions.token_hash` authority, token
+  payload/audience/tenant matching, RBAC checks, and PostgreSQL tenant+actor
+  route quota enforcement before roster job locks, roster entity writes,
+  snapshot response hydration, admin notification reads/writes,
+  implementation-checklist reads/writes, operational records, or audit SQL. A
+  new negative behavior test proves exhausted quota on `POST
+  /api/enterprise/roster/sync-jobs` returns `429 worker_rate_limit_exceeded`,
+  rolls back, opens no snapshot response client, skips `COMMIT`, and never
+  reaches roster sync job rows, `enterprise_operational_records`, or
+  `enterprise_audit_log`. The Cloudflare API Worker verifier now extracts the
+  selected roster/admin/implementation helper bodies and fails if the shared
+  auth/quota helper is missing. Verification before ledger logging: focused
+  roster sync job tests passed 11/11; full `cloudflare/api-worker.test.ts`
+  passed 903/903; `npm run verify:cloudflare-api-worker` passed 8/8; `npm run
+  typecheck`, `npm run lint`, and `git diff --check` passed. No local or remote
+  PostgreSQL command and no Cloudflare remote resource was touched. Order 6
+  remains open for remaining non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export, non-approval/session-policy-exception,
+  non-incident, non-policy-violation, non-launch-work-order,
+  non-roster-operations non-AI Worker write and other route classes plus live
+  Clerk issuer/JWKS/audience, session-exchange, and PostgreSQL
+  `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker launch work-order route quota coverage docs
   update in `222c627`. The execution backlog and current-state audit now
   record `f829ae1` as the generalized launch work-order update, SLA review, and
