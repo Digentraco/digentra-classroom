@@ -14048,3 +14048,14 @@ context compaction.
   `verify:cloudflare-api-worker`, `verify:cloudflare-deployment`,
   `verify:enterprise-route-auth`, then
   `verify:enterprise-observability-privacy`.
+
+- 2026-06-30: Promoted the Cloudflare API Worker verifier to behavior-backed
+  evidence. `verify:cloudflare-api-worker` now runs
+  `cloudflare/api-worker.test.ts` and
+  `cloudflare/api-worker/aiOutboxQueue.test.ts`, records the secret-free
+  `work/cloudflare-api-worker-vitest-report.json` artifact, parses the Vitest
+  dot summary, and fails unless both Worker behavior files pass. The old
+  test-source fragment gate was removed from the verifier path. Verification
+  before ledger logging: focused Worker suite passed 2/2 files and 892/892
+  tests, and `npm run verify:cloudflare-api-worker` passed 7/7 checks. No local
+  or remote PostgreSQL database and no Cloudflare remote resource was touched.
