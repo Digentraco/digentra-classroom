@@ -29,9 +29,9 @@ not ready.
 |---:|---|---|---|---|
 | 1 | Arendt | Database/Persistence | Red, external evidence blocked | Produce DigitalOcean provider recovery/PITR evidence or change the recovery policy, then refresh promotion evidence from the same managed database authority. |
 | 2 | Sagan | Cloudflare/Infrastructure/SecOps | Red, external evidence blocked | Execute the protected Cloudflare deployment/live-edge evidence path with real environment variables and inspect artifacts for secret-free version/route/status proof. |
-| 3 | Fermat | Backend/API/Auth/AI | Red, implementation blocked after edge proof | Finish Worker cutover/Express retirement evidence, then add Worker auth-negative and app-level rate-limit behavior tests. |
+| 3 | Fermat | Backend/API/Auth/AI | Red, implementation blocked after edge proof | Finish Worker cutover/Express retirement evidence, then extend the new snapshot Worker auth-negative/app-level rate-limit behavior proof across the remaining Worker route classes. |
 | 4 | Planck | Frontend/Mobile | Red, deployed runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. Local/current-env frontend auth-gating now proves route classification, store authority promotion, Clerk public env, production API/SSO origins, and seed-id denial; runtime E2E static contract now requires pre-SSO denial and post-hydration observed flows, so the remaining Planck blocker is producing real deployed browser/mobile artifacts. |
-| 5 | Ramanujan | Security/Test Evidence | Red, live evidence still blocked | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, Role Journey UI, Session/Tenant Operation UI, District Launch UI, Compliance Policy UI, Admin Command Center UI, frontend auth-gating static/current-env policy, and runtime E2E auth-gate manifest coverage are behavior-backed. Remaining proof gaps are live/deployed artifacts, especially provider PITR, protected Cloudflare/live-edge, Worker auth/rate-limit, deployed auth-gate E2E, Clerk live issuer/JWKS/session exchange, and mobile store/runtime evidence. |
+| 5 | Ramanujan | Security/Test Evidence | Red, live evidence still blocked | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, Role Journey UI, Session/Tenant Operation UI, District Launch UI, Compliance Policy UI, Admin Command Center UI, frontend auth-gating static/current-env policy, runtime E2E auth-gate manifest coverage, and snapshot Worker auth/rate-limit behavior are behavior-backed. Remaining proof gaps are live/deployed artifacts, especially provider PITR, protected Cloudflare/live-edge, remaining Worker auth/rate-limit route classes, deployed auth-gate E2E, Clerk live issuer/JWKS/session exchange, and mobile store/runtime evidence. |
 
 If rank 1 or rank 2 is waiting on provider credentials, protected workflow
 approval, or third-party resource creation, continue only with rank 5 local-safe
@@ -84,7 +84,8 @@ Primary blockers:
 
 - Worker route parity is strong locally, but Express is still production-capable
   through legacy scripts and `Dockerfile.api`.
-- Worker app-level rate-limit and auth-negative evidence is not complete.
+- Worker app-level rate-limit and auth-negative evidence is proven for the
+  snapshot read-model route, but not complete across every Worker route class.
 - Worker write flags are still disabled broadly in production config.
 - Worker queue/provider dispatch execution is not implemented when enabled.
 - AI provider configuration is well modeled, but Worker-side execution/failover
@@ -148,10 +149,12 @@ Strong evidence already present:
 Priority actions:
 
 1. Finish Worker cutover and Express retirement evidence.
-2. Add Worker runtime auth-negative tests for spoofed headers, expired tokens,
-   revoked sessions, cross-tenant access, and route quota 429s.
-3. Bind Worker auth/rate-limit tests into `npm run verify:cloudflare-api-worker`
-   and `npm run verify:enterprise-route-auth`.
+2. Extend Worker runtime auth-negative and route quota `429` tests from the
+   snapshot route to spoofed headers, revoked sessions, and the remaining
+   read/write route classes.
+3. Keep Worker auth/rate-limit tests in `npm run verify:cloudflare-api-worker`
+   and bind the remaining route-class coverage into
+   `npm run verify:enterprise-route-auth`.
 4. Keep AI Worker dispatch and sync generation disabled in production until
    provider executor/failover/credential evidence is proven.
 
@@ -251,7 +254,8 @@ Primary blockers:
 
 - Provider PITR, protected Cloudflare deployment, live edge, runtime E2E, and
   mobile store evidence still need current-env execution.
-- Worker auth-negative and 429 runtime behavior tests are not complete.
+- Worker snapshot auth-negative and 429 runtime behavior tests are complete;
+  remaining Worker route classes still need the same proof.
 - Several high-risk verifiers still include source-token/static checks.
 
 Strong evidence already present:
@@ -437,7 +441,8 @@ Priority actions:
 1. Finish provider PITR/recovery evidence or decide the recovery policy change.
 2. Complete protected Cloudflare production deployment/live-edge evidence.
 3. Retire Express from any production path after Worker runtime E2E parity.
-4. Add Worker auth-negative/rate-limit behavior proof.
+4. Extend Worker auth-negative/rate-limit behavior proof beyond the snapshot
+   route.
 5. Continue converting the remaining high-risk source-theater verifiers to
    behavior-driven checks.
 6. Produce frontend/mobile runtime and store evidence.

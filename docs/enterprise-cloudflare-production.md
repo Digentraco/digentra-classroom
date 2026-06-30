@@ -49,6 +49,16 @@ or authorization boundary. The origin limiter remains process-local defense in
 depth only; production release requires `REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS=true`
 and the Cloudflare security policy id must match the checked-in policy contract.
 
+The API Worker also has an application-level quota guard for signed enterprise
+sessions. Production `wrangler.api.jsonc` must keep
+`WORKER_APP_RATE_LIMIT_REQUIRED=true`, `WORKER_APP_RATE_LIMIT_STORE=postgres`,
+and a bounded `WORKER_APP_RATE_LIMIT_WINDOW_MS`. The guard runs after
+PostgreSQL-backed session and permission validation and before tenant snapshot
+hydration, derives the quota scope from verified tenant+actor+route context, and
+uses `enterprise_rate_limit_counters` atomic `INSERT ... ON CONFLICT` counters.
+If the PostgreSQL quota authority is unavailable, tenant-data routes fail
+closed instead of falling back to per-isolate memory.
+
 ## Worker Preview Smoke
 
 `npm run smoke:cloudflare-edge-preview` exercises the Worker locally without a

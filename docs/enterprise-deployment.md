@@ -671,6 +671,12 @@ Production deployments must satisfy `.env.production.example`:
   when present, and `RATE_LIMIT_STORE=postgres` is required in production. The
   shared PostgreSQL store uses atomic `ON CONFLICT` counters and fails closed
   with `rate_limit_unavailable` if the quota authority is unavailable.
+- The Cloudflare API Worker pins the same production principle at the Worker
+  boundary: `WORKER_APP_RATE_LIMIT_REQUIRED=true` and
+  `WORKER_APP_RATE_LIMIT_STORE=postgres` are required for production, and the
+  `/api/enterprise/snapshot` route now proves session/permission validation,
+  PostgreSQL quota `429`, and quota-store fail-closed behavior before tenant
+  snapshot hydration can run.
 - `npm run verify:enterprise-distributed-rate-limit` checks the distributed
   origin rate-limit contract and executes the focused middleware/runtime tests.
 - `npm run verify:enterprise-api-lifecycle` checks the legacy local API

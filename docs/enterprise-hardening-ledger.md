@@ -32,6 +32,34 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Added the first Worker app-level auth-negative and PostgreSQL
+  quota proof in code. Commit `8842864` moves the
+  `/api/enterprise/snapshot` route through the shared
+  `readEnterpriseSnapshotForWorkerResponse` wrapper, adds an
+  `afterSessionAuthorized` hook to the PostgreSQL snapshot read-model hydrator,
+  and enforces `enterprise_rate_limit_counters` after DB-backed session plus
+  `enterprise.read` permission validation but before tenant snapshot hydration.
+  The quota key is derived from the verified tenant, actor, and
+  `enterprise-api` route class, persisted through an atomic PostgreSQL
+  `INSERT ... ON CONFLICT` counter, and returns `429
+  worker_rate_limit_exceeded` when the configured limit is exceeded. If the
+  quota store is unavailable, the route rolls back and fails closed with the
+  generic Worker snapshot unavailable response. New negative tests prove
+  cross-tenant proofs and expired proofs stop before snapshot table reads, quota
+  exhaustion stops before tenant hydration, and quota-store failure rolls back
+  without committing. Production `wrangler.api.jsonc` now requires
+  `WORKER_APP_RATE_LIMIT_STORE=postgres`, while local/staging keep it disabled
+  unless explicitly required for tests. Verification before ledger logging:
+  focused Worker snapshot auth/rate-limit tests passed 4/4; full
+  `cloudflare/api-worker.test.ts` passed 890/890;
+  `npm run verify:cloudflare-api-worker` passed 7/7 with 896/896 behavior tests;
+  `npm run verify:enterprise-production-config` passed 91/91;
+  `npm run typecheck`, `npm run lint`, and `git diff --check` passed. No local or remote
+  PostgreSQL database and no Cloudflare remote resource was touched. Order 6
+  remains in progress until the same auth-negative/quota proof is rolled across
+  the remaining Worker route classes and live session authority evidence is
+  captured.
+
 - 2026-06-30: Closed the runtime E2E manifest auth-gate evidence gap in code.
   `verify:enterprise-runtime-e2e-evidence` now requires
   `frontend-auth-gate-pre-sso` and `frontend-auth-gate-post-hydration`

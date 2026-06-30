@@ -7,6 +7,31 @@ status and commit the change.
 
 Recent completed slice:
 
+- Current Order 6 slice
+  - Added the first Worker app-level auth-negative and PostgreSQL quota proof
+    on the `/api/enterprise/snapshot` read-model route in `8842864`.
+  - The snapshot route now uses `readEnterpriseSnapshotForWorkerResponse`
+    instead of bypassing the shared wrapper, so DB-backed session authority,
+    `enterprise.read` permission, the new `afterSessionAuthorized` hook, and
+    snapshot hydration run in one ordered transaction boundary.
+  - Worker quota enforcement uses `enterprise_rate_limit_counters` with a
+    verified tenant+actor+`enterprise-api` route scope, an atomic
+    `INSERT ... ON CONFLICT` counter, a bounded request-id correlation field,
+    and fail-closed rollback if the PostgreSQL quota authority is unavailable.
+  - Negative tests prove cross-tenant and expired Worker snapshot session
+    proofs stop before snapshot table hydration, quota exhaustion returns
+    `429 worker_rate_limit_exceeded`, and quota-store failure returns the
+    generic Worker snapshot unavailable response without committing.
+  - Verified with focused snapshot auth/rate-limit tests, full
+    `cloudflare/api-worker.test.ts` 890/890,
+    `npm run verify:cloudflare-api-worker` 7/7 with 896/896 behavior tests,
+    `npm run verify:enterprise-production-config`, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`. No local/remote PostgreSQL command
+    and no Cloudflare remote resource was run for this slice.
+  - Order 6 remains in progress: the same auth-negative/quota proof must still
+    be rolled across the remaining Worker route classes and then backed by live
+    session authority evidence.
+
 - Current Order 12 slice
   - Converted `verify:enterprise-admin-command-center-ui` away from Admin
     Command Center source-token checks plus generic E2E execution. The verifier
@@ -392,7 +417,7 @@ current item. The order is based on launch risk and dependency shape.
 | 3 | P0 | Sagan | Protected Cloudflare production deployment proof | In progress | Protected deploy evidence uses real Cloudflare Worker version/status/route data; synthetic production version ids are forbidden. | `npm run verify:cloudflare-protected-deployment`, `npm run verify:cloudflare-live-edge-evidence:env` |
 | 4 | P0 | Sagan | Live edge, staging Hyperdrive, Queue/DLQ resources | Not started | DNS/TLS/WAF/HSTS/active Worker version/rollback evidence is live; staging Hyperdrive exists; Queue and DLQ resources are created and bound in staging/prod. | `npm run verify:cloudflare-hyperdrive-live`, Worker queue live smoke, `wrangler check` |
 | 5 | P0 | Fermat | Worker cutover matrix and Express production retirement | Not started | Route migration matrix is current; read/write routes are enabled domain-by-domain in Worker; Node Express is local/dev-only or explicitly non-production. | `npm run verify:cloudflare-api-worker`, `npm run smoke:cloudflare-edge-preview`, live Worker route E2E |
-| 6 | P0 | Fermat | Worker app-level rate limit and auth negative evidence | Not started | Worker routes enforce tenant/user/session/route quotas and reject spoofed, expired, revoked, and cross-tenant credentials at runtime. | Worker 429 tests, `npm run verify:enterprise-route-auth`, `npm run smoke:enterprise-route-auth-boundary`, session authority live evidence |
+| 6 | P0 | Fermat | Worker app-level rate limit and auth negative evidence | In progress | `/api/enterprise/snapshot` now proves DB-backed cross-tenant and expired-session denial before hydration, PostgreSQL tenant+actor+route quota `429`, and fail-closed quota-store rollback. Remaining closure is rolling the same proof across the remaining Worker route classes, revoked/spoofed credential paths, `verify:enterprise-route-auth`, and live session authority evidence. | Worker 429 tests, `npm run verify:cloudflare-api-worker`, `npm run verify:enterprise-route-auth`, `npm run smoke:enterprise-route-auth-boundary`, session authority live evidence |
 | 7 | P0 | Planck | Frontend production auth gate and snapshot authority | In progress | Production UI does not render protected tenant data before verified API/session hydration; local/mock snapshot fallback cannot become verified in production. Static/current-env proof now covers route classification, store authority promotion, Clerk public env, production SSO/API origins, seed-id denial, and runtime E2E manifest coverage for pre-SSO blocked UI plus post-session tenant UI. Remaining closure is producing those deployed browser/mobile runtime artifacts against real Clerk/session authority. | `npm run verify:enterprise-frontend-auth-gating`, `npm run verify:enterprise-frontend-auth-gating:env`, deployed production auth-gate E2E, `npm run verify:enterprise-runtime-e2e-evidence:env` |
 | 8 | P0 | Ramanujan | Runtime security headers, route auth, observability/privacy, and Cloudflare verifier behavior gates | Done | HTTP security headers, route authorization, observability/privacy, and Cloudflare Worker/deployment contracts execute real runtime tests instead of passing on source-token presence. HTTP security header, route-auth boundary, observability privacy, Cloudflare API Worker, and Cloudflare deployment local runtime proofs are behavior-backed. Protected/live-edge evidence remains a separate Sagan blocker. | `npm run verify:enterprise-http-security-headers`, `npm run verify:enterprise-route-auth`, `npm run verify:enterprise-observability-privacy`, `npm run verify:cloudflare-api-worker`, `npm run verify:cloudflare-deployment` |
 | 9 | P1 | Fermat | Central API validation, idempotency, platform outbox | Not started | All mutating routes have body/query/params validation, idempotency policy, and transaction-bound outbox records or explicit exemptions. | Supertest/Worker bad-input tests, `npm run verify:enterprise-idempotency-keys` |
@@ -436,9 +461,11 @@ Primary launch blockers:
 
 - Worker cutover is incomplete and Express still represents a second possible
   production runtime.
-- Worker-side application rate limiting is not proven.
-- Runtime auth is improved, but route-level negative proof is still incomplete
-  for spoofed headers, expired/revoked tokens, and cross-tenant access.
+- Worker-side application rate limiting is now proven for the snapshot
+  read-model route, but not yet across every Worker route class.
+- Runtime auth is improved, and snapshot route-level negative proof now covers
+  expired and cross-tenant session proofs before hydration. Spoofed/revoked
+  credential paths and the remaining Worker route classes still need coverage.
 - API validation, idempotency, platform outbox, sync generation failover, and
   response DTO allow-listing remain P1 hardening items.
 
