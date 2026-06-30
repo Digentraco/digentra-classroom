@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across the
+  launch work-order update, SLA review, and SLA monitor write helper family.
+  Commit `f829ae1` moves launch work-order updates, launch work-order SLA
+  reviews, and launch SLA monitor runs to `authorizeWorkerSessionForRoute`,
+  centralizing required session-proof presence, PostgreSQL
+  `enterprise_sessions.token_hash` authority, token payload/audience/tenant
+  matching, RBAC checks, and PostgreSQL tenant+actor route quota enforcement
+  before launch work-order reads, owner lookup, organization-unit resolution,
+  SLA operational writes, monitor digest writes, policy-violation resolution,
+  or audit SQL. A new negative behavior test proves exhausted quota on `PATCH
+  /api/enterprise/launch-work-orders/:id` returns `429
+  worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and never reaches
+  launch-work-order operational records, owner lookup, `enterprise_users`,
+  `enterprise_operational_records`, or `enterprise_audit_log`. The Cloudflare
+  API Worker verifier now extracts the selected launch work-order helper bodies
+  and fails if the shared auth/quota helper is missing. Verification before
+  ledger logging: focused launch work-order update tests passed 5/5; full
+  `cloudflare/api-worker.test.ts` passed 902/902; `npm run
+  verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL command
+  and no Cloudflare remote resource was touched. Order 6 remains open for
+  remaining non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export, non-approval/session-policy-exception,
+  non-incident, non-policy-violation, non-launch-work-order non-AI Worker write
+  and other route classes plus live Clerk issuer/JWKS/audience,
+  session-exchange, and PostgreSQL `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker policy violation write route quota coverage
   docs update in `f4b5182`. The execution backlog and current-state audit now
   record `9478816` as the generalized policy violation status/acknowledgement
