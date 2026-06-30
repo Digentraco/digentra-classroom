@@ -32,6 +32,25 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker AI/IdP security hardening route quota coverage
+  docs update in `e070286`. The execution backlog, current-state audit,
+  hardening ledger, and security baseline now record `0c445ff` as the
+  generalized AI safety and IdP directory readiness hardening auth/quota helper
+  slice, including the focused AI safety hardening 7/7 test run, focused IdP
+  directory hardening 7/7 test run, 911/911 full Worker unit run,
+  `verify:cloudflare-api-worker` 8/8, `typecheck`, `lint`, and `git diff
+  --check` evidence. This ledger-only follow-up exists so `npm run
+  verify:enterprise-continuity-ledger` can recover the docs commit after
+  context compaction while preserving the remaining Order 6 scope:
+  non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export, non-approval/session-policy-exception,
+  non-incident, non-policy-violation, non-launch-work-order,
+  non-roster-operations, non-idp-directory, non-session-lifecycle,
+  non-tenant-customer-compliance, non-readiness-hardening, non-sso-security,
+  non-tenant-admin-settings, non-security-hardening non-AI Worker write and
+  other route classes plus live Clerk issuer/JWKS/audience/session exchange and
+  PostgreSQL `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across AI and
   IdP security hardening helpers. Commit `0c445ff` moves
   `hardenAiSafetyReadinessInPostgres` and
