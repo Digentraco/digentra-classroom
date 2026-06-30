@@ -42729,6 +42729,74 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rate-limits Worker launch readiness hardening before checklist, approval, billing, or audit writes", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const writerClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })],
+      workerAppRateLimitRows: [
+        {
+          requestCount: 2,
+          resetAt: new Date("2026-06-25T18:46:00.000Z")
+        }
+      ]
+    });
+    const createPostgresClient = vi.fn(() => writerClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T18:45:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-readiness-hardening", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_worker_launch_readiness_rate_limit",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchReadinessHardeningPreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const sql = writerClient.calls.map((call) => call.text);
+    const rateLimitCall = writerClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+    );
+
+    expect(response.status).toBe(429);
+    expect(body).toEqual({
+      error: "worker_rate_limit_exceeded",
+      success: false
+    });
+    expect(rateLimitCall?.values?.slice(1, 9)).toEqual([
+      "tenant:tenant_northview:actor:user_admin:route:enterprise-api",
+      "tenant_northview",
+      "user_admin",
+      new Date("2026-06-25T18:45:00.000Z"),
+      new Date("2026-06-25T18:46:00.000Z"),
+      1,
+      60000,
+      "req_worker_launch_readiness_rate_limit"
+    ]);
+    expect(rateLimitCall?.values?.[0]).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(sql.some((statement) => statement.includes("record_type = 'implementation_checklist_item'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("records.status = 'pending'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("UPDATE enterprise_tenants"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+  });
+
   it("hardens Worker launch readiness through one PostgreSQL transaction", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();

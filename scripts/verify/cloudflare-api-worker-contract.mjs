@@ -2504,6 +2504,13 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "updateCustomerSuccessMilestoneInPostgres",
     "updateCompliancePolicyRuleInPostgres"
   ];
+  const enterpriseReadinessHardeningWriteRateLimitedFunctions = [
+    "hardenLaunchReadinessInPostgres",
+    "hardenLaunchApprovalInPostgres",
+    "hardenAdoptionReadinessInPostgres",
+    "hardenRenewalReadinessInPostgres",
+    "hardenPolicyReadinessInPostgres"
+  ];
   const requiredWorkerFragments = [
     "function requiredWorkerSessionProof(request: Request): string",
     "async function authorizeWorkerSessionForRoute(input:",
@@ -2548,6 +2555,11 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "reviewTenantHealthInPostgres",
     "updateCustomerSuccessMilestoneInPostgres",
     "updateCompliancePolicyRuleInPostgres",
+    "hardenLaunchReadinessInPostgres",
+    "hardenLaunchApprovalInPostgres",
+    "hardenAdoptionReadinessInPostgres",
+    "hardenRenewalReadinessInPostgres",
+    "hardenPolicyReadinessInPostgres",
     "await enforceWorkerAppRateLimit({",
     "config: input.config",
     "now: input.now",
@@ -2570,6 +2582,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "rate-limits Worker roster sync job upserts before roster, snapshot, operational, or audit writes",
     "rate-limits Worker IdP directory sync job upserts before job, webhook secret, operational, or audit writes",
     "rate-limits Worker compliance policy updates before policy, scope, operational, or audit writes",
+    "rate-limits Worker launch readiness hardening before checklist, approval, billing, or audit writes",
     "req_worker_ai_ops_rate_limit",
     "req_worker_ai_job_rate_limit",
     "req_worker_ai_outbox_claim_rate_limit",
@@ -2586,6 +2599,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "req_worker_roster_sync_job_rate_limit",
     "req_worker_idp_directory_sync_job_rate_limit",
     "req_worker_compliance_policy_rate_limit",
+    "req_worker_launch_readiness_rate_limit",
     "INSERT INTO enterprise_rate_limit_counters",
     "worker_rate_limit_exceeded",
     "INSERT INTO enterprise_api_idempotency_keys",
@@ -2617,7 +2631,8 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     ...enterpriseLaunchWorkOrderWriteRateLimitedFunctions,
     ...enterpriseRosterOperationsWriteRateLimitedFunctions,
     ...enterpriseIdpDirectoryWriteRateLimitedFunctions,
-    ...enterpriseTenantCustomerComplianceWriteRateLimitedFunctions
+    ...enterpriseTenantCustomerComplianceWriteRateLimitedFunctions,
+    ...enterpriseReadinessHardeningWriteRateLimitedFunctions
   ].filter((functionName) => {
     const functionSource = topLevelFunctionSource(apiWorkerSource, functionName);
 
@@ -2660,6 +2675,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "POST /api/enterprise/roster/sync-jobs",
       "POST /api/enterprise/security/idp-directory-sync/jobs",
       "PATCH /api/enterprise/compliance/policies/:id",
+      "POST /api/enterprise/implementation/launch-readiness-hardening",
       "AI read, model-config, media, budget, provider-credential, and outbox helpers",
       "Enterprise curriculum, risk, analytics, launch evidence, generated resources, and usage read helpers",
       "Enterprise template publish, governance, use, assignment, version, and rollback write helpers",
@@ -2673,7 +2689,8 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "Enterprise launch work-order update, SLA review, and SLA monitor write helpers",
       "Enterprise roster import, roster sync, admin notification, and implementation checklist write helpers",
       "Enterprise IdP directory sync, sync job, sync job run, and event retry write helpers",
-      "Enterprise tenant health, customer success, and compliance policy write helpers"
+      "Enterprise tenant health, customer success, and compliance policy write helpers",
+      "Enterprise launch, adoption, renewal, and policy readiness hardening write helpers"
     ],
     tests: path.relative(rootDir, apiWorkerTestPath)
   });
