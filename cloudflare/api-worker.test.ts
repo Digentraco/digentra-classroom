@@ -41670,6 +41670,78 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rate-limits Worker policy violation work-order creation before policy, work-order, snapshot, or audit writes", async () => {
+    const violationId = "policy_violation_resource_ela";
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })],
+      workerAppRateLimitRows: [
+        {
+          requestCount: 2,
+          resetAt: new Date("2026-06-25T17:46:00.000Z")
+        }
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T17:45:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/compliance/violations/work-orders", {
+        body: JSON.stringify({
+          note: "Create remediation plan.",
+          violationIds: [violationId]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_worker_policy_violation_work_order_rate_limit",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      policyViolationWorkOrderPreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+    const rateLimitCall = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+    );
+
+    expect(response.status).toBe(429);
+    expect(body).toEqual({
+      error: "worker_rate_limit_exceeded",
+      success: false
+    });
+    expect(rateLimitCall?.values?.slice(1, 9)).toEqual([
+      "tenant:tenant_northview:actor:user_admin:route:enterprise-api",
+      "tenant_northview",
+      "user_admin",
+      new Date("2026-06-25T17:45:00.000Z"),
+      new Date("2026-06-25T17:46:00.000Z"),
+      1,
+      60000,
+      "req_worker_policy_violation_work_order_rate_limit"
+    ]);
+    expect(rateLimitCall?.values?.[0]).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(sql.some((statement) => statement.includes("record_type = 'organization_unit'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("record_type = 'policy_violation'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("record_type = 'launch_work_order'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("creates Worker policy violation work orders through Hyperdrive with sealed audit and snapshot response", async () => {
     const violationId = "policy_violation_resource_ela";
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");

@@ -2473,6 +2473,10 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "createEnterpriseIncidentInPostgres",
     "updateEnterpriseIncidentInPostgres"
   ];
+  const enterprisePolicyViolationWriteRateLimitedFunctions = [
+    "updatePolicyViolationStatusInPostgres",
+    "createPolicyViolationWorkOrdersInPostgres"
+  ];
   const requiredWorkerFragments = [
     "function requiredWorkerSessionProof(request: Request): string",
     "async function authorizeWorkerSessionForRoute(input:",
@@ -2498,6 +2502,8 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "updateApprovalStatusInPostgres",
     "createEnterpriseIncidentInPostgres",
     "updateEnterpriseIncidentInPostgres",
+    "updatePolicyViolationStatusInPostgres",
+    "createPolicyViolationWorkOrdersInPostgres",
     "await enforceWorkerAppRateLimit({",
     "config: input.config",
     "now: input.now",
@@ -2514,6 +2520,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "rate-limits Worker data export creation before scope, export, or audit writes",
     "rate-limits Worker approval submissions before policy, review, or audit writes",
     "rate-limits Worker incident creates before owner, operational, work-order, or audit writes",
+    "rate-limits Worker policy violation work-order creation before policy, work-order, snapshot, or audit writes",
     "req_worker_ai_ops_rate_limit",
     "req_worker_ai_job_rate_limit",
     "req_worker_ai_outbox_claim_rate_limit",
@@ -2524,6 +2531,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "req_worker_data_export_rate_limit",
     "req_worker_approval_submission_rate_limit",
     "req_worker_incident_create_rate_limit",
+    "req_worker_policy_violation_work_order_rate_limit",
     "INSERT INTO enterprise_rate_limit_counters",
     "worker_rate_limit_exceeded",
     "INSERT INTO enterprise_api_idempotency_keys",
@@ -2548,7 +2556,8 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     ...enterpriseIdentityAccessWriteRateLimitedFunctions,
     ...enterpriseDataGovernanceWriteRateLimitedFunctions,
     ...enterpriseApprovalWriteRateLimitedFunctions,
-    ...enterpriseIncidentWriteRateLimitedFunctions
+    ...enterpriseIncidentWriteRateLimitedFunctions,
+    ...enterprisePolicyViolationWriteRateLimitedFunctions
   ].filter((functionName) => {
     const functionSource = topLevelFunctionSource(apiWorkerSource, functionName);
 
@@ -2585,6 +2594,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "POST /api/enterprise/data-governance/exports",
       "POST /api/enterprise/approvals",
       "POST /api/enterprise/incidents",
+      "POST /api/enterprise/compliance/violations/work-orders",
       "AI read, model-config, media, budget, provider-credential, and outbox helpers",
       "Enterprise curriculum, risk, analytics, launch evidence, generated resources, and usage read helpers",
       "Enterprise template publish, governance, use, assignment, version, and rollback write helpers",
@@ -2592,7 +2602,8 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "Enterprise invitation, roster identity, access review, user lifecycle, and role permission write helpers",
       "Enterprise data export, report export, retention, subject request, and data-governance hardening write helpers",
       "Enterprise approval submission/status and session policy exception approval/status write helpers",
-      "Enterprise incident create/update write helpers"
+      "Enterprise incident create/update write helpers",
+      "Enterprise policy violation status, acknowledgement, and work-order write helpers"
     ],
     tests: path.relative(rootDir, apiWorkerTestPath)
   });
