@@ -14072,3 +14072,22 @@ context compaction.
   `npm run smoke:cloudflare-edge-preview` passed 5/5, and
   `npm run verify:cloudflare-deployment` passed 7/7. No local or remote
   PostgreSQL database and no Cloudflare remote resource was touched.
+
+- 2026-06-30: Promoted the route-auth verifier to behavior-backed signed-session
+  evidence in `296aa8d`. `verify:enterprise-route-auth` still inventories the
+  138 protected API routes, permission gates, contextual auth bootstrap routes,
+  and signed webhooks, but now also runs
+  `npm run smoke:enterprise-route-auth-boundary` before it can pass. The verifier
+  writes `work/enterprise-route-auth-boundary-report.json`, redacts raw session
+  ids/tokens from captured output, and fails unless strict runtime behavior
+  proves missing proof, invalid proof, conflicting actor headers,
+  unauthenticated protected mutation/resource generation, and missing fal.ai
+  webhook tenant scope are denied while a valid signed proof succeeds. Focused
+  verification before ledger logging: `server/api/enterpriseRouteAuthCoverage.test.ts`
+  passed 6/6, `npm run verify:enterprise-route-auth` passed with 138 protected
+  routes, `npm run typecheck`, `npm run lint`, and `git diff --check` passed.
+  Bare `npm run verify:enterprise-database-completion` failed closed only
+  because `.env` was not loaded and `DATABASE_URL` was missing for the required
+  PostgreSQL UI read-model smoke; the wrapper-backed
+  `node scripts/dev/run-with-env-file.mjs -- npm run verify:enterprise-database-completion`
+  passed. No Cloudflare remote resource was touched.
