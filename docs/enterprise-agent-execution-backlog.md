@@ -8,6 +8,22 @@ status and commit the change.
 Recent completed slice:
 
 - Current Order 6 slice
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across
+    curriculum standard create/update write helpers in `a6b49e8`: these helpers
+    now share `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup
+    and before duplicate standard checks, curriculum standard locks,
+    operational-record writes, or sealed audit SQL.
+  - Added a curriculum standard creation negative test for
+    `POST /api/enterprise/curriculum/standards` proving exhausted PostgreSQL
+    route quota returns `429 worker_rate_limit_exceeded`, rolls back, skips
+    `COMMIT`, and never reaches duplicate-code, operational-record, or audit
+    SQL. The Cloudflare API Worker verifier now extracts the curriculum
+    standard helper bodies and fails unless each calls the shared route
+    authorization/quota helper.
+  - Verified with focused curriculum standard tests 16/16, full
+    `cloudflare/api-worker.test.ts` 913/913,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
   - Generalized the Worker app-level PostgreSQL quota/auth helper across launch
     approval work-order creation, tenant launch activation, tenant launch
     sign-off, and district launch unit actions in `87bd3bd`: these helpers now
@@ -401,7 +417,8 @@ Recent completed slice:
     `npm run lint`, and `git diff --check`. No local/remote PostgreSQL command
     and no Cloudflare remote resource was run for this slice.
   - Order 6 remains in progress: the same auth-negative/quota proof must still
-    be covered across the remaining non-template, non-assignment,
+    be covered across the remaining non-curriculum-standard, non-template,
+    non-assignment,
     non-identity/access, non-data-governance/report-export,
     non-approval/session-policy-exception, non-incident, non-policy-violation,
     non-launch-work-order, non-launch-approval-operations,
