@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Roster Management UI behavior evidence docs update in
+  `9ebb3ed`. The five-agent current-state audit and execution backlog now record
+  `9c59f78` as the interaction-proof Roster Management UI verifier hardening:
+  dry-run/apply import actions are clicked in the browser, idempotency proof is
+  verified after mutation, and the shared UI smoke helper fails closed on missing
+  interaction evidence. The remaining UI verifier cursor is narrowed to
+  contracts other than Access Control, Security Settings, and Roster Management.
+  This ledger-only follow-up exists so `npm run verify:enterprise-continuity-ledger`
+  can recover the docs commit after context compaction.
+
 - 2026-06-30: Closed the Roster Management UI verifier's remaining source-token
   and weak E2E evidence gap in code. `scripts/verify/enterprise-roster-management-ui-contract.mjs`
   now keeps source checks only for release wiring/docs and requires executable
