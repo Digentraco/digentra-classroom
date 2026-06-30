@@ -14539,3 +14539,30 @@ context compaction.
   auth-negative/rate-limit proof, Clerk live issuer/JWKS/session-exchange
   evidence, frontend auth-gating/current-env proof, and frontend/mobile
   runtime/store evidence as launch-order gates.
+
+- 2026-06-30: Hardened frontend auth-gating static/current-env proof in
+  `31869fe`. `verify:enterprise-frontend-auth-gating` now imports the actual
+  route policy and fails closed unless every `src/app/*.tsx` route is explicitly
+  protected or intentionally public, protected production routes block before
+  hydration, block after failed hydration, require error-free verified snapshot
+  authority, and public/SSO callback routes remain separate from tenant data
+  surfaces. Added store hydration behavior tests proving successful
+  `fetchEnterpriseSnapshot()` is the only path to
+  `snapshotAuthority="verified"` and failed hydration returns to
+  `unverified` without rendering local mock tenant data. Added
+  `verify:enterprise-frontend-auth-gating:env` and wired it into protected
+  production release so production API/SSO public origins, live Clerk
+  publishable key format, production mobile/keychain identity, and absence of
+  seed demo actor/tenant ids are required before frontend auth-gating can pass.
+  The protected workflow now injects SSO handoff and Clerk publishable key vars;
+  Clerk remains external identity proof while PostgreSQL `enterprise_sessions`
+  remains runtime session authority. Verification before ledger logging:
+  focused tests passed 53/53, full unit suite passed 3461/3461,
+  `npm run verify:enterprise-frontend-auth-gating`, fixture-backed
+  `npm run verify:enterprise-frontend-auth-gating:env`,
+  `npm run verify:enterprise-production-config`, `npm run typecheck`,
+  `npm run lint`, `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check` passed.
+  Remaining frontend closure is deployed runtime E2E/current-env artifact
+  evidence for pre-SSO blocked UI and post-session tenant rendering with the
+  real Clerk/session authority environment.
