@@ -1,180 +1,121 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-session-tenant-operation-ui-report.json");
+const sessionTenantOperationEvidencePath = path.join(
+  rootDir,
+  "work",
+  "e2e",
+  "enterprise-session-tenant-operation-report.json"
+);
 
-const sourceContracts = [
-  {
-    file: "scripts/e2e/enterprise-session-tenant-operation-sweep.mjs",
-    title: "Enterprise session, tenant, and long-running operation UI sweep covers production role resilience",
-    checks: [
-      {
-        name: "session-bootstrap-recovery",
-        tokens: [
-          "session-bootstrap-recovery",
-          "REQUIRE_ENTERPRISE_SESSION",
-          "/api/enterprise/auth/demo-session",
-          "initial session-required snapshot 401",
-          "session-backed snapshot retry",
-          "partitionExpectedSessionConsole",
-          "enterprise-session-bootstrap-recovery-school.png"
-        ]
-      },
-      {
-        name: "production-sso-handoff-screen",
-        tokens: [
-          "production-sso-handoff-screen",
-          "EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL",
-          "Production SSO Handoff Required",
-          "Open SSO Handoff",
-          "production SSO provider handoff snapshot 401",
-          "enterprise-production-sso-handoff.png"
-        ]
-      },
-      {
-        name: "mobile-expired-session-recovery-handoff",
-        tokens: [
-          "mobile-expired-session-recovery-handoff",
-          "viewport: { width: 390, height: 844 }",
-          "raw_mobile_token_should_not_render",
-          "Production SSO Handoff Required",
-          "Mobile auth recovery handoff",
-          "Open SSO Handoff",
-          "mobile expired-session snapshot 401",
-          "mobile expired-session demo bootstrap denied",
-          "enterprise-mobile-expired-session-recovery-handoff.png"
-        ]
-      },
-      {
-        name: "production-sso-callback-account-picker-persistence",
-        tokens: [
-          "production-sso-callback-account-picker-persistence",
-          "/api/enterprise/auth/sso-session",
-          "/sso-callback?request_id=req_sso_callback",
-          "callbackIdToken",
-          "id_token=${encodeURIComponent(callbackIdToken)}",
-          "callbackActorId",
-          "actor_id=${callbackActorId}",
-          "Production SSO Callback Complete",
-          "Backend session exchange completed",
-          "Exchange complete",
-          "Backend session active",
-          "callbackExchangeResponse",
-          "SSO callback did not complete backend session exchange.",
-          "SSO callback JWT was rendered in the callback UI.",
-          "SSO callback URL session id was reused as runtime session authority.",
-          "clientMintedActorResponse",
-          "SSO callback URL actor id was reused as runtime actor authority.",
-          "Multi-tenant account picker",
-          "enterprise-production-sso-callback-account-picker.png"
-        ]
-      },
-      {
-        name: "production-sso-step-up-access-review-handoff",
-        tokens: [
-          "production-sso-step-up-access-review-handoff",
-          "/sso-callback?error=mfa_required",
-          "Production SSO Step-up Required",
-          "MFA recovery",
-          "Raw provider details are redacted",
-          "/sso-callback?error=access_review_required",
-          "Account access review handoff",
-          "Open Access Review",
-          "SSO account access review handoff",
-          "access review handoff session-backed snapshot",
-          "Device Trust & Re-auth Policy",
-          "Session Risk & Device Revocation Queue",
-          "IdP policy exception review",
-          "Export Access Review Evidence",
-          "access_review_evidence",
-          "access review evidence export handoff",
-          "enterprise-production-sso-step-up-access-review.png"
-        ]
-      },
-      {
-        name: "policy-exception-expiry-review-handoff",
-        tokens: [
-          "policy-exception-expiry-review-handoff",
-          "buildExpiredPolicyExceptionSnapshotPayload",
-          "session_expired_policy_exception_e2e",
-          "session_policy_exception_expired_e2e",
-          "/sso-callback?error=access_review_required",
-          "req_policy_exception_expiry",
-          "Raw IdP policy exception payload rendered",
-          "policy exception expiry review session-backed snapshot",
-          "Privileged anomaly - mobile recovery required",
-          "TTL 8h",
-          "approved device exception has expired",
-          "policyExceptionSnapshotInjected",
-          "enterprise-policy-exception-expiry-review.png"
-        ]
-      },
-      {
-        name: "expanded-sweep-rate-limit-budget",
-        tokens: [
-          "RATE_LIMIT_MAX",
-          "\"1000\"",
-          "REQUIRE_ENTERPRISE_SESSION"
-        ]
-      },
-      {
-        name: "tenant-scoped-workspace-switch",
-        tokens: [
-          "tenant-scoped-workspace-switch",
-          "/api/enterprise/workspace-mode",
-          "/api/enterprise/audit-log",
-          "Tenant switch audit trail",
-          "Last switch",
-          "tenantHeaderIssues",
-          "x-digentra-tenant-id",
-          "enterprise-tenant-scoped-workspace-switch.png"
-        ]
-      },
-      {
-        name: "cross-tenant-denial-ux",
-        tokens: [
-          "cross-tenant-denial-ux",
-          "outsideTenantId",
-          "Access denied for this tenant workspace",
-          "Switch to the authorized tenant",
-          "enterprise-cross-tenant-denial-ux.png"
-        ]
-      },
-      {
-        name: "timeout-policy-tuning",
-        tokens: [
-          "timeout-policy-tuning",
-          "/api/enterprise/launch-operations-policy",
-          "6h Timeout Policy",
-          "Launch timeout policy was tightened to 6 hours with notifications.",
-          "tenant-scoped launch timeout policy tuning",
-          "enterprise-timeout-policy-tuning.png"
-        ]
-      },
-      {
-        name: "long-running-operation-state",
-        tokens: [
-          "long-running-operation-state",
-          "/api/enterprise/launch-work-orders/sla-monitor",
-          "Syncing Workspace",
-          "Monitoring...",
-          "Launch SLA monitor digest was created.",
-          "enterprise-long-operation-sla-monitor.png"
-        ]
-      },
-      {
-        name: "long-running-operation-cancellation",
-        tokens: [
-          "long-running-operation-cancellation",
-          "Cancel SLA Monitor Wait",
-          "SLA monitor wait was cancelled.",
-          "enterprise-long-operation-cancellation.png"
-        ]
-      }
-    ]
-  },
+const sessionTenantOperationBehaviorEvidence = {
+  scenarios: [
+    {
+      bodyTextMinLength: 300,
+      expectedAuthFailurePaths: ["/api/enterprise/snapshot"],
+      expectedEndpoints: [
+        { path: "/api/enterprise/auth/demo-session", status: 201 },
+        { path: "/api/enterprise/snapshot", status: 200 }
+      ],
+      name: "session-bootstrap-recovery",
+      requireSessionBackedPath: "/api/enterprise/snapshot",
+      screenshotFileName: "enterprise-session-bootstrap-recovery-school.png"
+    },
+    {
+      bodyTextMinLength: 300,
+      expectedAuthFailurePaths: ["/api/enterprise/snapshot"],
+      name: "production-sso-handoff-screen",
+      screenshotFileName: "enterprise-production-sso-handoff.png"
+    },
+    {
+      bodyTextMinLength: 300,
+      expectedAuthFailurePaths: [
+        "/api/enterprise/auth/demo-session",
+        "/api/enterprise/snapshot"
+      ],
+      name: "mobile-expired-session-recovery-handoff",
+      requiredViewport: "390x844",
+      screenshotFileName: "enterprise-mobile-expired-session-recovery-handoff.png"
+    },
+    {
+      bodyTextMinLength: 400,
+      expectedEndpoints: [
+        { method: "POST", path: "/api/enterprise/auth/sso-session", status: 201 }
+      ],
+      forbiddenActorHeaders: ["callback_actor_spoof"],
+      name: "production-sso-callback-account-picker-persistence",
+      screenshotFileName: "enterprise-production-sso-callback-account-picker.png"
+    },
+    {
+      bodyTextMinLength: 900,
+      expectedEndpoints: [
+        { method: "GET", path: "/api/enterprise/snapshot", status: 200 },
+        { method: "POST", path: "/api/enterprise/reports/exports", status: 201 }
+      ],
+      name: "production-sso-step-up-access-review-handoff",
+      screenshotFileName: "enterprise-production-sso-step-up-access-review.png"
+    },
+    {
+      bodyTextMinLength: 900,
+      expectedEndpoints: [
+        { method: "GET", path: "/api/enterprise/snapshot", status: 200 }
+      ],
+      name: "policy-exception-expiry-review-handoff",
+      requirePolicyExceptionSnapshotInjected: true,
+      screenshotFileName: "enterprise-policy-exception-expiry-review.png"
+    },
+    {
+      bodyTextMinLength: 200,
+      expectedDenialPaths: ["/api/enterprise/snapshot"],
+      name: "cross-tenant-denial-ux",
+      screenshotFileName: "enterprise-cross-tenant-denial-ux.png"
+    },
+    {
+      bodyTextMinLength: 400,
+      expectedEndpoints: [
+        { method: "GET", path: "/api/enterprise/audit-log", status: 200 }
+      ],
+      minWorkspaceModeResponses: 2,
+      name: "tenant-scoped-workspace-switch",
+      screenshotFileName: "enterprise-tenant-scoped-workspace-switch.png"
+    },
+    {
+      bodyTextMinLength: 300,
+      expectedEndpoints: [
+        { method: "PATCH", path: "/api/enterprise/launch-operations-policy", status: 200 }
+      ],
+      name: "timeout-policy-tuning",
+      screenshotFileName: "enterprise-timeout-policy-tuning.png"
+    },
+    {
+      bodyTextMinLength: 200,
+      expectedEndpoints: [
+        {
+          method: "POST",
+          path: "/api/enterprise/launch-work-orders/sla-monitor",
+          status: 200
+        }
+      ],
+      name: "long-running-operation-state",
+      requireInterceptedMonitor: true,
+      screenshotFileName: "enterprise-long-operation-sla-monitor.png"
+    },
+    {
+      bodyTextMinLength: 200,
+      name: "long-running-operation-cancellation",
+      requireInterceptedMonitor: true,
+      screenshotFileName: "enterprise-long-operation-cancellation.png"
+    }
+  ],
+  title: "Session/Tenant Operation UI",
+  violationPrefix: "session_tenant_operation_ui"
+};
+
+const wiringContracts = [
   {
     file: "src/config/appConfig.ts",
     title: "Public enterprise SSO handoff configuration is explicit",
@@ -748,6 +689,173 @@ function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
 }
 
+async function nonEmptyFileExists(filePath) {
+  try {
+    const stat = await fs.stat(filePath);
+
+    return stat.isFile() && stat.size > 0;
+  } catch (error) {
+    if (error && error.code === "ENOENT") {
+      return false;
+    }
+
+    throw error;
+  }
+}
+
+function violationName(suffix) {
+  return `${sessionTenantOperationBehaviorEvidence.violationPrefix}_${suffix}`;
+}
+
+function findScenario(report, scenario) {
+  return report?.results?.find((result) => result?.name === scenario.name);
+}
+
+function responseMatches(response, expected) {
+  return (
+    response?.path === expected.path &&
+    (expected.method === undefined || response.method === expected.method) &&
+    (expected.status === undefined || Number(response.status) === expected.status)
+  );
+}
+
+export function validateSessionTenantOperationUiBehaviorEvidence(
+  report,
+  {
+    screenshotExists = () => Boolean(true)
+  } = {}
+) {
+  const violations = [];
+
+  if (report?.ok !== true) {
+    violations.push(violationName("e2e_report_not_ok"));
+  }
+
+  for (const scenario of sessionTenantOperationBehaviorEvidence.scenarios) {
+    const result = findScenario(report, scenario);
+
+    if (!result) {
+      violations.push(violationName(`${scenario.name}_missing`));
+      continue;
+    }
+
+    if (!Array.isArray(result.responseIssues)) {
+      violations.push(violationName(`${scenario.name}_response_evidence_missing`));
+    } else if (result.responseIssues.length > 0) {
+      violations.push(violationName(`${scenario.name}_response_issues_present`));
+    }
+
+    if (!Array.isArray(result.consoleMessages)) {
+      violations.push(violationName(`${scenario.name}_console_evidence_missing`));
+    } else if (result.consoleMessages.length > 0) {
+      violations.push(violationName(`${scenario.name}_console_issues_present`));
+    }
+
+    if (!Array.isArray(result.tenantHeaderIssues)) {
+      violations.push(violationName(`${scenario.name}_tenant_header_evidence_missing`));
+    } else if (result.tenantHeaderIssues.length > 0) {
+      violations.push(violationName(`${scenario.name}_tenant_header_issues_present`));
+    }
+
+    if ((result.bodyTextLength ?? 0) < scenario.bodyTextMinLength) {
+      violations.push(violationName(`${scenario.name}_body_text_too_short`));
+    }
+
+    if (
+      typeof result.screenshotPath !== "string" ||
+      !result.screenshotPath.endsWith(scenario.screenshotFileName)
+    ) {
+      violations.push(violationName(`${scenario.name}_screenshot_path_mismatch`));
+    } else if (!screenshotExists(result.screenshotPath)) {
+      violations.push(violationName(`${scenario.name}_screenshot_missing`));
+    }
+
+    if (scenario.requiredViewport && result.viewport !== scenario.requiredViewport) {
+      violations.push(violationName(`${scenario.name}_viewport_mismatch`));
+    }
+
+    if (
+      scenario.requireSessionBackedPath &&
+      !result.responses?.some(
+        (response) =>
+          response.path === scenario.requireSessionBackedPath &&
+          Number(response.status) === 200 &&
+          Boolean(response.sessionHeader)
+      )
+    ) {
+      violations.push(violationName(`${scenario.name}_session_backed_response_missing`));
+    }
+
+    if (scenario.requireInterceptedMonitor && result.interceptedMonitor !== true) {
+      violations.push(violationName(`${scenario.name}_intercepted_monitor_missing`));
+    }
+
+    if (
+      scenario.requirePolicyExceptionSnapshotInjected &&
+      result.policyExceptionSnapshotInjected !== true
+    ) {
+      violations.push(violationName(`${scenario.name}_policy_exception_snapshot_missing`));
+    }
+
+    const missingEndpoints = (scenario.expectedEndpoints ?? []).filter(
+      (expected) => !result.responses?.some((response) => responseMatches(response, expected))
+    );
+    if (missingEndpoints.length > 0) {
+      violations.push(violationName(`${scenario.name}_expected_endpoint_missing`));
+    }
+
+    const missingAuthFailurePaths = (scenario.expectedAuthFailurePaths ?? []).filter(
+      (expectedPath) =>
+        !result.expectedAuthFailures?.some(
+          (response) => response.path === expectedPath && Number(response.status) === 401
+        )
+    );
+    if (missingAuthFailurePaths.length > 0) {
+      violations.push(violationName(`${scenario.name}_expected_auth_failure_missing`));
+    }
+
+    const missingDenialPaths = (scenario.expectedDenialPaths ?? []).filter(
+      (expectedPath) =>
+        !result.expectedDenials?.some(
+          (response) => response.path === expectedPath && Number(response.status) === 403
+        )
+    );
+    if (missingDenialPaths.length > 0) {
+      violations.push(violationName(`${scenario.name}_expected_denial_missing`));
+    }
+
+    if (
+      scenario.minWorkspaceModeResponses &&
+      (result.workspaceModeResponses?.filter(
+        (response) =>
+          response.path === "/api/enterprise/workspace-mode" &&
+          response.method === "POST" &&
+          Number(response.status) === 200
+      ).length ?? 0) < scenario.minWorkspaceModeResponses
+    ) {
+      violations.push(violationName(`${scenario.name}_workspace_mode_evidence_missing`));
+    }
+
+    const forbiddenActorHeaders = scenario.forbiddenActorHeaders ?? [];
+    const leakedActorHeader = result.responses?.some((response) =>
+      forbiddenActorHeaders.includes(response.actorHeader)
+    );
+    if (leakedActorHeader) {
+      violations.push(violationName(`${scenario.name}_forbidden_actor_header_present`));
+    }
+  }
+
+  return violations;
+}
+
+export function assertSessionTenantOperationUiBehaviorEvidence(report, options = {}) {
+  const violations = validateSessionTenantOperationUiBehaviorEvidence(report, options);
+
+  if (violations.length > 0) {
+    throw new Error(`Session/Tenant Operation UI behavior failed: ${violations.join(", ")}`);
+  }
+}
+
 function pushResult(results, name, title, passed, details = {}) {
   results.push({
     details,
@@ -816,13 +924,49 @@ async function readText(filePath) {
   }
 }
 
+async function readJson(filePath) {
+  const contents = await readText(filePath);
+
+  if (!contents) {
+    return undefined;
+  }
+
+  return JSON.parse(contents);
+}
+
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
   const sessionTenantOperationUiSweepRun = runPackageScript("test:e2e:enterprise-session-tenant-operation");
+  const sessionTenantOperationEvidence = await readJson(sessionTenantOperationEvidencePath);
+  const behaviorViolations = validateSessionTenantOperationUiBehaviorEvidence(
+    sessionTenantOperationEvidence,
+    {
+      screenshotExists: nonEmptyFileExists
+    }
+  );
 
-  for (const contract of sourceContracts) {
+  pushResult(
+    results,
+    "session-tenant-operation-ui-runtime-behavior-evidence",
+    "Session/Tenant Operation UI verifier validates runtime browser evidence for session recovery, SSO handoff/callback, tenant denial/switching, access review, timeout tuning, and long-operation cancellation",
+    sessionTenantOperationUiSweepRun.exitCode === 0 &&
+      !sessionTenantOperationUiSweepRun.signal &&
+      !sessionTenantOperationUiSweepRun.error &&
+      behaviorViolations.length === 0,
+    {
+      ...sessionTenantOperationUiSweepRun,
+      behaviorEvidence: sessionTenantOperationBehaviorEvidence,
+      behaviorReportPath: sessionTenantOperationEvidencePath,
+      behaviorViolations,
+      observedScenarioNames:
+        sessionTenantOperationEvidence?.results?.map((result) => result.name) ?? [],
+      requiredScript: "test:e2e:enterprise-session-tenant-operation"
+    }
+  );
+
+  for (const contract of wiringContracts) {
     const absolutePath = path.join(rootDir, contract.file);
     const contents = await readText(absolutePath);
 
@@ -910,7 +1054,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.stack ?? error.message);
-  process.exit(1);
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error.stack ?? error.message);
+    process.exit(1);
+  });
+}

@@ -16,6 +16,7 @@ import {
 const require = createRequire(import.meta.url);
 const rootDir = process.cwd();
 const artifactDir = path.join(rootDir, "work", "e2e");
+const reportPath = path.join(artifactDir, "enterprise-session-tenant-operation-report.json");
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const qaTag = "enterprise-session-tenant-operation-sweep";
 const tenantId = "tenant_northview";
@@ -1422,6 +1423,7 @@ async function main() {
     }
 
     const result = {
+      generatedAt: new Date().toISOString(),
       ok: results.every(
         (item) =>
           !item.responseIssues.length &&
@@ -1431,10 +1433,12 @@ async function main() {
           (item.policyExceptionSnapshotInjected === undefined ||
             item.policyExceptionSnapshotInjected)
       ),
+      reportPath,
       results,
       webOrigin
     };
 
+    await fs.writeFile(reportPath, `${JSON.stringify(result, null, 2)}\n`, "utf8");
     console.log(JSON.stringify(result, null, 2));
 
     if (!result.ok) {
