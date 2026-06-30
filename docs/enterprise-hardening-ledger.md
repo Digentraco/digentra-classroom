@@ -32,6 +32,22 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker IdP directory route quota coverage docs update
+  in `9dacaa3`. The execution backlog and current-state audit now record
+  `b3e7a30` as the generalized direct IdP directory sync, sync job upsert, sync
+  job run, and sync event retry auth/quota helper slice, including the 18/18
+  focused IdP directory sync test, 904/904 full Worker unit run,
+  `verify:cloudflare-api-worker` 8/8, `typecheck`, `lint`, and `git diff
+  --check` evidence. This ledger-only follow-up exists so `npm run
+  verify:enterprise-continuity-ledger` can recover the docs commit after
+  context compaction while preserving the remaining Order 6 scope:
+  non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export, non-approval/session-policy-exception,
+  non-incident, non-policy-violation, non-launch-work-order,
+  non-roster-operations, non-idp-directory non-AI Worker write and other route
+  classes plus live Clerk issuer/JWKS/audience/session exchange and PostgreSQL
+  `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across the
   user-triggered IdP directory sync helper family. Commit `b3e7a30` moves direct
   IdP directory sync runs, sync job upserts, sync job runs, and sync event
