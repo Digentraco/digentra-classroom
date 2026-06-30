@@ -32,6 +32,22 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker policy violation write route quota coverage
+  docs update in `f4b5182`. The execution backlog and current-state audit now
+  record `9478816` as the generalized policy violation status/acknowledgement
+  and remediation work-order helper slice: policy violation status updates,
+  acknowledgements, and policy violation work-order creation share PostgreSQL
+  session authority, token payload matching, RBAC, and tenant+actor route quota
+  enforcement before policy violation locks, launch policy reads,
+  organization-unit/work-order reads, snapshot hydration, operational records,
+  or audit SQL. Order 6 remains open for remaining non-template,
+  non-assignment, non-identity/access, non-data-governance/report-export,
+  non-approval/session-policy-exception, non-incident, non-policy-violation
+  non-AI Worker write/other route classes and live Clerk/session authority
+  evidence. This ledger-only follow-up exists so `npm run
+  verify:enterprise-continuity-ledger` can recover the docs commit after
+  context compaction.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across the
   policy violation status/acknowledgement and work-order write helper family.
   Commit `9478816` moves policy violation status updates, acknowledgements, and
