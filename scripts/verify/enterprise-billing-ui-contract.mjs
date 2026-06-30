@@ -1,67 +1,60 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  assertEnterpriseUiSmokeBehaviorEvidence,
+  buildEnterpriseUiSmokeScreenshotPathSet,
+  enterpriseUiReadModelSmokeReportPath,
+  findEnterpriseUiSmokeResult,
+  observedEnterpriseUiSmokeResult,
+  readEnterpriseUiSmokeReport,
+  validateEnterpriseUiSmokeBehaviorEvidence
+} from "./enterprise-ui-smoke-behavior-evidence.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-billing-ui-report.json");
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
 
-const sourceContracts = [
-  {
-    file: "src/screens/BillingPlanScreen.tsx",
-    title: "Billing UI handles plan recovery and accessible capacity controls",
-    checks: [
-      {
-        name: "billing-retryable-network-state",
-        tokens: [
-          "FailedBillingAction",
-          "failedAction",
-          "runBillingMutation",
-          "Retry Last Billing Action",
-          "Refresh Billing Data",
-          "accessibilityLiveRegion={hasVisibleError ? \"assertive\" : \"polite\"}",
-          "accessibilityRole={hasVisibleError ? \"alert\" : \"summary\"}"
-        ]
-      },
-      {
-        name: "billing-keyboard-focus-labels",
-        tokens: [
-          "accessibilityLabel={`Retry last billing action: ${failedAction.label}`}",
-          "Select tenant plan",
-          "Select billing status",
-          "Billing owner email",
-          "Billing renewal ISO date",
-          "Teacher seat limit",
-          "Student seat limit",
-          "Save billing plan"
-        ]
-      },
-      {
-        name: "billing-enterprise-surfaces",
-        tokens: [
-          "Tenant Contract",
-          "Capacity Usage",
-          "Organization Capacity",
-          "Limit Events"
-        ]
-      }
-    ]
-  },
-  {
-    file: "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
-    title: "Enterprise UI E2E captures Billing screenshot evidence",
-    checks: [
-      {
-        name: "billing-e2e-screenshot-case",
-        tokens: [
-          "expectedBillingEndpoints",
-          "desktop-billing-plan",
-          "enterprise-ui-read-model-billing-desktop.png",
-          "/billing?qa=enterprise-ui-read-model-smoke",
-          "Limit Events"
-        ]
-      }
-    ]
-  },
+const billingBehaviorEvidence = {
+  expectedEndpoints: [
+    "/api/enterprise/billing/plan",
+    "/api/enterprise/snapshot"
+  ],
+  interactionActions: [
+    "Select tenant plan Enterprise",
+    "Select billing status Active",
+    "Save billing plan"
+  ],
+  interactionFieldLabels: [
+    "Billing owner email",
+    "Billing renewal ISO date",
+    "Teacher seat limit",
+    "Student seat limit"
+  ],
+  interactionProofAssertions: [
+    "Plan and capacity limits were saved.",
+    "Tenant Contract",
+    "Capacity Usage",
+    "Organization Capacity",
+    "Limit Events"
+  ],
+  minTextLength: 650,
+  name: "desktop-billing-plan",
+  screenshotFileName: "enterprise-ui-read-model-billing-desktop.png",
+  textAssertions: [
+    "Billing & Plan",
+    "Tenant Contract",
+    "Capacity Usage",
+    "Organization Capacity",
+    "Limit Events"
+  ],
+  title: "Billing UI",
+  violationPrefix: "billing_ui",
+  viewport: { height: 1200, width: 1440 }
+};
+
+const wiringContracts = [
   {
     file: "scripts/verify/enterprise-production-readiness.mjs",
     title: "Production readiness runs Billing UI contract",
@@ -101,6 +94,14 @@ const packageScripts = new Map([
 
 function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
+}
+
+export function validateBillingUiBehaviorEvidence(report, options = {}) {
+  return validateEnterpriseUiSmokeBehaviorEvidence(report, billingBehaviorEvidence, options);
+}
+
+export function assertBillingUiBehaviorEvidence(report, options = {}) {
+  assertEnterpriseUiSmokeBehaviorEvidence(report, billingBehaviorEvidence, options);
 }
 
 function pushResult(results, name, title, passed, details = {}) {
@@ -170,8 +171,38 @@ async function main() {
 
   const results = [];
   const billingUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
+  const billingResult = findEnterpriseUiSmokeResult(
+    readModelSmokeReport,
+    billingBehaviorEvidence
+  );
+  const screenshotPaths = await buildEnterpriseUiSmokeScreenshotPathSet(
+    readModelSmokeReport,
+    billingBehaviorEvidence
+  );
+  const behaviorViolations = validateBillingUiBehaviorEvidence(readModelSmokeReport, {
+    screenshotExists: (screenshotPath) => screenshotPaths.has(path.resolve(screenshotPath))
+  });
 
-  for (const contract of sourceContracts) {
+  pushResult(
+    results,
+    "billing-ui-runtime-behavior-evidence",
+    "Billing UI verifier validates runtime browser evidence for plan/status controls, capacity fields, billing save mutation, endpoint hydration, viewport, and screenshot output",
+    billingUiReadModelSmokeRun.exitCode === 0 &&
+      !billingUiReadModelSmokeRun.signal &&
+      !billingUiReadModelSmokeRun.error &&
+      behaviorViolations.length === 0,
+    {
+      ...billingUiReadModelSmokeRun,
+      behaviorEvidence: billingBehaviorEvidence,
+      behaviorReportPath: readModelSmokeReportPath,
+      behaviorViolations,
+      observedBillingResult: observedEnterpriseUiSmokeResult(billingResult),
+      requiredScript: "test:e2e:enterprise-ui"
+    }
+  );
+
+  for (const contract of wiringContracts) {
     const absolutePath = path.join(rootDir, contract.file);
     const contents = await readText(absolutePath);
 
@@ -193,19 +224,6 @@ async function main() {
       });
     }
   }
-
-  pushResult(
-    results,
-    "billing-ui-read-model-smoke-e2e",
-    "Billing UI verifier executes the enterprise read-model smoke E2E for plan recovery, capacity controls, limit-event evidence, and screenshot evidence",
-    billingUiReadModelSmokeRun.exitCode === 0 &&
-      !billingUiReadModelSmokeRun.signal &&
-      !billingUiReadModelSmokeRun.error,
-    {
-      ...billingUiReadModelSmokeRun,
-      requiredScript: "test:e2e:enterprise-ui"
-    }
-  );
 
   const packageJson = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
 
@@ -259,7 +277,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.stack ?? error.message);
-  process.exit(1);
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error.stack ?? error.message);
+    process.exit(1);
+  });
+}

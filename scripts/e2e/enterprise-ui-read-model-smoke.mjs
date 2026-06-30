@@ -59,6 +59,7 @@ const expectedReportsEndpoints = [
   "/api/enterprise/snapshot"
 ];
 const expectedBillingEndpoints = [
+  "/api/enterprise/billing/plan",
   "/api/enterprise/snapshot"
 ];
 const expectedImplementationEndpoints = [
@@ -463,6 +464,47 @@ async function validateReportsActionEvidence(page) {
   };
 }
 
+async function validateBillingActionEvidence(page) {
+  const visibleActions = await Promise.all([
+    visibleButtonByAccessibleName(page, /Select tenant plan Enterprise/i, "Select tenant plan Enterprise"),
+    visibleButtonByAccessibleName(page, /Select billing status Active/i, "Select billing status Active"),
+    visibleButtonByAccessibleName(page, /Save billing plan .* status/i, "Save billing plan")
+  ]);
+  const visibleFields = await Promise.all([
+    visibleFieldByAccessibleLabel(page, /Billing owner email/i, "Billing owner email"),
+    visibleFieldByAccessibleLabel(page, /Billing renewal ISO date/i, "Billing renewal ISO date"),
+    visibleFieldByAccessibleLabel(page, /Teacher seat limit/i, "Teacher seat limit"),
+    visibleFieldByAccessibleLabel(page, /Student seat limit/i, "Student seat limit")
+  ]);
+  const proofAssertions = [
+    "Plan and capacity limits were saved.",
+    "Tenant Contract",
+    "Capacity Usage",
+    "Organization Capacity",
+    "Limit Events"
+  ];
+
+  await clickButtonByAccessibleName(page, /Select tenant plan Enterprise/i);
+  await clickButtonByAccessibleName(page, /Select billing status Active/i);
+  await page.getByLabel(/Billing owner email/i).fill("billing.enterprise+smoke@northview.edu");
+  await page.getByLabel(/Billing renewal ISO date/i).fill("2027-06-30T00:00:00.000Z");
+  await page.getByLabel(/Teacher seat limit/i).fill("1000");
+  await page.getByLabel(/Student seat limit/i).fill("10000");
+  await clickButtonByAccessibleName(page, /Save billing plan .* status/i);
+  await waitForBodyText(page, ["Plan and capacity limits were saved.", "Capacity Usage"], 20_000);
+
+  return {
+    actions: [
+      "Select tenant plan Enterprise",
+      "Select billing status Active",
+      "Save billing plan"
+    ],
+    fieldLabels: visibleFields.map((item) => item.label),
+    proofAssertions,
+    visibleActions
+  };
+}
+
 function isTransientDevServerError(message) {
   return (
     message.includes("ERR_EMPTY_RESPONSE") ||
@@ -741,6 +783,7 @@ async function main() {
       },
       {
         expectedEndpoints: expectedBillingEndpoints,
+        interactions: validateBillingActionEvidence,
         name: "desktop-billing-plan",
         screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-billing-desktop.png"),
         textAssertions: [
