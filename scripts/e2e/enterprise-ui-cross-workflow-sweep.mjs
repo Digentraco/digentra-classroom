@@ -14,6 +14,7 @@ import {
 const require = createRequire(import.meta.url);
 const rootDir = process.cwd();
 const artifactDir = path.join(rootDir, "work", "e2e");
+const reportPath = path.join(artifactDir, "enterprise-ui-cross-workflow-report.json");
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 
 function loadPlaywright() {
@@ -457,16 +458,19 @@ async function main() {
     }
 
     const result = {
+      generatedAt: new Date().toISOString(),
       ok: results.every(
         (item) =>
           !item.responseIssues.length &&
           !item.consoleMessages.length &&
           (item.injectedFailureCount === undefined || item.injectedFailureCount > 0)
       ),
+      reportPath,
       results,
       webOrigin
     };
 
+    await fs.writeFile(reportPath, `${JSON.stringify(result, null, 2)}\n`, "utf8");
     console.log(JSON.stringify(result, null, 2));
 
     if (!result.ok) {
