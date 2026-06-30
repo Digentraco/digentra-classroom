@@ -8,6 +8,22 @@ status and commit the change.
 Recent completed slice:
 
 - Current Order 6 slice
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across the
+    session revoke lifecycle in `4a17c98`: `revokeEnterpriseSessionInPostgres`
+    now shares `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS
+    setup and before target session row locks, revoke updates, latest audit hash
+    locks, or sealed audit SQL.
+  - Added a session revoke negative test for
+    `POST /api/enterprise/sessions/:id/revoke` proving exhausted PostgreSQL
+    route quota returns `429 worker_rate_limit_exceeded`, rolls back, skips
+    `COMMIT`, and never reaches the target session `FOR UPDATE`, `UPDATE
+    enterprise_sessions`, or `enterprise_audit_log`. The Cloudflare API Worker
+    verifier now extracts the session revoke helper body and fails unless it
+    calls the shared route authorization/quota helper.
+  - Verified with focused session revoke tests 4/4, full
+    `cloudflare/api-worker.test.ts` 905/905,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
   - Generalized the Worker app-level PostgreSQL quota/auth helper across direct
     IdP directory sync runs, sync job upserts, sync job runs, and sync event
     retries in `b3e7a30`: these user-triggered helpers now share
@@ -273,8 +289,9 @@ Recent completed slice:
     be covered across the remaining non-template, non-assignment,
     non-identity/access, non-data-governance/report-export,
     non-approval/session-policy-exception, non-incident, non-policy-violation,
-    non-launch-work-order, non-roster-operations, non-idp-directory non-AI
-    Worker write and other route classes, then backed by live Clerk
+    non-launch-work-order, non-roster-operations, non-idp-directory,
+    non-session-lifecycle non-AI Worker write and other route classes, then
+    backed by live Clerk
     issuer/JWKS/audience/session exchange plus PostgreSQL `enterprise_sessions`
     authority evidence.
 
