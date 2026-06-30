@@ -19012,6 +19012,7 @@ async function runWorkerIdpDirectorySyncInTransaction(input: {
 
 async function runIdpDirectorySyncInPostgres(input: {
   audience: string;
+  config: ApiWorkerConfig;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
   now: Date;
@@ -19020,15 +19021,8 @@ async function runIdpDirectorySyncInPostgres(input: {
   requestId: string;
   tenantExternalKey: string;
 }): Promise<WorkerIdentityProviderDirectorySyncRun> {
-  const sessionProof = requestSessionProof(input.request);
-
-  if (!sessionProof) {
-    throw new WorkerAuthorizationError(401, "enterprise_session_required");
-  }
-
+  const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
-  const sessionPayload = workerSessionTokenPayload(sessionProof);
   const client = input.createPostgresClient(input.connectionString);
   let inTransaction = false;
 
@@ -19037,22 +19031,15 @@ async function runIdpDirectorySyncInPostgres(input: {
     await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
     inTransaction = true;
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await readWorkerSessionAuthority({
-      client,
-      sessionTokenHash,
-      tenantUuid
-    });
-
-    assertTokenMatchesSessionAuthority({
+    const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
-      authority,
-      payload: sessionPayload,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    await assertWorkerPermission({
       client,
+      config: input.config,
+      now: input.now,
       permission: "security.manage",
-      roles: authority.roles,
+      request: input.request,
+      sessionProof,
+      tenantExternalKey: input.tenantExternalKey,
       tenantUuid
     });
 
@@ -19100,6 +19087,7 @@ async function runIdpDirectorySyncInPostgres(input: {
 
 async function upsertIdpDirectorySyncJobInPostgres(input: {
   audience: string;
+  config: ApiWorkerConfig;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
   now: Date;
@@ -19109,15 +19097,8 @@ async function upsertIdpDirectorySyncJobInPostgres(input: {
   tenantExternalKey: string;
   webhookSecretEncryptionKey?: string;
 }): Promise<WorkerIdentityProviderDirectorySyncJob> {
-  const sessionProof = requestSessionProof(input.request);
-
-  if (!sessionProof) {
-    throw new WorkerAuthorizationError(401, "enterprise_session_required");
-  }
-
+  const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
-  const sessionPayload = workerSessionTokenPayload(sessionProof);
   const webhookSecretEncryptionKey = input.requestBody.webhookSecret
     ? requiredWorkerSecretEnv(
         input.webhookSecretEncryptionKey,
@@ -19132,22 +19113,15 @@ async function upsertIdpDirectorySyncJobInPostgres(input: {
     await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
     inTransaction = true;
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await readWorkerSessionAuthority({
-      client,
-      sessionTokenHash,
-      tenantUuid
-    });
-
-    assertTokenMatchesSessionAuthority({
+    const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
-      authority,
-      payload: sessionPayload,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    await assertWorkerPermission({
       client,
+      config: input.config,
+      now: input.now,
       permission: "security.manage",
-      roles: authority.roles,
+      request: input.request,
+      sessionProof,
+      tenantExternalKey: input.tenantExternalKey,
       tenantUuid
     });
 
@@ -19249,6 +19223,7 @@ async function upsertIdpDirectorySyncJobInPostgres(input: {
 
 async function runIdpDirectorySyncJobInPostgres(input: {
   audience: string;
+  config: ApiWorkerConfig;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
   now: Date;
@@ -19261,15 +19236,8 @@ async function runIdpDirectorySyncJobInPostgres(input: {
   job: WorkerIdentityProviderDirectorySyncJob;
   syncRun: WorkerIdentityProviderDirectorySyncRun;
 }> {
-  const sessionProof = requestSessionProof(input.request);
-
-  if (!sessionProof) {
-    throw new WorkerAuthorizationError(401, "enterprise_session_required");
-  }
-
+  const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
-  const sessionPayload = workerSessionTokenPayload(sessionProof);
   const client = input.createPostgresClient(input.connectionString);
   let inTransaction = false;
 
@@ -19278,22 +19246,15 @@ async function runIdpDirectorySyncJobInPostgres(input: {
     await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
     inTransaction = true;
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await readWorkerSessionAuthority({
-      client,
-      sessionTokenHash,
-      tenantUuid
-    });
-
-    assertTokenMatchesSessionAuthority({
+    const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
-      authority,
-      payload: sessionPayload,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    await assertWorkerPermission({
       client,
+      config: input.config,
+      now: input.now,
       permission: "security.manage",
-      roles: authority.roles,
+      request: input.request,
+      sessionProof,
+      tenantExternalKey: input.tenantExternalKey,
       tenantUuid
     });
 
@@ -19744,6 +19705,7 @@ async function runIdpDirectoryWebhookInPostgres(input: {
 
 async function runIdpDirectoryEventRetryInPostgres(input: {
   audience: string;
+  config: ApiWorkerConfig;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
   now: Date;
@@ -19756,15 +19718,8 @@ async function runIdpDirectoryEventRetryInPostgres(input: {
   job: WorkerIdentityProviderDirectorySyncJob;
   syncRun: WorkerIdentityProviderDirectorySyncRun;
 }> {
-  const sessionProof = requestSessionProof(input.request);
-
-  if (!sessionProof) {
-    throw new WorkerAuthorizationError(401, "enterprise_session_required");
-  }
-
+  const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
-  const sessionPayload = workerSessionTokenPayload(sessionProof);
   const client = input.createPostgresClient(input.connectionString);
   let inTransaction = false;
 
@@ -19773,22 +19728,15 @@ async function runIdpDirectoryEventRetryInPostgres(input: {
     await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
     inTransaction = true;
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await readWorkerSessionAuthority({
-      client,
-      sessionTokenHash,
-      tenantUuid
-    });
-
-    assertTokenMatchesSessionAuthority({
+    const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
-      authority,
-      payload: sessionPayload,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    await assertWorkerPermission({
       client,
+      config: input.config,
+      now: input.now,
       permission: "security.manage",
-      roles: authority.roles,
+      request: input.request,
+      sessionProof,
+      tenantExternalKey: input.tenantExternalKey,
       tenantUuid
     });
 
@@ -73420,6 +73368,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       const requestBody = await runIdpDirectorySyncInputFromRequest(c.req.raw);
       const syncRun = await runIdpDirectorySyncInPostgres({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: dependencies.createPostgresClient,
         now: dependencies.now?.() ?? new Date(),
@@ -73527,6 +73476,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
 
       await upsertIdpDirectorySyncJobInPostgres({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: dependencies.createPostgresClient,
         now: dependencies.now?.() ?? new Date(),
@@ -73637,6 +73587,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       );
       const result = await runIdpDirectorySyncJobInPostgres({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: dependencies.createPostgresClient,
         now: dependencies.now?.() ?? new Date(),
@@ -73852,6 +73803,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       const requestBody = retryIdpDirectoryEventInputFromRequest(c.req.param("eventId"));
       const result = await runIdpDirectoryEventRetryInPostgres({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: dependencies.createPostgresClient,
         now: dependencies.now?.() ?? new Date(),
