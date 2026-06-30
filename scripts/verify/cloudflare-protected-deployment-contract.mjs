@@ -502,7 +502,8 @@ export function validateCloudflareProtectedDeploymentManifest(manifest, options 
     !Number.isInteger(version.bundleBytes) ||
     version.bundleBytes <= 0 ||
     version.releaseChannel !== "production" ||
-    version.securityPolicyId !== "digentra-cloudflare-enterprise-security-2026-06-19"
+    version.securityPolicyId !== "digentra-cloudflare-enterprise-security-2026-06-19" ||
+    !isFileDigest(version.versionCaptureJson)
   ) {
     violations.push("cloudflare_deployment_worker_version_invalid");
   }
@@ -629,6 +630,7 @@ function collectJsonStrings(value, strings = []) {
 export async function validateCloudflareProtectedDeploymentFileEvidence(manifest) {
   const violations = [];
   const statusJson = manifest?.rollback?.trafficSwitch?.statusJson;
+  const versionCaptureJson = manifest?.workerVersion?.versionCaptureJson;
 
   if (isFileDigest(statusJson)) {
     try {
@@ -650,6 +652,26 @@ export async function validateCloudflareProtectedDeploymentFileEvidence(manifest
       }
     } catch {
       violations.push("cloudflare_deployment_status_json_read_failed");
+    }
+  }
+
+  if (isFileDigest(versionCaptureJson)) {
+    try {
+      const versionCapturePath = path.resolve(rootDir, versionCaptureJson.path);
+      const actual = await digestEvidenceFile(versionCaptureJson.path);
+      if (actual.bytes !== versionCaptureJson.bytes || actual.sha256 !== versionCaptureJson.sha256) {
+        violations.push("cloudflare_deployment_version_capture_digest_mismatch");
+      }
+      const capture = JSON.parse(await fs.readFile(versionCapturePath, "utf8"));
+
+      if (
+        capture?.schema !== "digentra-cloudflare-worker-version-capture-v1" ||
+        capture?.versionId !== manifest?.workerVersion?.versionId
+      ) {
+        violations.push("cloudflare_deployment_version_capture_version_mismatch");
+      }
+    } catch {
+      violations.push("cloudflare_deployment_version_capture_read_failed");
     }
   }
 

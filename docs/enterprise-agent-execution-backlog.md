@@ -54,6 +54,15 @@ Recent completed slice:
     zero skipped checks and failed on the missing evidence path/manifest, while
     focused Cloudflare tests, static verifier, typecheck, lint, and
     `git diff --check` passed.
+  - Bound the protected deployment manifest to
+    `work/cloudflare-worker-version-capture.json` through
+    `workerVersion.versionCaptureJson`. The verifier now checks both the file
+    digest and the captured `versionId` against the manifest Worker version, so
+    a stale or unrelated version-capture artifact cannot satisfy the protected
+    deployment evidence gate.
+  - Verified the version-capture manifest binding with focused Cloudflare tests,
+    `npm run verify:cloudflare-protected-deployment`, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
 
 - `1d92ed4 fix: harden logical restore drill evidence`
   - Fixed the live restore drill path so local `pg_restore` receives the dump

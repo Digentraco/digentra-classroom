@@ -120,6 +120,11 @@ function validCloudflareDeploymentEvidence() {
       bundleSha256: sha256("b"),
       releaseChannel: "production",
       securityPolicyId: "digentra-cloudflare-enterprise-security-2026-06-19",
+      versionCaptureJson: {
+        bytes: 2048,
+        path: "work/cloudflare-worker-version-capture.json",
+        sha256: sha256("f")
+      },
       versionId: "00000000-0000-4000-8000-000000000002"
     },
     wrangler: {
@@ -310,14 +315,20 @@ describe("Cloudflare protected deployment contract", () => {
 
   it("checks the Cloudflare deployment status JSON digest against the real evidence file", async () => {
     const statusPath = "work/cloudflare-status-digest-fixture.json";
+    const capturePath = "work/cloudflare-version-capture-fixture.json";
     const statusContents = JSON.stringify({
       deployments: [
         { id: "00000000-0000-4000-8000-000000000001", status: "active" },
         { id: "00000000-0000-4000-8000-000000000002", status: "candidate" }
       ]
     });
+    const captureContents = JSON.stringify({
+      schema: "digentra-cloudflare-worker-version-capture-v1",
+      versionId: "00000000-0000-4000-8000-000000000002"
+    });
     await fs.mkdir("work", { recursive: true });
     await fs.writeFile(statusPath, statusContents);
+    await fs.writeFile(capturePath, captureContents);
 
     const evidence = JSON.parse(JSON.stringify(validCloudflareDeploymentEvidence()));
     evidence.sourceReports = [];
@@ -326,6 +337,11 @@ describe("Cloudflare protected deployment contract", () => {
       path: statusPath,
       sha256: digest(statusContents)
     };
+    evidence.workerVersion.versionCaptureJson = {
+      bytes: Buffer.byteLength(captureContents),
+      path: capturePath,
+      sha256: digest(captureContents)
+    };
 
     await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toEqual([]);
 
@@ -333,6 +349,7 @@ describe("Cloudflare protected deployment contract", () => {
     await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toContain(
       "cloudflare_deployment_status_json_digest_mismatch"
     );
+    evidence.rollback.trafficSwitch.statusJson.sha256 = digest(statusContents);
 
     const mismatchContents = JSON.stringify({
       deployments: [{ id: "00000000-0000-4000-8000-000000000001", status: "active" }]
@@ -346,8 +363,35 @@ describe("Cloudflare protected deployment contract", () => {
     await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toContain(
       "cloudflare_deployment_status_json_version_mismatch"
     );
+    await fs.writeFile(statusPath, statusContents);
+    evidence.rollback.trafficSwitch.statusJson = {
+      bytes: Buffer.byteLength(statusContents),
+      path: statusPath,
+      sha256: digest(statusContents)
+    };
+
+    evidence.workerVersion.versionCaptureJson.sha256 = sha256("0");
+    await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toContain(
+      "cloudflare_deployment_version_capture_digest_mismatch"
+    );
+    evidence.workerVersion.versionCaptureJson.sha256 = digest(captureContents);
+
+    const wrongCaptureContents = JSON.stringify({
+      schema: "digentra-cloudflare-worker-version-capture-v1",
+      versionId: "00000000-0000-4000-8000-000000000099"
+    });
+    await fs.writeFile(capturePath, wrongCaptureContents);
+    evidence.workerVersion.versionCaptureJson = {
+      bytes: Buffer.byteLength(wrongCaptureContents),
+      path: capturePath,
+      sha256: digest(wrongCaptureContents)
+    };
+    await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toContain(
+      "cloudflare_deployment_version_capture_version_mismatch"
+    );
 
     await fs.rm(statusPath, { force: true });
+    await fs.rm(capturePath, { force: true });
   });
 
   it("requires CI to expose a protected manual Cloudflare deployment evidence workflow", () => {

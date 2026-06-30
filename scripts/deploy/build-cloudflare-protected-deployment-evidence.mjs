@@ -12,6 +12,7 @@ const defaultEvidencePath = path.join(
 const dryRunBundleDir = path.join(rootDir, "work", "cloudflare-worker-dry-run");
 const dryRunLogPath = "work/cloudflare-wrangler-dry-run.log";
 const statusJsonPath = "work/cloudflare-deployment-status.json";
+const versionCaptureJsonPath = "work/cloudflare-worker-version-capture.json";
 const requiredEnvKeys = [
   "CLOUDFLARE_APPROVED_BY",
   "CLOUDFLARE_CHANGE_TICKET",
@@ -113,6 +114,7 @@ async function main() {
   const workerVersionId = requireEnv("CLOUDFLARE_WORKER_VERSION_ID");
   const previousVersionId = requireEnv("CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID");
   const statusJson = await hashFile(statusJsonPath);
+  const versionCaptureJson = await hashFile(versionCaptureJsonPath);
   const outputPath = evidenceOutputPath();
   const manifest = {
     approvals: {
@@ -211,6 +213,7 @@ async function main() {
       bundleSha256: bundle.sha256,
       releaseChannel: "production",
       securityPolicyId: "digentra-cloudflare-enterprise-security-2026-06-19",
+      versionCaptureJson,
       versionId: workerVersionId
     },
     wrangler: {
