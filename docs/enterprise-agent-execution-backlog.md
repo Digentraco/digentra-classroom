@@ -8,6 +8,26 @@ status and commit the change.
 Recent completed slice:
 
 - Current Order 6 slice
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across launch
+    approval work-order creation, tenant launch activation, tenant launch
+    sign-off, and district launch unit actions in `87bd3bd`: these helpers now
+    share `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup
+    and before launch evidence reads, launch work-order locks, tenant activation
+    locks, customer-success lifecycle writes, district unit locks/status
+    updates, operational-record writes, or sealed audit SQL.
+  - Added a launch approval work-order negative test for
+    `POST /api/enterprise/implementation/launch-approval/work-orders` proving
+    exhausted PostgreSQL route quota returns `429 worker_rate_limit_exceeded`,
+    rolls back, skips `COMMIT`, opens no snapshot response client, and never
+    reaches launch evidence, launch work-order, operational-record, or audit
+    SQL. The Cloudflare API Worker verifier now extracts the launch
+    approval/activation helper bodies and fails unless each calls the shared
+    route authorization/quota helper.
+  - Verified with focused launch approval work-order tests 4/4, focused tenant
+    launch tests 10/10, focused district launch unit action tests 3/3, full
+    `cloudflare/api-worker.test.ts` 912/912,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
   - Generalized the Worker app-level PostgreSQL quota/auth helper across AI
     safety hardening and IdP directory readiness hardening write helpers in
     `0c445ff`: these helpers now share `authorizeWorkerSessionForRoute` after
@@ -384,11 +404,11 @@ Recent completed slice:
     be covered across the remaining non-template, non-assignment,
     non-identity/access, non-data-governance/report-export,
     non-approval/session-policy-exception, non-incident, non-policy-violation,
-    non-launch-work-order, non-roster-operations, non-idp-directory,
-    non-session-lifecycle, non-tenant-customer-compliance,
-    non-readiness-hardening, non-sso-security, non-tenant-admin-settings,
-    non-security-hardening non-AI Worker write and other route classes, then
-    backed by live Clerk
+    non-launch-work-order, non-launch-approval-operations,
+    non-roster-operations, non-idp-directory, non-session-lifecycle,
+    non-tenant-customer-compliance, non-readiness-hardening, non-sso-security,
+    non-tenant-admin-settings, non-security-hardening non-AI Worker write and
+    other route classes, then backed by live Clerk
     issuer/JWKS/audience/session exchange plus PostgreSQL `enterprise_sessions`
     authority evidence.
 

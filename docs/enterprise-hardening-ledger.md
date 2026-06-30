@@ -32,6 +32,38 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across launch
+  approval and activation operations. Commit `87bd3bd` moves
+  `createLaunchApprovalWorkOrdersInPostgres`,
+  `activateTenantLaunchInPostgres`, `signOffTenantLaunchInPostgres`, and
+  `applyDistrictLaunchUnitActionInPostgres` to
+  `authorizeWorkerSessionForRoute`, centralizing required session-proof
+  presence, PostgreSQL `enterprise_sessions.token_hash` authority, token
+  payload/audience/tenant matching, RBAC checks, and PostgreSQL tenant+actor
+  route quota enforcement before launch evidence reads, launch work-order locks,
+  tenant activation locks, customer-success lifecycle writes, district unit
+  locks/status updates, operational-record writes, or sealed audit SQL. A new
+  negative behavior test proves exhausted quota on
+  `POST /api/enterprise/implementation/launch-approval/work-orders` returns
+  `429 worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, opens no
+  snapshot response client, and never reaches launch evidence,
+  launch-work-order, operational-record, or audit SQL. Verification before
+  ledger logging: focused launch approval work-order tests passed 4/4; focused
+  tenant launch tests passed 10/10; focused district launch unit action tests
+  passed 3/3; full `cloudflare/api-worker.test.ts` passed 912/912; `npm run
+  verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL command,
+  no Clerk remote configuration, and no Cloudflare remote resource was touched.
+  Order 6 remains open for remaining non-template, non-assignment,
+  non-identity/access, non-data-governance/report-export,
+  non-approval/session-policy-exception, non-incident, non-policy-violation,
+  non-launch-work-order, non-launch-approval-operations,
+  non-roster-operations, non-idp-directory, non-session-lifecycle,
+  non-tenant-customer-compliance, non-readiness-hardening, non-sso-security,
+  non-tenant-admin-settings, non-security-hardening non-AI Worker write and
+  other route classes plus live Clerk issuer/JWKS/audience/session exchange and
+  PostgreSQL `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker AI/IdP security hardening route quota coverage
   docs update in `e070286`. The execution backlog, current-state audit,
   hardening ledger, and security baseline now record `0c445ff` as the
