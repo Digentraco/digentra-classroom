@@ -8,6 +8,21 @@ status and commit the change.
 Recent completed slice:
 
 - Current Order 6 slice
+  - Extended the Worker app-level PostgreSQL quota proof beyond snapshot in
+    `94b80d6`: `GET /api/enterprise/ai/operations-evidence` now stops before
+    tenant evidence SQL, and `POST /api/enterprise/ai/jobs` now stops before
+    idempotency, job, budget-ledger, provider-credential, or outbox writes when
+    the verified tenant+actor route quota is exhausted.
+  - New route-class tests force `WORKER_APP_RATE_LIMIT_REQUIRED=true` and
+    `WORKER_APP_RATE_LIMIT_STORE=postgres`, assert `429
+    worker_rate_limit_exceeded`, rollback, no `COMMIT`, and no protected domain
+    SQL. The Cloudflare API Worker verifier now includes a
+    `cloudflare-api-worker-rate-limit-route-boundary` check while still running
+    the full Worker behavior suite.
+  - Verified with focused route-rate-limit tests 2/2, full
+    `cloudflare/api-worker.test.ts` 892/892,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
   - Added the first Worker app-level auth-negative and PostgreSQL quota proof
     on the `/api/enterprise/snapshot` read-model route in `8842864`.
   - The snapshot route now uses `readEnterpriseSnapshotForWorkerResponse`
@@ -29,8 +44,9 @@ Recent completed slice:
     `npm run lint`, and `git diff --check`. No local/remote PostgreSQL command
     and no Cloudflare remote resource was run for this slice.
   - Order 6 remains in progress: the same auth-negative/quota proof must still
-    be rolled across the remaining Worker route classes and then backed by live
-    session authority evidence.
+    be generalized or covered across the remaining Worker route classes and
+    then backed by live Clerk issuer/JWKS/audience/session-exchange plus
+    PostgreSQL `enterprise_sessions` authority evidence.
 
 - Current Order 12 slice
   - Converted `verify:enterprise-admin-command-center-ui` away from Admin

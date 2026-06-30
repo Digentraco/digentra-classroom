@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Extended Worker app-level auth quota proof beyond the snapshot
+  hydrator into representative read and write route classes. Commit `94b80d6`
+  wires `GET /api/enterprise/ai/operations-evidence` and
+  `POST /api/enterprise/ai/jobs` to `enforceWorkerAppRateLimit` immediately
+  after PostgreSQL-backed session-token authority and permission validation,
+  and before tenant evidence SQL, idempotency claims, AI job creation, budget
+  ledger writes, provider credential updates, or outbox writes. New behavior
+  tests force `WORKER_APP_RATE_LIMIT_REQUIRED=true` and
+  `WORKER_APP_RATE_LIMIT_STORE=postgres`, prove quota exhaustion returns `429
+  worker_rate_limit_exceeded`, prove the transaction rolls back without
+  `COMMIT`, and prove the protected read/write SQL is not reached. The
+  Cloudflare API Worker contract verifier now reads the Worker test source for
+  these route-class proof names while still executing the full Worker behavior
+  suite before passing. Verification before ledger logging: focused
+  route-rate-limit tests passed 2/2; full `cloudflare/api-worker.test.ts`
+  passed 892/892; `npm run verify:cloudflare-api-worker` passed 8/8;
+  `npm run typecheck`, `npm run lint`, and `git diff --check` passed. No local
+  or remote PostgreSQL command and no Cloudflare remote resource was touched.
+  Order 6 remains in progress until the same proof is generalized or covered
+  across the remaining Worker route classes and live Clerk/session authority
+  evidence is captured.
+
 - 2026-06-30: Added the first Worker app-level auth-negative and PostgreSQL
   quota proof in code. Commit `8842864` moves the
   `/api/enterprise/snapshot` route through the shared
