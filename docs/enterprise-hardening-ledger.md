@@ -32,6 +32,23 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker roster/admin/implementation route quota
+  coverage docs update in `00bb0a5`. The execution backlog and current-state
+  audit now record `5b7f293` as the generalized roster import issue status,
+  roster sync job upsert/run, direct roster import, admin notification status,
+  and implementation checklist status auth/quota helper slice, including the
+  11/11 focused roster sync job test, 903/903 full Worker unit run,
+  `verify:cloudflare-api-worker` 8/8, `typecheck`, `lint`, and `git diff
+  --check` evidence. This ledger-only follow-up exists so `npm run
+  verify:enterprise-continuity-ledger` can recover the docs commit after
+  context compaction while preserving the remaining Order 6 scope:
+  non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export, non-approval/session-policy-exception,
+  non-incident, non-policy-violation, non-launch-work-order,
+  non-roster-operations non-AI Worker write and other route classes plus live
+  Clerk issuer/JWKS/audience/session exchange and PostgreSQL
+  `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across roster
   import issue status updates, roster sync job upserts/runs, direct roster
   imports, admin notification status updates, and implementation checklist
