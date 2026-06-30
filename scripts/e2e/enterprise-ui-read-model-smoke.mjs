@@ -331,6 +331,7 @@ function withRuntimeApiBaseUrl(pageUrl, apiBaseUrl) {
 async function validatePage({
   browser,
   expectedEndpoints,
+  forbiddenTextAssertions = [],
   name,
   screenshotPath,
   textAssertions,
@@ -376,6 +377,9 @@ async function validatePage({
       isServerAlive: () => webProcess?.exitCode === null
     });
     const bodyText = await waitForBodyText(page, textAssertions);
+    const forbiddenTextViolations = forbiddenTextAssertions.filter((assertion) =>
+      bodyText.includes(assertion)
+    );
 
     await waitForEndpointHits(responses, expectedEndpoints);
     await page.screenshot({ fullPage: true, path: screenshotPath });
@@ -383,6 +387,8 @@ async function validatePage({
     return {
       consoleMessages,
       expectedEndpoints,
+      forbiddenTextAssertions,
+      forbiddenTextViolations,
       name,
       responseIssues: responses.filter((response) => response.status >= 400),
       responses,
@@ -468,6 +474,12 @@ async function main() {
       },
       {
         expectedEndpoints: expectedSecuritySettingsEndpoints,
+        forbiddenTextAssertions: [
+          "latestDirectoryJob.webhookSecretPreview",
+          "raw-...cret",
+          "exis...cret",
+          "super-secret-2026"
+        ],
         name: "desktop-security-settings",
         screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-security-settings-desktop.png"),
         textAssertions: [
@@ -647,7 +659,10 @@ async function main() {
       generatedAt: new Date().toISOString(),
       observedEndpointCount: results.reduce((count, item) => count + item.responses.length, 0),
       ok: results.every(
-        (item) => !item.responseIssues.length && !item.consoleMessages.length
+        (item) =>
+          !item.responseIssues.length &&
+          !item.consoleMessages.length &&
+          !item.forbiddenTextViolations.length
       ),
       postgres: {
         databaseUrlConfigured: Boolean(process.env.DATABASE_URL?.trim()),

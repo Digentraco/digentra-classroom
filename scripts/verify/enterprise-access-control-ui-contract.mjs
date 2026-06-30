@@ -2,15 +2,19 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import {
+  assertEnterpriseUiSmokeBehaviorEvidence,
+  buildEnterpriseUiSmokeScreenshotPathSet,
+  enterpriseUiReadModelSmokeReportPath,
+  findEnterpriseUiSmokeResult,
+  observedEnterpriseUiSmokeResult,
+  readEnterpriseUiSmokeReport,
+  validateEnterpriseUiSmokeBehaviorEvidence
+} from "./enterprise-ui-smoke-behavior-evidence.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-access-control-ui-report.json");
-const readModelSmokeReportPath = path.join(
-  rootDir,
-  "work",
-  "e2e",
-  "enterprise-ui-read-model-smoke-report.json"
-);
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
 
 const accessControlBehaviorEvidence = {
   expectedEndpoints: ["/api/enterprise/audit-log", "/api/enterprise/snapshot"],
@@ -24,6 +28,8 @@ const accessControlBehaviorEvidence = {
     "Access Review",
     "Active Sessions"
   ],
+  title: "Enterprise Access Control UI",
+  violationPrefix: "access_control_ui",
   viewport: { height: 1100, width: 1440 }
 };
 
@@ -71,78 +77,13 @@ function missingTokens(contents, tokens) {
 
 export function validateAccessControlUiBehaviorEvidence(
   report,
-  {
-    screenshotExists = () => Boolean(true)
-  } = {}
+  options = {}
 ) {
-  const violations = [];
-  const accessControlResult = report?.results?.find(
-    (result) => result?.name === accessControlBehaviorEvidence.name
-  );
-
-  if (report?.ok !== true) {
-    violations.push("access_control_ui_e2e_report_not_ok");
-  }
-
-  if (!accessControlResult) {
-    violations.push("access_control_ui_result_missing");
-    return violations;
-  }
-
-  if (accessControlResult.responseIssues?.length > 0) {
-    violations.push("access_control_ui_response_issues_present");
-  }
-
-  if (accessControlResult.consoleMessages?.length > 0) {
-    violations.push("access_control_ui_console_issues_present");
-  }
-
-  const missingEndpoints = accessControlBehaviorEvidence.expectedEndpoints.filter(
-    (expectedPath) =>
-      !accessControlResult.responses?.some(
-        (response) => response.path === expectedPath && Number(response.status) < 400
-      )
-  );
-  if (missingEndpoints.length > 0) {
-    violations.push("access_control_ui_expected_endpoint_missing");
-  }
-
-  const missingTextAssertions = accessControlBehaviorEvidence.textAssertions.filter(
-    (assertion) => !accessControlResult.textAssertions?.includes(assertion)
-  );
-  if (missingTextAssertions.length > 0) {
-    violations.push("access_control_ui_text_assertion_missing");
-  }
-
-  if ((accessControlResult.textLength ?? 0) < accessControlBehaviorEvidence.minTextLength) {
-    violations.push("access_control_ui_text_too_short");
-  }
-
-  if (
-    accessControlResult.viewport?.width !== accessControlBehaviorEvidence.viewport.width ||
-    accessControlResult.viewport?.height !== accessControlBehaviorEvidence.viewport.height
-  ) {
-    violations.push("access_control_ui_viewport_mismatch");
-  }
-
-  if (
-    typeof accessControlResult.screenshotPath !== "string" ||
-    !accessControlResult.screenshotPath.endsWith(accessControlBehaviorEvidence.screenshotFileName)
-  ) {
-    violations.push("access_control_ui_screenshot_path_mismatch");
-  } else if (!screenshotExists(accessControlResult.screenshotPath)) {
-    violations.push("access_control_ui_screenshot_missing");
-  }
-
-  return violations;
+  return validateEnterpriseUiSmokeBehaviorEvidence(report, accessControlBehaviorEvidence, options);
 }
 
 export function assertAccessControlUiBehaviorEvidence(report, options = {}) {
-  const violations = validateAccessControlUiBehaviorEvidence(report, options);
-
-  if (violations.length > 0) {
-    throw new Error(`Enterprise Access Control UI behavior failed: ${violations.join(", ")}`);
-  }
+  assertEnterpriseUiSmokeBehaviorEvidence(report, accessControlBehaviorEvidence, options);
 }
 
 function pushResult(results, name, title, passed, details = {}) {
@@ -207,47 +148,20 @@ async function readText(filePath) {
   }
 }
 
-async function readJson(filePath) {
-  const contents = await readText(filePath);
-
-  if (!contents) {
-    return undefined;
-  }
-
-  return JSON.parse(contents);
-}
-
-async function nonEmptyFileExists(filePath) {
-  try {
-    const stat = await fs.stat(filePath);
-
-    return stat.isFile() && stat.size > 0;
-  } catch (error) {
-    if (error && error.code === "ENOENT") {
-      return false;
-    }
-
-    throw error;
-  }
-}
-
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
   const accessControlUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
-  const readModelSmokeReport = await readJson(readModelSmokeReportPath);
-  const accessControlResult = readModelSmokeReport?.results?.find(
-    (result) => result?.name === accessControlBehaviorEvidence.name
+  const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
+  const accessControlResult = findEnterpriseUiSmokeResult(
+    readModelSmokeReport,
+    accessControlBehaviorEvidence
   );
-  const screenshotPaths = new Set();
-
-  if (
-    typeof accessControlResult?.screenshotPath === "string" &&
-    (await nonEmptyFileExists(accessControlResult.screenshotPath))
-  ) {
-    screenshotPaths.add(path.resolve(accessControlResult.screenshotPath));
-  }
+  const screenshotPaths = await buildEnterpriseUiSmokeScreenshotPathSet(
+    readModelSmokeReport,
+    accessControlBehaviorEvidence
+  );
 
   const behaviorViolations = validateAccessControlUiBehaviorEvidence(readModelSmokeReport, {
     screenshotExists: (screenshotPath) => screenshotPaths.has(path.resolve(screenshotPath))
@@ -266,19 +180,7 @@ async function main() {
       behaviorEvidence: accessControlBehaviorEvidence,
       behaviorReportPath: readModelSmokeReportPath,
       behaviorViolations,
-      observedAccessControlResult: accessControlResult
-        ? {
-            consoleMessages: accessControlResult.consoleMessages,
-            expectedEndpoints: accessControlResult.expectedEndpoints,
-            name: accessControlResult.name,
-            responseIssues: accessControlResult.responseIssues,
-            responses: accessControlResult.responses,
-            screenshotPath: accessControlResult.screenshotPath,
-            textAssertions: accessControlResult.textAssertions,
-            textLength: accessControlResult.textLength,
-            viewport: accessControlResult.viewport
-          }
-        : undefined,
+      observedAccessControlResult: observedEnterpriseUiSmokeResult(accessControlResult),
       requiredScript: "test:e2e:enterprise-ui"
     }
   );

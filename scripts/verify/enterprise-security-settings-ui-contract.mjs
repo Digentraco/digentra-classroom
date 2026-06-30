@@ -1,77 +1,51 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  assertEnterpriseUiSmokeBehaviorEvidence,
+  buildEnterpriseUiSmokeScreenshotPathSet,
+  enterpriseUiReadModelSmokeReportPath,
+  findEnterpriseUiSmokeResult,
+  observedEnterpriseUiSmokeResult,
+  readEnterpriseUiSmokeReport,
+  validateEnterpriseUiSmokeBehaviorEvidence
+} from "./enterprise-ui-smoke-behavior-evidence.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-security-settings-ui-report.json");
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
 
-const sourceContracts = [
-  {
-    file: "src/screens/SecuritySettingsScreen.tsx",
-    title: "Security Settings UI handles identity recovery and accessible tenant controls",
-    checks: [
-      {
-        name: "security-settings-retryable-network-state",
-        tokens: [
-          "FailedSecurityAction",
-          "failedAction",
-          "runSecurityMutation",
-          "Retry Last Security Action",
-          "Refresh Security Data",
-          "accessibilityLiveRegion={hasVisibleError ? \"assertive\" : \"polite\"}",
-          "accessibilityRole={hasVisibleError ? \"alert\" : \"summary\"}"
-        ]
-      },
-      {
-        name: "security-settings-keyboard-focus-labels",
-        tokens: [
-          "accessibilityLabel=\"Require SSO for staff\"",
-          "accessibilityLabel=\"SSO claim mapping key\"",
-          "accessibilityLabel=\"IdP webhook signing secret\"",
-          "accessibilityLabel=\"Security allowed email domains\"",
-          "accessibilityLabel=\"Security legal hold reason\"",
-          "accessibilityLabel={`Retry last security action: ${failedAction.label}`}"
-        ]
-      },
-      {
-        name: "security-settings-identity-and-policy-surfaces",
-        tokens: [
-          "Security Enforcement Readiness",
-          "SSO Claim Mapping",
-          "IdP Directory Sync",
-          "Tenant Security Policy",
-          "Retry Latest Event",
-          "Save Security Policy"
-        ]
-      },
-      {
-        name: "security-settings-webhook-secret-preview-redaction",
-        tokens: [
-          "Webhook secret {latestDirectoryJob.webhookSecretConfigured ? \"set\" : \"not configured\"}"
-        ],
-        forbiddenTokens: [
-          "latestDirectoryJob.webhookSecretPreview"
-        ]
-      }
-    ]
-  },
-  {
-    file: "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
-    title: "Enterprise UI E2E captures Security Settings screenshot evidence",
-    checks: [
-      {
-        name: "security-settings-e2e-screenshot-case",
-        tokens: [
-          "expectedSecuritySettingsEndpoints",
-          "desktop-security-settings",
-          "enterprise-ui-read-model-security-settings-desktop.png",
-          "/security?qa=enterprise-ui-read-model-smoke",
-          "SSO Claim Mapping",
-          "Tenant Security Policy"
-        ]
-      }
-    ]
-  },
+const securitySettingsBehaviorEvidence = {
+  expectedEndpoints: [
+    "/api/enterprise/audit-log",
+    "/api/enterprise/security/idp-directory-readiness",
+    "/api/enterprise/security/sso-readiness",
+    "/api/enterprise/snapshot"
+  ],
+  forbiddenTextAssertions: [
+    "latestDirectoryJob.webhookSecretPreview",
+    "raw-...cret",
+    "exis...cret",
+    "super-secret-2026"
+  ],
+  minTextLength: 1000,
+  name: "desktop-security-settings",
+  screenshotFileName: "enterprise-ui-read-model-security-settings-desktop.png",
+  textAssertions: [
+    "Security Settings",
+    "Security Enforcement Readiness",
+    "Single Sign-On",
+    "SSO Claim Mapping",
+    "IdP Directory Sync",
+    "Tenant Security Policy"
+  ],
+  title: "Enterprise Security Settings UI",
+  violationPrefix: "security_settings_ui",
+  viewport: { height: 1300, width: 1440 }
+};
+
+const wiringContracts = [
   {
     file: "scripts/verify/enterprise-production-readiness.mjs",
     title: "Production readiness runs Security Settings UI contract",
@@ -111,6 +85,14 @@ const packageScripts = new Map([
 
 function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
+}
+
+export function validateSecuritySettingsUiBehaviorEvidence(report, options = {}) {
+  return validateEnterpriseUiSmokeBehaviorEvidence(report, securitySettingsBehaviorEvidence, options);
+}
+
+export function assertSecuritySettingsUiBehaviorEvidence(report, options = {}) {
+  assertEnterpriseUiSmokeBehaviorEvidence(report, securitySettingsBehaviorEvidence, options);
 }
 
 function pushResult(results, name, title, passed, details = {}) {
@@ -180,8 +162,38 @@ async function main() {
 
   const results = [];
   const securitySettingsUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
+  const securitySettingsResult = findEnterpriseUiSmokeResult(
+    readModelSmokeReport,
+    securitySettingsBehaviorEvidence
+  );
+  const screenshotPaths = await buildEnterpriseUiSmokeScreenshotPathSet(
+    readModelSmokeReport,
+    securitySettingsBehaviorEvidence
+  );
+  const behaviorViolations = validateSecuritySettingsUiBehaviorEvidence(readModelSmokeReport, {
+    screenshotExists: (screenshotPath) => screenshotPaths.has(path.resolve(screenshotPath))
+  });
 
-  for (const contract of sourceContracts) {
+  pushResult(
+    results,
+    "security-settings-ui-runtime-behavior-evidence",
+    "Security Settings UI verifier validates runtime browser evidence for SSO, IdP directory, policy controls, secret redaction, endpoint hydration, viewport, and screenshot output",
+    securitySettingsUiReadModelSmokeRun.exitCode === 0 &&
+      !securitySettingsUiReadModelSmokeRun.signal &&
+      !securitySettingsUiReadModelSmokeRun.error &&
+      behaviorViolations.length === 0,
+    {
+      ...securitySettingsUiReadModelSmokeRun,
+      behaviorEvidence: securitySettingsBehaviorEvidence,
+      behaviorReportPath: readModelSmokeReportPath,
+      behaviorViolations,
+      observedSecuritySettingsResult: observedEnterpriseUiSmokeResult(securitySettingsResult),
+      requiredScript: "test:e2e:enterprise-ui"
+    }
+  );
+
+  for (const contract of wiringContracts) {
     const absolutePath = path.join(rootDir, contract.file);
     const contents = await readText(absolutePath);
 
@@ -195,30 +207,14 @@ async function main() {
 
     for (const check of contract.checks) {
       const missing = missingTokens(contents, check.tokens);
-      const forbidden = check.forbiddenTokens?.filter((token) => contents.includes(token)) ?? [];
 
-      pushResult(results, check.name, `${contract.title}: ${check.name}`, missing.length === 0 && forbidden.length === 0, {
+      pushResult(results, check.name, `${contract.title}: ${check.name}`, missing.length === 0, {
         file: contract.file,
-        forbidden,
         missing,
-        requiredTokens: check.tokens,
-        forbiddenTokens: check.forbiddenTokens ?? []
+        requiredTokens: check.tokens
       });
     }
   }
-
-  pushResult(
-    results,
-    "security-settings-ui-read-model-smoke-e2e",
-    "Security Settings UI verifier executes the enterprise read-model smoke E2E for identity controls, retry state, and screenshot evidence",
-    securitySettingsUiReadModelSmokeRun.exitCode === 0 &&
-      !securitySettingsUiReadModelSmokeRun.signal &&
-      !securitySettingsUiReadModelSmokeRun.error,
-    {
-      ...securitySettingsUiReadModelSmokeRun,
-      requiredScript: "test:e2e:enterprise-ui"
-    }
-  );
 
   const packageJson = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
 
@@ -272,7 +268,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.stack ?? error.message);
-  process.exit(1);
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error.stack ?? error.message);
+    process.exit(1);
+  });
+}
