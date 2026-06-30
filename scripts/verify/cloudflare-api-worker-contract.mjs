@@ -2424,6 +2424,9 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "readGeneratedResourcesFromPostgres",
     "readUsageReportFromPostgres"
   ];
+  const enterpriseGenerateResourceWriteRateLimitedFunctions = [
+    "initializeGenerateResourceInPostgres"
+  ];
   const enterpriseOperationalReadRateLimitedFunctions = [
     "readProgressAnalyticsFromPostgres",
     "readStudentAssignmentsFromPostgres",
@@ -2571,6 +2574,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "readAiOperationsEvidenceFromPostgres",
     "submitAiGenerationJobToPostgres",
     "claimAiOutboxEventsInPostgres",
+    "initializeGenerateResourceInPostgres",
     "readCurriculumCoverageFromPostgres",
     "readRiskRegisterFromPostgres",
     "readAnalyticsFromPostgres",
@@ -2647,6 +2651,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "rate-limits AI operations evidence reads before tenant evidence SQL runs",
     "rate-limits Worker AI job submission before idempotency, job, budget, or outbox writes",
     "rate-limits Worker AI outbox claim before outbox events are locked or updated",
+    "rate-limits Worker generate-resource initialization before idempotency, policy, job, resource, or audit writes",
     "rate-limits Worker analytics reads before tenant analytics SQL runs",
     "rate-limits Worker service-health reads before service health SQL runs",
     "rate-limits Worker curriculum standard creation before duplicate, operational, or audit writes",
@@ -2672,6 +2677,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "req_worker_ai_ops_rate_limit",
     "req_worker_ai_job_rate_limit",
     "req_worker_ai_outbox_claim_rate_limit",
+    "req_worker_generate_resource_rate_limit",
     "req_worker_analytics_rate_limit",
     "req_worker_service_health_rate_limit",
     "req_worker_curriculum_standard_rate_limit",
@@ -2715,6 +2721,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
   const missingRateLimitedFunctions = [
     ...aiRateLimitedFunctions,
     ...enterpriseReadRateLimitedFunctions,
+    ...enterpriseGenerateResourceWriteRateLimitedFunctions,
     ...enterpriseOperationalReadRateLimitedFunctions,
     ...enterpriseCurriculumWriteRateLimitedFunctions,
     ...enterpriseRiskRemediationWriteRateLimitedFunctions,
@@ -2767,6 +2774,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "GET /api/enterprise/ai/operations-evidence",
       "POST /api/enterprise/ai/jobs",
       "POST /api/enterprise/ai/outbox-events/claim",
+      "POST /api/generate-resource",
       "GET /api/enterprise/analytics",
       "GET /api/enterprise/service-health",
       "POST /api/enterprise/curriculum/standards",

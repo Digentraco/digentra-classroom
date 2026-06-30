@@ -66239,23 +66239,18 @@ type WorkerGenerateResourceInitialization = {
 async function initializeGenerateResourceInPostgres(input: {
   audience: string;
   client: PostgresClientLike;
+  config: ApiWorkerConfig;
   modelId: string;
+  now: Date;
   providerKey: Extract<EnterpriseAiProviderKey, "google" | "openai">;
   request: Request;
   requestBody: ResourceInput;
   requestId: string;
   tenantExternalKey: string;
 }): Promise<WorkerGenerateResourceInitialization> {
-  const sessionProof = requestSessionProof(input.request);
-
-  if (!sessionProof) {
-    throw new WorkerAuthorizationError(401, "enterprise_session_required");
-  }
-
+  const sessionProof = requiredWorkerSessionProof(input.request);
   const idempotencyKey = workerIdempotencyKeyFromRequest(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
-  const sessionPayload = workerSessionTokenPayload(sessionProof);
   const jobInput: SubmitEnterpriseAiJobInput = {
     input: {
       resourceInput: input.requestBody
@@ -66283,22 +66278,15 @@ async function initializeGenerateResourceInPostgres(input: {
   await input.client.query("BEGIN");
   inTransaction = true;
   await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-  const authority = await readWorkerSessionAuthority({
-    client: input.client,
-    sessionTokenHash,
-    tenantUuid
-  });
-
-  assertTokenMatchesSessionAuthority({
+  const authority = await authorizeWorkerSessionForRoute({
     audience: input.audience,
-    authority,
-    payload: sessionPayload,
-    tenantExternalKey: input.tenantExternalKey
-  });
-  await assertWorkerPermission({
     client: input.client,
+    config: input.config,
+    now: input.now,
     permission: "resource.generate",
-    roles: authority.roles,
+    request: input.request,
+    sessionProof,
+    tenantExternalKey: input.tenantExternalKey,
     tenantUuid
   });
 
@@ -66324,7 +66312,7 @@ async function initializeGenerateResourceInPostgres(input: {
     };
   }
 
-  const nowIso = new Date().toISOString();
+  const nowIso = input.now.toISOString();
   const preflightGovernance = await workerGenerateResourceGovernance({
     checkedAt: nowIso,
     modelProvider: input.providerKey,
@@ -66641,6 +66629,7 @@ async function completeGenerateResourceInPostgres(input: {
 
 async function generateResourceInPostgres(input: {
   audience: string;
+  config: ApiWorkerConfig;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
   generateResourceText?: ApiWorkerDependencies["generateResourceText"];
@@ -66661,7 +66650,9 @@ async function generateResourceInPostgres(input: {
     initialized = await initializeGenerateResourceInPostgres({
       audience: input.audience,
       client,
+      config: input.config,
       modelId: input.modelId,
+      now: input.now,
       providerKey: input.providerKey,
       request: input.request,
       requestBody: input.requestBody,
@@ -71412,6 +71403,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       const requestBody = await generateResourceInputFromRequest(c.req.raw);
       const result = await generateResourceInPostgres({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: dependencies.createPostgresClient,
         generateResourceText: dependencies.generateResourceText,

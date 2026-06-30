@@ -27991,6 +27991,107 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rate-limits Worker generate-resource initialization before idempotency, policy, job, resource, or audit writes", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })],
+      workerAppRateLimitRows: [
+        {
+          requestCount: 2,
+          resetAt: new Date("2026-06-26T12:01:00.000Z")
+        }
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const generateResourceText = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      generateResourceText,
+      now: () => new Date("2026-06-26T12:00:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/generate-resource", {
+        body: JSON.stringify({
+          colorMode: "low_ink",
+          detailLevel: "standard",
+          difficulty: "medium",
+          gradeLevel: "Grade 5",
+          includeAnswerKey: true,
+          questionCount: 8,
+          resourceType: "worksheet",
+          subject: "science",
+          topic: "Water cycle",
+          visualStyle: "clean"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem_generate_resource_rate_limit",
+          "X-Digentra-Request-Id": "req_worker_generate_resource_rate_limit",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      generateResourceWritePreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+    const rateLimitCall = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+    );
+
+    expect(response.status).toBe(429);
+    expect(body).toEqual({
+      error: "worker_rate_limit_exceeded",
+      success: false
+    });
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(fakeClient.calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(fakeClient.calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.text).toContain("FROM enterprise_sessions");
+    expect(fakeClient.calls[2]?.values).toEqual([expectedTenantUuid, sessionProof.hash]);
+    expect(fakeClient.calls[3]?.text).toContain("record_type = 'role_permission'");
+    expect(fakeClient.calls[3]?.values).toEqual([
+      expectedTenantUuid,
+      ["teacher"],
+      "resource.generate"
+    ]);
+    expect(rateLimitCall?.values?.slice(1, 9)).toEqual([
+      "tenant:tenant_northview:actor:user_admin:route:enterprise-api",
+      "tenant_northview",
+      "user_admin",
+      new Date("2026-06-26T12:00:00.000Z"),
+      new Date("2026-06-26T12:01:00.000Z"),
+      1,
+      60000,
+      "req_worker_generate_resource_rate_limit"
+    ]);
+    expect(rateLimitCall?.values?.[0]).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_api_idempotency_keys"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_policy_decisions"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_ai_generation_jobs"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_ai_budget_ledger"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("UPDATE enterprise_ai_provider_credentials"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_resources"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(generateResourceText).not.toHaveBeenCalled();
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("requires a configured Worker resource generation executor", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();
