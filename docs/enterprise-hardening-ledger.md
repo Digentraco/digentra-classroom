@@ -14025,7 +14025,7 @@ context compaction.
   `npm audit --audit-level=moderate`, and `git diff --check` passed. No local
   or remote PostgreSQL database was touched.
 
-- 2026-06-30: Promoted HTTP security headers verifier behavior. The
+- 2026-06-30: Promoted HTTP security headers verifier behavior in `f85713f`. The
   `verify:enterprise-http-security-headers` contract now runs the focused
   `enterpriseHttpSecurityHeadersContract.test.ts` suite and records
   `work/enterprise-http-security-headers-vitest-report.json` before the
