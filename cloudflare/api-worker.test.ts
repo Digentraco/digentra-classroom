@@ -30645,6 +30645,77 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rate-limits Worker AI job submission before idempotency, job, budget, or outbox writes", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      workerAppRateLimitRows: [
+        {
+          requestCount: 2,
+          resetAt: new Date("2026-06-25T09:01:00.000Z")
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T09:00:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs", {
+        body: JSON.stringify({
+          input: {
+            topic: "Fractions"
+          },
+          modality: "text",
+          modelId: "gemini-3.5-flash"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "ai-job-unit-rate-limited",
+          "X-Digentra-Request-Id": "req_worker_ai_job_rate_limit",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiJobSubmissionPreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const rateLimitCall = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+    const joinedSql = sql.join("\n");
+
+    expect(response.status).toBe(429);
+    expect(body).toEqual({
+      error: "worker_rate_limit_exceeded",
+      success: false
+    });
+    expect(rateLimitCall?.values?.slice(1, 9)).toEqual([
+      "tenant:tenant_northview:actor:user_admin:route:enterprise-api",
+      "tenant_northview",
+      "user_admin",
+      new Date("2026-06-25T09:00:00.000Z"),
+      new Date("2026-06-25T09:01:00.000Z"),
+      1,
+      60000,
+      "req_worker_ai_job_rate_limit"
+    ]);
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_api_idempotency_keys");
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_ai_generation_jobs");
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_ai_budget_ledger");
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_outbox_events");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
   it("submits AI jobs through a single Hyperdrive transaction with idempotency, budget, and outbox authority", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const expectedUserUuid = legacyIdToUuid("enterprise_user", "user_admin");
@@ -49639,6 +49710,66 @@ describe("Cloudflare API Worker", () => {
     ]);
     expect(fakeClient.calls[5]).toEqual({ text: "COMMIT", values: undefined });
     expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rate-limits AI operations evidence reads before tenant evidence SQL runs", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      workerAppRateLimitRows: [
+        {
+          requestCount: 2,
+          resetAt: new Date("2026-06-25T09:01:00.000Z")
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T09:00:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/ai/operations-evidence?category=ai_provider_failover&status=passed&limit=1",
+        {
+          headers: {
+            "X-Digentra-Request-Id": "req_worker_ai_ops_rate_limit",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          }
+        }
+      ),
+      aiOperationsEvidencePreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const rateLimitCall = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(429);
+    expect(body).toEqual({
+      error: "worker_rate_limit_exceeded",
+      success: false
+    });
+    expect(rateLimitCall?.values?.slice(1, 9)).toEqual([
+      "tenant:tenant_northview:actor:user_admin:route:enterprise-api",
+      "tenant_northview",
+      "user_admin",
+      new Date("2026-06-25T09:00:00.000Z"),
+      new Date("2026-06-25T09:01:00.000Z"),
+      1,
+      60000,
+      "req_worker_ai_ops_rate_limit"
+    ]);
+    expect(sql.some((entry) => entry.includes("record_type = ANY($2::text[])"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
   });
 
   it("rejects service-health when the session lacks enterprise.read permission", async () => {

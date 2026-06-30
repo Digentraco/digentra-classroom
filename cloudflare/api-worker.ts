@@ -67145,9 +67145,11 @@ async function readAiProviderCredentialsFromPostgres(input: {
 
 async function readAiOperationsEvidenceFromPostgres(input: {
   audience: string;
+  config: ApiWorkerConfig;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
   filters: AiOperationsEvidenceFilter;
+  now: Date;
   request: Request;
   tenantExternalKey: string;
 }) {
@@ -67185,6 +67187,14 @@ async function readAiOperationsEvidenceFromPostgres(input: {
       permission: "security.manage",
       roles: authority.roles,
       tenantUuid
+    });
+    await enforceWorkerAppRateLimit({
+      authority,
+      client,
+      config: input.config,
+      now: input.now,
+      request: input.request,
+      tenantExternalKey: input.tenantExternalKey
     });
 
     const recordTypes = input.filters.category
@@ -67252,9 +67262,11 @@ async function readAiOperationsEvidenceFromPostgres(input: {
 
 async function submitAiGenerationJobToPostgres(input: {
   audience: string;
+  config: ApiWorkerConfig;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
   jobInput: SubmitEnterpriseAiJobInput;
+  now: Date;
   request: Request;
   tenantExternalKey: string;
 }): Promise<{ replayed: boolean; responseBody: Record<string, unknown>; responseStatus: number }> {
@@ -67299,6 +67311,14 @@ async function submitAiGenerationJobToPostgres(input: {
       permission: "resource.generate",
       roles: authority.roles,
       tenantUuid
+    });
+    await enforceWorkerAppRateLimit({
+      authority,
+      client,
+      config: input.config,
+      now: input.now,
+      request: input.request,
+      tenantExternalKey: input.tenantExternalKey
     });
 
     const idempotencyClaim = await claimWorkerIdempotencyKey({
@@ -82949,9 +82969,11 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     try {
       const result = await readAiOperationsEvidenceFromPostgres({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: dependencies.createPostgresClient,
         filters: aiOperationsEvidenceFiltersFromRequest(c.req.raw),
+        now: dependencies.now?.() ?? new Date(),
         request: c.req.raw,
         tenantExternalKey
       });
@@ -83041,9 +83063,11 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       const jobInput = await submitAiJobInputFromRequest(c.req.raw);
       const result = await submitAiGenerationJobToPostgres({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: dependencies.createPostgresClient,
         jobInput,
+        now: dependencies.now?.() ?? new Date(),
         request: c.req.raw,
         tenantExternalKey
       });

@@ -2372,6 +2372,48 @@ function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
   });
 }
 
+function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSource) {
+  const requiredWorkerFragments = [
+    "readAiOperationsEvidenceFromPostgres",
+    "submitAiGenerationJobToPostgres",
+    "await enforceWorkerAppRateLimit({",
+    "config: input.config",
+    "now: input.now",
+    "tenantExternalKey: input.tenantExternalKey"
+  ];
+  const requiredTestFragments = [
+    "rate-limits AI operations evidence reads before tenant evidence SQL runs",
+    "rate-limits Worker AI job submission before idempotency, job, budget, or outbox writes",
+    "req_worker_ai_ops_rate_limit",
+    "req_worker_ai_job_rate_limit",
+    "INSERT INTO enterprise_rate_limit_counters",
+    "worker_rate_limit_exceeded",
+    "INSERT INTO enterprise_api_idempotency_keys",
+    "INSERT INTO enterprise_outbox_events"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !apiWorkerTestSource.includes(fragment)
+  );
+
+  if (missingWorkerFragments.length || missingTestFragments.length) {
+    return failed("cloudflare-api-worker-rate-limit-route-boundary", {
+      missingTestFragments,
+      missingWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-rate-limit-route-boundary", {
+    routeClasses: [
+      "GET /api/enterprise/ai/operations-evidence",
+      "POST /api/enterprise/ai/jobs"
+    ],
+    tests: path.relative(rootDir, apiWorkerTestPath)
+  });
+}
+
 function checkApiWorkerBehaviorTests(behaviorReport) {
   if (!behaviorReport?.valid) {
     return failed("cloudflare-api-worker-behavior-tests", {
@@ -2518,6 +2560,7 @@ async function main() {
     enterpriseApiContractSource,
     apiWorkerQueueSource,
     apiWorkerSnapshotReadModelSource,
+    apiWorkerTestSource,
     apiWorkerQueueTestSource,
     packageJsonSource
   ] =
@@ -2527,6 +2570,7 @@ async function main() {
       fs.readFile(enterpriseApiContractPath, "utf8"),
       fs.readFile(apiWorkerQueuePath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
+      fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
     ]);
@@ -2540,6 +2584,7 @@ async function main() {
     checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSource, serverApiSources),
     checkApiWorkerQueueBoundary(apiWorkerSource, apiWorkerQueueSource, apiWorkerQueueTestSource),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
+    checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSource),
     checkApiWorkerBehaviorTests(behaviorReport),
     checkPackageScripts(packageJson)
   ];
