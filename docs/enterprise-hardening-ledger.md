@@ -14050,7 +14050,7 @@ context compaction.
   `verify:enterprise-observability-privacy`.
 
 - 2026-06-30: Promoted the Cloudflare API Worker verifier to behavior-backed
-  evidence. `verify:cloudflare-api-worker` now runs
+  evidence in `b3e3d5c`. `verify:cloudflare-api-worker` now runs
   `cloudflare/api-worker.test.ts` and
   `cloudflare/api-worker/aiOutboxQueue.test.ts`, records the secret-free
   `work/cloudflare-api-worker-vitest-report.json` artifact, parses the Vitest
