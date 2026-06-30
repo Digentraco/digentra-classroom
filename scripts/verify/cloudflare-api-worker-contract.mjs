@@ -2424,6 +2424,10 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "readGeneratedResourcesFromPostgres",
     "readUsageReportFromPostgres"
   ];
+  const enterpriseCurriculumWriteRateLimitedFunctions = [
+    "createCurriculumStandardInPostgres",
+    "updateCurriculumStandardInPostgres"
+  ];
   const enterpriseTemplateWriteRateLimitedFunctions = [
     "publishTemplateFromApprovalInPostgres",
     "updateTemplateGovernanceInPostgres",
@@ -2548,6 +2552,8 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "readAnalyticsFromPostgres",
     "readLaunchEvidenceFromPostgres",
     "readUsageReportFromPostgres",
+    "createCurriculumStandardInPostgres",
+    "updateCurriculumStandardInPostgres",
     "publishTemplateFromApprovalInPostgres",
     "createTemplateVersionInPostgres",
     "createAssignmentInPostgres",
@@ -2614,6 +2620,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "rate-limits Worker AI job submission before idempotency, job, budget, or outbox writes",
     "rate-limits Worker AI outbox claim before outbox events are locked or updated",
     "rate-limits Worker analytics reads before tenant analytics SQL runs",
+    "rate-limits Worker curriculum standard creation before duplicate, operational, or audit writes",
     "rate-limits Worker template publish before policy, template, or audit writes",
     "rate-limits Worker assignment creation before policy, resource, assignment, or audit writes",
     "rate-limits Worker invitation creation before staff, role, invitation, or audit writes",
@@ -2636,6 +2643,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "req_worker_ai_job_rate_limit",
     "req_worker_ai_outbox_claim_rate_limit",
     "req_worker_analytics_rate_limit",
+    "req_worker_curriculum_standard_rate_limit",
     "req_worker_template_publish_rate_limit",
     "req_worker_assignment_create_rate_limit",
     "req_worker_invitation_create_rate_limit",
@@ -2674,6 +2682,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
   const missingRateLimitedFunctions = [
     ...aiRateLimitedFunctions,
     ...enterpriseReadRateLimitedFunctions,
+    ...enterpriseCurriculumWriteRateLimitedFunctions,
     ...enterpriseTemplateWriteRateLimitedFunctions,
     ...enterpriseAssignmentWriteRateLimitedFunctions,
     ...enterpriseIdentityAccessWriteRateLimitedFunctions,
@@ -2721,6 +2730,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "POST /api/enterprise/ai/jobs",
       "POST /api/enterprise/ai/outbox-events/claim",
       "GET /api/enterprise/analytics",
+      "POST /api/enterprise/curriculum/standards",
       "POST /api/enterprise/templates",
       "POST /api/enterprise/assignments",
       "POST /api/enterprise/invitations",
@@ -2741,6 +2751,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "POST /api/enterprise/security/idp-directory-hardening",
       "AI read, model-config, media, budget, provider-credential, and outbox helpers",
       "Enterprise curriculum, risk, analytics, launch evidence, generated resources, and usage read helpers",
+      "Enterprise curriculum standard create and update write helpers",
       "Enterprise template publish, governance, use, assignment, version, and rollback write helpers",
       "Enterprise assignment creation, rubric, delivery, submission, review, LMS sync/retry, and LMS readiness write helpers",
       "Enterprise invitation, roster identity, access review, user lifecycle, and role permission write helpers",
