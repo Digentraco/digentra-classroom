@@ -1,68 +1,58 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  assertEnterpriseUiSmokeBehaviorEvidence,
+  buildEnterpriseUiSmokeScreenshotPathSet,
+  enterpriseUiReadModelSmokeReportPath,
+  findEnterpriseUiSmokeResult,
+  observedEnterpriseUiSmokeResult,
+  readEnterpriseUiSmokeReport,
+  validateEnterpriseUiSmokeBehaviorEvidence
+} from "./enterprise-ui-smoke-behavior-evidence.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-reports-ui-report.json");
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
 
-const sourceContracts = [
-  {
-    file: "src/screens/EnterpriseReportsScreen.tsx",
-    title: "Enterprise Reports UI handles export recovery and accessible reporting controls",
-    checks: [
-      {
-        name: "reports-retryable-network-state",
-        tokens: [
-          "FailedReportsAction",
-          "failedAction",
-          "runReportsMutation",
-          "Retry Last Reports Action",
-          "Refresh Enterprise Reports Data",
-          "accessibilityLiveRegion={hasVisibleError ? \"assertive\" : \"polite\"}",
-          "accessibilityRole={hasVisibleError ? \"alert\" : \"summary\"}"
-        ]
-      },
-      {
-        name: "reports-keyboard-focus-labels",
-        tokens: [
-          "accessibilityLabel={`Retry last reports action: ${failedAction.label}`}",
-          "Select report type",
-          "Select report export format",
-          "Create renewal evidence export as",
-          "Create ${titleCase(reportType)} report export as",
-          "Access Review"
-        ]
-      },
-      {
-        name: "reports-enterprise-surfaces",
-        tokens: [
-          "Renewal Evidence Packet",
-          "Export Report",
-          "Executive Summary",
-          "Action Activity",
-          "Recent Audit Drill-down",
-          "Policy Violation Drill-down",
-          "Recent Report Exports"
-        ]
-      }
-    ]
-  },
-  {
-    file: "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
-    title: "Enterprise UI E2E captures Reports screenshot evidence",
-    checks: [
-      {
-        name: "reports-e2e-screenshot-case",
-        tokens: [
-          "expectedReportsEndpoints",
-          "desktop-enterprise-reports",
-          "enterprise-ui-read-model-reports-desktop.png",
-          "/reports?qa=enterprise-ui-read-model-smoke",
-          "Recent Report Exports"
-        ]
-      }
-    ]
-  },
+const reportsBehaviorEvidence = {
+  expectedEndpoints: [
+    "/api/enterprise/audit-log",
+    "/api/enterprise/reports/exports",
+    "/api/enterprise/reports/renewal-evidence",
+    "/api/enterprise/reports/usage",
+    "/api/enterprise/snapshot"
+  ],
+  interactionActions: [
+    "Create renewal evidence export as JSON",
+    "Select report type Audit",
+    "Select report export format JSON",
+    "Create Audit Activity report export as JSON"
+  ],
+  interactionProofAssertions: [
+    "Report export was created.",
+    "Renewal evidence packet export was created.",
+    "Recent Report Exports",
+    "Renewal Evidence Packet",
+    "Export Report"
+  ],
+  minTextLength: 2200,
+  name: "desktop-enterprise-reports",
+  screenshotFileName: "enterprise-ui-read-model-reports-desktop.png",
+  textAssertions: [
+    "Enterprise Reports",
+    "Renewal Evidence Packet",
+    "Export Report",
+    "Executive Summary",
+    "Recent Report Exports"
+  ],
+  title: "Enterprise Reports UI",
+  violationPrefix: "reports_ui",
+  viewport: { height: 1300, width: 1440 }
+};
+
+const wiringContracts = [
   {
     file: "scripts/verify/enterprise-production-readiness.mjs",
     title: "Production readiness runs Reports UI contract",
@@ -102,6 +92,14 @@ const packageScripts = new Map([
 
 function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
+}
+
+export function validateReportsUiBehaviorEvidence(report, options = {}) {
+  return validateEnterpriseUiSmokeBehaviorEvidence(report, reportsBehaviorEvidence, options);
+}
+
+export function assertReportsUiBehaviorEvidence(report, options = {}) {
+  assertEnterpriseUiSmokeBehaviorEvidence(report, reportsBehaviorEvidence, options);
 }
 
 function pushResult(results, name, title, passed, details = {}) {
@@ -171,8 +169,38 @@ async function main() {
 
   const results = [];
   const reportsUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
+  const reportsResult = findEnterpriseUiSmokeResult(
+    readModelSmokeReport,
+    reportsBehaviorEvidence
+  );
+  const screenshotPaths = await buildEnterpriseUiSmokeScreenshotPathSet(
+    readModelSmokeReport,
+    reportsBehaviorEvidence
+  );
+  const behaviorViolations = validateReportsUiBehaviorEvidence(readModelSmokeReport, {
+    screenshotExists: (screenshotPath) => screenshotPaths.has(path.resolve(screenshotPath))
+  });
 
-  for (const contract of sourceContracts) {
+  pushResult(
+    results,
+    "reports-ui-runtime-behavior-evidence",
+    "Reports UI verifier validates runtime browser evidence for report export, renewal evidence export, accessible reporting controls, endpoint hydration, viewport, and screenshot output",
+    reportsUiReadModelSmokeRun.exitCode === 0 &&
+      !reportsUiReadModelSmokeRun.signal &&
+      !reportsUiReadModelSmokeRun.error &&
+      behaviorViolations.length === 0,
+    {
+      ...reportsUiReadModelSmokeRun,
+      behaviorEvidence: reportsBehaviorEvidence,
+      behaviorReportPath: readModelSmokeReportPath,
+      behaviorViolations,
+      observedReportsResult: observedEnterpriseUiSmokeResult(reportsResult),
+      requiredScript: "test:e2e:enterprise-ui"
+    }
+  );
+
+  for (const contract of wiringContracts) {
     const absolutePath = path.join(rootDir, contract.file);
     const contents = await readText(absolutePath);
 
@@ -194,19 +222,6 @@ async function main() {
       });
     }
   }
-
-  pushResult(
-    results,
-    "reports-ui-read-model-smoke-e2e",
-    "Reports UI verifier executes the enterprise read-model smoke E2E for export recovery, renewal evidence exports, accessible reporting controls, and screenshot evidence",
-    reportsUiReadModelSmokeRun.exitCode === 0 &&
-      !reportsUiReadModelSmokeRun.signal &&
-      !reportsUiReadModelSmokeRun.error,
-    {
-      ...reportsUiReadModelSmokeRun,
-      requiredScript: "test:e2e:enterprise-ui"
-    }
-  );
 
   const packageJson = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
 
@@ -260,7 +275,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error.stack ?? error.message);
-  process.exit(1);
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error.stack ?? error.message);
+    process.exit(1);
+  });
+}

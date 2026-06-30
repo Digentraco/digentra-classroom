@@ -53,6 +53,7 @@ const expectedDataGovernanceEndpoints = [
 ];
 const expectedReportsEndpoints = [
   "/api/enterprise/audit-log",
+  "/api/enterprise/reports/exports",
   "/api/enterprise/reports/renewal-evidence",
   "/api/enterprise/reports/usage",
   "/api/enterprise/snapshot"
@@ -419,6 +420,49 @@ async function validateDataGovernanceActionEvidence(page) {
   };
 }
 
+async function validateReportsActionEvidence(page) {
+  const visibleActions = await Promise.all([
+    visibleButtonByAccessibleName(page, /Create renewal evidence export as JSON/i, "Create renewal evidence export as JSON"),
+    visibleButtonByAccessibleName(page, /Select report type Audit/i, "Select report type Audit"),
+    visibleButtonByAccessibleName(page, /Select report export format JSON/i, "Select report export format JSON")
+  ]);
+  const proofAssertions = [
+    "Report export was created.",
+    "Renewal evidence packet export was created.",
+    "Recent Report Exports",
+    "Renewal Evidence Packet",
+    "Export Report"
+  ];
+
+  await clickButtonByAccessibleName(page, /Select report type Audit/i);
+
+  const auditExportAction = await visibleButtonByAccessibleName(
+    page,
+    /Create Audit Activity report export as JSON/i,
+    "Create Audit Activity report export as JSON"
+  );
+  await clickButtonByAccessibleName(page, /Create Audit Activity report export as JSON/i);
+  await waitForBodyText(page, ["Report export was created.", "Recent Report Exports"], 20_000);
+
+  await clickButtonByAccessibleName(page, /Create renewal evidence export as JSON/i);
+  await waitForBodyText(
+    page,
+    ["Renewal evidence packet export was created.", "Recent Report Exports"],
+    20_000
+  );
+
+  return {
+    actions: [
+      "Create renewal evidence export as JSON",
+      "Select report type Audit",
+      "Select report export format JSON",
+      "Create Audit Activity report export as JSON"
+    ],
+    proofAssertions,
+    visibleActions: [...visibleActions, auditExportAction]
+  };
+}
+
 function isTransientDevServerError(message) {
   return (
     message.includes("ERR_EMPTY_RESPONSE") ||
@@ -682,6 +726,7 @@ async function main() {
       },
       {
         expectedEndpoints: expectedReportsEndpoints,
+        interactions: validateReportsActionEvidence,
         name: "desktop-enterprise-reports",
         screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-reports-desktop.png"),
         textAssertions: [
