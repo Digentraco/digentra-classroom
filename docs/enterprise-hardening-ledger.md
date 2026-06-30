@@ -32,6 +32,15 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker route quota proof docs update in `768c3e9`.
+  The execution backlog and current-state audit now record `94b80d6` as the
+  first non-snapshot Worker read/write route-class quota proof: AI operations
+  evidence reads stop before tenant evidence SQL, AI job submissions stop before
+  idempotency/job/budget/outbox writes, and Order 6 remains open for the
+  remaining Worker route classes plus live Clerk/session authority evidence.
+  This ledger-only follow-up exists so `npm run verify:enterprise-continuity-ledger`
+  can recover the docs commit after context compaction.
+
 - 2026-06-30: Extended Worker app-level auth quota proof beyond the snapshot
   hydrator into representative read and write route classes. Commit `94b80d6`
   wires `GET /api/enterprise/ai/operations-evidence` and
