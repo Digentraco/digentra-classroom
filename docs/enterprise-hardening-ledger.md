@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker AI route quota coverage docs update in
+  `db40d0b`. The execution backlog and current-state audit now record
+  `2a8cf65` as the generalized AI helper slice: AI route helpers share
+  PostgreSQL session authority, token payload matching, RBAC, and tenant+actor
+  route quota enforcement before domain SQL, while Order 6 remains open for the
+  remaining non-AI Worker route classes and live Clerk/session authority
+  evidence. This ledger-only follow-up exists so `npm run
+  verify:enterprise-continuity-ledger` can recover the docs commit after
+  context compaction.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across the AI
   route helper family. Commit `2a8cf65` introduces
   `authorizeWorkerSessionForRoute`, which centralizes required session-proof
