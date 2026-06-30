@@ -9,6 +9,25 @@ Recent completed slice:
 
 - Current Order 6 slice
   - Generalized the Worker app-level PostgreSQL quota/auth helper across the
+    generate-resource initialization path in `8fd6cfe`: `POST
+    /api/generate-resource` now enters `initializeGenerateResourceInPostgres`
+    through `requiredWorkerSessionProof` and
+    `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup and
+    before idempotency claims, AI policy decisions, AI generation jobs, budget
+    reservations, provider credential updates, resource writes, or audit SQL.
+  - Added a generate-resource negative test proving exhausted PostgreSQL route
+    quota returns `429 worker_rate_limit_exceeded`, rolls back, skips `COMMIT`,
+    closes the client, does not invoke the model executor, and never reaches
+    idempotency, policy, job, budget, credential, resource, or audit writes.
+    The Cloudflare API Worker verifier now extracts
+    `initializeGenerateResourceInPostgres` and fails unless it calls the shared
+    route authorization/quota helper.
+  - Verified with focused generate-resource rate-limit test 1/1, full
+    `cloudflare/api-worker.test.ts` 916/916,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`. No local or remote PostgreSQL
+    database, Cloudflare remote resource, or Clerk resource was touched.
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across the
     operational, audit, readiness, queue, and lineage read helper family in
     `a50d968`: progress analytics, student assignments, template lineage,
     service health, continuity, support SLA, accessibility, legal/privacy,

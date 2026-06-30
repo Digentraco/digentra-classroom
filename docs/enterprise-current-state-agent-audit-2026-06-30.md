@@ -102,8 +102,9 @@ Primary blockers:
   helper family, the generalized tenant/admin settings helper family, the
   generalized AI/IdP security hardening helper family, and the generalized
   launch approval/activation operations helper family, and the generalized
-  operational, audit, readiness, queue, and lineage read helper family, but not
-  complete across every Worker route class.
+  operational, audit, readiness, queue, and lineage read helper family, and the
+  generate-resource initialization helper, but not complete across every Worker
+  route class.
 - Worker write flags are still disabled broadly in production config.
 - Worker queue/provider dispatch execution is not implemented when enabled.
 - AI provider configuration is well modeled, but Worker-side execution/failover
@@ -154,6 +155,11 @@ Strong evidence already present:
   `enterprise_sessions` authority and route quota helper as other protected
   Worker routes before tenant-profile locks, risk-register reads, active
   notification locks, operational records, or sealed audit SQL.
+- Worker generate-resource initialization now uses the same PostgreSQL
+  `enterprise_sessions` authority and route quota helper as other protected
+  Worker routes before idempotency claims, AI policy decisions, AI generation
+  jobs, budget reservations, provider credential updates, resource writes, or
+  sealed audit SQL.
 - `enterprise-cross-workflow-ui-contract.mjs` now validates
   `work/e2e/enterprise-ui-cross-workflow-report.json` instead of accepting
   cross-workflow E2E source-token presence. It rejects missing runtime

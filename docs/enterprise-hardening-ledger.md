@@ -15586,5 +15586,29 @@ context compaction.
   operational/audit/readiness/queue/lineage read helper auth/quota family while
   preserving provider PITR, protected Cloudflare/live-edge evidence,
   Worker/Express production retirement, live Clerk/session exchange evidence,
-  generate-resource initialization hardening, and frontend/mobile runtime/store
-  evidence as launch-order gates.
+  generate-resource initialization hardening follow-up, and frontend/mobile
+  runtime/store evidence as launch-order gates. The generate-resource
+  initialization follow-up was later closed locally in `8fd6cfe`; the live
+  provider, Cloudflare, Clerk, Express retirement, frontend, and mobile gates
+  remain open.
+
+- 2026-06-30: Generalized Worker generate-resource initialization auth/quota
+  coverage in `8fd6cfe`. `initializeGenerateResourceInPostgres` now uses
+  `requiredWorkerSessionProof` plus `authorizeWorkerSessionForRoute` after
+  PostgreSQL tenant RLS setup and before idempotency claims, AI policy
+  decisions, AI generation jobs, budget reservations, provider credential
+  updates, resource writes, or sealed audit SQL. The route quota is keyed
+  through the same tenant+actor PostgreSQL counter used by the other protected
+  Worker routes, while still enforcing `resource.generate` through PostgreSQL
+  `enterprise_sessions` authority. A new negative test proves exhausted quota
+  on `POST /api/generate-resource` returns `429 worker_rate_limit_exceeded`,
+  rolls back, skips `COMMIT`, closes the client, does not invoke the model
+  executor, and never reaches idempotency, policy, job, budget, credential,
+  resource, or audit writes. The Cloudflare API Worker verifier now extracts
+  `initializeGenerateResourceInPostgres` and fails unless it calls the shared
+  route auth/quota helper. Verification before ledger logging: focused
+  generate-resource rate-limit test passed 1/1, full
+  `cloudflare/api-worker.test.ts` passed 916/916,
+  `npm run verify:cloudflare-api-worker` passed 8/8, `npm run typecheck`,
+  `npm run lint`, and `git diff --check` passed. No local or remote PostgreSQL
+  database, Cloudflare remote resource, or Clerk resource was touched.
