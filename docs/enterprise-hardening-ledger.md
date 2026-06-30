@@ -32,6 +32,29 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across the
+  template write helper family. Commit `f9cb20c` moves template publish,
+  governance update, use tracking, assignment creation, version creation, and
+  rollback helpers to `authorizeWorkerSessionForRoute`, centralizing required
+  session-proof presence, PostgreSQL `enterprise_sessions.token_hash`
+  authority, token payload/audience/tenant matching, RBAC checks, and
+  PostgreSQL tenant+actor route quota enforcement before policy decisions,
+  template/resource writes, operational records, or audit SQL. A new negative
+  behavior test proves exhausted quota on `POST /api/enterprise/templates`
+  returns `429 worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and
+  never reaches `enterprise_policy_decisions`,
+  `enterprise_resource_templates`, or `enterprise_audit_log`. The Cloudflare
+  API Worker verifier now extracts the selected template write helper bodies
+  and fails if the shared auth/quota helper is missing. Verification before
+  ledger logging: focused template publish tests passed 9/9; full
+  `cloudflare/api-worker.test.ts` passed 895/895; `npm run
+  verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL command
+  and no Cloudflare remote resource was touched. Order 6 remains open for the
+  remaining non-template non-AI Worker write and other route classes plus live
+  Clerk issuer/JWKS/audience, session-exchange, and PostgreSQL
+  `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker non-AI read route quota coverage docs update in
   `22c5795`. The execution backlog and current-state audit now record
   `fee0497` as the generalized non-AI read helper slice: curriculum coverage,
