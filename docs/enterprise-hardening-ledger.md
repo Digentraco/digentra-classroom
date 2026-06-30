@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across the
+  policy violation status/acknowledgement and work-order write helper family.
+  Commit `9478816` moves policy violation status updates, acknowledgements, and
+  policy violation remediation work-order creation to
+  `authorizeWorkerSessionForRoute`, centralizing required session-proof
+  presence, PostgreSQL `enterprise_sessions.token_hash` authority, token
+  payload/audience/tenant matching, RBAC checks, and PostgreSQL tenant+actor
+  route quota enforcement before policy violation locks, launch policy reads,
+  organization-unit/work-order reads, snapshot hydration, operational records,
+  or audit SQL. A new negative behavior test proves exhausted quota on `POST
+  /api/enterprise/compliance/violations/work-orders` returns `429
+  worker_rate_limit_exceeded`, rolls back, opens no snapshot response client,
+  skips `COMMIT`, and never reaches organization-unit, policy-violation,
+  launch-work-order, operational-record, or audit SQL. The Cloudflare API
+  Worker verifier now extracts the selected policy violation helper bodies and
+  fails if the shared auth/quota helper is missing. Verification before ledger
+  logging: focused policy violation work-order tests passed 4/4; full
+  `cloudflare/api-worker.test.ts` passed 901/901; `npm run
+  verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL command
+  and no Cloudflare remote resource was touched. Order 6 remains open for
+  remaining non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export, non-approval/session-policy-exception,
+  non-incident, non-policy-violation non-AI Worker write and other route classes
+  plus live Clerk issuer/JWKS/audience, session-exchange, and PostgreSQL
+  `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker incident write route quota coverage docs update
   in `e2df43e`. The execution backlog and current-state audit now record
   `94cc8d1` as the generalized incident create/update helper slice: incident

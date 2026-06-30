@@ -9,6 +9,26 @@ Recent completed slice:
 
 - Current Order 6 slice
   - Generalized the Worker app-level PostgreSQL quota/auth helper across the
+    policy violation status/acknowledgement and remediation work-order family
+    in `9478816`: policy violation status updates, acknowledgements, and policy
+    violation work-order creation now share `authorizeWorkerSessionForRoute`
+    after PostgreSQL tenant RLS setup and before policy violation locks, launch
+    policy reads, organization-unit/work-order reads, snapshot hydration,
+    operational records, or audit SQL.
+  - Added a policy-violation work-order negative test for
+    `POST /api/enterprise/compliance/violations/work-orders` proving exhausted
+    PostgreSQL route quota returns `429 worker_rate_limit_exceeded`, rolls back,
+    opens no snapshot response client, skips `COMMIT`, and never reaches
+    organization-unit, policy-violation, launch-work-order,
+    `enterprise_operational_records`, or `enterprise_audit_log` SQL. The
+    Cloudflare API Worker verifier now extracts the selected policy violation
+    helper bodies and fails unless each calls the shared route
+    authorization/quota helper.
+  - Verified with focused policy violation work-order tests 4/4, full
+    `cloudflare/api-worker.test.ts` 901/901,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across the
     incident create/update write family in `94cc8d1`: incident creation and
     incident update now share `authorizeWorkerSessionForRoute` after PostgreSQL
     tenant RLS setup and before owner lookup, notification/work-order/incident
@@ -192,8 +212,8 @@ Recent completed slice:
   - Order 6 remains in progress: the same auth-negative/quota proof must still
     be covered across the remaining non-template, non-assignment,
     non-identity/access, non-data-governance/report-export,
-    non-approval/session-policy-exception, non-incident non-AI Worker write and
-    other route classes, then backed by live Clerk
+    non-approval/session-policy-exception, non-incident, non-policy-violation
+    non-AI Worker write and other route classes, then backed by live Clerk
     issuer/JWKS/audience/session exchange plus PostgreSQL `enterprise_sessions`
     authority evidence.
 
