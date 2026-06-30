@@ -14297,3 +14297,15 @@ context compaction.
   external auth provider path after the subscription confirmation, with live
   issuer/JWKS/audience/secret/session-exchange evidence still required before
   production auth closure.
+
+- 2026-06-30: Logged the Reports UI behavior evidence docs update in
+  `b139c4b`. The five-agent current-state audit, execution backlog, hardening
+  ledger, and delivery baseline now mark Reports UI as behavior-backed at the
+  runtime export action, renewal evidence export, POST endpoint hydration,
+  proof-text, and screenshot evidence level. The update also narrows the
+  remaining local-safe UI source-fragment cursor to contracts outside Access
+  Control, Security Settings, Roster Management, Assignment Management, Data
+  Governance, and Reports, while keeping provider PITR, protected
+  Cloudflare/live-edge evidence, Worker/Express production retirement, Worker
+  auth-negative/rate-limit proof, Clerk live issuer/JWKS/session-exchange
+  evidence, and frontend/mobile runtime/store evidence as launch-order gates.
