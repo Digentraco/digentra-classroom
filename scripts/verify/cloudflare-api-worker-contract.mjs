@@ -2080,12 +2080,20 @@ function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
     "./api-worker/snapshotReadModel",
     "enterpriseSnapshotFromCoreAuthority",
     "readEnterpriseSnapshotCoreAuthorityFromPostgres",
-    "const snapshot = enterpriseSnapshotFromCoreAuthority(snapshotAuthority)",
+    "readEnterpriseSnapshotForWorkerResponse",
+    "const snapshot = await readEnterpriseSnapshotForWorkerResponse",
+    "afterSessionAuthorized(authorized)",
+    "enforceWorkerAppRateLimit",
+    "workerAppRateLimitCounterSql",
+    "worker_rate_limit_exceeded",
+    "WORKER_APP_RATE_LIMIT_STORE must be postgres in production.",
     "createAuthorizationError",
     "sessionTokenHash: workerSessionTokenHash",
     "tenantExternalKeyToUuid: workerLegacyIdToUuid"
   ];
   const requiredSnapshotFragments = [
+    "afterSessionAuthorized?",
+    "await input.dependencies.afterSessionAuthorized?.(",
     "export function enterpriseSnapshotFromCoreAuthority",
     "export const snapshotTenantCoreReadModelSql",
     "export const snapshotOrganizationUnitsCoreReadModelSql",

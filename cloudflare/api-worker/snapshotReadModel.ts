@@ -223,6 +223,16 @@ export type SnapshotReadModelDependencies<
     payload: TSessionPayload | undefined;
     tenantExternalKey: string;
   }): void;
+  afterSessionAuthorized?(input: {
+    authority: TSessionAuthority;
+    client: SnapshotPostgresClientLike;
+    payload: TSessionPayload | undefined;
+    request: Request;
+    sessionProof: string;
+    sessionTokenHash: string;
+    tenantExternalKey: string;
+    tenantUuid: string;
+  }): Promise<void>;
   createAuthorizationError(status: SnapshotReadModelAuthorizationStatus, code: string): Error;
   createPostgresClient(connectionString: string): SnapshotPostgresClientLike;
   errorType(error: unknown): string;
@@ -9108,6 +9118,16 @@ export async function readEnterpriseSnapshotCoreAuthorityFromPostgres<
       client,
       permission: "enterprise.read",
       roles: authority.roles,
+      tenantUuid
+    });
+    await input.dependencies.afterSessionAuthorized?.({
+      authority,
+      client,
+      payload: sessionPayload,
+      request: input.request,
+      sessionProof,
+      sessionTokenHash,
+      tenantExternalKey: input.tenantExternalKey,
       tenantUuid
     });
     const tenantResult = await client.query(snapshotTenantCoreReadModelSql, [tenantUuid]);

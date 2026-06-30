@@ -161,6 +161,10 @@ const env = {
     connectionString: "postgres://hyperdrive.internal/digentra_classroom"
   },
   REQUIRE_HYPERDRIVE: "true",
+  WORKER_APP_RATE_LIMIT_MAX: "120",
+  WORKER_APP_RATE_LIMIT_REQUIRED: "false",
+  WORKER_APP_RATE_LIMIT_STORE: "postgres",
+  WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000",
   WORKER_GENERATE_RESOURCE_TEXT_MODEL: "gemini-3.5-flash",
   WORKER_GENERATE_RESOURCE_TEXT_PROVIDER: "google",
   WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS: "300"
@@ -6251,6 +6255,8 @@ function fakePostgresClient(input: {
   usageReportPolicyViolationCountRows?: QueryResultRow[];
   usageReportPolicyViolationRows?: QueryResultRow[];
   usageReportRecentAuditRows?: QueryResultRow[];
+  failWorkerAppRateLimitCounter?: boolean;
+  workerAppRateLimitRows?: QueryResultRow[];
   workerDatabaseReadinessRows?: QueryResultRow[];
 } = {}) {
   const calls: RecordedQuery[] = [];
@@ -6283,6 +6289,19 @@ function fakePostgresClient(input: {
       if (text.includes("SELECT 1::int AS ok")) {
         return {
           rows: input.workerDatabaseReadinessRows ?? [{ ok: 1 }]
+        };
+      }
+
+      if (
+        input.failWorkerAppRateLimitCounter &&
+        text.includes("INSERT INTO enterprise_rate_limit_counters")
+      ) {
+        throw new Error("simulated Worker app rate-limit counter failure");
+      }
+
+      if (text.includes("INSERT INTO enterprise_rate_limit_counters")) {
+        return {
+          rows: input.workerAppRateLimitRows ?? [{ requestCount: 1, resetAt: values?.[5] }]
         };
       }
 
@@ -19596,6 +19615,74 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects cross-tenant Worker snapshot session proofs before snapshot hydration", async () => {
+    const sessionProof = createWorkerSessionProof({
+      tenantId: "tenant_other"
+    });
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(sql.some((entry) => entry.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_tenants tenants"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("rejects expired Worker snapshot session proofs before snapshot hydration", async () => {
+    const sessionProof = createWorkerSessionProof({
+      expiresAt: "2026-06-24T09:00:00.000Z"
+    });
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T09:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(401);
+    expect(body).toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(sql.some((entry) => entry.includes("FROM enterprise_tenants tenants"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
   it("requires enterprise.read permission before enterprise snapshot hydration can proceed", async () => {
     const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
@@ -19628,6 +19715,103 @@ describe("Cloudflare API Worker", () => {
           call.values?.[2] === "enterprise.read"
       )
     ).toBe(true);
+  });
+
+  it("rate-limits Worker snapshot hydration with PostgreSQL tenant actor route counters", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      workerAppRateLimitRows: [
+        {
+          requestCount: 2,
+          resetAt: new Date("2026-06-25T09:01:00.000Z")
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T09:00:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Request-Id": "req_worker_snapshot_rate_limit",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const rateLimitCall = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(429);
+    expect(body).toEqual({
+      error: "worker_rate_limit_exceeded",
+      success: false
+    });
+    expect(rateLimitCall?.values?.slice(1, 9)).toEqual([
+      "tenant:tenant_northview:actor:user_admin:route:enterprise-api",
+      "tenant_northview",
+      "user_admin",
+      new Date("2026-06-25T09:00:00.000Z"),
+      new Date("2026-06-25T09:01:00.000Z"),
+      1,
+      60000,
+      "req_worker_snapshot_rate_limit"
+    ]);
+    expect(rateLimitCall?.values?.[0]).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_tenants tenants"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
+  it("fails Worker snapshot hydration closed when the PostgreSQL rate-limit counter is unavailable", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failWorkerAppRateLimitCounter: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T09:00:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/snapshot", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      snapshotPreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_snapshot_read_model_unavailable",
+      success: false
+    });
+    expect(sql.some((entry) => entry.includes("INSERT INTO enterprise_rate_limit_counters"))).toBe(true);
+    expect(sql.some((entry) => entry.includes("FROM enterprise_tenants tenants"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
   });
 
   it("returns the enterprise snapshot from the PostgreSQL hydrator without leaking internal authority", async () => {

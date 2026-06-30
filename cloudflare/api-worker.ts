@@ -216,6 +216,10 @@ type ApiWorkerBindings = {
   REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM?: string;
   REQUIRE_HYPERDRIVE?: string;
   WORKER_AI_OUTBOX_DISPATCH_QUEUE_RETRY_DELAY_SECONDS?: string;
+  WORKER_APP_RATE_LIMIT_MAX?: string;
+  WORKER_APP_RATE_LIMIT_REQUIRED?: string;
+  WORKER_APP_RATE_LIMIT_STORE?: string;
+  WORKER_APP_RATE_LIMIT_WINDOW_MS?: string;
   WORKER_GENERATE_RESOURCE_TEXT_MODEL?: string;
   WORKER_GENERATE_RESOURCE_TEXT_PROVIDER?: string;
 };
@@ -364,6 +368,9 @@ type ApiWorkerConfig = {
   idpDirectorySyncJobWriteModelEnabled: boolean;
   idpDirectorySyncWriteModelEnabled: boolean;
   sessionTokenAudience: string;
+  workerAppRateLimitMax: number;
+  workerAppRateLimitStore: "disabled" | "postgres";
+  workerAppRateLimitWindowMs: number;
   idpDirectoryReadinessReadModelEnabled: boolean;
   invitationAcceptWriteModelEnabled: boolean;
   invitationRevokeWriteModelEnabled: boolean;
@@ -7326,6 +7333,57 @@ WHERE sessions.tenant_id = $1
 GROUP BY sessions.id, users.id, user_org.id
 LIMIT 1
 `;
+const workerAppRateLimitCounterSql = `
+INSERT INTO enterprise_rate_limit_counters (
+  scope_key_hash,
+  scope_key_preview,
+  route_class,
+  identity_kind,
+  tenant_ref,
+  actor_ref,
+  window_start_at,
+  reset_at,
+  limit_value,
+  window_ms,
+  request_count,
+  blocked_count,
+  last_request_id,
+  first_seen_at,
+  last_seen_at,
+  last_blocked_at
+)
+VALUES (
+  $1, $2, 'enterprise-api', 'signed-session', $3, $4, $5, $6, $7, $8,
+  1,
+  CASE WHEN 1 > $7 THEN 1 ELSE 0 END,
+  $9,
+  to_timestamp($10 / 1000.0),
+  to_timestamp($10 / 1000.0),
+  CASE WHEN 1 > $7 THEN to_timestamp($10 / 1000.0) ELSE NULL END
+)
+ON CONFLICT (scope_key_hash, window_start_at)
+DO UPDATE SET
+  request_count = enterprise_rate_limit_counters.request_count + 1,
+  blocked_count = enterprise_rate_limit_counters.blocked_count +
+    CASE
+      WHEN enterprise_rate_limit_counters.request_count + 1 > EXCLUDED.limit_value
+      THEN 1
+      ELSE 0
+    END,
+  last_blocked_at =
+    CASE
+      WHEN enterprise_rate_limit_counters.request_count + 1 > EXCLUDED.limit_value
+      THEN EXCLUDED.last_seen_at
+      ELSE enterprise_rate_limit_counters.last_blocked_at
+    END,
+  last_request_id = EXCLUDED.last_request_id,
+  last_seen_at = EXCLUDED.last_seen_at,
+  limit_value = EXCLUDED.limit_value,
+  reset_at = EXCLUDED.reset_at,
+  updated_at = now(),
+  window_ms = EXCLUDED.window_ms
+RETURNING request_count AS "requestCount", reset_at AS "resetAt"
+`;
 const workerRolePermissionSql = `
 SELECT EXISTS (
   SELECT 1
@@ -9930,10 +9988,12 @@ const defaultCorsHeaders = [
   "X-Digentra-Session-Token",
   "X-Digentra-Tenant-Id"
 ];
+const workerRateLimitRequestIdPattern = /^[A-Za-z0-9._:-]{1,120}$/;
+const workerRateLimitIdentityRefPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
 
 class WorkerAuthorizationError extends Error {
   constructor(
-    public readonly status: 400 | 401 | 403 | 404 | 409 | 503,
+    public readonly status: 400 | 401 | 403 | 404 | 409 | 429 | 503,
     public readonly code: string
   ) {
     super(code);
@@ -10030,6 +10090,36 @@ function sessionTokenAudienceFor(env: ApiWorkerBindings, isProduction: boolean):
   }
 
   return audience;
+}
+
+function workerAppRateLimitStoreFor(
+  env: ApiWorkerBindings,
+  isProduction: boolean
+): ApiWorkerConfig["workerAppRateLimitStore"] {
+  const store = env.WORKER_APP_RATE_LIMIT_STORE?.trim().toLowerCase();
+  const rateLimitRequired = boolEnabled(env.WORKER_APP_RATE_LIMIT_REQUIRED, false);
+
+  if (!isProduction && !rateLimitRequired) {
+    return "disabled";
+  }
+
+  if (!store) {
+    if (isProduction || rateLimitRequired) {
+      throw new Error("WORKER_APP_RATE_LIMIT_STORE is required for production API Workers.");
+    }
+
+    return "disabled";
+  }
+
+  if (store !== "disabled" && store !== "postgres") {
+    throw new Error("WORKER_APP_RATE_LIMIT_STORE must be disabled or postgres.");
+  }
+
+  if (isProduction && store !== "postgres") {
+    throw new Error("WORKER_APP_RATE_LIMIT_STORE must be postgres in production.");
+  }
+
+  return store;
 }
 
 function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
@@ -10488,6 +10578,21 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
       false
     ),
     sessionTokenAudience: sessionTokenAudienceFor(env, isProduction),
+    workerAppRateLimitMax: boundedIntegerEnv(
+      env,
+      "WORKER_APP_RATE_LIMIT_MAX",
+      120,
+      1,
+      10_000
+    ),
+    workerAppRateLimitStore: workerAppRateLimitStoreFor(env, isProduction),
+    workerAppRateLimitWindowMs: boundedIntegerEnv(
+      env,
+      "WORKER_APP_RATE_LIMIT_WINDOW_MS",
+      60_000,
+      1_000,
+      86_400_000
+    ),
     idpDirectoryHardeningWriteModelEnabled: boolEnabled(
       env.ENABLE_WORKER_IDP_DIRECTORY_HARDENING_WRITE_MODEL,
       false
@@ -22617,6 +22722,62 @@ async function readWorkerSessionAuthority(input: {
   }
 
   return authority;
+}
+
+function safeWorkerRateLimitRef(value: string | undefined): string {
+  const trimmed = value?.trim();
+
+  return trimmed && workerRateLimitIdentityRefPattern.test(trimmed) ? trimmed : "unscoped";
+}
+
+function safeWorkerRateLimitRequestId(value: string | undefined): string | null {
+  const trimmed = value?.trim();
+
+  return trimmed && workerRateLimitRequestIdPattern.test(trimmed) ? trimmed : null;
+}
+
+async function enforceWorkerAppRateLimit(input: {
+  authority: WorkerSessionAuthority;
+  client: PostgresClientLike;
+  config: ApiWorkerConfig;
+  now: Date;
+  request: Request;
+  tenantExternalKey: string;
+}) {
+  if (input.config.workerAppRateLimitStore === "disabled") {
+    return;
+  }
+
+  const nowMs = input.now.getTime();
+  const windowStartMs =
+    Math.floor(nowMs / input.config.workerAppRateLimitWindowMs) *
+    input.config.workerAppRateLimitWindowMs;
+  const resetAt = new Date(windowStartMs + input.config.workerAppRateLimitWindowMs);
+  const tenantRef = safeWorkerRateLimitRef(input.tenantExternalKey);
+  const actorRef = safeWorkerRateLimitRef(input.authority.userExternalKey);
+  const scopeKeyPreview = `tenant:${tenantRef}:actor:${actorRef}:route:enterprise-api`;
+  const scopeKeyHash = `sha256:${await sha256Hex(scopeKeyPreview)}`;
+  const result = await input.client.query(workerAppRateLimitCounterSql, [
+    scopeKeyHash,
+    scopeKeyPreview,
+    tenantRef,
+    actorRef,
+    new Date(windowStartMs),
+    resetAt,
+    input.config.workerAppRateLimitMax,
+    input.config.workerAppRateLimitWindowMs,
+    safeWorkerRateLimitRequestId(input.request.headers.get("X-Digentra-Request-Id") ?? undefined),
+    nowMs
+  ]);
+  const requestCount = Number(result.rows[0]?.requestCount ?? 0);
+
+  if (!Number.isFinite(requestCount)) {
+    throw new WorkerAuthorizationError(503, "worker_rate_limit_unavailable");
+  }
+
+  if (requestCount > input.config.workerAppRateLimitMax) {
+    throw new WorkerAuthorizationError(429, "worker_rate_limit_exceeded");
+  }
 }
 
 async function assertWorkerPermission(input: {
@@ -70581,6 +70742,7 @@ async function handleAiOutboxDispatchQueueBatch(input: {
 
 async function readEnterpriseSnapshotForWorkerResponse(input: {
   audience: string;
+  config: ApiWorkerConfig;
   connectionString: string;
   dependencies: ApiWorkerDependencies;
   request: Request;
@@ -70592,6 +70754,16 @@ async function readEnterpriseSnapshotForWorkerResponse(input: {
     dependencies: {
       assertPermission: assertWorkerPermission,
       assertTokenMatchesSessionAuthority,
+      afterSessionAuthorized(authorized) {
+        return enforceWorkerAppRateLimit({
+          authority: authorized.authority,
+          client: authorized.client,
+          config: input.config,
+          now: input.dependencies.now?.() ?? new Date(),
+          request: authorized.request,
+          tenantExternalKey: authorized.tenantExternalKey
+        });
+      },
       createAuthorizationError(
         status: 400 | 401 | 403 | 404 | 409 | 503,
         code: string
@@ -70973,34 +71145,14 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
 
     try {
-      const snapshotAuthority = await readEnterpriseSnapshotCoreAuthorityFromPostgres({
+      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        dependencies: {
-          assertPermission: assertWorkerPermission,
-          assertTokenMatchesSessionAuthority,
-          createAuthorizationError(
-            status: 400 | 401 | 403 | 404 | 409 | 503,
-            code: string
-          ) {
-            return new WorkerAuthorizationError(status, code);
-          },
-          createPostgresClient: dependencies.createPostgresClient,
-          errorType: safeErrorType,
-          logError(entry) {
-            console.error(JSON.stringify(entry));
-          },
-          readSessionAuthority: readWorkerSessionAuthority,
-          requestSessionProof,
-          serviceName,
-          sessionTokenHash: workerSessionTokenHash,
-          sessionTokenPayload: workerSessionTokenPayload,
-          tenantExternalKeyToUuid: workerLegacyIdToUuid
-        },
+        dependencies,
         request: c.req.raw,
         tenantExternalKey
       });
-      const snapshot = enterpriseSnapshotFromCoreAuthority(snapshotAuthority);
 
       return c.json({
         snapshot,
@@ -71554,6 +71706,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -71658,6 +71811,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -71762,6 +71916,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -71866,6 +72021,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -71970,6 +72126,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -72079,6 +72236,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
 
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -72376,6 +72534,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -74171,6 +74330,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -74279,6 +74439,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
 
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -74386,6 +74547,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -74600,6 +74762,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -74707,6 +74870,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -75932,6 +76096,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -76525,6 +76690,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -76744,6 +76910,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
 
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: requestWithEnterpriseSessionProof(c.req.raw, auth.sessionToken),
@@ -76864,6 +77031,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
 
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: requestWithEnterpriseSessionProof(c.req.raw, accepted.sessionToken),
@@ -78038,6 +78206,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -78437,6 +78606,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -78544,6 +78714,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -78750,6 +78921,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -78859,6 +79031,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -78965,6 +79138,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
@@ -80373,6 +80547,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const snapshot = await readEnterpriseSnapshotForWorkerResponse({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         dependencies,
         request: c.req.raw,
