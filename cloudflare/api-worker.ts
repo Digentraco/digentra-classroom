@@ -40828,6 +40828,7 @@ async function appendWorkerAuditLogEntry(input: {
 
 async function revokeEnterpriseSessionInPostgres(input: {
   audience: string;
+  config: ApiWorkerConfig;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
   now: Date;
@@ -40836,15 +40837,8 @@ async function revokeEnterpriseSessionInPostgres(input: {
   sessionId: string;
   tenantExternalKey: string;
 }): Promise<EnterpriseSession> {
-  const sessionProof = requestSessionProof(input.request);
-
-  if (!sessionProof) {
-    throw new WorkerAuthorizationError(401, "enterprise_session_required");
-  }
-
+  const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
-  const sessionPayload = workerSessionTokenPayload(sessionProof);
   const client = input.createPostgresClient(input.connectionString);
   let inTransaction = false;
 
@@ -40853,22 +40847,15 @@ async function revokeEnterpriseSessionInPostgres(input: {
     await client.query("BEGIN");
     inTransaction = true;
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await readWorkerSessionAuthority({
-      client,
-      sessionTokenHash,
-      tenantUuid
-    });
-
-    assertTokenMatchesSessionAuthority({
+    const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
-      authority,
-      payload: sessionPayload,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    await assertWorkerPermission({
       client,
+      config: input.config,
+      now: input.now,
       permission: "security.manage",
-      roles: authority.roles,
+      request: input.request,
+      sessionProof,
+      tenantExternalKey: input.tenantExternalKey,
       tenantUuid
     });
 
@@ -74351,6 +74338,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     try {
       const session = await revokeEnterpriseSessionInPostgres({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: dependencies.createPostgresClient,
         now: dependencies.now?.() ?? new Date(),

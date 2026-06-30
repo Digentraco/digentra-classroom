@@ -2469,6 +2469,9 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "createApprovalSubmissionInPostgres",
     "updateApprovalStatusInPostgres"
   ];
+  const enterpriseSessionLifecycleWriteRateLimitedFunctions = [
+    "revokeEnterpriseSessionInPostgres"
+  ];
   const enterpriseIncidentWriteRateLimitedFunctions = [
     "createEnterpriseIncidentInPostgres",
     "updateEnterpriseIncidentInPostgres"
@@ -2517,6 +2520,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "createReportExportInPostgres",
     "hardenDataGovernanceReadinessInPostgres",
     "createSessionPolicyExceptionApprovalInPostgres",
+    "revokeEnterpriseSessionInPostgres",
     "createApprovalSubmissionInPostgres",
     "updateApprovalStatusInPostgres",
     "createEnterpriseIncidentInPostgres",
@@ -2551,6 +2555,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "rate-limits Worker invitation creation before staff, role, invitation, or audit writes",
     "rate-limits Worker data export creation before scope, export, or audit writes",
     "rate-limits Worker approval submissions before policy, review, or audit writes",
+    "rate-limits Worker session revocation before session row locks, updates, or audit writes",
     "rate-limits Worker incident creates before owner, operational, work-order, or audit writes",
     "rate-limits Worker policy violation work-order creation before policy, work-order, snapshot, or audit writes",
     "rate-limits Worker launch work-order updates before work-order, owner, operational, or audit writes",
@@ -2565,6 +2570,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "req_worker_invitation_create_rate_limit",
     "req_worker_data_export_rate_limit",
     "req_worker_approval_submission_rate_limit",
+    "req_worker_session_revoke_rate_limit",
     "req_worker_incident_create_rate_limit",
     "req_worker_policy_violation_work_order_rate_limit",
     "req_worker_launch_work_order_update_rate_limit",
@@ -2595,6 +2601,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     ...enterpriseIdentityAccessWriteRateLimitedFunctions,
     ...enterpriseDataGovernanceWriteRateLimitedFunctions,
     ...enterpriseApprovalWriteRateLimitedFunctions,
+    ...enterpriseSessionLifecycleWriteRateLimitedFunctions,
     ...enterpriseIncidentWriteRateLimitedFunctions,
     ...enterprisePolicyViolationWriteRateLimitedFunctions,
     ...enterpriseLaunchWorkOrderWriteRateLimitedFunctions,
@@ -2635,6 +2642,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "POST /api/enterprise/invitations",
       "POST /api/enterprise/data-governance/exports",
       "POST /api/enterprise/approvals",
+      "POST /api/enterprise/sessions/:id/revoke",
       "POST /api/enterprise/incidents",
       "POST /api/enterprise/compliance/violations/work-orders",
       "PATCH /api/enterprise/launch-work-orders/:id",
@@ -2647,6 +2655,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "Enterprise invitation, roster identity, access review, user lifecycle, and role permission write helpers",
       "Enterprise data export, report export, retention, subject request, and data-governance hardening write helpers",
       "Enterprise approval submission/status and session policy exception approval/status write helpers",
+      "Enterprise session lifecycle revoke write helpers",
       "Enterprise incident create/update write helpers",
       "Enterprise policy violation status, acknowledgement, and work-order write helpers",
       "Enterprise launch work-order update, SLA review, and SLA monitor write helpers",
