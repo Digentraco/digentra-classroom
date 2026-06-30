@@ -32,6 +32,25 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker risk remediation route quota coverage docs
+  update in `8c0a99e`. The execution backlog, current-state audit, hardening
+  ledger, and security baseline now record `eff662a` as the generalized risk
+  remediation plan auth/quota helper slice, including the 5/5 focused risk
+  remediation test run, 914/914 full Worker unit run,
+  `verify:cloudflare-api-worker` 8/8, `typecheck`, `lint`, and `git diff
+  --check` evidence. This ledger-only follow-up exists so `npm run
+  verify:enterprise-continuity-ledger` can recover the docs commit after
+  context compaction while preserving the remaining Order 6 scope:
+  non-risk-remediation, non-curriculum-standard, non-template, non-assignment,
+  non-identity/access, non-data-governance/report-export,
+  non-approval/session-policy-exception, non-incident, non-policy-violation,
+  non-launch-work-order, non-launch-approval-operations,
+  non-roster-operations, non-idp-directory, non-session-lifecycle,
+  non-tenant-customer-compliance, non-readiness-hardening, non-sso-security,
+  non-tenant-admin-settings, non-security-hardening non-AI Worker write and
+  other route classes plus live Clerk issuer/JWKS/audience/session exchange and
+  PostgreSQL `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across the risk
   remediation plan write helper. Commit `eff662a` moves
   `createRiskRemediationPlanInPostgres` to `authorizeWorkerSessionForRoute`,
