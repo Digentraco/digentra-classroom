@@ -231,20 +231,24 @@ Completed in the current pass:
   `cloudflare/api-worker/aiOutboxQueue.test.ts` before reporting success. The
   latest verifier run recorded 2/2 test files and 892/892 tests passing in
   `work/cloudflare-api-worker-vitest-report.json`.
+- `scripts/verify/cloudflare-deployment-contract.mjs` now runs
+  `cloudflare/edge-router.test.ts` and `npm run smoke:cloudflare-edge-preview`
+  before reporting success. The latest verifier run recorded 1/1 edge-router
+  test files with 6/6 tests and 5/5 edge-preview smoke checks in
+  `work/cloudflare-deployment-behavior-report.json`.
 
 Remaining highest-risk conversions:
 
-1. `scripts/verify/cloudflare-deployment-contract.mjs`
-2. `scripts/verify/enterprise-route-auth-coverage.mjs`
-3. `scripts/verify/enterprise-observability-privacy-contract.mjs`
-4. UI verifier source fragments after the runtime/security verifiers above.
+1. `scripts/verify/enterprise-route-auth-coverage.mjs`
+2. `scripts/verify/enterprise-observability-privacy-contract.mjs`
+3. UI verifier source fragments after the runtime/security verifiers above.
 
 Priority actions:
 
-1. Convert Cloudflare deployment contract to consume actual edge preview,
-   dry-run, protected, and live reports.
-2. Replace route-auth source coverage with Supertest/Worker denial evidence,
+1. Replace route-auth source coverage with Supertest/Worker denial evidence,
    keeping the analyzer as inventory only.
+2. Convert observability/privacy source checks to runtime log/response
+   redaction evidence.
 
 ## Current Implementation Order
 

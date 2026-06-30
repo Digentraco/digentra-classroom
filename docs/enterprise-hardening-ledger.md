@@ -14059,3 +14059,16 @@ context compaction.
   before ledger logging: focused Worker suite passed 2/2 files and 892/892
   tests, and `npm run verify:cloudflare-api-worker` passed 7/7 checks. No local
   or remote PostgreSQL database and no Cloudflare remote resource was touched.
+
+- 2026-06-30: Promoted the Cloudflare deployment verifier to behavior-backed
+  local edge evidence. `verify:cloudflare-deployment` now runs
+  `cloudflare/edge-router.test.ts` and
+  `npm run smoke:cloudflare-edge-preview`, records
+  `work/cloudflare-deployment-behavior-report.json`, parses both behavior
+  summaries, and fails unless edge-router behavior passes 6/6 and edge-preview
+  smoke passes 5/5. The old edge-preview smoke source-fragment gate was removed
+  from the verifier path. Verification before ledger logging:
+  `cloudflare/edge-router.test.ts` passed 6/6,
+  `npm run smoke:cloudflare-edge-preview` passed 5/5, and
+  `npm run verify:cloudflare-deployment` passed 7/7. No local or remote
+  PostgreSQL database and no Cloudflare remote resource was touched.

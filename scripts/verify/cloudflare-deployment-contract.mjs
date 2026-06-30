@@ -1,9 +1,15 @@
+import { spawn } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { validateCloudflareProtectedDeploymentWorkflow } from "./cloudflare-protected-deployment-contract.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "cloudflare-deployment-contract-report.json");
+const behaviorReportPath = path.join(
+  rootDir,
+  "work",
+  "cloudflare-deployment-behavior-report.json"
+);
 const wranglerConfigPath = path.join(rootDir, "wrangler.jsonc");
 const edgeRouterPath = path.join(rootDir, "cloudflare", "edge-router.ts");
 const cloudflareSecurityPolicyPath = path.join(
@@ -22,6 +28,12 @@ const edgePreviewSmokePath = path.join(
   "smoke",
   "cloudflare-edge-preview-smoke.ts"
 );
+const edgePreviewSmokeReportPath = path.join(
+  rootDir,
+  "work",
+  "cloudflare-edge-preview-smoke-report.json"
+);
+const edgeRouterBehaviorTestCommandPath = path.join("cloudflare", "edge-router.test.ts");
 
 const forbiddenSecretKeys = [
   "DATABASE_URL",
@@ -474,26 +486,173 @@ function checkCloudflarePolicyDoc(policyDocSource) {
   });
 }
 
-function checkEdgePreviewSmoke(smokeSource) {
-  const requiredFragments = [
-    "cloudflare-edge-preview-smoke-report.json",
-    "host_not_allowed",
-    "tenant_header_required",
-    "X-Digentra-Edge-Deployment",
-    "X-Digentra-Edge-Release-Channel",
-    "X-Digentra-Edge-Security-Policy",
-    "api-origin.digentra.example"
-  ];
-  const missingFragments = requiredFragments.filter((fragment) => !smokeSource.includes(fragment));
+function truncateOutput(value, maxLength = 8000) {
+  if (typeof value !== "string") {
+    return "";
+  }
 
-  if (missingFragments.length) {
-    return failed("cloudflare-edge-preview-smoke-source", {
-      missingFragments
+  if (value.length <= maxLength) {
+    return value;
+  }
+
+  const headLength = Math.floor(maxLength * 0.45);
+  const tailLength = maxLength - headLength;
+
+  return `${value.slice(0, headLength)}...<truncated>...\n${value.slice(-tailLength)}`;
+}
+
+function extractVitestDotSummary(stdout) {
+  const testFilesMatch = stdout.match(/Test Files\s+(\d+)\s+passed\s+\((\d+)\)/);
+  const testsMatch = stdout.match(/Tests\s+(\d+)\s+passed\s+\((\d+)\)/);
+
+  return {
+    testFilesPassed: testFilesMatch ? Number(testFilesMatch[1]) : 0,
+    testFilesTotal: testFilesMatch ? Number(testFilesMatch[2]) : 0,
+    testsPassed: testsMatch ? Number(testsMatch[1]) : 0,
+    testsTotal: testsMatch ? Number(testsMatch[2]) : 0
+  };
+}
+
+function parseLastJsonObject(value) {
+  const start = value.indexOf("{");
+  const end = value.lastIndexOf("}");
+
+  if (start < 0 || end <= start) {
+    return undefined;
+  }
+
+  try {
+    return JSON.parse(value.slice(start, end + 1));
+  } catch {
+    return undefined;
+  }
+}
+
+async function runChildCommand(command, args) {
+  return new Promise((resolve) => {
+    const child = spawn(command, args, {
+      cwd: rootDir,
+      env: process.env,
+      stdio: ["ignore", "pipe", "pipe"]
+    });
+    let stdout = "";
+    let stderr = "";
+
+    child.stdout.on("data", (chunk) => {
+      stdout += chunk.toString();
+    });
+    child.stderr.on("data", (chunk) => {
+      stderr += chunk.toString();
+    });
+    child.on("close", (exitCode, signal) => {
+      resolve({
+        command: [command, ...args].join(" "),
+        exitCode,
+        signal,
+        stderr,
+        stdout
+      });
+    });
+    child.on("error", (error) => {
+      resolve({
+        command: [command, ...args].join(" "),
+        error: error.message,
+        exitCode: 1,
+        signal: undefined,
+        stderr: "",
+        stdout: ""
+      });
+    });
+  });
+}
+
+async function readJsonReport(filePath) {
+  try {
+    return JSON.parse(await fs.readFile(filePath, "utf8"));
+  } catch {
+    return undefined;
+  }
+}
+
+async function runCloudflareDeploymentBehaviorChecks() {
+  const edgeRouterArgs = [
+    "run",
+    "test:unit",
+    "--",
+    "--run",
+    edgeRouterBehaviorTestCommandPath,
+    "--reporter=dot"
+  ];
+  const edgeRouterRun = await runChildCommand("npm", edgeRouterArgs);
+  const edgeRouterSummary = extractVitestDotSummary(edgeRouterRun.stdout);
+  const edgeRouterValid =
+    edgeRouterRun.exitCode === 0 &&
+    edgeRouterSummary.testFilesPassed === 1 &&
+    edgeRouterSummary.testFilesTotal === 1 &&
+    edgeRouterSummary.testsPassed === 6 &&
+    edgeRouterSummary.testsTotal === 6;
+  const smokeRun = await runChildCommand("npm", ["run", "smoke:cloudflare-edge-preview"]);
+  const smokeCliReport = parseLastJsonObject(smokeRun.stdout);
+  const smokeArtifact = await readJsonReport(edgePreviewSmokeReportPath);
+  const smokeSummary = smokeArtifact?.summary ?? smokeCliReport?.summary;
+  const smokeValid =
+    smokeRun.exitCode === 0 &&
+    smokeArtifact?.ok === true &&
+    smokeSummary?.passed === 5 &&
+    smokeSummary?.failed === 0 &&
+    smokeSummary?.total === 5;
+  const behaviorReport = {
+    edgePreviewSmoke: {
+      command: smokeRun.command,
+      exitCode: smokeRun.exitCode,
+      reportPath: edgePreviewSmokeReportPath,
+      scriptPath: edgePreviewSmokePath,
+      stderr: truncateOutput(smokeRun.stderr),
+      stdout: truncateOutput(smokeRun.stdout),
+      summary: smokeSummary,
+      valid: smokeValid
+    },
+    edgeRouter: {
+      command: edgeRouterRun.command,
+      exitCode: edgeRouterRun.exitCode,
+      stderr: truncateOutput(edgeRouterRun.stderr),
+      stdout: truncateOutput(edgeRouterRun.stdout),
+      summary: edgeRouterSummary,
+      testCommandPath: edgeRouterBehaviorTestCommandPath,
+      valid: edgeRouterValid
+    },
+    generatedAt: new Date().toISOString(),
+    reportPath: behaviorReportPath,
+    schema: "digentra-cloudflare-deployment-runtime-behavior-v1",
+    valid: edgeRouterValid && smokeValid
+  };
+
+  await fs.writeFile(behaviorReportPath, `${JSON.stringify(behaviorReport, null, 2)}\n`, "utf8");
+
+  return behaviorReport;
+}
+
+function checkCloudflareDeploymentBehavior(behaviorReport) {
+  if (!behaviorReport?.valid) {
+    return failed("cloudflare-deployment-behavior", {
+      edgePreviewSmoke: behaviorReport?.edgePreviewSmoke,
+      edgeRouter: behaviorReport?.edgeRouter,
+      reportPath: behaviorReport?.reportPath
     });
   }
 
-  return passed("cloudflare-edge-preview-smoke-source", {
-    report: "work/cloudflare-edge-preview-smoke-report.json"
+  return passed("cloudflare-deployment-behavior", {
+    edgePreviewSmoke: {
+      command: behaviorReport.edgePreviewSmoke.command,
+      reportPath: behaviorReport.edgePreviewSmoke.reportPath,
+      summary: behaviorReport.edgePreviewSmoke.summary
+    },
+    edgeRouter: {
+      command: behaviorReport.edgeRouter.command,
+      summary: behaviorReport.edgeRouter.summary,
+      testCommandPath: behaviorReport.edgeRouter.testCommandPath
+    },
+    reportPath: behaviorReport.reportPath
   });
 }
 
@@ -508,8 +667,7 @@ async function main() {
     cloudflarePolicyDocSource,
     packageJsonSource,
     workflowSource,
-    readinessSource,
-    edgePreviewSmokeSource
+    readinessSource
   ] = await Promise.all([
     fs.readFile(wranglerConfigPath, "utf8"),
     fs.readFile(edgeRouterPath, "utf8"),
@@ -518,18 +676,18 @@ async function main() {
     fs.readFile(cloudflarePolicyDocPath, "utf8"),
     fs.readFile(packageJsonPath, "utf8"),
     fs.readFile(workflowPath, "utf8"),
-    fs.readFile(readinessPath, "utf8"),
-    fs.readFile(edgePreviewSmokePath, "utf8")
+    fs.readFile(readinessPath, "utf8")
   ]);
   const wranglerConfig = JSON.parse(stripJsonComments(wranglerConfigSource));
   const cloudflareSecurityPolicy = JSON.parse(cloudflareSecurityPolicySource);
   const packageJson = JSON.parse(packageJsonSource);
+  const behaviorReport = await runCloudflareDeploymentBehaviorChecks();
   const checks = [
     checkCloudflareSecurityPolicy(cloudflareSecurityPolicy),
     checkWranglerConfig(wranglerConfig, cloudflareSecurityPolicy),
     checkEdgeRouterSource(edgeRouterSource),
     checkCloudflarePolicyDoc(cloudflarePolicyDocSource),
-    checkEdgePreviewSmoke(edgePreviewSmokeSource),
+    checkCloudflareDeploymentBehavior(behaviorReport),
     checkDocsAndAutomation(packageJson, workflowSource, deploymentDocSource, readinessSource),
     (() => {
       const validation = validateCloudflareProtectedDeploymentWorkflow(workflowSource);
@@ -552,6 +710,7 @@ async function main() {
       passed: checks.length - failedChecks.length,
       total: checks.length
     },
+    behaviorReport,
     checks
   };
 
