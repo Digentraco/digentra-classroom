@@ -9,6 +9,28 @@ Recent completed slice:
 
 - Current Order 6 slice
   - Generalized the Worker app-level PostgreSQL quota/auth helper across the
+    identity and access-control write family in `65caaa4`: invitation create
+    and revoke, teacher-seat creation, classroom creation, student creation,
+    access-review create/complete/hardening, user role updates, user
+    deprovisioning, and role-permission updates now share
+    `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup and
+    before staff, role, invitation, classroom, student, access-review,
+    deprovisioning, operational, or audit SQL. SSO session creation and
+    invitation acceptance remain intentionally outside this existing-session
+    helper family because they are bootstrap/session-exchange flows.
+  - Added an invitation-creation negative test for
+    `POST /api/enterprise/invitations` proving exhausted PostgreSQL route quota
+    returns `429 worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and
+    never reaches advisory locks, `enterprise_users`,
+    `enterprise_user_roles`, `enterprise_invitations`, or
+    `enterprise_audit_log`. The Cloudflare API Worker verifier now extracts
+    the selected identity/access helper bodies and fails unless each calls the
+    shared route authorization/quota helper.
+  - Verified with focused invitation creation tests 7/7, full
+    `cloudflare/api-worker.test.ts` 897/897,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across the
     assignment write family in `1aab95b`: direct assignment creation, rubric
     upsert, delivery update, student submission, submission review, assignment
     LMS sync, LMS sync retry, and LMS readiness hardening helpers now share
@@ -114,10 +136,10 @@ Recent completed slice:
     `npm run lint`, and `git diff --check`. No local/remote PostgreSQL command
     and no Cloudflare remote resource was run for this slice.
   - Order 6 remains in progress: the same auth-negative/quota proof must still
-    be covered across the remaining non-template, non-assignment non-AI Worker
-    write and other route classes, then backed by live Clerk
-    issuer/JWKS/audience/session exchange plus PostgreSQL `enterprise_sessions`
-    authority evidence.
+    be covered across the remaining non-template, non-assignment,
+    non-identity/access non-AI Worker write and other route classes, then backed
+    by live Clerk issuer/JWKS/audience/session exchange plus PostgreSQL
+    `enterprise_sessions` authority evidence.
 
 - Current Order 12 slice
   - Converted `verify:enterprise-admin-command-center-ui` away from Admin

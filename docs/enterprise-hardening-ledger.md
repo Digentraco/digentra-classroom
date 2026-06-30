@@ -32,6 +32,35 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across the
+  identity and access-control write helper family. Commit `65caaa4` moves
+  invitation create/revoke, teacher-seat creation, classroom creation, student
+  creation, access-review create/complete/hardening, user role updates, user
+  deprovisioning, and role-permission updates to
+  `authorizeWorkerSessionForRoute`, centralizing required session-proof
+  presence, PostgreSQL `enterprise_sessions.token_hash` authority, token
+  payload/audience/tenant matching, RBAC checks, and PostgreSQL tenant+actor
+  route quota enforcement before advisory locks, staff/user-role/invitation,
+  classroom, student, access-review, deprovisioning, operational, or audit SQL.
+  Bootstrap flows that mint a new product session (`/auth/sso-session` and
+  `/auth/accept-invitation`) intentionally remain outside this existing-session
+  helper family and are tracked under the live Clerk/session-exchange evidence
+  blocker. A new negative behavior test proves exhausted quota on
+  `POST /api/enterprise/invitations` returns `429
+  worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and never reaches
+  advisory locks, `enterprise_users`, `enterprise_user_roles`,
+  `enterprise_invitations`, or `enterprise_audit_log`. The Cloudflare API
+  Worker verifier now extracts the selected identity/access helper bodies and
+  fails if the shared auth/quota helper is missing. Verification before ledger
+  logging: focused invitation creation tests passed 7/7; full
+  `cloudflare/api-worker.test.ts` passed 897/897; `npm run
+  verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL command
+  and no Cloudflare remote resource was touched. Order 6 remains open for the
+  remaining non-template, non-assignment, non-identity/access non-AI Worker
+  write and other route classes plus live Clerk issuer/JWKS/audience,
+  session-exchange, and PostgreSQL `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker assignment write route quota coverage docs
   update in `6510f16`. The execution backlog and current-state audit now
   record `1aab95b` as the generalized assignment write helper slice: direct
