@@ -7,6 +7,39 @@ status and commit the change.
 
 Recent completed slice:
 
+- `1d92ed4 fix: harden logical restore drill evidence`
+  - Fixed the live restore drill path so local `pg_restore` receives the dump
+    file as an explicit argument instead of a stdin stream that can trigger
+    `EPIPE`; Docker-based drills keep stdin streaming for container path
+    compatibility.
+  - Removed the incorrect `CREATE DATABASE ... OWNER digentra_restore` flow.
+    The restore admin now creates the disposable database, revokes public
+    access, grants `digentra_restore` only disposable DB/schema create access,
+    and grants `digentra_backup` read-only evidence access to that same
+    disposable database.
+  - Split restore evidence by role: backup-role reads prove row counts,
+    migration checksum parity, tenant sample integrity, and backup RLS policy;
+    restore-role app smoke sets `app.tenant_id` and proves tenant-context reads
+    through forced RLS.
+  - Verified against the managed DigitalOcean PostgreSQL database using the
+    encrypted manifest
+    `work/database-restore-drills/backups/digentra-classroom-2026-06-30T05-59-17-390Z.manifest.json`:
+    restore drill `work/database-restore-drills/digentra_restore_drill_mr09alk6_a9ncdyk7.manifest.json`
+    returned `ok:true`, dropped the disposable database, matched 114/114
+    migration checksums, validated 25 RLS tables, restored 28 enterprise
+    tables, passed tenant sample/app smoke, and measured RTO at 1.57 minutes
+    against the 30 minute target.
+  - Archived database operations evidence with
+    `npm run db:archive-ops-evidence`; backup id
+    `db_backup_9b3d7fb8aabab897` and restore drill id
+    `db_restore_8d98397783092cb1` were written to the operational ledger.
+  - Promotion evidence now accepts the encrypted backup and restore drill
+    artifacts, but remains fail-closed on provider recovery evidence because
+    `ENTERPRISE_DATABASE_PROVIDER_RECOVERY_EVIDENCE_JSON` is not configured and
+    the DigitalOcean API evidence available through `doctl databases backups`
+    only proves daily provider backups, not a fresh <=15 minute
+    latest-restorable-time/PITR objective. Do not fake this field.
+
 - Current working slice after `234af97`
   - Database completion now passes under the managed PostgreSQL `.env` run:
     `npm run verify:enterprise-database-completion` returned 992/992 checks
@@ -51,7 +84,7 @@ current item. The order is based on launch risk and dependency shape.
 | Order | Priority | Owner Agent | Workstream | Status | Done Criteria | Verification |
 |---:|---|---|---|---|---|---|
 | 1 | P0 | Arendt | Live managed PostgreSQL authority | Done | Fresh remote/live DB readiness evidence is current, SSL-verified, role-isolated, and not local fallback. Completion report is green under the same database authority. | `npm run db:verify:live`, `npm run verify:enterprise-database-completion` |
-| 2 | P0 | Arendt | Database backup/restore and production release evidence | In progress | Encrypted backup, restore drill, checksum parity, tenant sample integrity, app smoke, and RTO/RPO evidence are fresh and promotion-critical gates pass. | `npm run db:backup:encrypted`, `npm run db:restore-drill -- --require-encrypted-backup`, `npm run db:archive-ops-evidence`, `npm run verify:enterprise:production-release` |
+| 2 | P0 | Arendt | Database backup/restore and production release evidence | Blocked on provider PITR evidence | Encrypted backup, restore drill, checksum parity, tenant sample integrity, app smoke, and RTO/RPO evidence are fresh and promotion-critical gates pass. | `npm run db:backup:encrypted`, `npm run db:restore-drill -- --require-encrypted-backup`, `npm run db:archive-ops-evidence`, `npm run verify:enterprise:production-release` |
 | 3 | P0 | Sagan | Protected Cloudflare production deployment proof | Not started | Protected deploy evidence uses real Cloudflare Worker version/status/route data; synthetic production version ids are forbidden. | `npm run verify:cloudflare-protected-deployment`, `npm run verify:cloudflare-live-edge-evidence:env` |
 | 4 | P0 | Sagan | Live edge, staging Hyperdrive, Queue/DLQ resources | Not started | DNS/TLS/WAF/HSTS/active Worker version/rollback evidence is live; staging Hyperdrive exists; Queue and DLQ resources are created and bound in staging/prod. | `npm run verify:cloudflare-hyperdrive-live`, Worker queue live smoke, `wrangler check` |
 | 5 | P0 | Fermat | Worker cutover matrix and Express production retirement | Not started | Route migration matrix is current; read/write routes are enabled domain-by-domain in Worker; Node Express is local/dev-only or explicitly non-production. | `npm run verify:cloudflare-api-worker`, `npm run smoke:cloudflare-edge-preview`, live Worker route E2E |
@@ -133,8 +166,11 @@ Primary launch blockers:
 
 ## Next Cursor
 
-Start with Order 2: refresh encrypted backup, restore drill, database
-operations archive, and protected production release evidence. Do not start
-Worker monolith splitting, UI cleanup, or P2 migration policy until
-release-critical database backup/restore and Cloudflare evidence are no longer
-blocking the launch path.
+Order 2 restore/backup implementation evidence is complete, but production
+promotion remains blocked until provider-level PITR/latest-restorable-time
+evidence exists or the recovery policy is explicitly changed. While that
+external provider decision is pending, continue with the next actionable P0:
+Order 3 protected Cloudflare production deployment proof. Do not start Worker
+monolith splitting, UI cleanup, or P2 migration policy until release-critical
+database backup/restore and Cloudflare evidence are no longer blocking the
+launch path.
