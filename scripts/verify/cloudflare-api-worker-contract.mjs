@@ -2485,6 +2485,12 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "reviewLaunchWorkOrderSlaInPostgres",
     "runLaunchSlaMonitorInPostgres"
   ];
+  const enterpriseLaunchApprovalWriteRateLimitedFunctions = [
+    "createLaunchApprovalWorkOrdersInPostgres",
+    "activateTenantLaunchInPostgres",
+    "signOffTenantLaunchInPostgres",
+    "applyDistrictLaunchUnitActionInPostgres"
+  ];
   const enterpriseRosterOperationsWriteRateLimitedFunctions = [
     "updateRosterImportIssueStatusInPostgres",
     "upsertRosterSyncJobInPostgres",
@@ -2562,6 +2568,10 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "updateLaunchWorkOrderInPostgres",
     "reviewLaunchWorkOrderSlaInPostgres",
     "runLaunchSlaMonitorInPostgres",
+    "createLaunchApprovalWorkOrdersInPostgres",
+    "activateTenantLaunchInPostgres",
+    "signOffTenantLaunchInPostgres",
+    "applyDistrictLaunchUnitActionInPostgres",
     "updateRosterImportIssueStatusInPostgres",
     "upsertRosterSyncJobInPostgres",
     "runRosterSyncJobInPostgres",
@@ -2613,6 +2623,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "rate-limits Worker incident creates before owner, operational, work-order, or audit writes",
     "rate-limits Worker policy violation work-order creation before policy, work-order, snapshot, or audit writes",
     "rate-limits Worker launch work-order updates before work-order, owner, operational, or audit writes",
+    "rate-limits Worker launch approval work-order creation before evidence, work-order, operational, or audit writes",
     "rate-limits Worker roster sync job upserts before roster, snapshot, operational, or audit writes",
     "rate-limits Worker IdP directory sync job upserts before job, webhook secret, operational, or audit writes",
     "rate-limits Worker compliance policy updates before policy, scope, operational, or audit writes",
@@ -2634,6 +2645,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "req_worker_incident_create_rate_limit",
     "req_worker_policy_violation_work_order_rate_limit",
     "req_worker_launch_work_order_update_rate_limit",
+    "req_worker_launch_approval_work_order_rate_limit",
     "req_worker_roster_sync_job_rate_limit",
     "req_worker_idp_directory_sync_job_rate_limit",
     "req_worker_compliance_policy_rate_limit",
@@ -2671,6 +2683,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     ...enterpriseIncidentWriteRateLimitedFunctions,
     ...enterprisePolicyViolationWriteRateLimitedFunctions,
     ...enterpriseLaunchWorkOrderWriteRateLimitedFunctions,
+    ...enterpriseLaunchApprovalWriteRateLimitedFunctions,
     ...enterpriseRosterOperationsWriteRateLimitedFunctions,
     ...enterpriseIdpDirectoryWriteRateLimitedFunctions,
     ...enterpriseTenantCustomerComplianceWriteRateLimitedFunctions,
@@ -2717,6 +2730,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "POST /api/enterprise/incidents",
       "POST /api/enterprise/compliance/violations/work-orders",
       "PATCH /api/enterprise/launch-work-orders/:id",
+      "POST /api/enterprise/implementation/launch-approval/work-orders",
       "POST /api/enterprise/roster/sync-jobs",
       "POST /api/enterprise/security/idp-directory-sync/jobs",
       "PATCH /api/enterprise/compliance/policies/:id",
@@ -2736,6 +2750,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "Enterprise incident create/update write helpers",
       "Enterprise policy violation status, acknowledgement, and work-order write helpers",
       "Enterprise launch work-order update, SLA review, and SLA monitor write helpers",
+      "Enterprise launch approval, activation, sign-off, and district launch unit action write helpers",
       "Enterprise roster import, roster sync, admin notification, and implementation checklist write helpers",
       "Enterprise IdP directory sync, sync job, sync job run, and event retry write helpers",
       "Enterprise tenant health, customer success, and compliance policy write helpers",
