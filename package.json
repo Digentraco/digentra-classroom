@@ -106,6 +106,7 @@
     "verify:enterprise-local-postgres-compose": "node scripts/verify/enterprise-local-postgres-compose-contract.mjs",
     "verify:cloudflare-deployment": "node scripts/verify/cloudflare-deployment-contract.mjs",
     "verify:cloudflare-protected-deployment": "node scripts/verify/cloudflare-protected-deployment-contract.mjs",
+    "verify:cloudflare-protected-deployment:env": "node scripts/verify/cloudflare-protected-deployment-contract.mjs --current-env",
     "verify:cloudflare-live-edge-evidence": "node scripts/verify/cloudflare-live-edge-evidence-contract.mjs",
     "verify:cloudflare-live-edge-evidence:env": "node scripts/verify/cloudflare-live-edge-evidence-contract.mjs --current-env",
     "cloudflare:live-edge:evidence:collect": "node scripts/deploy/collect-cloudflare-live-edge-evidence.mjs",

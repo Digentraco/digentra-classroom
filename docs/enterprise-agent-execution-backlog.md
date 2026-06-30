@@ -40,6 +40,20 @@ Recent completed slice:
     live-edge, and version-capture tests, `npm run
     verify:cloudflare-protected-deployment`, `npm run typecheck`,
     `npm run lint`, and `git diff --check`.
+  - Added `npm run verify:cloudflare-protected-deployment:env` as the
+    current-environment gate. This mode forces protected deployment evidence to
+    be required even when local environment variables are absent, so production
+    release paths cannot pass with a skipped manifest.
+  - Updated the protected Cloudflare workflow to run
+    `verify:cloudflare-protected-deployment:env` after evidence generation.
+    Local/static `verify:cloudflare-protected-deployment` still checks package
+    and CI wiring, while the `:env` variant fails closed until
+    `CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH` points at a valid manifest.
+  - Verified fail-closed behavior locally: `npm run
+    verify:cloudflare-protected-deployment:env` returned `ok:false` with
+    zero skipped checks and failed on the missing evidence path/manifest, while
+    focused Cloudflare tests, static verifier, typecheck, lint, and
+    `git diff --check` passed.
 
 - `1d92ed4 fix: harden logical restore drill evidence`
   - Fixed the live restore drill path so local `pg_restore` receives the dump
@@ -207,7 +221,9 @@ external provider decision is pending, continue with the next actionable P0:
 Order 3 protected Cloudflare production deployment proof. The next Order 3
 slice is to run the protected Cloudflare evidence path against real
 Cloudflare credentials/vars, collect the protected deployment evidence manifest,
-and close any live manifest violations without introducing secret material. Do
-not start Worker monolith splitting, UI cleanup, or P2 migration policy until
-release-critical database backup/restore and Cloudflare evidence are no longer
-blocking the launch path.
+and close any live manifest violations without introducing secret material. The
+local `.env` currently has no Cloudflare protected deployment variables, so
+`verify:cloudflare-protected-deployment:env` correctly fails closed until the
+real Cloudflare evidence path exists. Do not start Worker monolith splitting,
+UI cleanup, or P2 migration policy until release-critical database
+backup/restore and Cloudflare evidence are no longer blocking the launch path.

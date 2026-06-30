@@ -16,6 +16,7 @@ const evidenceSchema = "digentra-cloudflare-protected-deployment-v1";
 const maxFutureSkewMinutes = 5;
 const maxEvidenceAgeHours = 24;
 const maxEvidenceValidityDays = 7;
+const checkCurrentEnv = process.argv.includes("--current-env");
 const requiredWorkflowTokens = [
   "workflow_dispatch:",
   "cloudflare-protected-deployment:",
@@ -41,7 +42,7 @@ const requiredWorkflowTokens = [
   "npm run verify:cloudflare-live-edge-evidence:env",
   "Download production database release evidence packet",
   "name: production-database-release-evidence",
-  "npm run verify:cloudflare-protected-deployment",
+  "npm run verify:cloudflare-protected-deployment:env",
   "cloudflare-protected-deployment-evidence",
   "work/cloudflare-protected-deployment-report.json",
   "work/cloudflare-protected-deployment-evidence.json",
@@ -373,8 +374,9 @@ function collectSecretFindings(value, prefix = "$", findings = []) {
   return findings;
 }
 
-export function cloudflareProtectedDeploymentEvidenceRequired(env = process.env) {
+export function cloudflareProtectedDeploymentEvidenceRequired(env = process.env, options = {}) {
   return (
+    options.currentEnv === true ||
     envFlagEnabled(env.REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE) ||
     (
       env.DEPLOYMENT_TARGET?.trim().toLowerCase() === "cloudflare" &&
@@ -673,7 +675,9 @@ async function main() {
   ]);
   const packageJson = packageContents ? JSON.parse(packageContents) : undefined;
   const workflowValidation = validateCloudflareProtectedDeploymentWorkflow(workflow);
-  const evidenceRequired = cloudflareProtectedDeploymentEvidenceRequired(process.env);
+  const evidenceRequired = cloudflareProtectedDeploymentEvidenceRequired(process.env, {
+    currentEnv: checkCurrentEnv
+  });
   const evidencePathValue = process.env.CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH?.trim();
   const resolvedEvidencePath = evidencePathValue
     ? path.resolve(rootDir, evidencePathValue)
@@ -768,16 +772,20 @@ async function main() {
   const results = [
     {
       details: {
-        actualCommand: packageJson?.scripts?.["verify:cloudflare-protected-deployment"]
+        actualCommand: packageJson?.scripts?.["verify:cloudflare-protected-deployment"],
+        actualCurrentEnvCommand:
+          packageJson?.scripts?.["verify:cloudflare-protected-deployment:env"]
       },
       name: "package-script-verify-cloudflare-protected-deployment",
       required: true,
       status:
         packageJson?.scripts?.["verify:cloudflare-protected-deployment"] ===
-        "node scripts/verify/cloudflare-protected-deployment-contract.mjs"
+        "node scripts/verify/cloudflare-protected-deployment-contract.mjs" &&
+        packageJson?.scripts?.["verify:cloudflare-protected-deployment:env"] ===
+        "node scripts/verify/cloudflare-protected-deployment-contract.mjs --current-env"
           ? "passed"
           : "failed",
-      title: "package.json exposes protected Cloudflare deployment evidence verifier"
+      title: "package.json exposes static and current-env protected Cloudflare deployment evidence verifiers"
     },
     {
       details: {
@@ -809,6 +817,7 @@ async function main() {
   const failed = results.filter((result) => result.status === "failed");
   const report = {
     cloudflareProtectedDeploymentEvidenceRequired: evidenceRequired,
+    checkCurrentEnv,
     generatedAt: new Date().toISOString(),
     ok: failed.length === 0,
     reportPath,

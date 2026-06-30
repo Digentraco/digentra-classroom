@@ -918,7 +918,7 @@ jobs:
         run: node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs
 
       - name: Run protected Cloudflare deployment evidence gate
-        run: npm run verify:cloudflare-protected-deployment
+        run: npm run verify:cloudflare-protected-deployment:env
 
       - name: Collect Cloudflare live edge evidence
         run: npm run cloudflare:live-edge:evidence:collect

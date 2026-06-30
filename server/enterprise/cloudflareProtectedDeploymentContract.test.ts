@@ -231,6 +231,15 @@ describe("Cloudflare protected deployment contract", () => {
         NODE_ENV: "test"
       } as NodeJS.ProcessEnv)
     ).toBe(false);
+    expect(
+      cloudflareProtectedDeploymentEvidenceRequired(
+        {
+          DEPLOYMENT_TARGET: "cloudflare",
+          NODE_ENV: "test"
+        } as NodeJS.ProcessEnv,
+        { currentEnv: true }
+      )
+    ).toBe(true);
   });
 
   it("rejects stale evidence, weak approval, missing Wrangler proof, and secret material", () => {
@@ -372,7 +381,7 @@ jobs:
         with:
           name: production-database-release-evidence
           path: work
-      - run: npm run verify:cloudflare-protected-deployment
+      - run: npm run verify:cloudflare-protected-deployment:env
       - run: npm run cloudflare:live-edge:evidence:collect
       - run: npm run verify:cloudflare-live-edge-evidence:env
       - uses: actions/upload-artifact@v4
