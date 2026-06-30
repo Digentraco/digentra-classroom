@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Access Control UI behavior evidence docs update in
+  `4f1c60f`. The five-agent current-state audit and execution backlog now record
+  `5a460bd` as the first completed behavior-backed UI verifier in the remaining
+  source-theater cleanup stream, update static/live evidence cleanup to
+  in-progress, and preserve the launch order: provider PITR evidence, protected
+  Cloudflare/live-edge evidence, Worker/Express production retirement, then
+  frontend/mobile runtime evidence. This ledger-only follow-up exists so
+  `npm run verify:enterprise-continuity-ledger` can recover the docs commit
+  after context compaction.
+
 - 2026-06-30: Closed the Access Control UI verifier's source-token gap in code.
   `scripts/verify/enterprise-access-control-ui-contract.mjs` now keeps source
   checks only for release wiring/docs and requires executable browser evidence
