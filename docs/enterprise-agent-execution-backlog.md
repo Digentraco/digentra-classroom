@@ -9,6 +9,22 @@ Recent completed slice:
 
 - Current Order 6 slice
   - Generalized the Worker app-level PostgreSQL quota/auth helper across the
+    incident create/update write family in `94cc8d1`: incident creation and
+    incident update now share `authorizeWorkerSessionForRoute` after PostgreSQL
+    tenant RLS setup and before owner lookup, notification/work-order/incident
+    operational writes, incident queue rebuilds, or audit SQL.
+  - Added an incident-create negative test for
+    `POST /api/enterprise/incidents` proving exhausted PostgreSQL route quota
+    returns `429 worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and
+    never reaches owner lookup, organization-unit/work-order scope SQL,
+    `enterprise_operational_records`, or `enterprise_audit_log`. The Cloudflare
+    API Worker verifier now extracts the selected incident helper bodies and
+    fails unless each calls the shared route authorization/quota helper.
+  - Verified with focused incident create tests 5/5, full
+    `cloudflare/api-worker.test.ts` 900/900,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across the
     approval and session policy exception write family in `27f5dd8`: approval
     submissions/status reviews and privileged session policy exception
     approval/status reviews now share `authorizeWorkerSessionForRoute` after
@@ -176,8 +192,8 @@ Recent completed slice:
   - Order 6 remains in progress: the same auth-negative/quota proof must still
     be covered across the remaining non-template, non-assignment,
     non-identity/access, non-data-governance/report-export,
-    non-approval/session-policy-exception non-AI Worker write and other route
-    classes, then backed by live Clerk
+    non-approval/session-policy-exception, non-incident non-AI Worker write and
+    other route classes, then backed by live Clerk
     issuer/JWKS/audience/session exchange plus PostgreSQL `enterprise_sessions`
     authority evidence.
 

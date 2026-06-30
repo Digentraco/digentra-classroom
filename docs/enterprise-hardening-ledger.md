@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across the
+  incident create/update write helper family. Commit `94cc8d1` moves incident
+  creation and incident update to `authorizeWorkerSessionForRoute`, centralizing
+  required session-proof presence, PostgreSQL `enterprise_sessions.token_hash`
+  authority, token payload/audience/tenant matching, RBAC checks, and PostgreSQL
+  tenant+actor route quota enforcement before owner lookup, notification/work
+  order/incident operational writes, incident queue rebuilds, or audit SQL. A
+  new negative behavior test proves exhausted quota on `POST
+  /api/enterprise/incidents` returns `429 worker_rate_limit_exceeded`, rolls
+  back, skips `COMMIT`, and never reaches owner lookup, organization-unit/work
+  order scope SQL, `enterprise_operational_records`, or `enterprise_audit_log`.
+  The Cloudflare API Worker verifier now extracts the selected incident helper
+  bodies and fails if the shared auth/quota helper is missing. Verification
+  before ledger logging: focused incident create tests passed 5/5; full
+  `cloudflare/api-worker.test.ts` passed 900/900; `npm run
+  verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL command
+  and no Cloudflare remote resource was touched. Order 6 remains open for
+  remaining non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export, non-approval/session-policy-exception,
+  non-incident non-AI Worker write and other route classes plus live Clerk
+  issuer/JWKS/audience, session-exchange, and PostgreSQL `enterprise_sessions`
+  authority evidence.
+
 - 2026-06-30: Logged the Worker approval/session-policy-exception write route
   quota coverage docs update in `2fb49e7`. The execution backlog and
   current-state audit now record `27f5dd8` as the generalized approval/session
