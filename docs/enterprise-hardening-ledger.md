@@ -32,6 +32,29 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across a
+  protected non-AI read-model route family. Commit `fee0497` moves curriculum
+  coverage, risk register, analytics, implementation readiness, launch
+  evidence, district launch console, renewal evidence, generated resources,
+  and usage report helpers to `authorizeWorkerSessionForRoute`, centralizing
+  required session-proof presence, PostgreSQL `enterprise_sessions.token_hash`
+  authority, token payload/audience/tenant matching, RBAC checks, and
+  PostgreSQL tenant+actor route quota enforcement before tenant analytics,
+  operational, launch, resource, usage, or evidence SQL. A new negative
+  behavior test proves exhausted quota on `GET /api/enterprise/analytics`
+  returns `429 worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and
+  never reaches `record_type = 'analytics_snapshot'`. The Cloudflare API
+  Worker verifier now extracts the selected non-AI read helper bodies and
+  fails if the shared auth/quota helper is missing. Verification before ledger
+  logging: focused analytics read tests passed 3/3; full
+  `cloudflare/api-worker.test.ts` passed 894/894; `npm run
+  verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL command
+  and no Cloudflare remote resource was touched. Order 6 remains open for the
+  remaining non-AI Worker write and other route classes plus live Clerk
+  issuer/JWKS/audience, session-exchange, and PostgreSQL
+  `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker AI route quota coverage docs update in
   `db40d0b`. The execution backlog and current-state audit now record
   `2a8cf65` as the generalized AI helper slice: AI route helpers share

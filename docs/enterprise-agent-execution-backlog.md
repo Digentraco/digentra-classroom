@@ -8,6 +8,23 @@ status and commit the change.
 Recent completed slice:
 
 - Current Order 6 slice
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across a
+    non-AI protected read-model route family in `fee0497`: curriculum coverage,
+    risk register, analytics, implementation readiness, launch evidence,
+    district launch console, renewal evidence, generated resources, and usage
+    report helpers now share `authorizeWorkerSessionForRoute` after
+    PostgreSQL tenant RLS setup and before tenant analytics, operational,
+    launch, resource, usage, or evidence read SQL.
+  - Added a non-AI read negative test for `GET /api/enterprise/analytics`
+    proving exhausted PostgreSQL route quota returns `429
+    worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and never reaches
+    the tenant analytics read-model SQL. The Cloudflare API Worker verifier now
+    extracts the selected non-AI read helper bodies and fails unless each calls
+    the shared route authorization/quota helper.
+  - Verified with focused analytics read tests 3/3, full
+    `cloudflare/api-worker.test.ts` 894/894,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
   - Generalized the Worker app-level PostgreSQL quota/auth helper across the
     AI route family in `2a8cf65`: AI safety/evaluation/policy/provider
     reads, AI generation jobs, media access/lifecycle, AI outbox
@@ -62,9 +79,9 @@ Recent completed slice:
     `npm run lint`, and `git diff --check`. No local/remote PostgreSQL command
     and no Cloudflare remote resource was run for this slice.
   - Order 6 remains in progress: the same auth-negative/quota proof must still
-    be covered across the remaining non-AI Worker route classes and then backed
-    by live Clerk issuer/JWKS/audience/session-exchange plus PostgreSQL
-    `enterprise_sessions` authority evidence.
+    be covered across the remaining non-AI Worker write and other route
+    classes, then backed by live Clerk issuer/JWKS/audience/session-exchange
+    plus PostgreSQL `enterprise_sessions` authority evidence.
 
 - Current Order 12 slice
   - Converted `verify:enterprise-admin-command-center-ui` away from Admin
