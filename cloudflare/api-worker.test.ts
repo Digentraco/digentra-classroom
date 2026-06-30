@@ -32946,6 +32946,75 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("rate-limits Worker data export creation before scope, export, or audit writes", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      workerAppRateLimitRows: [
+        {
+          requestCount: 2,
+          resetAt: new Date("2026-06-25T09:01:00.000Z")
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T09:00:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/data-governance/exports", {
+        body: JSON.stringify({
+          format: "csv",
+          scope: "students",
+          studentId: "student_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_worker_data_export_rate_limit",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataExportCreatePreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const rateLimitCall = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(429);
+    expect(body).toEqual({
+      error: "worker_rate_limit_exceeded",
+      success: false
+    });
+    expect(rateLimitCall?.values?.slice(1, 9)).toEqual([
+      "tenant:tenant_northview:actor:user_admin:route:enterprise-api",
+      "tenant_northview",
+      "user_admin",
+      new Date("2026-06-25T09:00:00.000Z"),
+      new Date("2026-06-25T09:01:00.000Z"),
+      1,
+      60000,
+      "req_worker_data_export_rate_limit"
+    ]);
+    expect(rateLimitCall?.values?.[0]).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(sql.some((statement) => statement.includes("data_export_student_for_scope"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("data_export_students_record_count"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("rejects Worker data export creation when the student scope reference is missing", async () => {
     const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
