@@ -387,7 +387,9 @@ async function validatePage({
       responseIssues: responses.filter((response) => response.status >= 400),
       responses,
       screenshotPath,
-      textLength: bodyText.length
+      textAssertions,
+      textLength: bodyText.length,
+      viewport
     };
   } finally {
     await page.close();
