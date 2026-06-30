@@ -177,6 +177,17 @@ current item. The order is based on launch risk and dependency shape.
 
 ## Agent Report Summaries
 
+The five agent reports are ordered by launch dependency, not by convenience.
+Use this queue before starting any new enterprise slice:
+
+| Rank | Agent | Report status | Start/continue rule |
+|---:|---|---|---|
+| 1 | Arendt: Database | Complete report, open blockers | Start here when DigitalOcean provider recovery/PITR evidence or recovery-policy approval is available. |
+| 2 | Sagan: Cloudflare/SecOps | Complete report, open blockers | Start here when protected Cloudflare/GitHub environment evidence can be generated with approval. |
+| 3 | Fermat: Backend/API/Auth/AI | Complete report, open blockers | Start after edge/Worker production evidence exists, unless the work is a local-safe verifier/negative-test improvement. |
+| 4 | Planck: Frontend/Mobile | Complete report, open blockers | Start after verified API/session/edge authority can support deployed E2E and native release evidence. |
+| 5 | Ramanujan: Test/Evidence | Complete report, active local-safe work | Continue here whenever external evidence for ranks 1-2 is blocked; do not use this to hide missing live evidence. |
+
 ### Arendt: Database
 
 Primary launch blockers:
@@ -231,8 +242,8 @@ Primary launch blockers:
 
 Primary launch blockers:
 
-- HTTP security headers now have focused behavior proof, but Cloudflare API
-  Worker and deployment contracts still have source-token/static pieces.
+- HTTP security headers now have focused behavior proof in `f85713f`; Cloudflare
+  API Worker and deployment contracts still have source-token/static pieces.
 - Cloudflare API Worker contract checks some test source fragments instead of
   running the Worker test suite.
 - Cloudflare deployment contract contains source-only smoke/edge assertions that
@@ -255,3 +266,9 @@ local `.env` currently has no Cloudflare protected deployment variables, so
 real Cloudflare evidence path exists. Do not start Worker monolith splitting,
 UI cleanup, or P2 migration policy until release-critical database
 backup/restore and Cloudflare evidence are no longer blocking the launch path.
+If protected Cloudflare execution is not approved or the required environment
+variables are still absent, use the rank-5 Ramanujan local-safe path and convert
+the next source/static verifier in this order:
+`verify:cloudflare-api-worker`, `verify:cloudflare-deployment`,
+`verify:enterprise-route-auth`, then
+`verify:enterprise-observability-privacy`.

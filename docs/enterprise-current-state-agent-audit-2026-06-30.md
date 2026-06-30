@@ -15,6 +15,28 @@ Cloudflare protected deployment/live-edge evidence, runtime E2E current-env
 evidence, mobile store evidence, and a small set of high-risk source-theater
 verifiers that still need behavior proof.
 
+Report completion state: the five read-only agent reports are complete enough to
+drive implementation. Future work should update these reports only when new
+evidence changes the launch order, not as a substitute for closing the blockers.
+
+## Canonical Agent Execution Queue
+
+This is the report order for implementation. The order follows hard launch
+dependencies first, then local-safe evidence cleanup when external resources are
+not ready.
+
+| Rank | Agent | Surface | Current verdict | First action |
+|---:|---|---|---|---|
+| 1 | Arendt | Database/Persistence | Red, external evidence blocked | Produce DigitalOcean provider recovery/PITR evidence or change the recovery policy, then refresh promotion evidence from the same managed database authority. |
+| 2 | Sagan | Cloudflare/Infrastructure/SecOps | Red, external evidence blocked | Execute the protected Cloudflare deployment/live-edge evidence path with real environment variables and inspect artifacts for secret-free version/route/status proof. |
+| 3 | Fermat | Backend/API/Auth/AI | Red, implementation blocked after edge proof | Finish Worker cutover/Express retirement evidence, then add Worker auth-negative and app-level rate-limit behavior tests. |
+| 4 | Planck | Frontend/Mobile | Red, runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. |
+| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers are complete, Cloudflare API Worker/deployment are next. |
+
+If rank 1 or rank 2 is waiting on provider credentials, protected workflow
+approval, or third-party resource creation, continue only with rank 5 local-safe
+evidence conversion that does not mutate external resources.
+
 ## Ordered Agent Reports
 
 ### 1. Database/Persistence
@@ -201,7 +223,8 @@ Highest-risk source-theater conversions:
 Completed in the current pass:
 
 - `scripts/verify/enterprise-http-security-headers-contract.mjs` now runs
-  focused behavior tests before reporting success.
+  focused behavior tests before reporting success. This is committed in
+  `f85713f` and recorded in the continuity ledger by `9dd9db3`.
 
 Remaining highest-risk conversions:
 
