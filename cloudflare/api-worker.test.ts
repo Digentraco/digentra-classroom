@@ -26897,6 +26897,73 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("rate-limits Worker IdP directory hardening before tenant settings, staff, operational, or audit writes", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const writerClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      workerAppRateLimitRows: [
+        {
+          requestCount: 2,
+          resetAt: new Date("2026-06-25T19:01:00.000Z")
+        }
+      ]
+    });
+    const createPostgresClient = vi.fn(() => writerClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T19:00:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/idp-directory-hardening", {
+        body: JSON.stringify({ providerName: "Okta SCIM" }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_worker_idp_directory_hardening_rate_limit",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      idpDirectoryHardeningPreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const sql = writerClient.calls.map((call) => call.text);
+    const rateLimitCall = writerClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+    );
+
+    expect(response.status).toBe(429);
+    expect(body).toEqual({
+      error: "worker_rate_limit_exceeded",
+      success: false
+    });
+    expect(rateLimitCall?.values?.slice(1, 9)).toEqual([
+      "tenant:tenant_northview:actor:user_admin:route:enterprise-api",
+      "tenant_northview",
+      "user_admin",
+      new Date("2026-06-25T19:00:00.000Z"),
+      new Date("2026-06-25T19:01:00.000Z"),
+      1,
+      60000,
+      "req_worker_idp_directory_hardening_rate_limit"
+    ]);
+    expect(rateLimitCall?.values?.[0]).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(sql.some((statement) => statement.includes("SELECT settings"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("FOR UPDATE OF users"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(writerClient.end).toHaveBeenCalledOnce();
+  });
+
   it("hardens Worker IdP directory readiness through Hyperdrive with sealed audit and evidence", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();
@@ -56733,6 +56800,81 @@ describe("Cloudflare API Worker", () => {
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rate-limits Worker AI safety hardening before evaluation, evidence, or audit writes", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const writerClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })],
+      workerAppRateLimitRows: [
+        {
+          requestCount: 2,
+          resetAt: new Date("2026-06-25T18:41:00.000Z")
+        }
+      ]
+    });
+    const createPostgresClient = vi.fn(() => writerClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T18:40:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/ai-safety-hardening", {
+        body: JSON.stringify({
+          reviewNote: "Reviewed flagged AI safety evaluations."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_worker_ai_safety_hardening_rate_limit",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiSafetyHardeningPreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const sql = writerClient.calls.map((call) => call.text);
+    const rateLimitCall = writerClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+    );
+
+    expect(response.status).toBe(429);
+    expect(body).toEqual({
+      error: "worker_rate_limit_exceeded",
+      success: false
+    });
+    expect(rateLimitCall?.values?.slice(1, 9)).toEqual([
+      "tenant:tenant_northview:actor:user_admin:route:enterprise-api",
+      "tenant_northview",
+      "user_admin",
+      new Date("2026-06-25T18:40:00.000Z"),
+      new Date("2026-06-25T18:41:00.000Z"),
+      1,
+      60000,
+      "req_worker_ai_safety_hardening_rate_limit"
+    ]);
+    expect(rateLimitCall?.values?.[0]).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(sql.some((statement) =>
+      statement.includes("ai_safety_evaluations_for_hardening_for_update")
+    )).toBe(false);
+    expect(sql.some((statement) =>
+      statement.includes("ai_safety_evaluation_hardening_update")
+    )).toBe(false);
+    expect(sql.some((statement) =>
+      statement.includes("record_type = ANY($2::text[])")
+    )).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(writerClient.end).toHaveBeenCalledOnce();
   });
 
   it("requires an explicit review note before clearing flagged Worker AI safety evaluations", async () => {
