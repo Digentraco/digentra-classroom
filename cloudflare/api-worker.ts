@@ -48251,6 +48251,7 @@ function customerSuccessMilestoneUpdatedAuditMetadata(input: {
 
 async function reviewTenantHealthInPostgres(input: {
   audience: string;
+  config: ApiWorkerConfig;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
   now: Date;
@@ -48261,15 +48262,8 @@ async function reviewTenantHealthInPostgres(input: {
   adminNotification?: WorkerAdminNotification;
   tenantHealth: WorkerTenantHealthScore;
 }> {
-  const sessionProof = requestSessionProof(input.request);
-
-  if (!sessionProof) {
-    throw new WorkerAuthorizationError(401, "enterprise_session_required");
-  }
-
+  const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
-  const sessionPayload = workerSessionTokenPayload(sessionProof);
   const client = input.createPostgresClient(input.connectionString);
   let inTransaction = false;
 
@@ -48278,22 +48272,15 @@ async function reviewTenantHealthInPostgres(input: {
     await client.query("BEGIN");
     inTransaction = true;
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await readWorkerSessionAuthority({
-      client,
-      sessionTokenHash,
-      tenantUuid
-    });
-
-    assertTokenMatchesSessionAuthority({
+    const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
-      authority,
-      payload: sessionPayload,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    await assertWorkerPermission({
       client,
+      config: input.config,
+      now: input.now,
       permission: "implementation.manage",
-      roles: authority.roles,
+      request: input.request,
+      sessionProof,
+      tenantExternalKey: input.tenantExternalKey,
       tenantUuid
     });
 
@@ -48391,6 +48378,7 @@ async function reviewTenantHealthInPostgres(input: {
 
 async function updateCustomerSuccessMilestoneInPostgres(input: {
   audience: string;
+  config: ApiWorkerConfig;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
   milestoneId: string;
@@ -48403,15 +48391,8 @@ async function updateCustomerSuccessMilestoneInPostgres(input: {
   customerSuccessPlan: WorkerCustomerSuccessPlan;
   milestone: WorkerCustomerSuccessMilestone;
 }> {
-  const sessionProof = requestSessionProof(input.request);
-
-  if (!sessionProof) {
-    throw new WorkerAuthorizationError(401, "enterprise_session_required");
-  }
-
+  const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
-  const sessionPayload = workerSessionTokenPayload(sessionProof);
   const client = input.createPostgresClient(input.connectionString);
   let inTransaction = false;
 
@@ -48420,22 +48401,15 @@ async function updateCustomerSuccessMilestoneInPostgres(input: {
     await client.query("BEGIN");
     inTransaction = true;
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await readWorkerSessionAuthority({
-      client,
-      sessionTokenHash,
-      tenantUuid
-    });
-
-    assertTokenMatchesSessionAuthority({
+    const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
-      authority,
-      payload: sessionPayload,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    await assertWorkerPermission({
       client,
+      config: input.config,
+      now: input.now,
       permission: "implementation.manage",
-      roles: authority.roles,
+      request: input.request,
+      sessionProof,
+      tenantExternalKey: input.tenantExternalKey,
       tenantUuid
     });
 
@@ -48598,6 +48572,7 @@ async function assertCompliancePolicyOrganizationUnitScope(input: {
 
 async function updateCompliancePolicyRuleInPostgres(input: {
   audience: string;
+  config: ApiWorkerConfig;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
   now: Date;
@@ -48607,15 +48582,8 @@ async function updateCompliancePolicyRuleInPostgres(input: {
   requestId: string;
   tenantExternalKey: string;
 }): Promise<WorkerCompliancePolicyRule> {
-  const sessionProof = requestSessionProof(input.request);
-
-  if (!sessionProof) {
-    throw new WorkerAuthorizationError(401, "enterprise_session_required");
-  }
-
+  const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
-  const sessionPayload = workerSessionTokenPayload(sessionProof);
   const client = input.createPostgresClient(input.connectionString);
   let inTransaction = false;
 
@@ -48624,22 +48592,15 @@ async function updateCompliancePolicyRuleInPostgres(input: {
     await client.query("BEGIN");
     inTransaction = true;
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await readWorkerSessionAuthority({
-      client,
-      sessionTokenHash,
-      tenantUuid
-    });
-
-    assertTokenMatchesSessionAuthority({
+    const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
-      authority,
-      payload: sessionPayload,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    await assertWorkerPermission({
       client,
+      config: input.config,
+      now: input.now,
       permission: "security.manage",
-      roles: authority.roles,
+      request: input.request,
+      sessionProof,
+      tenantExternalKey: input.tenantExternalKey,
       tenantUuid
     });
 
@@ -81084,6 +81045,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const policyRule = await updateCompliancePolicyRuleInPostgres({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: dependencies.createPostgresClient,
         now: dependencies.now?.() ?? new Date(),
@@ -81181,6 +81143,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       await emptyJsonObjectInputFromRequest(c.req.raw);
       const result = await reviewTenantHealthInPostgres({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: dependencies.createPostgresClient,
         now: dependencies.now?.() ?? new Date(),
@@ -81289,6 +81252,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       });
       const result = await updateCustomerSuccessMilestoneInPostgres({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: dependencies.createPostgresClient,
         milestoneId,
