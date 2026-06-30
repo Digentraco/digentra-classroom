@@ -54890,6 +54890,7 @@ async function readRiskRegisterFromPostgres(input: {
 
 async function createRiskRemediationPlanInPostgres(input: {
   audience: string;
+  config: ApiWorkerConfig;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
   generatedAt: Date;
@@ -54902,15 +54903,8 @@ async function createRiskRemediationPlanInPostgres(input: {
   plan: WorkerRiskRemediationPlan;
   register: WorkerRiskRegister;
 }> {
-  const sessionProof = requestSessionProof(input.request);
-
-  if (!sessionProof) {
-    throw new WorkerAuthorizationError(401, "enterprise_session_required");
-  }
-
+  const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const sessionTokenHash = await workerSessionTokenHash(sessionProof);
-  const sessionPayload = workerSessionTokenPayload(sessionProof);
   const client = input.createPostgresClient(input.connectionString);
   let inTransaction = false;
 
@@ -54919,22 +54913,15 @@ async function createRiskRemediationPlanInPostgres(input: {
     await client.query("BEGIN");
     inTransaction = true;
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await readWorkerSessionAuthority({
-      client,
-      sessionTokenHash,
-      tenantUuid
-    });
-
-    assertTokenMatchesSessionAuthority({
+    const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
-      authority,
-      payload: sessionPayload,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    await assertWorkerPermission({
       client,
+      config: input.config,
+      now: input.generatedAt,
       permission: "implementation.manage",
-      roles: authority.roles,
+      request: input.request,
+      sessionProof,
+      tenantExternalKey: input.tenantExternalKey,
       tenantUuid
     });
 
@@ -70082,6 +70069,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     try {
       const result = await createRiskRemediationPlanInPostgres({
         audience: config.sessionTokenAudience,
+        config,
         connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
         createPostgresClient: dependencies.createPostgresClient,
         generatedAt: dependencies.now?.() ?? new Date(),

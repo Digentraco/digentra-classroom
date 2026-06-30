@@ -2428,6 +2428,9 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "createCurriculumStandardInPostgres",
     "updateCurriculumStandardInPostgres"
   ];
+  const enterpriseRiskRemediationWriteRateLimitedFunctions = [
+    "createRiskRemediationPlanInPostgres"
+  ];
   const enterpriseTemplateWriteRateLimitedFunctions = [
     "publishTemplateFromApprovalInPostgres",
     "updateTemplateGovernanceInPostgres",
@@ -2554,6 +2557,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "readUsageReportFromPostgres",
     "createCurriculumStandardInPostgres",
     "updateCurriculumStandardInPostgres",
+    "createRiskRemediationPlanInPostgres",
     "publishTemplateFromApprovalInPostgres",
     "createTemplateVersionInPostgres",
     "createAssignmentInPostgres",
@@ -2621,6 +2625,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "rate-limits Worker AI outbox claim before outbox events are locked or updated",
     "rate-limits Worker analytics reads before tenant analytics SQL runs",
     "rate-limits Worker curriculum standard creation before duplicate, operational, or audit writes",
+    "rate-limits Worker risk remediation plans before risk, notification, operational, or audit writes",
     "rate-limits Worker template publish before policy, template, or audit writes",
     "rate-limits Worker assignment creation before policy, resource, assignment, or audit writes",
     "rate-limits Worker invitation creation before staff, role, invitation, or audit writes",
@@ -2644,6 +2649,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "req_worker_ai_outbox_claim_rate_limit",
     "req_worker_analytics_rate_limit",
     "req_worker_curriculum_standard_rate_limit",
+    "req_worker_risk_remediation_rate_limit",
     "req_worker_template_publish_rate_limit",
     "req_worker_assignment_create_rate_limit",
     "req_worker_invitation_create_rate_limit",
@@ -2683,6 +2689,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     ...aiRateLimitedFunctions,
     ...enterpriseReadRateLimitedFunctions,
     ...enterpriseCurriculumWriteRateLimitedFunctions,
+    ...enterpriseRiskRemediationWriteRateLimitedFunctions,
     ...enterpriseTemplateWriteRateLimitedFunctions,
     ...enterpriseAssignmentWriteRateLimitedFunctions,
     ...enterpriseIdentityAccessWriteRateLimitedFunctions,
@@ -2731,6 +2738,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "POST /api/enterprise/ai/outbox-events/claim",
       "GET /api/enterprise/analytics",
       "POST /api/enterprise/curriculum/standards",
+      "POST /api/enterprise/risk-register/remediation-plan",
       "POST /api/enterprise/templates",
       "POST /api/enterprise/assignments",
       "POST /api/enterprise/invitations",
@@ -2752,6 +2760,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "AI read, model-config, media, budget, provider-credential, and outbox helpers",
       "Enterprise curriculum, risk, analytics, launch evidence, generated resources, and usage read helpers",
       "Enterprise curriculum standard create and update write helpers",
+      "Enterprise risk remediation plan write helper",
       "Enterprise template publish, governance, use, assignment, version, and rollback write helpers",
       "Enterprise assignment creation, rubric, delivery, submission, review, LMS sync/retry, and LMS readiness write helpers",
       "Enterprise invitation, roster identity, access review, user lifecycle, and role permission write helpers",
