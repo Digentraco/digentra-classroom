@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Closed the Roster Management UI verifier's remaining source-token
+  and weak E2E evidence gap in code. `scripts/verify/enterprise-roster-management-ui-contract.mjs`
+  now keeps source checks only for release wiring/docs and requires executable
+  browser evidence from `npm run test:e2e:enterprise-ui` before
+  `verify:enterprise-roster-management-ui` can pass. The shared
+  `scripts/verify/enterprise-ui-smoke-behavior-evidence.mjs` helper now also
+  validates optional `interactionEvidence.actions` and
+  `interactionEvidence.proofAssertions`, so a future verifier cannot pass by
+  only proving static text/endpoint/screenshot shape. The Roster E2E smoke flow
+  clicks the dry-run and apply import controls through accessible button names,
+  uses separate idempotency keys for dry-run/apply payloads to avoid false
+  idempotency conflicts, and proves `Latest import`, `Idempotency key`, and
+  `Payload hash` after the mutation flow. Verification before docs logging:
+  focused Access Control plus Security Settings plus Roster Management UI
+  contract tests passed 11/11; `npm run verify:enterprise-roster-management-ui`
+  passed 6/6 after sandbox listen EPERM was rerun with the approved command
+  prefix; `npm run verify:enterprise-access-control-ui` passed 6/6;
+  `npm run verify:enterprise-security-settings-ui` passed 6/6;
+  `npm run typecheck`, `npm run lint`, and `git diff --check` passed. No local
+  or remote PostgreSQL command and no Cloudflare remote resource was run for
+  this slice. Code commit: `9c59f78`.
+
 - 2026-06-30: Logged the Security Settings UI behavior evidence docs update in
   `ee85ab4`. The five-agent current-state audit and execution backlog now record
   `a020f1e` as the second completed behavior-backed UI verifier in the remaining
