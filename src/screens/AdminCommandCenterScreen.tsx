@@ -2589,12 +2589,14 @@ export function AdminCommandCenterScreen() {
         <View style={styles.buttonRow}>
           <PrimaryButton
             label={isSaving ? "Logging..." : "Log Incident"}
+            accessibilityLabel="Log enterprise incident from admin command center"
             disabled={isSaving}
             onPress={() => void openDemoIncident()}
             style={styles.flexButton}
           />
           <PrimaryButton
             label={isSaving ? "Updating..." : "Start Triage"}
+            accessibilityLabel="Start latest enterprise incident triage"
             variant="secondary"
             disabled={isSaving || !latestIncident || latestIncident.status === "resolved"}
             onPress={() => void triageLatestIncident()}
@@ -2604,6 +2606,7 @@ export function AdminCommandCenterScreen() {
         <View style={styles.buttonRow}>
           <PrimaryButton
             label={isSaving ? "Saving..." : "Complete Step"}
+            accessibilityLabel="Complete latest enterprise incident runbook step"
             variant="secondary"
             disabled={isSaving || !latestIncident}
             onPress={() => void completeIncidentRunbookStep()}
@@ -2611,6 +2614,7 @@ export function AdminCommandCenterScreen() {
           />
           <PrimaryButton
             label={isSaving ? "Resolving..." : "Resolve Incident"}
+            accessibilityLabel="Resolve latest enterprise incident"
             variant="ghost"
             disabled={isSaving || !latestIncident || latestIncident.status === "resolved"}
             onPress={() => void resolveLatestIncident()}
@@ -2888,6 +2892,7 @@ export function AdminCommandCenterScreen() {
           />
           <PrimaryButton
             label={isSaving ? "Exporting..." : "Export Trust Bundle"}
+            accessibilityLabel="Export trust evidence bundle from admin command center"
             variant="secondary"
             disabled={isSaving}
             icon={<Download size={18} color={colors.primaryDark} />}
@@ -2915,6 +2920,7 @@ export function AdminCommandCenterScreen() {
           {exportFormats.map((format) => (
             <SelectChip
               key={format}
+              accessibilityLabel={`Admin export format ${format.toUpperCase()}`}
               label={format.toUpperCase()}
               selected={exportFormat === format}
               onPress={() => setExportFormat(format)}

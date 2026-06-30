@@ -1,66 +1,64 @@
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
+import {
+  assertEnterpriseUiSmokeBehaviorEvidence,
+  buildEnterpriseUiSmokeScreenshotPathSet,
+  enterpriseUiReadModelSmokeReportPath,
+  findEnterpriseUiSmokeResult,
+  observedEnterpriseUiSmokeResult,
+  readEnterpriseUiSmokeReport,
+  validateEnterpriseUiSmokeBehaviorEvidence
+} from "./enterprise-ui-smoke-behavior-evidence.mjs";
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-admin-command-center-ui-report.json");
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
 
-const sourceContracts = [
-  {
-    file: "src/screens/AdminCommandCenterScreen.tsx",
-    title: "Admin Command Center UI handles enterprise recovery and accessibility",
-    checks: [
-      {
-        name: "admin-command-center-retryable-network-state",
-        tokens: [
-          "FailedAdminAction",
-          "failedAction",
-          "runAdminMutation",
-          "Retry Last Admin Action",
-          "Refresh Admin Center",
-          "accessibilityLiveRegion={hasVisibleError ? \"assertive\" : \"polite\"}",
-          "accessibilityRole={hasVisibleError ? \"alert\" : \"summary\"}"
-        ]
-      },
-      {
-        name: "admin-command-center-keyboard-focus-labels",
-        tokens: [
-          "accessibilityLabel=\"Admin audit search\"",
-          "Admin audit filter",
-          "accessibilityLabel={`Retry last admin action: ${failedAction.label}`}",
-          "accessibilityLabel=\"Refresh Admin Command Center read models\""
-        ]
-      },
-      {
-        name: "admin-command-center-incident-trust-surfaces",
-        tokens: [
-          "Enterprise Trust Evidence",
-          "Incident Response Center",
-          "Export Trust Bundle",
-          "Log Incident",
-          "Complete Step",
-          "Resolve Incident"
-        ]
-      }
-    ]
-  },
-  {
-    file: "scripts/e2e/enterprise-ui-read-model-smoke.mjs",
-    title: "Enterprise UI E2E captures Admin Command Center screenshot evidence",
-    checks: [
-      {
-        name: "admin-command-center-e2e-screenshot-case",
-        tokens: [
-          "expectedAdminCommandCenterEndpoints",
-          "desktop-admin-command-center",
-          "enterprise-ui-read-model-admin-command-center-desktop.png",
-          "/admin-center?qa=enterprise-ui-read-model-smoke",
-          "Enterprise Trust Evidence",
-          "Incident Response Center"
-        ]
-      }
-    ]
-  },
+const adminCommandCenterBehaviorEvidence = {
+  expectedEndpoints: [
+    "/api/enterprise/accessibility",
+    "/api/enterprise/audit-log",
+    "/api/enterprise/continuity",
+    "/api/enterprise/incidents",
+    "/api/enterprise/procurement-readiness",
+    "/api/enterprise/reports/exports",
+    "/api/enterprise/reports/trust-evidence",
+    "/api/enterprise/service-health"
+  ],
+  interactionActions: [
+    "Export trust evidence bundle from admin command center",
+    "Log enterprise incident from admin command center",
+    "Complete latest enterprise incident runbook step",
+    "Resolve latest enterprise incident",
+    "Admin export format JSON",
+    "Admin audit filter Exports"
+  ],
+  interactionFieldLabels: ["Admin audit search"],
+  interactionProofAssertions: [
+    "Trust evidence bundle export was created.",
+    "Enterprise incident was logged with a remediation work order.",
+    "Enterprise Trust Evidence",
+    "Incident Response Center",
+    "Audit Search"
+  ],
+  minTextLength: 2000,
+  name: "desktop-admin-command-center",
+  screenshotFileName: "enterprise-ui-read-model-admin-command-center-desktop.png",
+  textAssertions: [
+    "Admin Command Center",
+    "Enterprise Trust Evidence",
+    "Incident Response Center",
+    "Platform Health & Observability",
+    "Audit Search"
+  ],
+  title: "Enterprise Admin Command Center UI",
+  violationPrefix: "admin_command_center_ui",
+  viewport: { height: 1200, width: 1440 }
+};
+
+const wiringContracts = [
   {
     file: "scripts/verify/enterprise-production-readiness.mjs",
     title: "Production readiness runs Admin Command Center UI contract",
@@ -100,6 +98,14 @@ const packageScripts = new Map([
 
 function missingTokens(contents, tokens) {
   return tokens.filter((token) => !contents.includes(token));
+}
+
+export function validateAdminCommandCenterUiBehaviorEvidence(report, options = {}) {
+  return validateEnterpriseUiSmokeBehaviorEvidence(report, adminCommandCenterBehaviorEvidence, options);
+}
+
+export function assertAdminCommandCenterUiBehaviorEvidence(report, options = {}) {
+  assertEnterpriseUiSmokeBehaviorEvidence(report, adminCommandCenterBehaviorEvidence, options);
 }
 
 function pushResult(results, name, title, passed, details = {}) {
@@ -169,8 +175,38 @@ async function main() {
 
   const results = [];
   const adminCommandCenterUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
+  const adminCommandCenterResult = findEnterpriseUiSmokeResult(
+    readModelSmokeReport,
+    adminCommandCenterBehaviorEvidence
+  );
+  const screenshotPaths = await buildEnterpriseUiSmokeScreenshotPathSet(
+    readModelSmokeReport,
+    adminCommandCenterBehaviorEvidence
+  );
+  const behaviorViolations = validateAdminCommandCenterUiBehaviorEvidence(readModelSmokeReport, {
+    screenshotExists: (screenshotPath) => screenshotPaths.has(path.resolve(screenshotPath))
+  });
 
-  for (const contract of sourceContracts) {
+  pushResult(
+    results,
+    "admin-command-center-ui-runtime-behavior-evidence",
+    "Admin Command Center UI verifier validates runtime browser evidence for trust export, incident creation, command accessibility, endpoint hydration, viewport, and screenshot output",
+    adminCommandCenterUiReadModelSmokeRun.exitCode === 0 &&
+      !adminCommandCenterUiReadModelSmokeRun.signal &&
+      !adminCommandCenterUiReadModelSmokeRun.error &&
+      behaviorViolations.length === 0,
+    {
+      ...adminCommandCenterUiReadModelSmokeRun,
+      behaviorEvidence: adminCommandCenterBehaviorEvidence,
+      behaviorReportPath: readModelSmokeReportPath,
+      behaviorViolations,
+      observedAdminCommandCenterResult: observedEnterpriseUiSmokeResult(adminCommandCenterResult),
+      requiredScript: "test:e2e:enterprise-ui"
+    }
+  );
+
+  for (const contract of wiringContracts) {
     const absolutePath = path.join(rootDir, contract.file);
     const contents = await readText(absolutePath);
 
@@ -193,21 +229,7 @@ async function main() {
     }
   }
 
-  pushResult(
-    results,
-    "admin-command-center-ui-read-model-smoke-e2e",
-    "Admin Command Center UI verifier executes the enterprise read-model smoke E2E for trust, incident, retry recovery, accessible command actions, and screenshot evidence",
-    adminCommandCenterUiReadModelSmokeRun.exitCode === 0 &&
-      !adminCommandCenterUiReadModelSmokeRun.signal &&
-      !adminCommandCenterUiReadModelSmokeRun.error,
-    {
-      ...adminCommandCenterUiReadModelSmokeRun,
-      requiredScript: "test:e2e:enterprise-ui"
-    }
-  );
-
-  const packageJsonPath = path.join(rootDir, "package.json");
-  const packageJson = JSON.parse(await fs.readFile(packageJsonPath, "utf8"));
+  const packageJson = JSON.parse(await fs.readFile(path.join(rootDir, "package.json"), "utf8"));
 
   for (const [scriptName, expectedCommand] of packageScripts) {
     const actualCommand = packageJson.scripts?.[scriptName];
@@ -259,7 +281,9 @@ async function main() {
   }
 }
 
-main().catch((error) => {
-  console.error(error);
-  process.exitCode = 1;
-});
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
+  main().catch((error) => {
+    console.error(error.stack ?? error.message);
+    process.exit(1);
+  });
+}

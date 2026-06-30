@@ -88,6 +88,7 @@ const expectedAdminCommandCenterEndpoints = [
   "/api/enterprise/continuity",
   "/api/enterprise/incidents",
   "/api/enterprise/procurement-readiness",
+  "/api/enterprise/reports/exports",
   "/api/enterprise/reports/trust-evidence",
   "/api/enterprise/service-health"
 ];
@@ -440,6 +441,82 @@ async function validateCompliancePolicyActionEvidence(page) {
       "Set compliance policy effect block",
       "Set compliance policy approval approved",
       "Save Policy"
+    ],
+    fieldLabels: visibleFields.map((item) => item.label),
+    proofAssertions,
+    visibleActions,
+    visibleFields
+  };
+}
+
+async function validateAdminCommandCenterActionEvidence(page) {
+  const visibleActions = await Promise.all([
+    visibleButtonByAccessibleName(
+      page,
+      /Export trust evidence bundle from admin command center/i,
+      "Export trust evidence bundle from admin command center"
+    ),
+    visibleButtonByAccessibleName(
+      page,
+      /Log enterprise incident from admin command center/i,
+      "Log enterprise incident from admin command center"
+    ),
+    visibleButtonByAccessibleName(
+      page,
+      /Complete latest enterprise incident runbook step/i,
+      "Complete latest enterprise incident runbook step"
+    ),
+    visibleButtonByAccessibleName(
+      page,
+      /Resolve latest enterprise incident/i,
+      "Resolve latest enterprise incident"
+    ),
+    visibleButtonByAccessibleName(
+      page,
+      /Admin export format JSON/i,
+      "Admin export format JSON"
+    ),
+    visibleButtonByAccessibleName(
+      page,
+      /Admin audit filter Exports/i,
+      "Admin audit filter Exports"
+    )
+  ]);
+  const visibleFields = await Promise.all([
+    visibleFieldByAccessibleLabel(page, /Admin audit search/i, "Admin audit search")
+  ]);
+  const proofAssertions = [
+    "Trust evidence bundle export was created.",
+    "Enterprise incident was logged with a remediation work order.",
+    "Enterprise Trust Evidence",
+    "Incident Response Center",
+    "Audit Search"
+  ];
+
+  await clickButtonByAccessibleName(page, /Admin export format JSON/i);
+  await page.getByLabel(/Admin audit search/i).fill("incident");
+  await clickButtonByAccessibleName(page, /Admin audit filter Exports/i);
+  await clickButtonByAccessibleName(page, /Export trust evidence bundle from admin command center/i);
+  await waitForBodyText(
+    page,
+    ["Trust evidence bundle export was created.", "Enterprise Trust Evidence"],
+    20_000
+  );
+  await clickButtonByAccessibleName(page, /Log enterprise incident from admin command center/i);
+  await waitForBodyText(
+    page,
+    ["Enterprise incident was logged with a remediation work order.", "Incident Response Center"],
+    20_000
+  );
+
+  return {
+    actions: [
+      "Export trust evidence bundle from admin command center",
+      "Log enterprise incident from admin command center",
+      "Complete latest enterprise incident runbook step",
+      "Resolve latest enterprise incident",
+      "Admin export format JSON",
+      "Admin audit filter Exports"
     ],
     fieldLabels: visibleFields.map((item) => item.label),
     proofAssertions,
@@ -952,6 +1029,7 @@ async function main() {
       },
       {
         expectedEndpoints: expectedAdminCommandCenterEndpoints,
+        interactions: validateAdminCommandCenterActionEvidence,
         name: "desktop-admin-command-center",
         screenshotPath: path.join(artifactDir, "enterprise-ui-read-model-admin-command-center-desktop.png"),
         textAssertions: [
