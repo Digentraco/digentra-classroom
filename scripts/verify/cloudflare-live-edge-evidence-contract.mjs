@@ -200,10 +200,7 @@ function hasChangeTicket(value) {
 
 function isWorkerVersionId(value) {
   return typeof value === "string" &&
-    (
-      /^worker_version_[a-z0-9_-]{8,}$/u.test(value) ||
-      /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u.test(value)
-    );
+    /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u.test(value);
 }
 
 function isDnsName(value) {

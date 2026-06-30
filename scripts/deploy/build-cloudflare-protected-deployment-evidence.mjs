@@ -19,6 +19,7 @@ const requiredEnvKeys = [
   "CLOUDFLARE_REVIEWER_COUNT",
   "CLOUDFLARE_ROUTE_PATTERN",
   "CLOUDFLARE_WORKER_NAME",
+  "CLOUDFLARE_WORKER_VERSION_ID",
   "CLOUDFLARE_ZONE_ID_SHA256",
   "CLOUDFLARE_ZONE_NAME",
   "GITHUB_SHA"
@@ -109,9 +110,7 @@ async function main() {
   const now = new Date();
   const runId = process.env.GITHUB_RUN_ID?.trim() || "local";
   const runAttempt = process.env.GITHUB_RUN_ATTEMPT?.trim() || "1";
-  const workerVersionId =
-    process.env.CLOUDFLARE_WORKER_VERSION_ID?.trim() ||
-    `worker_version_${runId}_${runAttempt}`;
+  const workerVersionId = requireEnv("CLOUDFLARE_WORKER_VERSION_ID");
   const previousVersionId = requireEnv("CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID");
   const statusJson = await hashFile(statusJsonPath);
   const outputPath = evidenceOutputPath();

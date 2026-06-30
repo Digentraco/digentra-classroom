@@ -62,9 +62,9 @@ function validCloudflareDeploymentEvidence() {
         required: true,
         runbookPath: "docs/enterprise-cloudflare-production.md"
       },
-      previousVersionId: "worker_version_previous_20260620",
+      previousVersionId: "00000000-0000-4000-8000-000000000001",
       rollbackCommand:
-        "npx wrangler@latest rollback worker_version_previous_20260620 --name digentra-classroom-edge --message cloudflare-production-rollback",
+        "npx wrangler@latest rollback 00000000-0000-4000-8000-000000000001 --name digentra-classroom-edge --message cloudflare-production-rollback",
       runbookPath: "docs/enterprise-cloudflare-production.md",
       smokeTests: {
         postRollbackCommands: [
@@ -84,8 +84,8 @@ function validCloudflareDeploymentEvidence() {
         ]
       },
       trafficSwitch: {
-        activeVersionIdBeforeDeploy: "worker_version_previous_20260620",
-        candidateVersionId: "worker_version_current_20260620",
+        activeVersionIdBeforeDeploy: "00000000-0000-4000-8000-000000000001",
+        candidateVersionId: "00000000-0000-4000-8000-000000000002",
         productionRoutePattern: "https://api.digentra.example/*",
         rollbackVerificationCommand: "npm run verify:cloudflare-live-edge-evidence:env",
         statusCommand:
@@ -120,7 +120,7 @@ function validCloudflareDeploymentEvidence() {
       bundleSha256: sha256("b"),
       releaseChannel: "production",
       securityPolicyId: "digentra-cloudflare-enterprise-security-2026-06-19",
-      versionId: "worker_version_current_20260620"
+      versionId: "00000000-0000-4000-8000-000000000002"
     },
     wrangler: {
       auditClean: true,
@@ -172,7 +172,7 @@ describe("Cloudflare protected deployment contract", () => {
       valid: true,
       violations: []
     });
-    expect(validation.workerVersionId).toBe("worker_version_current_20260620");
+    expect(validation.workerVersionId).toBe("00000000-0000-4000-8000-000000000002");
   });
 
   it("rejects signed Cloudflare worker artifact evidence that does not match the dry-run bundle digest", () => {
@@ -188,6 +188,20 @@ describe("Cloudflare protected deployment contract", () => {
     expect(validation.violations).toContain(
       "cloudflare_deployment_signed_artifact_digest_mismatch"
     );
+  });
+
+  it("rejects synthetic Worker version ids in protected production evidence", () => {
+    const invalid = JSON.parse(JSON.stringify(validCloudflareDeploymentEvidence()));
+    invalid.workerVersion.versionId = "worker_version_current_20260620";
+    invalid.rollback.trafficSwitch.candidateVersionId = "worker_version_current_20260620";
+
+    const validation = validateCloudflareProtectedDeploymentManifest(invalid, {
+      now,
+      signedArtifactEvidence: validSignedArtifactEvidence()
+    });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain("cloudflare_deployment_worker_version_invalid");
   });
 
   it("requires Cloudflare deployment evidence for production release surfaces", () => {
@@ -252,7 +266,7 @@ describe("Cloudflare protected deployment contract", () => {
     invalid.wrangler.statusCommand =
       "npx wrangler@latest deployments status --env production --json";
     invalid.rollback.rollbackCommand =
-      "npx wrangler@latest rollback worker_version_previous_20260620 --message cloudflare-production-rollback";
+      "npx wrangler@latest rollback 00000000-0000-4000-8000-000000000001 --message cloudflare-production-rollback";
 
     const validation = validateCloudflareProtectedDeploymentManifest(invalid, { now });
 
@@ -269,7 +283,7 @@ describe("Cloudflare protected deployment contract", () => {
     const invalid = JSON.parse(JSON.stringify(validCloudflareDeploymentEvidence()));
     invalid.rollback.previousVersionId = invalid.workerVersion.versionId;
     invalid.rollback.trafficSwitch.strategy = "manual_dns_cutover";
-    invalid.rollback.trafficSwitch.candidateVersionId = "worker_version_shadow_20260620";
+    invalid.rollback.trafficSwitch.candidateVersionId = "00000000-0000-4000-8000-000000000003";
     invalid.rollback.smokeTests.postRollbackCommands = ["npm run verify:cloudflare-deployment"];
     invalid.rollback.drill.cadenceDays = 90;
     invalid.rollback.databaseMigrationPosture.strategy = "down_migrations_allowed";
@@ -288,7 +302,10 @@ describe("Cloudflare protected deployment contract", () => {
   it("checks the Cloudflare deployment status JSON digest against the real evidence file", async () => {
     const statusPath = "work/cloudflare-status-digest-fixture.json";
     const statusContents = JSON.stringify({
-      deployments: [{ id: "worker_version_previous_20260620", status: "active" }]
+      deployments: [
+        { id: "00000000-0000-4000-8000-000000000001", status: "active" },
+        { id: "00000000-0000-4000-8000-000000000002", status: "candidate" }
+      ]
     });
     await fs.mkdir("work", { recursive: true });
     await fs.writeFile(statusPath, statusContents);
@@ -306,6 +323,19 @@ describe("Cloudflare protected deployment contract", () => {
     evidence.rollback.trafficSwitch.statusJson.sha256 = sha256("e");
     await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toContain(
       "cloudflare_deployment_status_json_digest_mismatch"
+    );
+
+    const mismatchContents = JSON.stringify({
+      deployments: [{ id: "00000000-0000-4000-8000-000000000001", status: "active" }]
+    });
+    await fs.writeFile(statusPath, mismatchContents);
+    evidence.rollback.trafficSwitch.statusJson = {
+      bytes: Buffer.byteLength(mismatchContents),
+      path: statusPath,
+      sha256: digest(mismatchContents)
+    };
+    await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toContain(
+      "cloudflare_deployment_status_json_version_mismatch"
     );
 
     await fs.rm(statusPath, { force: true });

@@ -127,10 +127,7 @@ function hasChangeTicket(value) {
 
 function isWorkerVersionId(value) {
   return typeof value === "string" &&
-    (
-      /^worker_version_[a-z0-9_-]{8,}$/u.test(value) ||
-      /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u.test(value)
-    );
+    /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/u.test(value);
 }
 
 function findSignedCloudflareWorkerArtifact(signedArtifactEvidence) {
@@ -601,15 +598,45 @@ async function digestEvidenceFile(relativePath) {
   };
 }
 
+function collectJsonStrings(value, strings = []) {
+  if (typeof value === "string") {
+    strings.push(value);
+    return strings;
+  }
+
+  if (Array.isArray(value)) {
+    value.forEach((entry) => collectJsonStrings(entry, strings));
+    return strings;
+  }
+
+  if (isRecord(value)) {
+    Object.values(value).forEach((entry) => collectJsonStrings(entry, strings));
+  }
+
+  return strings;
+}
+
 export async function validateCloudflareProtectedDeploymentFileEvidence(manifest) {
   const violations = [];
   const statusJson = manifest?.rollback?.trafficSwitch?.statusJson;
 
   if (isFileDigest(statusJson)) {
     try {
+      const statusJsonPath = path.resolve(rootDir, statusJson.path);
       const actual = await digestEvidenceFile(statusJson.path);
       if (actual.bytes !== statusJson.bytes || actual.sha256 !== statusJson.sha256) {
         violations.push("cloudflare_deployment_status_json_digest_mismatch");
+      }
+      const statusJsonContents = JSON.parse(await fs.readFile(statusJsonPath, "utf8"));
+      const statusJsonStrings = collectJsonStrings(statusJsonContents);
+      const candidateVersionId = manifest?.workerVersion?.versionId;
+      const previousVersionId = manifest?.rollback?.previousVersionId;
+
+      if (
+        !statusJsonStrings.includes(candidateVersionId) ||
+        !statusJsonStrings.includes(previousVersionId)
+      ) {
+        violations.push("cloudflare_deployment_status_json_version_mismatch");
       }
     } catch {
       violations.push("cloudflare_deployment_status_json_read_failed");

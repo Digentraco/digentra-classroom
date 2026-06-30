@@ -79,8 +79,8 @@ function validCloudflareLiveEdgeEvidence() {
     worker: {
       bundleSha256: sha256("d"),
       deploymentStatus: "active",
-      rollbackVersionId: "worker_version_previous_20260620",
-      versionId: "worker_version_current_20260620"
+      rollbackVersionId: "00000000-0000-4000-8000-000000000001",
+      versionId: "00000000-0000-4000-8000-000000000002"
     }
   };
 }
@@ -222,11 +222,11 @@ describe("Cloudflare live edge evidence contract", () => {
         },
         protectedDeploymentEvidence: {
           rollback: {
-            previousVersionId: "worker_version_previous_20260620"
+            previousVersionId: "00000000-0000-4000-8000-000000000001"
           },
           workerVersion: {
             bundleSha256: sha256("d"),
-            versionId: "worker_version_current_20260620"
+            versionId: "00000000-0000-4000-8000-000000000002"
           }
         },
         now: "2026-06-20T11:58:00.000Z"
@@ -356,7 +356,7 @@ describe("Cloudflare live edge evidence contract", () => {
     expect(manifest.edgeResponse).not.toHaveProperty("headers");
     expect(manifest.edgeResponse).not.toHaveProperty("body");
     expect(manifest.dns.recordSetSha256).toMatch(/^sha256:[a-f0-9]{64}$/u);
-    expect(manifest.worker.versionId).toBe("worker_version_current_20260620");
+    expect(manifest.worker.versionId).toBe("00000000-0000-4000-8000-000000000002");
   });
 
   it("refuses to build live edge evidence when Cloudflare DNS is not proxied", async () => {
@@ -376,11 +376,11 @@ describe("Cloudflare live edge evidence contract", () => {
           },
           protectedDeploymentEvidence: {
             rollback: {
-              previousVersionId: "worker_version_previous_20260620"
+              previousVersionId: "00000000-0000-4000-8000-000000000001"
             },
             workerVersion: {
               bundleSha256: sha256("d"),
-              versionId: "worker_version_current_20260620"
+              versionId: "00000000-0000-4000-8000-000000000002"
             }
           },
           now: "2026-06-20T11:58:00.000Z"

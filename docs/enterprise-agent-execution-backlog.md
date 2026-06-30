@@ -7,6 +7,22 @@ status and commit the change.
 
 Recent completed slice:
 
+- Current Order 3 slice
+  - Protected Cloudflare deployment evidence no longer accepts synthetic
+    `worker_version_*` ids. Protected deployment and live-edge contracts now
+    require Cloudflare-style UUID Worker version ids.
+  - `build-cloudflare-protected-deployment-evidence.mjs` now fails closed
+    unless `CLOUDFLARE_WORKER_VERSION_ID` is supplied by a real Cloudflare
+    upload/status capture path; it no longer manufactures
+    `worker_version_${GITHUB_RUN_ID}_${GITHUB_RUN_ATTEMPT}`.
+  - The protected deployment file-evidence check now parses the captured
+    Cloudflare status JSON and requires both the candidate Worker version id and
+    previous rollback version id to appear in that artifact, not only a matching
+    file digest.
+  - Verified with focused Cloudflare protected/live-edge contract tests,
+    `npm run verify:cloudflare-protected-deployment`, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
+
 - `1d92ed4 fix: harden logical restore drill evidence`
   - Fixed the live restore drill path so local `pg_restore` receives the dump
     file as an explicit argument instead of a stdin stream that can trigger
@@ -85,7 +101,7 @@ current item. The order is based on launch risk and dependency shape.
 |---:|---|---|---|---|---|---|
 | 1 | P0 | Arendt | Live managed PostgreSQL authority | Done | Fresh remote/live DB readiness evidence is current, SSL-verified, role-isolated, and not local fallback. Completion report is green under the same database authority. | `npm run db:verify:live`, `npm run verify:enterprise-database-completion` |
 | 2 | P0 | Arendt | Database backup/restore and production release evidence | Blocked on provider PITR evidence | Encrypted backup, restore drill, checksum parity, tenant sample integrity, app smoke, and RTO/RPO evidence are fresh and promotion-critical gates pass. | `npm run db:backup:encrypted`, `npm run db:restore-drill -- --require-encrypted-backup`, `npm run db:archive-ops-evidence`, `npm run verify:enterprise:production-release` |
-| 3 | P0 | Sagan | Protected Cloudflare production deployment proof | Not started | Protected deploy evidence uses real Cloudflare Worker version/status/route data; synthetic production version ids are forbidden. | `npm run verify:cloudflare-protected-deployment`, `npm run verify:cloudflare-live-edge-evidence:env` |
+| 3 | P0 | Sagan | Protected Cloudflare production deployment proof | In progress | Protected deploy evidence uses real Cloudflare Worker version/status/route data; synthetic production version ids are forbidden. | `npm run verify:cloudflare-protected-deployment`, `npm run verify:cloudflare-live-edge-evidence:env` |
 | 4 | P0 | Sagan | Live edge, staging Hyperdrive, Queue/DLQ resources | Not started | DNS/TLS/WAF/HSTS/active Worker version/rollback evidence is live; staging Hyperdrive exists; Queue and DLQ resources are created and bound in staging/prod. | `npm run verify:cloudflare-hyperdrive-live`, Worker queue live smoke, `wrangler check` |
 | 5 | P0 | Fermat | Worker cutover matrix and Express production retirement | Not started | Route migration matrix is current; read/write routes are enabled domain-by-domain in Worker; Node Express is local/dev-only or explicitly non-production. | `npm run verify:cloudflare-api-worker`, `npm run smoke:cloudflare-edge-preview`, live Worker route E2E |
 | 6 | P0 | Fermat | Worker app-level rate limit and auth negative evidence | Not started | Worker routes enforce tenant/user/session/route quotas and reject spoofed, expired, revoked, and cross-tenant credentials at runtime. | Worker 429 tests, `npm run verify:enterprise-route-auth`, `npm run smoke:enterprise-route-auth-boundary`, session authority live evidence |
@@ -170,7 +186,10 @@ Order 2 restore/backup implementation evidence is complete, but production
 promotion remains blocked until provider-level PITR/latest-restorable-time
 evidence exists or the recovery policy is explicitly changed. While that
 external provider decision is pending, continue with the next actionable P0:
-Order 3 protected Cloudflare production deployment proof. Do not start Worker
-monolith splitting, UI cleanup, or P2 migration policy until release-critical
-database backup/restore and Cloudflare evidence are no longer blocking the
-launch path.
+Order 3 protected Cloudflare production deployment proof. The next Order 3
+slice is to replace the protected workflow's dry-run-only Worker path with a
+real `wrangler versions upload`/`versions deploy` capture that exports
+`CLOUDFLARE_WORKER_VERSION_ID`, status JSON, and rollback version evidence
+without secret material. Do not start Worker monolith splitting, UI cleanup, or
+P2 migration policy until release-critical database backup/restore and
+Cloudflare evidence are no longer blocking the launch path.
