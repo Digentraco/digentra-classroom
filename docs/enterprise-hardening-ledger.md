@@ -32,6 +32,19 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker incident write route quota coverage docs update
+  in `e2df43e`. The execution backlog and current-state audit now record
+  `94cc8d1` as the generalized incident create/update helper slice: incident
+  creation and incident updates share PostgreSQL session authority, token
+  payload matching, RBAC, and tenant+actor route quota enforcement before owner
+  lookup, notification/work-order/incident operational writes, queue rebuilds,
+  or audit SQL. Order 6 remains open for remaining non-template,
+  non-assignment, non-identity/access, non-data-governance/report-export,
+  non-approval/session-policy-exception, non-incident non-AI Worker write/other
+  route classes and live Clerk/session authority evidence. This ledger-only
+  follow-up exists so `npm run verify:enterprise-continuity-ledger` can recover
+  the docs commit after context compaction.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across the
   incident create/update write helper family. Commit `94cc8d1` moves incident
   creation and incident update to `authorizeWorkerSessionForRoute`, centralizing
