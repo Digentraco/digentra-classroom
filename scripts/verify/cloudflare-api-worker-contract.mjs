@@ -2424,6 +2424,26 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "readGeneratedResourcesFromPostgres",
     "readUsageReportFromPostgres"
   ];
+  const enterpriseOperationalReadRateLimitedFunctions = [
+    "readProgressAnalyticsFromPostgres",
+    "readStudentAssignmentsFromPostgres",
+    "readTemplateLineageFromPostgres",
+    "readServiceHealthSummaryFromPostgres",
+    "readContinuitySummaryFromPostgres",
+    "readSupportSlaSummaryFromPostgres",
+    "readAccessibilitySummaryFromPostgres",
+    "readLegalPrivacySummaryFromPostgres",
+    "readAuditLogFromPostgres",
+    "readAuditLogIntegrityFromPostgres",
+    "readProcurementReadinessFromPostgres",
+    "readSsoReadinessFromPostgres",
+    "readIdpDirectoryReadinessFromPostgres",
+    "readTrustEvidenceFromPostgres",
+    "readLmsSyncQueueFromPostgres",
+    "readLaunchWorkOrderQueueFromPostgres",
+    "readEnterpriseIncidentQueueFromPostgres",
+    "readReviewTaskQueueFromPostgres"
+  ];
   const enterpriseCurriculumWriteRateLimitedFunctions = [
     "createCurriculumStandardInPostgres",
     "updateCurriculumStandardInPostgres"
@@ -2547,12 +2567,16 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
   const requiredWorkerFragments = [
     "function requiredWorkerSessionProof(request: Request): string",
     "async function authorizeWorkerSessionForRoute(input:",
+    "async function authorizeWorkerSessionForAnyRoute(input:",
     "readAiOperationsEvidenceFromPostgres",
     "submitAiGenerationJobToPostgres",
     "claimAiOutboxEventsInPostgres",
     "readCurriculumCoverageFromPostgres",
     "readRiskRegisterFromPostgres",
     "readAnalyticsFromPostgres",
+    "readServiceHealthSummaryFromPostgres",
+    "readStudentAssignmentsFromPostgres",
+    "readReviewTaskQueueFromPostgres",
     "readLaunchEvidenceFromPostgres",
     "readUsageReportFromPostgres",
     "createCurriculumStandardInPostgres",
@@ -2624,6 +2648,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "rate-limits Worker AI job submission before idempotency, job, budget, or outbox writes",
     "rate-limits Worker AI outbox claim before outbox events are locked or updated",
     "rate-limits Worker analytics reads before tenant analytics SQL runs",
+    "rate-limits Worker service-health reads before service health SQL runs",
     "rate-limits Worker curriculum standard creation before duplicate, operational, or audit writes",
     "rate-limits Worker risk remediation plans before risk, notification, operational, or audit writes",
     "rate-limits Worker template publish before policy, template, or audit writes",
@@ -2648,6 +2673,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "req_worker_ai_job_rate_limit",
     "req_worker_ai_outbox_claim_rate_limit",
     "req_worker_analytics_rate_limit",
+    "req_worker_service_health_rate_limit",
     "req_worker_curriculum_standard_rate_limit",
     "req_worker_risk_remediation_rate_limit",
     "req_worker_template_publish_rate_limit",
@@ -2683,11 +2709,13 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "INSERT INTO enterprise_idp_directory_webhook_secrets",
     "data_export_student_for_scope",
     "INSERT INTO enterprise_audit_log",
-    "record_type = 'analytics_snapshot'"
+    "record_type = 'analytics_snapshot'",
+    "record_type = 'service_health_check'"
   ];
   const missingRateLimitedFunctions = [
     ...aiRateLimitedFunctions,
     ...enterpriseReadRateLimitedFunctions,
+    ...enterpriseOperationalReadRateLimitedFunctions,
     ...enterpriseCurriculumWriteRateLimitedFunctions,
     ...enterpriseRiskRemediationWriteRateLimitedFunctions,
     ...enterpriseTemplateWriteRateLimitedFunctions,
@@ -2710,7 +2738,10 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
   ].filter((functionName) => {
     const functionSource = topLevelFunctionSource(apiWorkerSource, functionName);
 
-    return !functionSource.includes("authorizeWorkerSessionForRoute({");
+    return (
+      !functionSource.includes("authorizeWorkerSessionForRoute({") &&
+      !functionSource.includes("authorizeWorkerSessionForAnyRoute({")
+    );
   });
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
@@ -2737,6 +2768,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "POST /api/enterprise/ai/jobs",
       "POST /api/enterprise/ai/outbox-events/claim",
       "GET /api/enterprise/analytics",
+      "GET /api/enterprise/service-health",
       "POST /api/enterprise/curriculum/standards",
       "POST /api/enterprise/risk-register/remediation-plan",
       "POST /api/enterprise/templates",
@@ -2759,6 +2791,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "POST /api/enterprise/security/idp-directory-hardening",
       "AI read, model-config, media, budget, provider-credential, and outbox helpers",
       "Enterprise curriculum, risk, analytics, launch evidence, generated resources, and usage read helpers",
+      "Enterprise operational, audit, readiness, queue, and lineage read helpers",
       "Enterprise curriculum standard create and update write helpers",
       "Enterprise risk remediation plan write helper",
       "Enterprise template publish, governance, use, assignment, version, and rollback write helpers",
