@@ -70,6 +70,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-runtime-e2e-evidence:env",
   "npm run verify:enterprise-access-control-ui",
   "npm run verify:enterprise-frontend-auth-gating",
+  "npm run verify:enterprise-frontend-auth-gating:env",
   "npm run verify:enterprise-roster-management-ui",
   "npm run verify:enterprise-security-settings-ui",
   "npm run verify:enterprise-assignment-management-ui",
@@ -408,7 +409,11 @@ const packageRequiredScripts = new Map([
   ],
   [
     "verify:enterprise-frontend-auth-gating",
-    "node scripts/verify/enterprise-frontend-auth-gating-contract.mjs"
+    "node --import tsx scripts/verify/enterprise-frontend-auth-gating-contract.mjs"
+  ],
+  [
+    "verify:enterprise-frontend-auth-gating:env",
+    "node --import tsx scripts/verify/enterprise-frontend-auth-gating-contract.mjs --current-env"
   ],
   [
     "verify:enterprise-roster-management-ui",
@@ -1021,7 +1026,9 @@ async function main() {
     "Production readiness gate runs the frontend verified-session route gating contract",
     Boolean(
       readiness?.includes("verify:enterprise-frontend-auth-gating") &&
-        readiness.includes("enterprise-frontend-auth-gating")
+        readiness.includes("verify:enterprise-frontend-auth-gating:env") &&
+        readiness.includes("enterprise-frontend-auth-gating") &&
+        readiness.includes("enterprise-frontend-auth-gating-env")
     ),
     {
       path: readinessPath

@@ -54,6 +54,22 @@ describe("production current-env workflow policy", () => {
     );
   });
 
+  it("rejects a production deploy job that cannot materialize frontend Clerk auth config", async () => {
+    const workflowSource = (await readWorkflowSource()).replaceAll(
+      "EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: ${{ vars.DIGENTRA_CLASSROOM_CLERK_PUBLISHABLE_KEY }}",
+      'EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: ""'
+    );
+
+    const validation = validateProductionCurrentEnvWorkflowSource(workflowSource);
+
+    expect(validation.valid).toBe(false);
+    expect(validation.missingVarMappings).toEqual(
+      expect.arrayContaining([
+        "cloudflare-protected-deployment:EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY->vars.DIGENTRA_CLASSROOM_CLERK_PUBLISHABLE_KEY"
+      ])
+    );
+  });
+
   it("rejects a production deploy job that skips the current-env gate", async () => {
     const workflowSource = (await readWorkflowSource()).replace(
       "run: npm run verify:enterprise-production-config:env",

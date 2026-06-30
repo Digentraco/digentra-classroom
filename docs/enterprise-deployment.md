@@ -627,13 +627,24 @@ Production deployments must satisfy `.env.production.example`:
   `signed-session-route-auth`, `tenant-switch-isolation`,
   `ai-generation-policy-job`, `ai-provider-failover`,
   `postgres-mutation-write`, `postgres-read-model-refresh`,
-  `outbox-webhook-dispatch`, and `mobile-sso-handoff`, each with a real runtime
-  request, signed-session or IdP proof, tenant isolation, no-demo-fallback,
-  secret-redaction, artifact-digest, positive bounded observation counts, and
-  digest-checked `work/` artifacts; raw screenshots, videos, browser storage,
-  cookies, headers, or API responses are never embedded; the manifest carries
-  only `work/` artifact paths, SHA-256 digests, reviewer approval, bounded
-  counts, and source report references.
+  `outbox-webhook-dispatch`, `mobile-sso-handoff`,
+  `frontend-auth-gate-pre-sso`, and `frontend-auth-gate-post-hydration`, each
+  with a real runtime request, signed-session or IdP proof, tenant isolation,
+  no-demo-fallback, secret-redaction, artifact-digest, positive bounded
+  observation counts, and digest-checked `work/` artifacts; raw screenshots,
+  videos, browser storage, cookies, headers, or API responses are never
+  embedded; the manifest carries only `work/` artifact paths, SHA-256 digests,
+  reviewer approval, bounded counts, and source report references.
+- Before production frontend auth-gate sign-off, set
+  `REQUIRE_ENTERPRISE_FRONTEND_AUTH_GATING_EVIDENCE=true`, provide
+  `EXPO_PUBLIC_API_BASE_URL`, `EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL`, and
+  `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` from the protected production
+  environment, then run
+  `npm run verify:enterprise-frontend-auth-gating:env`. The verifier rejects
+  non-HTTPS/local/staging public origins, `pk_test` Clerk keys, seed demo actor
+  or tenant ids, and non-production mobile/keychain identity. This gate does not
+  make Clerk the runtime session authority; it proves the frontend can only
+  enter protected tenant UI through the backend signed-session hydration path.
 - `ENTERPRISE_RUNTIME_TENANT_ID` is set server-side for PostgreSQL read-model
   tenant authority; server code must not use `EXPO_PUBLIC_*` tenant identifiers
   to select database rows.

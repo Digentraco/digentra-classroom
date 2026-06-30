@@ -955,6 +955,7 @@ These commands are the current enterprise release gates:
 - `npm run smoke:enterprise-route-auth-boundary`
 - `npm run verify:enterprise-access-control-ui`
 - `npm run verify:enterprise-frontend-auth-gating`
+- `npm run verify:enterprise-frontend-auth-gating:env`
 - `npm run verify:enterprise-roster-management-ui`
 - `npm run verify:enterprise-security-settings-ui`
 - `npm run verify:enterprise-assignment-management-ui`

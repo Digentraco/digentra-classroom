@@ -458,6 +458,13 @@ const runtimeE2eEvidenceEnvCheck = {
   title: "Enterprise current-environment web and mobile runtime E2E evidence"
 };
 
+const frontendAuthGatingEnvCheck = {
+  command: ["run", "verify:enterprise-frontend-auth-gating:env"],
+  name: "enterprise-frontend-auth-gating-env",
+  required: true,
+  title: "Enterprise current-environment frontend auth gate and Clerk public config"
+};
+
 const productionConfigCurrentEnvCheck = {
   command: ["run", "verify:enterprise-production-config:env"],
   name: "enterprise-production-config-env",
@@ -493,6 +500,7 @@ const protectedReleaseCheckEnvByName = new Map([
       REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: "true",
       REQUIRE_ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE: "true",
       REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE: "true",
+      REQUIRE_ENTERPRISE_FRONTEND_AUTH_GATING_EVIDENCE: "true",
       REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE: "true",
       REQUIRE_ENTERPRISE_OBSERVABILITY_EVIDENCE: "true",
       REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE: "true",
@@ -667,6 +675,7 @@ const protectedReleaseRequiredCheckNames = [
   "enterprise-observability-evidence-env",
   "cloudflare-live-edge-evidence-env",
   "enterprise-runtime-e2e-evidence-env",
+  "enterprise-frontend-auth-gating-env",
   "mobile-release"
 ];
 
@@ -791,6 +800,21 @@ export function shouldRequireRuntimeE2eEvidenceEnvCheck(env = process.env) {
   );
 }
 
+export function shouldRequireFrontendAuthGatingEnvCheck(env = process.env, options = {}) {
+  return (
+    options.protectedRelease === true ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_FRONTEND_AUTH_GATING_EVIDENCE) ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production" ||
+    ["production", "cloudflare-production"].includes(
+      env.DEPLOYMENT_TARGET?.trim().toLowerCase() ?? ""
+    ) ||
+    env.MOBILE_RELEASE_CHANNEL?.trim().toLowerCase() === "production"
+  );
+}
+
 export function shouldRequireBackupKeyCustodyEvidenceEnvCheck(env = process.env, options = {}) {
   return (
     options.protectedRelease === true ||
@@ -863,6 +887,9 @@ export function buildProductionReadinessChecks(env = process.env, options = {}) 
       : []),
     ...(shouldRequireRuntimeE2eEvidenceEnvCheck(readinessEnv)
       ? [runtimeE2eEvidenceEnvCheck]
+      : []),
+    ...(shouldRequireFrontendAuthGatingEnvCheck(readinessEnv, options)
+      ? [frontendAuthGatingEnvCheck]
       : [])
   ];
 }

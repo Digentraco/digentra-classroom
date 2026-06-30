@@ -26,7 +26,20 @@ export const protectedEnterpriseRouteNames = [
   "workspace"
 ] as const;
 
+export const publicEnterpriseRoutePolicy = {
+  create: "resource-authoring-entrypoint",
+  generating: "resource-generation-progress",
+  history: "local-resource-history",
+  "import-material": "local-material-ingestion",
+  index: "public-app-entrypoint",
+  settings: "local-preference-settings",
+  "sso-callback": "identity-provider-handoff"
+} as const;
+
+export const publicEnterpriseRouteNames = Object.keys(publicEnterpriseRoutePolicy);
+
 const protectedEnterpriseRouteSet = new Set<string>(protectedEnterpriseRouteNames);
+const publicEnterpriseRouteSet = new Set<string>(publicEnterpriseRouteNames);
 
 export type EnterpriseRouteGateReason =
   | "auth_required"
@@ -60,6 +73,10 @@ export function normalizeEnterpriseRouteName(
 
 export function isEnterpriseRouteProtected(routeName: string) {
   return protectedEnterpriseRouteSet.has(routeName);
+}
+
+export function isEnterpriseRouteExplicitlyPublic(routeName: string) {
+  return publicEnterpriseRouteSet.has(routeName);
 }
 
 export function enterpriseRouteGateState(

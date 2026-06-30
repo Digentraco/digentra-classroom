@@ -30,8 +30,8 @@ not ready.
 | 1 | Arendt | Database/Persistence | Red, external evidence blocked | Produce DigitalOcean provider recovery/PITR evidence or change the recovery policy, then refresh promotion evidence from the same managed database authority. |
 | 2 | Sagan | Cloudflare/Infrastructure/SecOps | Red, external evidence blocked | Execute the protected Cloudflare deployment/live-edge evidence path with real environment variables and inspect artifacts for secret-free version/route/status proof. |
 | 3 | Fermat | Backend/API/Auth/AI | Red, implementation blocked after edge proof | Finish Worker cutover/Express retirement evidence, then add Worker auth-negative and app-level rate-limit behavior tests. |
-| 4 | Planck | Frontend/Mobile | Red, runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. |
-| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, Role Journey UI, Session/Tenant Operation UI, District Launch UI, Compliance Policy UI, and Admin Command Center UI are behavior-backed. Remaining local-safe cleanup is now outside the read-model UI verifier set, especially frontend auth-gating/current-env proof. |
+| 4 | Planck | Frontend/Mobile | Red, deployed runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. Local/current-env frontend auth-gating now proves route classification, store authority promotion, Clerk public env, production API/SSO origins, and seed-id denial; the remaining Planck blocker is deployed browser/mobile artifact evidence. |
+| 5 | Ramanujan | Security/Test Evidence | Red, live evidence still blocked | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, Role Journey UI, Session/Tenant Operation UI, District Launch UI, Compliance Policy UI, Admin Command Center UI, and frontend auth-gating static/current-env policy are behavior-backed. Remaining proof gaps are live/deployed artifacts, especially provider PITR, protected Cloudflare/live-edge, Worker auth/rate-limit, deployed auth-gate E2E, Clerk live issuer/JWKS/session exchange, and mobile store/runtime evidence. |
 
 If rank 1 or rank 2 is waiting on provider credentials, protected workflow
 approval, or third-party resource creation, continue only with rank 5 local-safe
@@ -99,7 +99,9 @@ Strong evidence already present:
   `enterprise_sessions` remains product/session/tenant authority.
 - Product owner confirmed the Clerk subscription is active on 2026-06-30; the
   remaining auth blocker is live Clerk issuer/JWKS/audience/secret evidence and
-  session exchange proof, not provider selection.
+  session exchange proof, not provider selection. Frontend current-env now also
+  requires a live Clerk publishable key, production API/SSO public origins, and
+  no seed demo actor/tenant ids before protected release can pass.
 - `enterprise-cross-workflow-ui-contract.mjs` now validates
   `work/e2e/enterprise-ui-cross-workflow-report.json` instead of accepting
   cross-workflow E2E source-token presence. It rejects missing runtime
@@ -414,9 +416,11 @@ Remaining highest-risk conversions:
 1. Read-model UI verifier source fragments are complete for Access Control,
    Security Settings, Roster Management, Assignment Management, Data Governance,
    Reports, Billing, Cross-workflow, Role Journey, Session/Tenant Operation,
-   District Launch, Compliance Policy, and Admin Command Center. Remaining
-   local-safe conversion work is outside that read-model UI set, especially
-   frontend auth-gating/current-env proof.
+   District Launch, Compliance Policy, and Admin Command Center. Frontend
+   auth-gating static/current-env proof now covers route classification,
+   snapshot-authority promotion, Clerk public env, production API/SSO origins,
+   and seed-id denial. Remaining frontend proof is deployed runtime E2E, not
+   source-token cleanup.
 
 Priority actions:
 

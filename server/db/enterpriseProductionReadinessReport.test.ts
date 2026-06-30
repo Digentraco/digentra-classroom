@@ -7,6 +7,7 @@ import {
   createEnvironmentCheckResult,
   shouldRequireBackupKeyCustodyEvidenceEnvCheck,
   shouldRequireCloudflareLiveEdgeEvidenceEnvCheck,
+  shouldRequireFrontendAuthGatingEnvCheck,
   shouldRequireLiveResponseRedactionEvidenceEnvCheck,
   shouldRequireObservabilityEvidenceEnvCheck,
   shouldRequireProductionConfigCurrentEnvCheck,
@@ -306,6 +307,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     expect(shouldRequireObservabilityEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(false);
+    expect(shouldRequireFrontendAuthGatingEnvCheck(env)).toBe(false);
     expect(shouldRequireBackupKeyCustodyEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(false);
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
@@ -322,6 +324,9 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     );
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
       "enterprise-runtime-e2e-evidence-env"
+    );
+    expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
+      "enterprise-frontend-auth-gating-env"
     );
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
       "enterprise-backup-key-custody-evidence-env"
@@ -351,6 +356,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
       expect(shouldRequireObservabilityEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(true);
+      expect(shouldRequireFrontendAuthGatingEnvCheck(env)).toBe(true);
       expect(shouldRequireBackupKeyCustodyEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(true);
       expect(buildProductionReadinessChecks(env).map((check) => check.name)).toEqual(
@@ -364,6 +370,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
           "enterprise-observability-evidence-env",
           "enterprise-runtime-e2e-evidence",
           "enterprise-runtime-e2e-evidence-env",
+          "enterprise-frontend-auth-gating-env",
           "enterprise-backup-key-custody-evidence-env",
           "cloudflare-live-edge-evidence",
           "cloudflare-live-edge-evidence-env"
@@ -383,6 +390,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     expect(shouldRequireObservabilityEvidenceEnvCheck(env)).toBe(true);
     expect(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(true);
+    expect(shouldRequireFrontendAuthGatingEnvCheck(env)).toBe(true);
     expect(shouldRequireBackupKeyCustodyEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(true);
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).toEqual(
@@ -391,7 +399,8 @@ describe("enterprise production readiness SSO live evidence gating", () => {
         "enterprise-observability-evidence",
         "enterprise-observability-evidence-env",
         "enterprise-runtime-e2e-evidence",
-        "enterprise-runtime-e2e-evidence-env"
+        "enterprise-runtime-e2e-evidence-env",
+        "enterprise-frontend-auth-gating-env"
       ])
     );
   });
@@ -407,7 +416,8 @@ describe("enterprise protected production release gate", () => {
     "enterprise-live-response-redaction-env",
     "enterprise-observability-evidence-env",
     "cloudflare-live-edge-evidence-env",
-    "enterprise-runtime-e2e-evidence-env"
+    "enterprise-runtime-e2e-evidence-env",
+    "enterprise-frontend-auth-gating-env"
   ];
 
   function passedProtectedReleaseResults() {
@@ -463,7 +473,8 @@ describe("enterprise protected production release gate", () => {
         "enterprise-live-response-redaction-env",
         "enterprise-observability-evidence-env",
         "cloudflare-live-edge-evidence-env",
-        "enterprise-runtime-e2e-evidence-env"
+        "enterprise-runtime-e2e-evidence-env",
+        "enterprise-frontend-auth-gating-env"
       ])
     );
   });
