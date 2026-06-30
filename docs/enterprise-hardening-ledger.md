@@ -14245,3 +14245,25 @@ context compaction.
   protected Cloudflare evidence ahead of backend/frontend expansion. The next
   local-safe fallback cursor is the remaining UI verifier source-fragment
   cleanup.
+
+- 2026-06-30: Promoted Data Governance UI verification from page-open/source
+  evidence to runtime browser action evidence in `2a962f0`.
+  `verify:enterprise-data-governance-ui` now runs the real enterprise UI smoke,
+  reads `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails closed
+  unless the desktop Data Governance result proves clean audit/snapshot plus
+  export, retention, and DSR POST API hydration, required governance text,
+  expected viewport, non-empty screenshot output, clean console/network
+  behavior, accessible export/retention/DSR/scope/format/status controls, DSR
+  form field labels, and runtime success proof text. Verification before ledger
+  logging: focused Data Governance, Assignment Management, and Roster
+  Management UI contract tests passed 15/15; `npm run
+  verify:enterprise-data-governance-ui`, `npm run
+  verify:enterprise-assignment-management-ui`, `npm run
+  verify:enterprise-roster-management-ui`, `npm run
+  verify:enterprise-access-control-ui`, `npm run
+  verify:enterprise-security-settings-ui`, `npm run typecheck`, `npm run lint`,
+  and `git diff --check` passed. No local or remote PostgreSQL database and no
+  Cloudflare remote resource was touched. Product owner also confirmed the Clerk
+  subscription is active; the remaining Clerk auth closure is live
+  issuer/JWKS/audience/secret evidence and session-exchange proof, not storing
+  provider secrets in this repository.

@@ -31,7 +31,7 @@ not ready.
 | 2 | Sagan | Cloudflare/Infrastructure/SecOps | Red, external evidence blocked | Execute the protected Cloudflare deployment/live-edge evidence path with real environment variables and inspect artifacts for secret-free version/route/status proof. |
 | 3 | Fermat | Backend/API/Auth/AI | Red, implementation blocked after edge proof | Finish Worker cutover/Express retirement evidence, then add Worker auth-negative and app-level rate-limit behavior tests. |
 | 4 | Planck | Frontend/Mobile | Red, runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. |
-| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, and Assignment Management UI are behavior-backed. Remaining UI source fragments are next. |
+| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, and Data Governance UI are behavior-backed. Remaining UI source fragments are next. |
 
 If rank 1 or rank 2 is waiting on provider credentials, protected workflow
 approval, or third-party resource creation, continue only with rank 5 local-safe
@@ -97,6 +97,9 @@ Strong evidence already present:
 - Worker secret posture forbids raw DB/provider/session secrets in Worker vars.
 - Auth model is clear: Clerk proves external identity; PostgreSQL
   `enterprise_sessions` remains product/session/tenant authority.
+- Product owner confirmed the Clerk subscription is active on 2026-06-30; the
+  remaining auth blocker is live Clerk issuer/JWKS/audience/secret evidence and
+  session exchange proof, not provider selection.
 - Node and Worker session authority both validate signed session proof, token
   hash, active/non-expired/non-revoked session, tenant scope, and PostgreSQL row
   authority.
@@ -285,12 +288,22 @@ Completed in the current pass:
   assignment, and close assignment controls. This is committed in `5b42e9a`,
   with focused contract coverage proving missing action, endpoint, or screenshot
   evidence is rejected.
+- `scripts/verify/enterprise-data-governance-ui-contract.mjs` now runs
+  `npm run test:e2e:enterprise-ui`, consumes
+  `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails unless the
+  desktop Data Governance browser result proves clean audit/snapshot plus
+  export, retention, and DSR POST API responses, governance text assertions,
+  viewport, non-empty screenshot evidence, no console or response issues,
+  accessible action evidence for export, retention dry-run, DSR creation,
+  scope/format/status controls, DSR form field labels, and runtime success proof
+  text. This is committed in `2a962f0`, with focused contract coverage proving
+  missing action, field, proof, endpoint, or screenshot evidence is rejected.
 
 Remaining highest-risk conversions:
 
 1. UI verifier source fragments other than Access Control, Security Settings,
-   Roster Management, and Assignment Management after the runtime/security
-   verifiers above.
+   Roster Management, Assignment Management, and Data Governance after the
+   runtime/security verifiers above.
 
 Priority actions:
 

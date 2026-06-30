@@ -140,6 +140,15 @@ Recent completed slice:
     viewport, screenshot output, clean console/network behavior, and accessible
     action evidence for review submission, retry LMS sync, attach rubric, sync
     assignment, and close assignment controls.
+  - Converted `verify:enterprise-data-governance-ui` away from Data Governance
+    screen-token and page-open evidence. The verifier now shares the enterprise
+    UI smoke behavior helper, runs `npm run test:e2e:enterprise-ui`, consumes
+    `work/e2e/enterprise-ui-read-model-smoke-report.json`, and fails unless the
+    desktop Data Governance browser run proves audit/snapshot plus export,
+    retention, and DSR POST hydration, governance text assertions, viewport,
+    screenshot output, clean console/network behavior, accessible data export,
+    retention dry-run, DSR creation, scope/format/status controls, DSR form
+    field labels, and runtime success proof text.
   - Verified with focused HTTP security headers tests and
     `npm run verify:enterprise-http-security-headers`, plus
     `npm run verify:cloudflare-api-worker`,
@@ -152,6 +161,8 @@ Recent completed slice:
     Management UI contract test, `npm run verify:enterprise-roster-management-ui`,
     the focused Assignment Management UI contract test,
     `npm run verify:enterprise-assignment-management-ui`,
+    the focused Data Governance UI contract test,
+    `npm run verify:enterprise-data-governance-ui`,
     `npm run typecheck`, `npm run lint`, and wrapper-backed
     `node scripts/dev/run-with-env-file.mjs -- npm run verify:enterprise-database-completion`.
 
@@ -220,6 +231,11 @@ Recent completed slice:
     publishable key are required by production gates.
   - Clerk JWT is external identity proof only; PostgreSQL
     `enterprise_sessions` remains runtime session authority.
+  - Product owner confirmed the Clerk subscription is active on 2026-06-30, so
+    provider selection/procurement is no longer the blocker. Remaining auth
+    closure is live Clerk issuer/JWKS/audience/server-secret/webhook-secret/
+    publishable-key evidence plus session exchange tests; no Clerk secret value
+    should be stored in this repo.
   - Verified with `npm run verify:enterprise-production-config`,
     `npm run test:unit`, `npm run typecheck`, `npm run lint`, and
     `git diff --check`.
@@ -242,7 +258,7 @@ current item. The order is based on launch risk and dependency shape.
 | 9 | P1 | Fermat | Central API validation, idempotency, platform outbox | Not started | All mutating routes have body/query/params validation, idempotency policy, and transaction-bound outbox records or explicit exemptions. | Supertest/Worker bad-input tests, `npm run verify:enterprise-idempotency-keys` |
 | 10 | P1 | Fermat | AI sync generate failover and allow-list DTO redaction | Not started | Synchronous generation follows governed failover or fails closed; credential/session/webhook/provider DTOs return allow-listed fields only. | AI failover tests, `npm run verify:enterprise-live-response-redaction` |
 | 11 | P1 | Planck | Native mobile runtime and store evidence | Not started | iOS/Android smoke covers SSO handoff, SecureStore restore/clear, HTTPS enforcement, offline posture, signed checksum, and store build evidence. | Native smoke or EAS evidence, `npm run verify:mobile-release`, `npm run verify:enterprise-runtime-e2e-evidence:env` |
-| 12 | P1 | Sagan/Ramanujan | Static/live evidence separation and source-theater cleanup | In progress | Production release reports clearly distinguish static wiring from promotion-critical current-env/live evidence; source contracts are reduced to wiring-only checks. Access Control, Security Settings, Roster Management, and Assignment Management UI are now behavior-backed; remaining UI verifier source fragments still need conversion. | `npm run verify:enterprise-access-control-ui`, `npm run verify:enterprise-security-settings-ui`, `npm run verify:enterprise-roster-management-ui`, `npm run verify:enterprise-assignment-management-ui`, `npm run verify:enterprise:production-release`, `npm run verify:enterprise-database-completion` |
+| 12 | P1 | Sagan/Ramanujan | Static/live evidence separation and source-theater cleanup | In progress | Production release reports clearly distinguish static wiring from promotion-critical current-env/live evidence; source contracts are reduced to wiring-only checks. Access Control, Security Settings, Roster Management, Assignment Management, and Data Governance UI are now behavior-backed; remaining UI verifier source fragments still need conversion. | `npm run verify:enterprise-access-control-ui`, `npm run verify:enterprise-security-settings-ui`, `npm run verify:enterprise-roster-management-ui`, `npm run verify:enterprise-assignment-management-ui`, `npm run verify:enterprise-data-governance-ui`, `npm run verify:enterprise:production-release`, `npm run verify:enterprise-database-completion` |
 | 13 | P1 | Arendt | Remote RLS/grant drift and PostgreSQL-authoritative fallback closure | Not started | Remote forced RLS, tenant isolation, backup/app least privilege, credential isolation, and no production file fallback are proven live. | `npm run db:verify:live`, credential isolation live evidence verifier |
 | 14 | P2 | Fermat/Sagan | Worker monolith split after parity | Not started | Hono routers are split by domain without route inventory drift or auth/validation regressions. | Route inventory snapshot, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint` |
 | 15 | P2 | Arendt | Migration/history and Postgres major-version policy | Not started | Duplicate historical migrations are documented without mutating applied history; target Postgres major policy is explicit across local, CI, and managed DB. | `npm run db:verify`, migration verifier tests, restore drill |
@@ -327,10 +343,13 @@ Primary launch blockers:
   screenshot output in `9c59f78`; Assignment Management UI now has
   verifier-enforced browser action evidence for submission review, LMS retry,
   rubric attachment, LMS sync, close-assignment controls, endpoint hydration,
-  viewport, and screenshot output in `5b42e9a`.
+  viewport, and screenshot output in `5b42e9a`; Data Governance UI now has
+  verifier-enforced browser action evidence for export, retention dry-run, DSR
+  creation, form accessibility, POST endpoint hydration, viewport, and
+  screenshot output in `2a962f0`.
 - Remaining UI verifiers outside Access Control, Security Settings, Roster
-  Management, and Assignment Management still contain source/static pieces that
-  need runtime redaction/interaction evidence.
+  Management, Assignment Management, and Data Governance still contain
+  source/static pieces that need runtime redaction/interaction evidence.
 - Static wiring evidence must be labeled separately from promotion-critical
   current-env/live evidence.
 
