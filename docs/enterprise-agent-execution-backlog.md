@@ -8,6 +8,25 @@ status and commit the change.
 Recent completed slice:
 
 - Current Order 6 slice
+  - Generalized the Worker app-level PostgreSQL quota/auth helper across tenant
+    health review, customer success milestone update, and compliance policy
+    update helpers in `772f9fc`: these helpers now share
+    `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup and
+    before tenant-health locks, customer-success plan locks, compliance policy
+    locks, organization-unit scope checks, operational writes, or sealed audit
+    SQL.
+  - Added a compliance policy negative test for
+    `PATCH /api/enterprise/compliance/policies/:id` proving exhausted
+    PostgreSQL route quota returns `429 worker_rate_limit_exceeded`, rolls
+    back, skips `COMMIT`, and never reaches compliance-policy `FOR UPDATE`,
+    organization-unit scope count, `enterprise_operational_records`, or
+    `enterprise_audit_log`. The Cloudflare API Worker verifier now extracts the
+    tenant/customer/compliance helper bodies and fails unless each calls the
+    shared route authorization/quota helper.
+  - Verified with focused compliance policy tests 10/10, full
+    `cloudflare/api-worker.test.ts` 906/906,
+    `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
+    `npm run lint`, and `git diff --check`.
   - Generalized the Worker app-level PostgreSQL quota/auth helper across the
     session revoke lifecycle in `4a17c98`: `revokeEnterpriseSessionInPostgres`
     now shares `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS
@@ -290,8 +309,8 @@ Recent completed slice:
     non-identity/access, non-data-governance/report-export,
     non-approval/session-policy-exception, non-incident, non-policy-violation,
     non-launch-work-order, non-roster-operations, non-idp-directory,
-    non-session-lifecycle non-AI Worker write and other route classes, then
-    backed by live Clerk
+    non-session-lifecycle, non-tenant-customer-compliance non-AI Worker write
+    and other route classes, then backed by live Clerk
     issuer/JWKS/audience/session exchange plus PostgreSQL `enterprise_sessions`
     authority evidence.
 

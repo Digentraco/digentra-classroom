@@ -32,6 +32,34 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Generalized Worker app-level auth quota coverage across tenant
+  health, customer success milestone, and compliance policy write helpers.
+  Commit `772f9fc` moves `reviewTenantHealthInPostgres`,
+  `updateCustomerSuccessMilestoneInPostgres`, and
+  `updateCompliancePolicyRuleInPostgres` to
+  `authorizeWorkerSessionForRoute`, centralizing required session-proof
+  presence, PostgreSQL `enterprise_sessions.token_hash` authority, token
+  payload/audience/tenant matching, RBAC checks, and PostgreSQL tenant+actor
+  route quota enforcement before tenant-health locks, customer-success plan
+  locks, compliance policy locks, organization-unit scope checks, operational
+  writes, or sealed audit SQL. A new negative behavior test proves exhausted
+  quota on `PATCH /api/enterprise/compliance/policies/:id` returns `429
+  worker_rate_limit_exceeded`, rolls back, skips `COMMIT`, and never reaches
+  compliance-policy `FOR UPDATE`, organization-unit scope count,
+  `enterprise_operational_records`, or `enterprise_audit_log`. Verification
+  before ledger logging: focused compliance policy tests passed 10/10; full
+  `cloudflare/api-worker.test.ts` passed 906/906; `npm run
+  verify:cloudflare-api-worker` passed 8/8; `npm run typecheck`, `npm run
+  lint`, and `git diff --check` passed. No local or remote PostgreSQL command
+  and no Cloudflare remote resource was touched. Order 6 remains open for
+  remaining non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export, non-approval/session-policy-exception,
+  non-incident, non-policy-violation, non-launch-work-order,
+  non-roster-operations, non-idp-directory, non-session-lifecycle,
+  non-tenant-customer-compliance non-AI Worker write and other route classes
+  plus live Clerk issuer/JWKS/audience, session-exchange, and PostgreSQL
+  `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Logged the Worker session revoke route quota coverage docs update
   in `e5306c3`. The execution backlog, current-state audit, hardening ledger,
   and security baseline now record `4a17c98` as the generalized session revoke
@@ -43,9 +71,10 @@ context compaction.
   6 scope: non-template, non-assignment, non-identity/access,
   non-data-governance/report-export, non-approval/session-policy-exception,
   non-incident, non-policy-violation, non-launch-work-order,
-  non-roster-operations, non-idp-directory, non-session-lifecycle non-AI Worker
-  write and other route classes plus live Clerk issuer/JWKS/audience/session
-  exchange and PostgreSQL `enterprise_sessions` authority evidence.
+  non-roster-operations, non-idp-directory, non-session-lifecycle,
+  non-tenant-customer-compliance non-AI Worker write and other route classes
+  plus live Clerk issuer/JWKS/audience/session exchange and PostgreSQL
+  `enterprise_sessions` authority evidence.
 
 - 2026-06-30: Generalized Worker app-level auth quota coverage across the
   session revoke lifecycle. Commit `4a17c98` moves
@@ -67,9 +96,9 @@ context compaction.
   non-identity/access, non-data-governance/report-export,
   non-approval/session-policy-exception, non-incident, non-policy-violation,
   non-launch-work-order, non-roster-operations, non-idp-directory,
-  non-session-lifecycle non-AI Worker write and other route classes plus live
-  Clerk issuer/JWKS/audience, session-exchange, and PostgreSQL
-  `enterprise_sessions` authority evidence.
+  non-session-lifecycle, non-tenant-customer-compliance non-AI Worker write and
+  other route classes plus live Clerk issuer/JWKS/audience, session-exchange,
+  and PostgreSQL `enterprise_sessions` authority evidence.
 
 - 2026-06-30: Logged the Worker IdP directory route quota coverage docs update
   in `9dacaa3`. The execution backlog and current-state audit now record
@@ -83,9 +112,10 @@ context compaction.
   non-template, non-assignment, non-identity/access,
   non-data-governance/report-export, non-approval/session-policy-exception,
   non-incident, non-policy-violation, non-launch-work-order,
-  non-roster-operations, non-idp-directory, non-session-lifecycle non-AI Worker
-  write and other route classes plus live Clerk issuer/JWKS/audience/session
-  exchange and PostgreSQL `enterprise_sessions` authority evidence.
+  non-roster-operations, non-idp-directory, non-session-lifecycle,
+  non-tenant-customer-compliance non-AI Worker write and other route classes
+  plus live Clerk issuer/JWKS/audience/session exchange and PostgreSQL
+  `enterprise_sessions` authority evidence.
 
 - 2026-06-30: Generalized Worker app-level auth quota coverage across the
   user-triggered IdP directory sync helper family. Commit `b3e7a30` moves direct
@@ -114,9 +144,10 @@ context compaction.
   remaining non-template, non-assignment, non-identity/access,
   non-data-governance/report-export, non-approval/session-policy-exception,
   non-incident, non-policy-violation, non-launch-work-order,
-  non-roster-operations, non-idp-directory, non-session-lifecycle non-AI Worker
-  write and other route classes plus live Clerk issuer/JWKS/audience,
-  session-exchange, and PostgreSQL `enterprise_sessions` authority evidence.
+  non-roster-operations, non-idp-directory, non-session-lifecycle,
+  non-tenant-customer-compliance non-AI Worker write and other route classes
+  plus live Clerk issuer/JWKS/audience, session-exchange, and PostgreSQL
+  `enterprise_sessions` authority evidence.
 
 - 2026-06-30: Logged the Worker roster/admin/implementation route quota
   coverage docs update in `00bb0a5`. The execution backlog and current-state
