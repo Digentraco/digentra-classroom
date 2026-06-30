@@ -32,6 +32,21 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker approval/session-policy-exception write route
+  quota coverage docs update in `2fb49e7`. The execution backlog and
+  current-state audit now record `27f5dd8` as the generalized approval/session
+  policy helper slice: approval submissions/status reviews and privileged
+  session policy exception approval/status reviews share PostgreSQL session
+  authority, token payload matching, RBAC, and tenant+actor route quota
+  enforcement before policy decisions, approval/review task writes,
+  privileged-session exception records, operational records, or audit SQL.
+  Order 6 remains open for remaining non-template, non-assignment,
+  non-identity/access, non-data-governance/report-export,
+  non-approval/session-policy-exception non-AI Worker write/other route classes
+  and live Clerk/session authority evidence. This ledger-only follow-up exists
+  so `npm run verify:enterprise-continuity-ledger` can recover the docs commit
+  after context compaction.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across the
   approval and session policy exception write helper family. Commit `27f5dd8`
   moves approval submission, approval status review, privileged session policy
