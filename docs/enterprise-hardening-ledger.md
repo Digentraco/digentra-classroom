@@ -14354,3 +14354,17 @@ context compaction.
   `npm run verify:enterprise-billing-ui`, `npm run typecheck`, `npm run lint`,
   and `git diff --check` passed. No local or remote PostgreSQL database and no
   Cloudflare remote resource was touched.
+
+- 2026-06-30: Logged the Cross-workflow UI behavior evidence docs update in
+  `b35cd07`. The five-agent current-state audit, execution backlog, hardening
+  ledger, and delivery baseline now mark Cross-workflow UI as behavior-backed
+  at the canonical browser-report level for responsive Assignment/Data
+  Governance controls, Reports/Billing keyboard recovery, injected 503 handling,
+  endpoint hydration, clean console/network behavior, and screenshot evidence.
+  The update also narrows the remaining local-safe UI source-fragment cursor to
+  contracts outside Access Control, Security Settings, Roster Management,
+  Assignment Management, Data Governance, Reports, Billing, and Cross-workflow,
+  while preserving provider PITR, protected Cloudflare/live-edge evidence,
+  Worker/Express production retirement, Worker auth-negative/rate-limit proof,
+  Clerk live issuer/JWKS/session-exchange evidence, and frontend/mobile
+  runtime/store evidence as launch-order gates.
