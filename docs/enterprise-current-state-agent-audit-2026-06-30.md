@@ -31,7 +31,7 @@ not ready.
 | 2 | Sagan | Cloudflare/Infrastructure/SecOps | Red, external evidence blocked | Execute the protected Cloudflare deployment/live-edge evidence path with real environment variables and inspect artifacts for secret-free version/route/status proof. |
 | 3 | Fermat | Backend/API/Auth/AI | Red, implementation blocked after edge proof | Finish Worker cutover/Express retirement evidence, then add Worker auth-negative and app-level rate-limit behavior tests. |
 | 4 | Planck | Frontend/Mobile | Red, runtime evidence blocked | Produce deployed auth-gate/runtime E2E and native store/device evidence after API/session/edge authority is proven. |
-| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, and Role Journey UI are behavior-backed. Remaining UI source fragments are next. |
+| 5 | Ramanujan | Security/Test Evidence | Red, local-safe cleanup available | Continue converting remaining high-risk source/static verifiers to behavior gates; HTTP security headers, Cloudflare API Worker/deployment, route auth, observability/privacy, Access Control UI, Security Settings UI, Roster Management UI, Assignment Management UI, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, Role Journey UI, and Session/Tenant Operation UI are behavior-backed. Remaining UI source fragments are next. |
 
 If rank 1 or rank 2 is waiting on provider credentials, protected workflow
 approval, or third-party resource creation, continue only with rank 5 local-safe
@@ -106,6 +106,13 @@ Strong evidence already present:
   scenarios, responsive controls, keyboard activation, injected failure
   responses, endpoint hydration, screenshots, and console/network cleanliness
   evidence.
+- `enterprise-session-tenant-operation-ui-contract.mjs` now validates
+  `work/e2e/enterprise-session-tenant-operation-report.json` instead of
+  accepting sweep execution alone. It rejects missing session recovery, SSO
+  handoff/callback exchange, spoof resistance, access-review handoff,
+  policy-exception expiry review, cross-tenant denial, workspace switch,
+  timeout tuning, long-operation state/cancellation, tenant-header cleanliness,
+  screenshot, or console/network evidence.
 - `enterprise-role-journey-ui-contract.mjs` now validates
   `work/e2e/enterprise-role-journey-report.json` instead of accepting role
   persona/route/API/screenshot source-token presence. It rejects missing
@@ -330,11 +337,34 @@ Completed in the current pass:
   action evidence, and runtime success proof text. This is committed in
   `21538a3`, with focused contract coverage proving missing action, field,
   proof, endpoint, screenshot, or text-length evidence is rejected.
+- `scripts/verify/enterprise-cross-workflow-ui-contract.mjs` now runs
+  `npm run test:e2e:enterprise-ui-cross-workflow`, consumes
+  `work/e2e/enterprise-ui-cross-workflow-report.json`, and fails unless
+  responsive Assignment/Data Governance controls, Reports/Billing keyboard
+  recovery, injected 503 handling, endpoint hydration, screenshot evidence, and
+  clean console/network behavior are proven. This is committed in `26de9f7`.
+- `scripts/verify/enterprise-role-journey-ui-contract.mjs` now runs
+  `npm run test:e2e:enterprise-role-journey`, consumes
+  `work/e2e/enterprise-role-journey-report.json`, and fails unless launch-owner,
+  teacher, school-admin, and district-admin journeys prove route visits, QA
+  URLs, page text assertions, endpoint hydration, screenshot evidence, and clean
+  console/network behavior. This is committed in `dcea171`.
+- `scripts/verify/enterprise-session-tenant-operation-ui-contract.mjs` now runs
+  `npm run test:e2e:enterprise-session-tenant-operation`, consumes
+  `work/e2e/enterprise-session-tenant-operation-report.json`, and fails unless
+  session bootstrap recovery, production SSO handoff, mobile expired-session
+  recovery, SSO callback exchange/spoof resistance, step-up/access-review
+  handoff, policy-exception expiry review, cross-tenant denial, tenant-scoped
+  workspace switching, timeout policy tuning, long-operation state,
+  long-operation cancellation, endpoint/auth-denial evidence, tenant-header
+  cleanliness, non-empty screenshots, and clean console/network behavior are
+  proven. This is committed in `69e9414`.
 
 Remaining highest-risk conversions:
 
 1. UI verifier source fragments other than Access Control, Security Settings,
-   Roster Management, Assignment Management, Data Governance, Reports, and Billing after the
+   Roster Management, Assignment Management, Data Governance, Reports, Billing,
+   Cross-workflow, Role Journey, and Session/Tenant Operation after the
    runtime/security verifiers above.
 
 Priority actions:

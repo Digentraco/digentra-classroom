@@ -14396,3 +14396,20 @@ context compaction.
   evidence, Worker/Express production retirement, Worker auth-negative/rate-limit
   proof, Clerk live issuer/JWKS/session-exchange evidence, and frontend/mobile
   runtime/store evidence as launch-order gates.
+
+- 2026-06-30: Promoted Session/Tenant Operation UI verification from sweep
+  execution/source-adjacent evidence to canonical runtime artifact evidence in
+  `69e9414`. `verify:enterprise-session-tenant-operation-ui` now runs
+  `npm run test:e2e:enterprise-session-tenant-operation`, reads
+  `work/e2e/enterprise-session-tenant-operation-report.json`, and fails closed
+  unless session bootstrap recovery, production SSO handoff, mobile
+  expired-session recovery, SSO callback exchange/spoof resistance,
+  step-up/access-review handoff, policy-exception expiry review, cross-tenant
+  denial, tenant-scoped workspace switching, timeout policy tuning,
+  long-operation state, long-operation cancellation, endpoint/auth-denial
+  evidence, tenant-header cleanliness, non-empty screenshots, and clean
+  console/network behavior are present. Verification before ledger logging:
+  focused Session/Tenant Operation, Role Journey, and Cross-workflow UI contract
+  tests passed 22/22; `npm run verify:enterprise-session-tenant-operation-ui`,
+  `npm run typecheck`, `npm run lint`, and `git diff --check` passed. No local
+  or remote PostgreSQL database and no Cloudflare remote resource was touched.

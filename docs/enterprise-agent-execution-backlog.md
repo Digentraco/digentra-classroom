@@ -182,6 +182,17 @@ Recent completed slice:
     school-admin, and district-admin journeys prove required route visits, QA
     URLs, page text assertions, endpoint hydration, screenshot output, and
     clean console/network behavior.
+  - Converted `verify:enterprise-session-tenant-operation-ui` away from
+    session/tenant/operation sweep-execution and source-adjacent evidence. The
+    E2E sweep writes canonical
+    `work/e2e/enterprise-session-tenant-operation-report.json`; the verifier
+    consumes that runtime artifact and fails unless session bootstrap recovery,
+    production SSO handoff, mobile expired-session recovery, SSO callback
+    exchange/spoof resistance, step-up/access-review handoff, policy-exception
+    expiry review, cross-tenant denial, tenant-scoped workspace switching,
+    timeout policy tuning, long-operation state, long-operation cancellation,
+    endpoint/auth-denial evidence, tenant-header cleanliness, non-empty
+    screenshots, and clean console/network behavior are present.
   - Verified with focused HTTP security headers tests and
     `npm run verify:enterprise-http-security-headers`, plus
     `npm run verify:cloudflare-api-worker`,
@@ -204,6 +215,8 @@ Recent completed slice:
     `npm run verify:enterprise-cross-workflow-ui`,
     the focused Role Journey UI contract test,
     `npm run verify:enterprise-role-journey-ui`,
+    the focused Session/Tenant Operation UI contract test,
+    `npm run verify:enterprise-session-tenant-operation-ui`,
     `npm run typecheck`, `npm run lint`, and wrapper-backed
     `node scripts/dev/run-with-env-file.mjs -- npm run verify:enterprise-database-completion`.
 
@@ -299,7 +312,7 @@ current item. The order is based on launch risk and dependency shape.
 | 9 | P1 | Fermat | Central API validation, idempotency, platform outbox | Not started | All mutating routes have body/query/params validation, idempotency policy, and transaction-bound outbox records or explicit exemptions. | Supertest/Worker bad-input tests, `npm run verify:enterprise-idempotency-keys` |
 | 10 | P1 | Fermat | AI sync generate failover and allow-list DTO redaction | Not started | Synchronous generation follows governed failover or fails closed; credential/session/webhook/provider DTOs return allow-listed fields only. | AI failover tests, `npm run verify:enterprise-live-response-redaction` |
 | 11 | P1 | Planck | Native mobile runtime and store evidence | Not started | iOS/Android smoke covers SSO handoff, SecureStore restore/clear, HTTPS enforcement, offline posture, signed checksum, and store build evidence. | Native smoke or EAS evidence, `npm run verify:mobile-release`, `npm run verify:enterprise-runtime-e2e-evidence:env` |
-| 12 | P1 | Sagan/Ramanujan | Static/live evidence separation and source-theater cleanup | In progress | Production release reports clearly distinguish static wiring from promotion-critical current-env/live evidence; source contracts are reduced to wiring-only checks. Access Control, Security Settings, Roster Management, Assignment Management, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, and Role Journey UI are now behavior-backed; remaining UI verifier source fragments still need conversion. | `npm run verify:enterprise-access-control-ui`, `npm run verify:enterprise-security-settings-ui`, `npm run verify:enterprise-roster-management-ui`, `npm run verify:enterprise-assignment-management-ui`, `npm run verify:enterprise-data-governance-ui`, `npm run verify:enterprise-reports-ui`, `npm run verify:enterprise-billing-ui`, `npm run verify:enterprise-cross-workflow-ui`, `npm run verify:enterprise-role-journey-ui`, `npm run verify:enterprise:production-release`, `npm run verify:enterprise-database-completion` |
+| 12 | P1 | Sagan/Ramanujan | Static/live evidence separation and source-theater cleanup | In progress | Production release reports clearly distinguish static wiring from promotion-critical current-env/live evidence; source contracts are reduced to wiring-only checks. Access Control, Security Settings, Roster Management, Assignment Management, Data Governance UI, Reports UI, Billing UI, Cross-workflow UI, Role Journey UI, and Session/Tenant Operation UI are now behavior-backed; remaining UI verifier source fragments still need conversion. | `npm run verify:enterprise-access-control-ui`, `npm run verify:enterprise-security-settings-ui`, `npm run verify:enterprise-roster-management-ui`, `npm run verify:enterprise-assignment-management-ui`, `npm run verify:enterprise-data-governance-ui`, `npm run verify:enterprise-reports-ui`, `npm run verify:enterprise-billing-ui`, `npm run verify:enterprise-cross-workflow-ui`, `npm run verify:enterprise-role-journey-ui`, `npm run verify:enterprise-session-tenant-operation-ui`, `npm run verify:enterprise:production-release`, `npm run verify:enterprise-database-completion` |
 | 13 | P1 | Arendt | Remote RLS/grant drift and PostgreSQL-authoritative fallback closure | Not started | Remote forced RLS, tenant isolation, backup/app least privilege, credential isolation, and no production file fallback are proven live. | `npm run db:verify:live`, credential isolation live evidence verifier |
 | 14 | P2 | Fermat/Sagan | Worker monolith split after parity | Not started | Hono routers are split by domain without route inventory drift or auth/validation regressions. | Route inventory snapshot, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint` |
 | 15 | P2 | Arendt | Migration/history and Postgres major-version policy | Not started | Duplicate historical migrations are documented without mutating applied history; target Postgres major policy is explicit across local, CI, and managed DB. | `npm run db:verify`, migration verifier tests, restore drill |
@@ -399,11 +412,18 @@ Primary launch blockers:
   `26de9f7`; Role Journey UI now has verifier-enforced canonical report
   evidence for launch-owner, teacher, school-admin, and district-admin journeys,
   route visits, QA URLs, page text assertions, endpoint hydration, viewport, and
-  screenshot output in `dcea171`.
+  screenshot output in `dcea171`; Session/Tenant Operation UI now has
+  verifier-enforced canonical report evidence for session bootstrap recovery,
+  production SSO handoff, mobile expired-session recovery, SSO callback
+  exchange/spoof resistance, step-up/access-review handoff, policy-exception
+  expiry review, cross-tenant denial, tenant-scoped workspace switching,
+  timeout policy tuning, long-operation state, long-operation cancellation,
+  endpoint/auth-denial evidence, tenant-header cleanliness, screenshots, and
+  clean console/network behavior in `69e9414`.
 - Remaining UI verifiers outside Access Control, Security Settings, Roster
   Management, Assignment Management, Data Governance, Reports, Billing, and
-  Cross-workflow, and Role Journey still contain source/static pieces that need runtime
-  redaction/interaction evidence.
+  Cross-workflow, Role Journey, and Session/Tenant Operation still contain
+  source/static pieces that need runtime redaction/interaction evidence.
 - Static wiring evidence must be labeled separately from promotion-critical
   current-env/live evidence.
 
