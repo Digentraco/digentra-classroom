@@ -32,6 +32,18 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker non-AI read route quota coverage docs update in
+  `22c5795`. The execution backlog and current-state audit now record
+  `fee0497` as the generalized non-AI read helper slice: curriculum coverage,
+  risk register, analytics, implementation readiness, launch evidence,
+  district launch console, renewal evidence, generated resources, and usage
+  report helpers share PostgreSQL session authority, token payload matching,
+  RBAC, and tenant+actor route quota enforcement before tenant read SQL, while
+  Order 6 remains open for remaining non-AI Worker write/other route classes
+  and live Clerk/session authority evidence. This ledger-only follow-up exists
+  so `npm run verify:enterprise-continuity-ledger` can recover the docs commit
+  after context compaction.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across a
   protected non-AI read-model route family. Commit `fee0497` moves curriculum
   coverage, risk register, analytics, implementation readiness, launch
