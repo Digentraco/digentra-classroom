@@ -22542,6 +22542,64 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rate-limits Worker analytics reads before tenant analytics SQL runs", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      workerAppRateLimitRows: [
+        {
+          requestCount: 2,
+          resetAt: new Date("2026-06-25T09:01:00.000Z")
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T09:00:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/analytics", {
+        headers: {
+          "X-Digentra-Request-Id": "req_worker_analytics_rate_limit",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      analyticsPreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const rateLimitCall = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+    const joinedSql = sql.join("\n");
+
+    expect(response.status).toBe(429);
+    expect(body).toEqual({
+      error: "worker_rate_limit_exceeded",
+      success: false
+    });
+    expect(rateLimitCall?.values?.slice(1, 9)).toEqual([
+      "tenant:tenant_northview:actor:user_admin:route:enterprise-api",
+      "tenant_northview",
+      "user_admin",
+      new Date("2026-06-25T09:00:00.000Z"),
+      new Date("2026-06-25T09:01:00.000Z"),
+      1,
+      60000,
+      "req_worker_analytics_rate_limit"
+    ]);
+    expect(joinedSql).not.toContain("record_type = 'analytics_snapshot'");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
   it("requires a session proof before generated resource reads can hit PostgreSQL", async () => {
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
     const worker = createApiWorkerApp({ createPostgresClient });

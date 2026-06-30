@@ -2413,12 +2413,28 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "upsertAiProviderCredentialInPostgres",
     "readAiProviderObservabilityFromPostgres"
   ];
+  const enterpriseReadRateLimitedFunctions = [
+    "readCurriculumCoverageFromPostgres",
+    "readRiskRegisterFromPostgres",
+    "readAnalyticsFromPostgres",
+    "readImplementationReadinessFromPostgres",
+    "readLaunchEvidenceFromPostgres",
+    "readDistrictLaunchConsoleFromPostgres",
+    "readRenewalEvidenceFromPostgres",
+    "readGeneratedResourcesFromPostgres",
+    "readUsageReportFromPostgres"
+  ];
   const requiredWorkerFragments = [
     "function requiredWorkerSessionProof(request: Request): string",
     "async function authorizeWorkerSessionForRoute(input:",
     "readAiOperationsEvidenceFromPostgres",
     "submitAiGenerationJobToPostgres",
     "claimAiOutboxEventsInPostgres",
+    "readCurriculumCoverageFromPostgres",
+    "readRiskRegisterFromPostgres",
+    "readAnalyticsFromPostgres",
+    "readLaunchEvidenceFromPostgres",
+    "readUsageReportFromPostgres",
     "await enforceWorkerAppRateLimit({",
     "config: input.config",
     "now: input.now",
@@ -2428,16 +2444,22 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "rate-limits AI operations evidence reads before tenant evidence SQL runs",
     "rate-limits Worker AI job submission before idempotency, job, budget, or outbox writes",
     "rate-limits Worker AI outbox claim before outbox events are locked or updated",
+    "rate-limits Worker analytics reads before tenant analytics SQL runs",
     "req_worker_ai_ops_rate_limit",
     "req_worker_ai_job_rate_limit",
     "req_worker_ai_outbox_claim_rate_limit",
+    "req_worker_analytics_rate_limit",
     "INSERT INTO enterprise_rate_limit_counters",
     "worker_rate_limit_exceeded",
     "INSERT INTO enterprise_api_idempotency_keys",
     "UPDATE enterprise_outbox_events events",
-    "INSERT INTO enterprise_outbox_events"
+    "INSERT INTO enterprise_outbox_events",
+    "record_type = 'analytics_snapshot'"
   ];
-  const missingRateLimitedFunctions = aiRateLimitedFunctions.filter((functionName) => {
+  const missingRateLimitedFunctions = [
+    ...aiRateLimitedFunctions,
+    ...enterpriseReadRateLimitedFunctions
+  ].filter((functionName) => {
     const functionSource = topLevelFunctionSource(apiWorkerSource, functionName);
 
     return !functionSource.includes("authorizeWorkerSessionForRoute({");
@@ -2466,7 +2488,9 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "GET /api/enterprise/ai/operations-evidence",
       "POST /api/enterprise/ai/jobs",
       "POST /api/enterprise/ai/outbox-events/claim",
-      "AI read, model-config, media, budget, provider-credential, and outbox helpers"
+      "GET /api/enterprise/analytics",
+      "AI read, model-config, media, budget, provider-credential, and outbox helpers",
+      "Enterprise curriculum, risk, analytics, launch evidence, generated resources, and usage read helpers"
     ],
     tests: path.relative(rootDir, apiWorkerTestPath)
   });
