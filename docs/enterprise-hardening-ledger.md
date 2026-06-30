@@ -32,6 +32,16 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Security Settings UI behavior evidence docs update in
+  `ee85ab4`. The five-agent current-state audit and execution backlog now record
+  `a020f1e` as the second completed behavior-backed UI verifier in the remaining
+  source-theater cleanup stream, narrow the remaining UI verifier cursor to
+  contracts other than Access Control and Security Settings, and preserve the
+  launch order: provider PITR evidence, protected Cloudflare/live-edge evidence,
+  Worker/Express production retirement, then frontend/mobile runtime evidence.
+  This ledger-only follow-up exists so `npm run verify:enterprise-continuity-ledger`
+  can recover the docs commit after context compaction.
+
 - 2026-06-30: Closed the Security Settings UI verifier's source-token gap in
   code. `scripts/verify/enterprise-security-settings-ui-contract.mjs` now keeps
   source checks only for release wiring/docs and requires executable browser
