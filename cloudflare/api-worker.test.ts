@@ -57782,6 +57782,69 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
   });
 
+  it("rate-limits Worker template publish before policy, template, or audit writes", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["curriculum_lead"] })],
+      workerAppRateLimitRows: [
+        {
+          requestCount: 2,
+          resetAt: new Date("2026-06-25T18:01:00.000Z")
+        }
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:00:30.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/templates", {
+        body: JSON.stringify(templatePublishRequestBody()),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_worker_template_publish_rate_limit",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      templatePublishPreviewEnv({
+        WORKER_APP_RATE_LIMIT_MAX: "1",
+        WORKER_APP_RATE_LIMIT_REQUIRED: "true",
+        WORKER_APP_RATE_LIMIT_STORE: "postgres",
+        WORKER_APP_RATE_LIMIT_WINDOW_MS: "60000"
+      }),
+      context()
+    );
+    const body = await response.json();
+    const rateLimitCall = fakeClient.calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_rate_limit_counters")
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+    const joinedSql = sql.join("\n");
+
+    expect(response.status).toBe(429);
+    expect(body).toEqual({
+      error: "worker_rate_limit_exceeded",
+      success: false
+    });
+    expect(rateLimitCall?.values?.slice(1, 9)).toEqual([
+      "tenant:tenant_northview:actor:user_admin:route:enterprise-api",
+      "tenant_northview",
+      "user_admin",
+      new Date("2026-06-25T18:00:00.000Z"),
+      new Date("2026-06-25T18:01:00.000Z"),
+      1,
+      60000,
+      "req_worker_template_publish_rate_limit"
+    ]);
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_policy_decisions");
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_resource_templates");
+    expect(joinedSql).not.toContain("INSERT INTO enterprise_audit_log");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+  });
+
   it("rejects Worker template publish when the approved approval was already used", async () => {
     const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
