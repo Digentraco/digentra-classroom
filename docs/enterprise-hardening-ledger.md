@@ -32,6 +32,25 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-06-30: Logged the Worker curriculum standard route quota coverage docs
+  update in `7659738`. The execution backlog, current-state audit, hardening
+  ledger, and security baseline now record `a6b49e8` as the generalized
+  curriculum standard create/update auth/quota helper slice, including the
+  16/16 focused curriculum standard test run, 913/913 full Worker unit run,
+  `verify:cloudflare-api-worker` 8/8, `typecheck`, `lint`, and `git diff
+  --check` evidence. This ledger-only follow-up exists so `npm run
+  verify:enterprise-continuity-ledger` can recover the docs commit after
+  context compaction while preserving the remaining Order 6 scope:
+  non-curriculum-standard, non-template, non-assignment, non-identity/access,
+  non-data-governance/report-export, non-approval/session-policy-exception,
+  non-incident, non-policy-violation, non-launch-work-order,
+  non-launch-approval-operations, non-roster-operations, non-idp-directory,
+  non-session-lifecycle, non-tenant-customer-compliance,
+  non-readiness-hardening, non-sso-security, non-tenant-admin-settings,
+  non-security-hardening non-AI Worker write and other route classes plus live
+  Clerk issuer/JWKS/audience/session exchange and PostgreSQL
+  `enterprise_sessions` authority evidence.
+
 - 2026-06-30: Generalized Worker app-level auth quota coverage across
   curriculum standard writes. Commit `a6b49e8` moves
   `createCurriculumStandardInPostgres` and
