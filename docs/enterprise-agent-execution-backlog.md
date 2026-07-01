@@ -7,6 +7,28 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Cloudflare API Worker protected version promotion gate
+  - Protected `cloudflare-production` deployment now requires
+    `previous_api_worker_version_id` in addition to the edge Worker rollback
+    version.
+  - The workflow captures API Worker versions before/after upload, uploads a
+    config-bound `wrangler.api.jsonc` production version, resolves the new
+    version id into `CLOUDFLARE_API_WORKER_VERSION_ID`, deploys it at 100%,
+    and captures `work/cloudflare-api-worker-deployment-status.json` before
+    edge Worker promotion.
+  - `build-cloudflare-protected-deployment-evidence.mjs` and
+    `verify:cloudflare-protected-deployment` now require API Worker bundle
+    digest, version capture, status JSON, rollback command, traffic switch
+    proof, and matching `cloudflare_api_worker` signed-artifact digest.
+  - Local verification: focused protected deployment/version tests 12/12,
+    `npm run verify:cloudflare-protected-deployment`,
+    `npm run verify:cloudflare-deployment`,
+    `npm run verify:enterprise-secops-provenance`, and
+    `npm run verify:enterprise-production-config` passed. Live closure still
+    requires the approved workflow run with real previous API/edge Worker
+    version ids, GitHub environment secrets, DNS/route evidence, and runtime
+    E2E evidence.
+
 - 2026-07-01 Cloudflare API Worker secret sync workflow gate
   - Added a protected `cloudflare-production` workflow step that takes
     `ENTERPRISE_METRICS_ACCESS_TOKEN` from GitHub environment secrets, refuses

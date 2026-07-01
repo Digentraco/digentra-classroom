@@ -30,6 +30,7 @@ function validCloudflareDeploymentEvidence() {
       reviewerCount: 2
     },
     environment: {
+      apiWorkerName: "digentra-classroom-api",
       githubEnvironment: "cloudflare-production",
       name: "production",
       provider: "cloudflare_workers",
@@ -43,6 +44,23 @@ function validCloudflareDeploymentEvidence() {
     gitCommitSha: "1".repeat(40),
     releaseId: "cloudflare_release_2026_06_20_enterprise",
     rollback: {
+      apiPreviousVersionId: "00000000-0000-4000-8000-000000000011",
+      apiRollbackCommand:
+        "npx wrangler@latest rollback 00000000-0000-4000-8000-000000000011 --config wrangler.api.jsonc --env production --name digentra-classroom-api --message cloudflare-production-api-worker-rollback",
+      apiWorkerTrafficSwitch: {
+        activeVersionIdBeforeDeploy: "00000000-0000-4000-8000-000000000011",
+        candidateVersionId: "00000000-0000-4000-8000-000000000012",
+        productionRoutePattern: "https://api.digentra.example/*",
+        rollbackVerificationCommand: "npm run verify:cloudflare-live-edge-evidence:env",
+        statusCommand:
+          "npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name digentra-classroom-api --json",
+        statusJson: {
+          bytes: 2048,
+          path: "work/cloudflare-api-worker-deployment-status.json",
+          sha256: sha256("a")
+        },
+        strategy: "cloudflare_api_worker_blue_green_version_promotion"
+      },
       databaseMigrationPosture: {
         liveMigrationGateCommand: "npm run db:verify:live",
         operationsArchiveReportPath: "work/database-operations-evidence-archive-report.json",
@@ -100,6 +118,7 @@ function validCloudflareDeploymentEvidence() {
     },
     schema: "digentra-cloudflare-protected-deployment-v1",
     signedArtifacts: {
+      cloudflareApiWorkerKind: "cloudflare_api_worker",
       cloudflareWorkerKind: "cloudflare_worker",
       evidencePath: "work/enterprise-signed-artifacts-evidence.json",
       verified: true
@@ -115,6 +134,18 @@ function validCloudflareDeploymentEvidence() {
       "work/enterprise-signed-artifacts-report.json",
       "work/enterprise-secops-provenance-report.json"
     ],
+    apiWorkerVersion: {
+      bundleBytes: 42_500,
+      bundleSha256: sha256("c"),
+      releaseChannel: "production",
+      securityPolicyId: "digentra-cloudflare-enterprise-security-2026-06-19",
+      versionCaptureJson: {
+        bytes: 2048,
+        path: "work/cloudflare-api-worker-version-capture.json",
+        sha256: sha256("e")
+      },
+      versionId: "00000000-0000-4000-8000-000000000012"
+    },
     workerVersion: {
       bundleBytes: 42_000,
       bundleSha256: sha256("b"),
@@ -134,6 +165,13 @@ function validCloudflareDeploymentEvidence() {
       checkPassed: true,
       deployCommand:
         "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name digentra-classroom-edge --dry-run --outdir work/cloudflare-worker-dry-run",
+      apiWorkerDryRunBundlePath: "work/cloudflare-api-worker-dry-run",
+      apiWorkerDryRunCommand:
+        "npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name digentra-classroom-api --dry-run --outdir work/cloudflare-api-worker-dry-run",
+      apiWorkerDryRunLogPath: "work/cloudflare-api-worker-version-dry-run.log",
+      apiWorkerStatusCommand:
+        "npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name digentra-classroom-api --json",
+      apiWorkerStatusJsonPath: "work/cloudflare-api-worker-deployment-status.json",
       dryRunBundlePath: "work/cloudflare-worker-dry-run",
       dryRunLogPath: "work/cloudflare-wrangler-dry-run.log",
       dryRunPassed: true,
@@ -144,9 +182,20 @@ function validCloudflareDeploymentEvidence() {
   };
 }
 
-function validSignedArtifactEvidence(cloudflareWorkerSha256 = sha256("b")) {
+function validSignedArtifactEvidence(
+  cloudflareWorkerSha256 = sha256("b"),
+  cloudflareApiWorkerSha256 = sha256("c")
+) {
   return {
     artifacts: [
+      {
+        attestation: {
+          subjectDigest: cloudflareApiWorkerSha256,
+          verified: true
+        },
+        kind: "cloudflare_api_worker",
+        sha256: cloudflareApiWorkerSha256
+      },
       {
         attestation: {
           subjectDigest: cloudflareWorkerSha256,
@@ -192,6 +241,21 @@ describe("Cloudflare protected deployment contract", () => {
     expect(validation.valid).toBe(false);
     expect(validation.violations).toContain(
       "cloudflare_deployment_signed_artifact_digest_mismatch"
+    );
+  });
+
+  it("rejects signed Cloudflare API Worker artifact evidence that does not match the API Worker bundle digest", () => {
+    const validation = validateCloudflareProtectedDeploymentManifest(
+      validCloudflareDeploymentEvidence(),
+      {
+        now,
+        signedArtifactEvidence: validSignedArtifactEvidence(sha256("b"), sha256("d"))
+      }
+    );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "cloudflare_deployment_signed_api_worker_artifact_digest_mismatch"
     );
   });
 
@@ -314,8 +378,20 @@ describe("Cloudflare protected deployment contract", () => {
   });
 
   it("checks the Cloudflare deployment status JSON digest against the real evidence file", async () => {
+    const apiStatusPath = "work/cloudflare-api-status-digest-fixture.json";
+    const apiCapturePath = "work/cloudflare-api-version-capture-fixture.json";
     const statusPath = "work/cloudflare-status-digest-fixture.json";
     const capturePath = "work/cloudflare-version-capture-fixture.json";
+    const apiStatusContents = JSON.stringify({
+      deployments: [
+        { id: "00000000-0000-4000-8000-000000000011", status: "active" },
+        { id: "00000000-0000-4000-8000-000000000012", status: "candidate" }
+      ]
+    });
+    const apiCaptureContents = JSON.stringify({
+      schema: "digentra-cloudflare-worker-version-capture-v1",
+      versionId: "00000000-0000-4000-8000-000000000012"
+    });
     const statusContents = JSON.stringify({
       deployments: [
         { id: "00000000-0000-4000-8000-000000000001", status: "active" },
@@ -327,11 +403,23 @@ describe("Cloudflare protected deployment contract", () => {
       versionId: "00000000-0000-4000-8000-000000000002"
     });
     await fs.mkdir("work", { recursive: true });
+    await fs.writeFile(apiStatusPath, apiStatusContents);
+    await fs.writeFile(apiCapturePath, apiCaptureContents);
     await fs.writeFile(statusPath, statusContents);
     await fs.writeFile(capturePath, captureContents);
 
     const evidence = JSON.parse(JSON.stringify(validCloudflareDeploymentEvidence()));
     evidence.sourceReports = [];
+    evidence.rollback.apiWorkerTrafficSwitch.statusJson = {
+      bytes: Buffer.byteLength(apiStatusContents),
+      path: apiStatusPath,
+      sha256: digest(apiStatusContents)
+    };
+    evidence.apiWorkerVersion.versionCaptureJson = {
+      bytes: Buffer.byteLength(apiCaptureContents),
+      path: apiCapturePath,
+      sha256: digest(apiCaptureContents)
+    };
     evidence.rollback.trafficSwitch.statusJson = {
       bytes: Buffer.byteLength(statusContents),
       path: statusPath,
@@ -350,6 +438,12 @@ describe("Cloudflare protected deployment contract", () => {
       "cloudflare_deployment_status_json_digest_mismatch"
     );
     evidence.rollback.trafficSwitch.statusJson.sha256 = digest(statusContents);
+
+    evidence.rollback.apiWorkerTrafficSwitch.statusJson.sha256 = sha256("e");
+    await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toContain(
+      "cloudflare_deployment_api_worker_status_json_digest_mismatch"
+    );
+    evidence.rollback.apiWorkerTrafficSwitch.statusJson.sha256 = digest(apiStatusContents);
 
     const mismatchContents = JSON.stringify({
       deployments: [{ id: "00000000-0000-4000-8000-000000000001", status: "active" }]
@@ -370,11 +464,36 @@ describe("Cloudflare protected deployment contract", () => {
       sha256: digest(statusContents)
     };
 
+    const apiMismatchContents = JSON.stringify({
+      deployments: [{ id: "00000000-0000-4000-8000-000000000011", status: "active" }]
+    });
+    await fs.writeFile(apiStatusPath, apiMismatchContents);
+    evidence.rollback.apiWorkerTrafficSwitch.statusJson = {
+      bytes: Buffer.byteLength(apiMismatchContents),
+      path: apiStatusPath,
+      sha256: digest(apiMismatchContents)
+    };
+    await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toContain(
+      "cloudflare_deployment_api_worker_status_json_version_mismatch"
+    );
+    await fs.writeFile(apiStatusPath, apiStatusContents);
+    evidence.rollback.apiWorkerTrafficSwitch.statusJson = {
+      bytes: Buffer.byteLength(apiStatusContents),
+      path: apiStatusPath,
+      sha256: digest(apiStatusContents)
+    };
+
     evidence.workerVersion.versionCaptureJson.sha256 = sha256("0");
     await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toContain(
       "cloudflare_deployment_version_capture_digest_mismatch"
     );
     evidence.workerVersion.versionCaptureJson.sha256 = digest(captureContents);
+
+    evidence.apiWorkerVersion.versionCaptureJson.sha256 = sha256("0");
+    await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toContain(
+      "cloudflare_deployment_api_worker_version_capture_digest_mismatch"
+    );
+    evidence.apiWorkerVersion.versionCaptureJson.sha256 = digest(apiCaptureContents);
 
     const wrongCaptureContents = JSON.stringify({
       schema: "digentra-cloudflare-worker-version-capture-v1",
@@ -390,6 +509,22 @@ describe("Cloudflare protected deployment contract", () => {
       "cloudflare_deployment_version_capture_version_mismatch"
     );
 
+    const wrongApiCaptureContents = JSON.stringify({
+      schema: "digentra-cloudflare-worker-version-capture-v1",
+      versionId: "00000000-0000-4000-8000-000000000099"
+    });
+    await fs.writeFile(apiCapturePath, wrongApiCaptureContents);
+    evidence.apiWorkerVersion.versionCaptureJson = {
+      bytes: Buffer.byteLength(wrongApiCaptureContents),
+      path: apiCapturePath,
+      sha256: digest(wrongApiCaptureContents)
+    };
+    await expect(validateCloudflareProtectedDeploymentFileEvidence(evidence)).resolves.toContain(
+      "cloudflare_deployment_api_worker_version_capture_version_mismatch"
+    );
+
+    await fs.rm(apiStatusPath, { force: true });
+    await fs.rm(apiCapturePath, { force: true });
     await fs.rm(statusPath, { force: true });
     await fs.rm(capturePath, { force: true });
   });
@@ -398,11 +533,16 @@ describe("Cloudflare protected deployment contract", () => {
     const validWorkflow = `
 on:
   workflow_dispatch:
+    inputs:
+      previous_api_worker_version_id:
+        required: true
 jobs:
   cloudflare-protected-deployment:
     environment: cloudflare-production
     env:
+      CLOUDFLARE_API_WORKER_NAME: digentra-classroom-api-production
       CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
+      CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID: \${{ inputs.previous_api_worker_version_id }}
       CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json
       CLOUDFLARE_ROUTE_HOST: \${{ vars.CLOUDFLARE_ROUTE_HOST }}
       CLOUDFLARE_ZONE_ID: \${{ vars.CLOUDFLARE_ZONE_ID }}
@@ -424,6 +564,13 @@ jobs:
       - run: npm run verify:enterprise-signed-artifacts
       - run: npm run verify:enterprise-production-config:env
       - run: npm run verify:enterprise:production-release
+      - run: npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --dry-run --outdir work/cloudflare-api-worker-dry-run
+      - run: npx wrangler@latest versions list --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-versions-before.json
+      - run: npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --tag "$CLOUDFLARE_CHANGE_TICKET" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker upload" --keep-vars --outdir work/cloudflare-api-worker-upload
+      - run: npx wrangler@latest versions list --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-versions-after.json
+      - run: node scripts/deploy/resolve-cloudflare-worker-version-id.mjs --before=work/cloudflare-api-worker-versions-before.json --after=work/cloudflare-api-worker-versions-after.json --capture=work/cloudflare-api-worker-version-capture.json --github-env-name=CLOUDFLARE_API_WORKER_VERSION_ID
+      - run: npx wrangler@latest versions deploy "$CLOUDFLARE_API_WORKER_VERSION_ID@100" --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker deploy" --yes
+      - run: npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json
       - run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run
       - run: npx wrangler@latest versions list --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-worker-versions-before.json
       - run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --tag "$CLOUDFLARE_CHANGE_TICKET" --message "$CLOUDFLARE_CHANGE_TICKET protected production upload" --keep-vars --outdir work/cloudflare-worker-upload
@@ -437,6 +584,7 @@ jobs:
         with:
           name: production-database-release-evidence
           path: work
+      - run: node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs
       - run: npm run verify:cloudflare-protected-deployment:env
       - run: npm run cloudflare:live-edge:evidence:collect
       - run: npm run verify:cloudflare-live-edge-evidence:env
@@ -449,6 +597,11 @@ jobs:
             work/cloudflare-live-edge-evidence-report.json
             work/cloudflare-live-edge-evidence.json
             work/cloudflare-remote-resources-report.json
+            work/cloudflare-api-worker-deployment-status.json
+            work/cloudflare-api-worker-dry-run
+            work/cloudflare-api-worker-version-capture.json
+            work/cloudflare-api-worker-versions-before.json
+            work/cloudflare-api-worker-versions-after.json
             work/cloudflare-worker-dry-run
             work/cloudflare-worker-version-capture.json
             work/cloudflare-worker-versions-before.json

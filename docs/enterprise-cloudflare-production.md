@@ -114,8 +114,14 @@ Cloudflare evidence manifest is built.
 
 The deployment manifest must bind these controls together:
 
+- the currently active API Worker version id from `wrangler deployments status`
+- the approved previous API Worker version id supplied as
+  `previous_api_worker_version_id`
 - the currently active Worker version id from `wrangler deployments status`
 - the candidate Worker version id from the signed dry-run bundle
+- the candidate API Worker version id resolved from the before/after
+  `wrangler versions list` capture
+- the exact API Worker rollback command using `wrangler.api.jsonc`
 - the exact `wrangler rollback <previous-version>` command for the production
   Worker name
 - the production route pattern that will receive the traffic switch
@@ -830,8 +836,8 @@ Every Cloudflare promotion must capture:
 
 Cloudflare production promotion must run through the `cloudflare-production`
 GitHub protected environment. The manual workflow path requires a reviewed
-change ticket, an approved rollback Worker version id, environment reviewers,
-and a secret-free evidence manifest at
+change ticket, an approved rollback API Worker version id, an approved rollback
+edge Worker version id, environment reviewers, and a secret-free evidence manifest at
 `CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH`.
 
 `npm run verify:cloudflare-protected-deployment` writes
@@ -846,6 +852,10 @@ The evidence manifest must prove:
 - `npm run verify:cloudflare-deployment` and
   `npm run verify:cloudflare-api-worker` and
   `npm run verify:cloudflare-hyperdrive-live` completed before deploy work
+- `npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --dry-run --outdir work/cloudflare-api-worker-dry-run` completed and produced a hashed API Worker dry-run bundle
+- API Worker versions were listed before and after upload, resolved into
+  `CLOUDFLARE_API_WORKER_VERSION_ID`, deployed at 100%, and captured in
+  `work/cloudflare-api-worker-deployment-status.json`
 - `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run` completed and produced a hashed dry-run bundle
 - `npx wrangler@latest deployments status --env production --json` was captured
 - `wrangler deployments status` output was archived as production state evidence
@@ -853,7 +863,9 @@ The evidence manifest must prove:
   self-review prevention
 - the Worker route is HTTPS, production-only, and tied to the checked-in
   Cloudflare security policy id
-- signed artifact evidence includes the `cloudflare_worker` artifact
+- signed artifact evidence includes both the `cloudflare_api_worker` and
+  `cloudflare_worker` artifacts, and their digests match the protected
+  deployment bundle digests
 - rollback is executable with `npx wrangler@latest rollback <VERSION_ID> --message cloudflare-production-rollback`
 - `wrangler rollback` remains the approved rollback command family
 - no API tokens, database URLs, provider keys, private keys, or session material

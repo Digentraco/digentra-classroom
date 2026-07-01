@@ -13,7 +13,8 @@ function parseArgs(argv = process.argv.slice(2)) {
   const options = {
     afterPath: defaultAfterPath,
     beforePath: defaultBeforePath,
-    capturePath: defaultCapturePath
+    capturePath: defaultCapturePath,
+    githubEnvName: "CLOUDFLARE_WORKER_VERSION_ID"
   };
 
   for (const arg of argv) {
@@ -23,9 +24,15 @@ function parseArgs(argv = process.argv.slice(2)) {
       options.beforePath = arg.slice("--before=".length);
     } else if (arg.startsWith("--capture=")) {
       options.capturePath = arg.slice("--capture=".length);
+    } else if (arg.startsWith("--github-env-name=")) {
+      options.githubEnvName = arg.slice("--github-env-name=".length);
     } else {
       throw new Error(`Unknown option: ${arg}`);
     }
+  }
+
+  if (!/^[A-Z][A-Z0-9_]*$/u.test(options.githubEnvName)) {
+    throw new Error("Cloudflare Worker version capture GitHub env name must be SCREAMING_SNAKE_CASE.");
   }
 
   return options;
@@ -133,13 +140,14 @@ async function main() {
     JSON.parse(beforeRaw),
     JSON.parse(afterRaw)
   );
-  const wroteGithubEnv = await appendGithubEnv("CLOUDFLARE_WORKER_VERSION_ID", versionId);
+  const wroteGithubEnv = await appendGithubEnv(options.githubEnvName, versionId);
   const capture = {
     afterPath: options.afterPath,
     afterSha256: sha256(afterRaw),
     beforePath: options.beforePath,
     beforeSha256: sha256(beforeRaw),
     generatedAt: new Date().toISOString(),
+    githubEnvName: options.githubEnvName,
     schema: "digentra-cloudflare-worker-version-capture-v1",
     versionId,
     wroteGithubEnv

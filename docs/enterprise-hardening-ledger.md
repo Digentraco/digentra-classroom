@@ -32,6 +32,27 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Hardened the protected Cloudflare production deployment path so
+  API Worker promotion is no longer represented by dry-run-only evidence. The
+  manual workflow now requires `previous_api_worker_version_id`, captures API
+  Worker versions before/after upload, uploads the production API Worker through
+  `wrangler.api.jsonc`, resolves the new version id into
+  `CLOUDFLARE_API_WORKER_VERSION_ID`, deploys it at 100%, captures
+  `work/cloudflare-api-worker-deployment-status.json`, and only then continues
+  to edge Worker promotion. The protected deployment manifest now includes
+  `apiWorkerVersion`, API Worker rollback command, API Worker traffic-switch
+  status evidence, API Worker version-capture digest, and a matching
+  `cloudflare_api_worker` signed-artifact digest. Focused verification passed:
+  `npx vitest run server/enterprise/cloudflareProtectedDeploymentContract.test.ts
+  server/enterprise/cloudflareWorkerVersionCapture.test.ts --reporter=dot`,
+  `npm run verify:cloudflare-protected-deployment`,
+  `npm run verify:cloudflare-deployment`,
+  `npm run verify:enterprise-secops-provenance`, and
+  `npm run verify:enterprise-production-config`. Live closure still requires
+  the approved protected workflow run with real previous API/edge Worker
+  version ids, remote secrets, signed artifacts, DNS/route evidence, live edge
+  evidence, and runtime E2E evidence.
+
 - 2026-07-01: Created and deployed the Cloudflare production remote resources.
   `digentra-classroom-ai-outbox-dispatch-dlq` and
   `digentra-classroom-ai-outbox-dispatch` were created with 14-day retention.

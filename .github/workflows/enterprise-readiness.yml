@@ -13,6 +13,9 @@ on:
       previous_worker_version_id:
         description: Rollback Worker version id approved for this deployment.
         required: true
+      previous_api_worker_version_id:
+        description: Rollback API Worker version id approved for this deployment.
+        required: true
   pull_request:
   push:
     branches:
@@ -729,10 +732,12 @@ jobs:
       CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID: ${{ inputs.previous_worker_version_id }}
+      CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID: ${{ inputs.previous_api_worker_version_id }}
       CLOUDFLARE_CHANGE_TICKET: ${{ inputs.change_ticket }}
       CLOUDFLARE_APPROVED_BY: ${{ github.triggering_actor }}
       CLOUDFLARE_REVIEWED_BY: ${{ github.triggering_actor }}
       CLOUDFLARE_REVIEWER_COUNT: ${{ vars.CLOUDFLARE_REVIEWER_COUNT }}
+      CLOUDFLARE_API_WORKER_NAME: digentra-classroom-api-production
       CLOUDFLARE_ROUTE_HOST: ${{ vars.CLOUDFLARE_ROUTE_HOST }}
       CLOUDFLARE_ROUTE_PATTERN: ${{ vars.CLOUDFLARE_ROUTE_PATTERN }}
       CLOUDFLARE_WORKER_NAME: ${{ vars.CLOUDFLARE_WORKER_NAME }}
@@ -925,6 +930,27 @@ jobs:
       - name: Run dependency audit
         run: npm run audit
 
+      - name: Run Wrangler API Worker production version dry-run
+        run: WRANGLER_LOG=none npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --dry-run --outdir work/cloudflare-api-worker-dry-run | tee work/cloudflare-api-worker-version-dry-run.log
+
+      - name: Capture Cloudflare API Worker versions before upload
+        run: WRANGLER_LOG=none npx wrangler@latest versions list --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-versions-before.json
+
+      - name: Upload Cloudflare API Worker production version
+        run: WRANGLER_LOG=none npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --tag "$CLOUDFLARE_CHANGE_TICKET" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker upload" --keep-vars --outdir work/cloudflare-api-worker-upload | tee work/cloudflare-api-worker-version-upload.log
+
+      - name: Capture Cloudflare API Worker versions after upload
+        run: WRANGLER_LOG=none npx wrangler@latest versions list --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-versions-after.json
+
+      - name: Resolve uploaded Cloudflare API Worker version id
+        run: node scripts/deploy/resolve-cloudflare-worker-version-id.mjs --before=work/cloudflare-api-worker-versions-before.json --after=work/cloudflare-api-worker-versions-after.json --capture=work/cloudflare-api-worker-version-capture.json --github-env-name=CLOUDFLARE_API_WORKER_VERSION_ID
+
+      - name: Deploy Cloudflare API Worker production version
+        run: WRANGLER_LOG=none npx wrangler@latest versions deploy "$CLOUDFLARE_API_WORKER_VERSION_ID@100" --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker deploy" --yes
+
+      - name: Capture Cloudflare API Worker deployment status
+        run: WRANGLER_LOG=none npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-deployment-status.json
+
       - name: Validate Cloudflare edge deployment contract
         run: npm run verify:cloudflare-deployment
 
@@ -971,6 +997,14 @@ jobs:
             work/cloudflare-protected-deployment-evidence.json
             work/cloudflare-live-edge-evidence-report.json
             work/cloudflare-live-edge-evidence.json
+            work/cloudflare-api-worker-deployment-status.json
+            work/cloudflare-api-worker-dry-run
+            work/cloudflare-api-worker-upload
+            work/cloudflare-api-worker-version-capture.json
+            work/cloudflare-api-worker-versions-before.json
+            work/cloudflare-api-worker-versions-after.json
+            work/cloudflare-api-worker-version-dry-run.log
+            work/cloudflare-api-worker-version-upload.log
             work/cloudflare-deployment-status.json
             work/cloudflare-worker-dry-run
             work/cloudflare-worker-upload

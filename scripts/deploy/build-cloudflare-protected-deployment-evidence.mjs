@@ -10,12 +10,19 @@ const defaultEvidencePath = path.join(
   "cloudflare-protected-deployment-evidence.json"
 );
 const dryRunBundleDir = path.join(rootDir, "work", "cloudflare-worker-dry-run");
+const apiWorkerDryRunBundleDir = path.join(rootDir, "work", "cloudflare-api-worker-dry-run");
+const apiWorkerDryRunLogPath = "work/cloudflare-api-worker-version-dry-run.log";
+const apiWorkerStatusJsonPath = "work/cloudflare-api-worker-deployment-status.json";
+const apiWorkerVersionCaptureJsonPath = "work/cloudflare-api-worker-version-capture.json";
 const dryRunLogPath = "work/cloudflare-wrangler-dry-run.log";
 const statusJsonPath = "work/cloudflare-deployment-status.json";
 const versionCaptureJsonPath = "work/cloudflare-worker-version-capture.json";
 const requiredEnvKeys = [
   "CLOUDFLARE_APPROVED_BY",
+  "CLOUDFLARE_API_WORKER_NAME",
+  "CLOUDFLARE_API_WORKER_VERSION_ID",
   "CLOUDFLARE_CHANGE_TICKET",
+  "CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID",
   "CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID",
   "CLOUDFLARE_REVIEWER_COUNT",
   "CLOUDFLARE_ROUTE_PATTERN",
@@ -107,12 +114,18 @@ async function main() {
   }
 
   const workerName = requireEnv("CLOUDFLARE_WORKER_NAME");
+  const apiWorkerName = requireEnv("CLOUDFLARE_API_WORKER_NAME");
   const bundle = await hashDirectory(dryRunBundleDir);
+  const apiWorkerBundle = await hashDirectory(apiWorkerDryRunBundleDir);
   const now = new Date();
   const runId = process.env.GITHUB_RUN_ID?.trim() || "local";
   const runAttempt = process.env.GITHUB_RUN_ATTEMPT?.trim() || "1";
   const workerVersionId = requireEnv("CLOUDFLARE_WORKER_VERSION_ID");
+  const apiWorkerVersionId = requireEnv("CLOUDFLARE_API_WORKER_VERSION_ID");
   const previousVersionId = requireEnv("CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID");
+  const previousApiWorkerVersionId = requireEnv("CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID");
+  const apiWorkerStatusJson = await hashFile(apiWorkerStatusJsonPath);
+  const apiWorkerVersionCaptureJson = await hashFile(apiWorkerVersionCaptureJsonPath);
   const statusJson = await hashFile(statusJsonPath);
   const versionCaptureJson = await hashFile(versionCaptureJsonPath);
   const outputPath = evidenceOutputPath();
@@ -127,6 +140,7 @@ async function main() {
       reviewerCount: Number(requireEnv("CLOUDFLARE_REVIEWER_COUNT"))
     },
     environment: {
+      apiWorkerName,
       githubEnvironment: "cloudflare-production",
       name: "production",
       provider: "cloudflare_workers",
@@ -140,6 +154,19 @@ async function main() {
     gitCommitSha: requireEnv("GITHUB_SHA"),
     releaseId: `cloudflare_release_${runId}_${runAttempt}`,
     rollback: {
+      apiPreviousVersionId: previousApiWorkerVersionId,
+      apiRollbackCommand:
+        `npx wrangler@latest rollback ${previousApiWorkerVersionId} --config wrangler.api.jsonc --env production --name ${apiWorkerName} --message cloudflare-production-api-worker-rollback`,
+      apiWorkerTrafficSwitch: {
+        activeVersionIdBeforeDeploy: previousApiWorkerVersionId,
+        candidateVersionId: apiWorkerVersionId,
+        productionRoutePattern: requireEnv("CLOUDFLARE_ROUTE_PATTERN"),
+        rollbackVerificationCommand: "npm run verify:cloudflare-live-edge-evidence:env",
+        statusCommand:
+          `npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name ${apiWorkerName} --json`,
+        statusJson: apiWorkerStatusJson,
+        strategy: "cloudflare_api_worker_blue_green_version_promotion"
+      },
       databaseMigrationPosture: {
         liveMigrationGateCommand: "npm run db:verify:live",
         operationsArchiveReportPath: "work/database-operations-evidence-archive-report.json",
@@ -192,6 +219,7 @@ async function main() {
     },
     schema: "digentra-cloudflare-protected-deployment-v1",
     signedArtifacts: {
+      cloudflareApiWorkerKind: "cloudflare_api_worker",
       cloudflareWorkerKind: "cloudflare_worker",
       evidencePath: process.env.ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH?.trim() ||
         "work/enterprise-signed-artifacts-evidence.json",
@@ -208,6 +236,14 @@ async function main() {
       "work/enterprise-signed-artifacts-report.json",
       "work/enterprise-secops-provenance-report.json"
     ],
+    apiWorkerVersion: {
+      bundleBytes: apiWorkerBundle.bytes,
+      bundleSha256: apiWorkerBundle.sha256,
+      releaseChannel: "production",
+      securityPolicyId: "digentra-cloudflare-enterprise-security-2026-06-19",
+      versionCaptureJson: apiWorkerVersionCaptureJson,
+      versionId: apiWorkerVersionId
+    },
     workerVersion: {
       bundleBytes: bundle.bytes,
       bundleSha256: bundle.sha256,
@@ -223,6 +259,13 @@ async function main() {
       checkPassed: true,
       deployCommand:
         `npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name ${workerName} --dry-run --outdir work/cloudflare-worker-dry-run`,
+      apiWorkerDryRunBundlePath: "work/cloudflare-api-worker-dry-run",
+      apiWorkerDryRunCommand:
+        `npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name ${apiWorkerName} --dry-run --outdir work/cloudflare-api-worker-dry-run`,
+      apiWorkerDryRunLogPath,
+      apiWorkerStatusCommand:
+        `npx wrangler@latest deployments status --config wrangler.api.jsonc --env production --name ${apiWorkerName} --json`,
+      apiWorkerStatusJsonPath,
       dryRunBundlePath: "work/cloudflare-worker-dry-run",
       dryRunLogPath,
       dryRunPassed: true,
@@ -238,6 +281,9 @@ async function main() {
     JSON.stringify(
       {
         evidencePath: path.relative(rootDir, outputPath),
+        apiWorkerBundleBytes: apiWorkerBundle.bytes,
+        apiWorkerBundleSha256: apiWorkerBundle.sha256,
+        apiWorkerVersionId,
         workerBundleBytes: bundle.bytes,
         workerBundleSha256: bundle.sha256,
         workerVersionId
