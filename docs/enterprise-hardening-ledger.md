@@ -16786,3 +16786,25 @@ context compaction.
   touched by this slice. Order 5 remains open for the remaining Worker
   monolith/module split, write-transaction helper strategy, and live
   Hyperdrive/session parity evidence.
+- 2026-07-02: Extended local-safe Worker AI read-model transaction wrapper
+  coverage for Order 5 monolith reduction. Commit `95132d4` centralizes AI
+  provider credentials, AI operations evidence, AI generation job list/detail,
+  AI media asset list/access, AI outbox events, AI budget, AI model configs,
+  and AI provider observability PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction`, bringing the helper-covered read-model
+  wrapper count to 33. Route-level session proof extraction, PostgreSQL
+  `app.tenant_id` RLS context, permission authorization, provider credential
+  redaction, operations evidence digest verification, media asset availability
+  checks, budget period calculation, model-config filters, and protected SQL
+  ordering remain in the route functions. The Cloudflare API Worker contract
+  now requires all 33 functions to use the helper and rejects reintroduced
+  local transaction lifecycle copies in their bodies. Verification before
+  ledger logging: full `cloudflare/api-worker.test.ts` passed 936/936,
+  `npm run verify:cloudflare-api-worker` passed 9/9, `npm run typecheck`,
+  `npm run lint`, `npm run verify:enterprise-route-auth`, and
+  `git diff --check` passed. Live Cloudflare Hyperdrive was read-only verified
+  as connected to DigitalOcean Postgres before this slice, but no Cloudflare
+  remote resource, Clerk resource, KMS resource, or managed PostgreSQL mutation
+  smoke was changed by this refactor. Order 5 remains open for the remaining
+  Worker monolith/module split, write-transaction helper strategy, and live
+  Hyperdrive/session parity evidence.
