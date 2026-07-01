@@ -1207,6 +1207,13 @@ Primary launch blockers:
   UI set, especially frontend auth-gating/current-env proof.
 - Static wiring evidence must be labeled separately from promotion-critical
   current-env/live evidence.
+- Cloudflare API Worker deploy config is locally hardened in `1b3d588`:
+  production rate-limit vars are explicit under `env.production.vars`, staging
+  no longer requires a missing Hyperdrive binding, and
+  `verify:cloudflare-deployment` now expects the current 5/5 Worker HTTP
+  harness smoke. Remote Cloudflare Worker scripts and the
+  `digentra-classroom-ai-outbox-dispatch` Queue/DLQ are still not created in
+  the Cloudflare account; only the production Hyperdrive config is live.
 
 ## Next Cursor
 

@@ -15939,3 +15939,20 @@ context compaction.
   surface by surface once their required tenant read/write Worker flags are
   enabled against PostgreSQL/Hyperdrive evidence, then remove the legacy
   Express local harness.
+
+- 2026-07-01: Hardened the Cloudflare API Worker deploy config in `1b3d588`.
+  `wrangler.api.jsonc` now declares production `WORKER_APP_RATE_LIMIT_MAX`,
+  `WORKER_APP_RATE_LIMIT_REQUIRED=true`, `WORKER_APP_RATE_LIMIT_STORE=postgres`,
+  and `WORKER_APP_RATE_LIMIT_WINDOW_MS` under `env.production.vars` instead of
+  relying on top-level vars that Wrangler does not inherit into environments.
+  Staging no longer claims `REQUIRE_HYPERDRIVE=true` while its Hyperdrive
+  binding list is empty, which avoids accidentally pointing staging at the
+  production DigitalOcean database before a dedicated staging binding exists.
+  The Cloudflare deployment verifier now requires the current 5/5
+  Worker-native HTTP harness smoke, including legacy-client CORS preflight
+  proof. Verification before ledger logging: `npm run verify:cloudflare-deployment`
+  passed 7/7, `npm run verify:cloudflare-api-worker` passed 8/8,
+  `npm run verify:cloudflare-hyperdrive-live` passed 1/1, production and
+  staging `wrangler deploy --dry-run --config wrangler.api.jsonc` completed,
+  and `git diff --check` passed. No Cloudflare Worker, Queue, secret, route, or
+  Pages resource was created or modified remotely in this local-safe slice.
