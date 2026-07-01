@@ -6,7 +6,8 @@ import {
 } from "./enterpriseApiLocalState";
 import {
   enterpriseFetch,
-  enterpriseHeaders
+  enterpriseHeaders,
+  enterpriseIdempotencyKey
 } from "./enterpriseApiRuntime";
 import {
   parseEnterpriseResponse,
@@ -159,7 +160,10 @@ export async function syncEnterpriseAssignmentToLms(
     `${API_BASE_URL}/api/enterprise/assignments/${input.assignmentId}/lms-sync`,
     {
       method: "POST",
-      headers: enterpriseHeaders(true),
+      headers: {
+        ...enterpriseHeaders(true),
+        "Idempotency-Key": enterpriseIdempotencyKey("assignment-lms-sync")
+      },
       body: JSON.stringify(buildSyncAssignmentToLmsRequestBody(input))
     }
   );
@@ -213,7 +217,10 @@ export async function retryEnterpriseLmsSyncRun(
     `${API_BASE_URL}/api/enterprise/lms-sync-runs/${encodeURIComponent(input.runId)}/retry`,
     {
       method: "POST",
-      headers: enterpriseHeaders(true),
+      headers: {
+        ...enterpriseHeaders(true),
+        "Idempotency-Key": enterpriseIdempotencyKey("lms-sync-retry")
+      },
       body: JSON.stringify(buildRetryLmsSyncRunRequestBody(input))
     }
   );
@@ -265,7 +272,10 @@ export async function updateEnterpriseAssignmentDelivery(
     `${API_BASE_URL}/api/enterprise/assignments/${input.assignmentId}/delivery`,
     {
       method: "POST",
-      headers: enterpriseHeaders(true),
+      headers: {
+        ...enterpriseHeaders(true),
+        "Idempotency-Key": enterpriseIdempotencyKey("assignment-delivery")
+      },
       body: JSON.stringify(buildUpdateAssignmentDeliveryRequestBody(input))
     }
   );

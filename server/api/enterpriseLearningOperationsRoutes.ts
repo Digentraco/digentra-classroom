@@ -1,4 +1,5 @@
 import { Express, Request, Response } from "express";
+import { runIdempotentEnterpriseMutation } from "./enterpriseRouteIdempotency";
 import { routeBodyObject, routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
   activateTenantLaunchSchema,
@@ -64,6 +65,13 @@ import {
   UpdateImplementationChecklistItemInput,
   UpsertAssignmentRubricInput
 } from "../../src/features/enterprise/types";
+
+const assignmentDeliveryOperationKey = "enterprise.assignments.delivery.update";
+const assignmentDeliveryRoutePath = "/api/enterprise/assignments/:id/delivery";
+const assignmentLmsSyncOperationKey = "enterprise.assignments.lms-sync";
+const assignmentLmsSyncRoutePath = "/api/enterprise/assignments/:id/lms-sync";
+const lmsSyncRetryOperationKey = "enterprise.lms-sync-runs.retry";
+const lmsSyncRetryRoutePath = "/api/enterprise/lms-sync-runs/:id/retry";
 
 export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   app.patch("/api/enterprise/implementation-checklist/:id", async (request: Request, response: Response) => {
@@ -445,15 +453,28 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
         );
       }
   
-      response.json({
-        success: true,
-        snapshot: sanitizeEnterpriseSnapshotSecrets(
-          await syncAssignmentToLms(
-            { assignmentId, integrationId: parsed.data.integrationId },
-            actor,
-            snapshot
+      await runIdempotentEnterpriseMutation({
+        actor,
+        buildResponseBody: async () => ({
+          success: true,
+          snapshot: sanitizeEnterpriseSnapshotSecrets(
+            await syncAssignmentToLms(
+              { assignmentId, integrationId: parsed.data.integrationId },
+              actor,
+              snapshot
+            )
           )
-        )
+        }),
+        failureLogMessage: "Enterprise assignment LMS sync idempotency failure marker failed",
+        operationKey: assignmentLmsSyncOperationKey,
+        request,
+        requestBody: {
+          assignmentId,
+          ...parsed.data
+        },
+        requestPath: assignmentLmsSyncRoutePath,
+        response,
+        responseStatus: 200
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -472,18 +493,33 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "assignment.lms_sync");
   
-      response.json({
-        success: true,
-        snapshot: sanitizeEnterpriseSnapshotSecrets(
-          await retryLmsSyncRun(
-            {
-              runId: routeParam(request.params.id),
-              integrationId: parsed.data.integrationId
-            },
-            actor,
-            snapshot
+      const runId = routeParam(request.params.id);
+
+      await runIdempotentEnterpriseMutation({
+        actor,
+        buildResponseBody: async () => ({
+          success: true,
+          snapshot: sanitizeEnterpriseSnapshotSecrets(
+            await retryLmsSyncRun(
+              {
+                runId,
+                integrationId: parsed.data.integrationId
+              },
+              actor,
+              snapshot
+            )
           )
-        )
+        }),
+        failureLogMessage: "Enterprise LMS sync retry idempotency failure marker failed",
+        operationKey: lmsSyncRetryOperationKey,
+        request,
+        requestBody: {
+          runId,
+          ...parsed.data
+        },
+        requestPath: lmsSyncRetryRoutePath,
+        response,
+        responseStatus: 200
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -522,18 +558,31 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
         );
       }
   
-      response.json({
-        success: true,
-        snapshot: sanitizeEnterpriseSnapshotSecrets(
-          await updateAssignmentDelivery(
-            {
-              assignmentId,
-              ...parsed.data
-            } as UpdateAssignmentDeliveryInput,
-            actor,
-            snapshot
+      await runIdempotentEnterpriseMutation({
+        actor,
+        buildResponseBody: async () => ({
+          success: true,
+          snapshot: sanitizeEnterpriseSnapshotSecrets(
+            await updateAssignmentDelivery(
+              {
+                assignmentId,
+                ...parsed.data
+              } as UpdateAssignmentDeliveryInput,
+              actor,
+              snapshot
+            )
           )
-        )
+        }),
+        failureLogMessage: "Enterprise assignment delivery idempotency failure marker failed",
+        operationKey: assignmentDeliveryOperationKey,
+        request,
+        requestBody: {
+          assignmentId,
+          ...parsed.data
+        },
+        requestPath: assignmentDeliveryRoutePath,
+        response,
+        responseStatus: 200
       });
     } catch (error) {
       sendRouteError(response, error);

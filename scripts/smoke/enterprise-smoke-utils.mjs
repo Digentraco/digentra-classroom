@@ -275,6 +275,9 @@ export async function request(baseUrl, pathName, options = {}) {
     "/api/enterprise/roster/sync-jobs"
   ]);
   const idempotentPostPathPatterns = [
+    /^\/api\/enterprise\/assignments\/[^/]+\/delivery$/,
+    /^\/api\/enterprise\/assignments\/[^/]+\/lms-sync$/,
+    /^\/api\/enterprise\/lms-sync-runs\/[^/]+\/retry$/,
     /^\/api\/enterprise\/roster\/sync-jobs\/[^/]+\/run$/
   ];
   const headers = {

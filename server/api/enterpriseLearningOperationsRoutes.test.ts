@@ -1,11 +1,22 @@
 import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  claimEnterpriseIdempotencyKey,
+  completeEnterpriseIdempotencyKey,
+  enterpriseIdempotencyRequestHash,
+  failEnterpriseIdempotencyKey
+} from "../enterprise/enterpriseApiIdempotency";
+import {
   createSessionPolicyExceptionApproval,
   getEnterpriseSnapshot,
-  revokeEnterpriseSession
+  retryLmsSyncRun,
+  revokeEnterpriseSession,
+  syncAssignmentToLms,
+  updateAssignmentDelivery
 } from "../enterprise/enterpriseRepository";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
+import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
+import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
 import { registerEnterpriseLearningOperationsRoutes } from "./enterpriseLearningOperationsRoutes";
 
 const repositoryMocks = vi.hoisted(() => ({
@@ -61,8 +72,32 @@ const authMocks = vi.hoisted(() => {
   };
 });
 
+const enterpriseIdempotencyMocks = vi.hoisted(() => ({
+  claimEnterpriseIdempotencyKey: vi.fn(),
+  completeEnterpriseIdempotencyKey: vi.fn(),
+  failEnterpriseIdempotencyKey: vi.fn()
+}));
+
 vi.mock("../enterprise/enterpriseRepository", () => repositoryMocks);
 vi.mock("../enterprise/authorization", () => authMocks);
+vi.mock("../enterprise/enterpriseApiIdempotency", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../enterprise/enterpriseApiIdempotency")>();
+
+  return {
+    ...actual,
+    claimEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.claimEnterpriseIdempotencyKey,
+    completeEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.completeEnterpriseIdempotencyKey,
+    failEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.failEnterpriseIdempotencyKey
+  };
+});
+vi.mock("../enterprise/enterpriseRuntimeBackend", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../enterprise/enterpriseRuntimeBackend")>();
+
+  return {
+    ...actual,
+    shouldUsePostgresEnterpriseState: vi.fn(() => false)
+  };
+});
 
 type RouteHandler = (request: Request, response: Response) => Promise<void>;
 
@@ -88,11 +123,24 @@ function createRegisteredPostHandler(routePath: string): RouteHandler {
   return handler;
 }
 
-function createMockRequest(body: unknown = {}, params: Request["params"] = {}) {
+function createMockRequest(
+  body: unknown = {},
+  params: Request["params"] = {},
+  headers: Record<string, string | undefined> = {}
+) {
+  const normalizedHeaders = new Map(
+    Object.entries({
+      "x-digentra-request-id": "req_learning_ops",
+      ...headers
+    })
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string")
+      .map(([key, value]) => [key.toLowerCase(), value])
+  );
+
   return {
     body,
     header(name: string) {
-      return name.toLowerCase() === "x-digentra-request-id" ? "req_learning_ops" : undefined;
+      return normalizedHeaders.get(name.toLowerCase());
     },
     params
   } as unknown as Request;
@@ -101,15 +149,17 @@ function createMockRequest(body: unknown = {}, params: Request["params"] = {}) {
 function createMockResponse(request: Request) {
   let response: Response;
   const json = vi.fn((_payload: unknown) => response);
+  const setHeader = vi.fn((_name: string, _value: string) => response);
   const status = vi.fn((_statusCode: number) => response);
 
   response = {
     json,
     req: request,
+    setHeader,
     status
   } as unknown as Response;
 
-  return { json, response, status };
+  return { json, response, setHeader, status };
 }
 
 describe("enterprise learning operations routes", () => {
@@ -130,6 +180,13 @@ describe("enterprise learning operations routes", () => {
     vi.clearAllMocks();
     vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
     vi.mocked(getEnterpriseActorWithPermission).mockReturnValue(actor as never);
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(false);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      recordId: "idem_learning_ops_1",
+      status: "started"
+    } as never);
+    vi.mocked(completeEnterpriseIdempotencyKey).mockResolvedValue(undefined as never);
+    vi.mocked(failEnterpriseIdempotencyKey).mockResolvedValue(undefined as never);
   });
 
   function secretBearingSnapshot() {
@@ -235,5 +292,136 @@ describe("enterprise learning operations routes", () => {
     expect(payload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretHash");
     expect(payload.result.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretPreview");
     expect(JSON.stringify(payload)).not.toContain("raw-learning-webhook-secret");
+  });
+
+  it("requires an idempotency key before assignment LMS sync side effects", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/assignments/:id/lms-sync");
+    const request = createMockRequest(
+      {
+        integrationId: "google_classroom"
+      },
+      { id: "assignment_unit" }
+    );
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: false,
+      error: "Idempotency-Key header is required for this mutation."
+    });
+    expect(claimEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(syncAssignmentToLms).not.toHaveBeenCalled();
+  });
+
+  it("replays completed PostgreSQL assignment delivery updates without updating delivery again", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      responseBody: {
+        success: true,
+        snapshot: {
+          assignments: [{ id: "assignment_replayed" }]
+        }
+      },
+      responseStatus: 200,
+      status: "replayed"
+    } as never);
+    const handler = createRegisteredPostHandler("/api/enterprise/assignments/:id/delivery");
+    const request = createMockRequest(
+      {
+        action: "publish"
+      },
+      { id: "assignment_unit" },
+      {
+        "Idempotency-Key": "assignment-delivery:unit:replay"
+      }
+    );
+    const { json, response, setHeader, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(200);
+    expect(setHeader).toHaveBeenCalledWith("x-digentra-idempotency-replayed", "true");
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: true,
+      snapshot: {
+        assignments: [{ id: "assignment_replayed" }]
+      }
+    });
+    expect(updateAssignmentDelivery).not.toHaveBeenCalled();
+    expect(completeEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+  });
+
+  it("claims and completes PostgreSQL idempotency for assignment LMS sync", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(syncAssignmentToLms).mockResolvedValue(snapshot as never);
+    const handler = createRegisteredPostHandler("/api/enterprise/assignments/:id/lms-sync");
+    const requestBody = {
+      integrationId: "google_classroom"
+    };
+    const request = createMockRequest(requestBody, { id: "assignment_unit" }, {
+      "Idempotency-Key": "assignment-lms-sync:unit:complete"
+    });
+    const { response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(claimEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorExternalKey: "user_001",
+        idempotencyKey: "assignment-lms-sync:unit:complete",
+        operationKey: "enterprise.assignments.lms-sync",
+        requestHash: enterpriseIdempotencyRequestHash({
+          body: {
+            assignmentId: "assignment_unit",
+            integrationId: "google_classroom"
+          },
+          operationKey: "enterprise.assignments.lms-sync",
+          requestMethod: "POST",
+          requestPath: "/api/enterprise/assignments/:id/lms-sync"
+        }),
+        requestMethod: "POST",
+        requestPath: "/api/enterprise/assignments/:id/lms-sync",
+        tenantExternalKey: "tenant_northview"
+      })
+    );
+    expect(completeEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recordId: "idem_learning_ops_1",
+        responseStatus: 200,
+        tenantExternalKey: "tenant_northview"
+      })
+    );
+    expect(failEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(200);
+  });
+
+  it("marks PostgreSQL idempotency failed when LMS retry persistence fails", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(retryLmsSyncRun).mockRejectedValue(
+      new EnterpriseRepositoryError(503, "LMS sync ledger is unavailable.")
+    );
+    const handler = createRegisteredPostHandler("/api/enterprise/lms-sync-runs/:id/retry");
+    const request = createMockRequest(
+      {
+        integrationId: "google_classroom"
+      },
+      { id: "lms_sync_run_unit" },
+      {
+        "Idempotency-Key": "lms-sync-retry:unit:failure"
+      }
+    );
+    const { response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(503);
+    expect(failEnterpriseIdempotencyKey).toHaveBeenCalledWith({
+      error: expect.any(EnterpriseRepositoryError),
+      recordId: "idem_learning_ops_1",
+      tenantExternalKey: "tenant_northview"
+    });
+    expect(completeEnterpriseIdempotencyKey).not.toHaveBeenCalled();
   });
 });

@@ -110,6 +110,23 @@
       ]
     },
     {
+      "id": "assignment-lms-delivery-idempotency-implemented",
+      "idempotency": {
+        "status": "implemented",
+        "mechanism": "postgres_assignment_lms_idempotency_helper"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "synchronous_assignment_lms_policy_and_audit_ledger"
+      },
+      "rationale": "Assignment delivery, assignment LMS sync, and LMS sync retry routes require Idempotency-Key, bind validated bodies plus route assignment/run ids into PostgreSQL idempotency request hashes, replay completed responses before duplicate delivery/LMS artifacts, and complete or fail records around the synchronous assignment/LMS audit ledger.",
+      "operations": [
+        "postApiEnterpriseAssignmentsByIdDelivery",
+        "postApiEnterpriseAssignmentsByIdLmsSync",
+        "postApiEnterpriseLmsSyncRunsByIdRetry"
+      ]
+    },
+    {
       "id": "domain-idempotency-supported",
       "idempotency": {
         "status": "supported",
@@ -163,10 +180,7 @@
       },
       "rationale": "These routes can enqueue, dispatch, generate, export, sync, notify, or mutate external-facing artifacts. Protected production release must implement replay/idempotency and outbox/replay evidence before launch.",
       "operations": [
-        "postApiEnterpriseAssignmentsByIdDelivery",
-        "postApiEnterpriseAssignmentsByIdLmsSync",
         "postApiEnterpriseInvitations",
-        "postApiEnterpriseLmsSyncRunsByIdRetry",
         "postApiEnterpriseSecurityIdpDirectorySync",
         "postApiEnterpriseSecurityIdpDirectorySyncEventsByEventIdRetry",
         "postApiEnterpriseSecurityIdpDirectorySyncJobs",

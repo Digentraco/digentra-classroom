@@ -1111,9 +1111,10 @@ Production deployments must satisfy `.env.production.example`:
   `digentra_backup_full_logical_backup_select` RLS policy.
 - AI job submission, synchronous `/api/generate-resource` calls, data export
   requests, data retention runs, report export requests, roster sync job
-  upserts, and roster sync job runs require an `Idempotency-Key` header.
-  PostgreSQL stores only tenant, operation, key, request hash, response body,
-  and processing lock state in
+  upserts, roster sync job runs, assignment delivery updates, assignment LMS
+  syncs, and LMS sync retries require an `Idempotency-Key` header. PostgreSQL
+  stores only tenant, operation, key, request hash, response body, and
+  processing lock state in
   `enterprise_api_idempotency_keys`; duplicate completed requests replay the
   cached response with `x-digentra-idempotency-replayed: true`, conflicting
   payloads fail with 409, and active in-flight keys fail closed with 423.

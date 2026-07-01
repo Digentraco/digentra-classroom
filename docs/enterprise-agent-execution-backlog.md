@@ -7,6 +7,23 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 assignment/LMS route idempotency hardening
+  - Brought `POST /api/enterprise/assignments/:id/delivery`,
+    `POST /api/enterprise/assignments/:id/lms-sync`, and
+    `POST /api/enterprise/lms-sync-runs/:id/retry` into the shared PostgreSQL
+    route idempotency helper.
+  - These routes now require `Idempotency-Key`, bind route `assignmentId` or
+    `runId` plus validated request body into canonical request hashes, replay
+    completed responses before duplicate delivery/LMS artifacts, and complete
+    or fail idempotency records around the synchronous assignment/LMS audit
+    ledger.
+  - Updated the web/mobile learning API client and smoke helper so assignment
+    delivery, assignment LMS sync, and LMS retry calls send generated
+    idempotency keys.
+  - `npm run verify:enterprise-route-side-effect-policy` now reports 5
+    `required_before_production` routes instead of 8. Strict mode still fails
+    by design until invitations and IdP directory sync routes are hardened.
+
 - 2026-07-01 roster sync route idempotency hardening (`86eb2e6`)
   - Added a shared Express route idempotency helper and moved data/report export
     routes onto it so future side-effect route hardening does not keep copying
@@ -78,9 +95,9 @@ Recent completed slice:
     ledgers, production-disabled demo bootstrap, signed session bootstrap,
     deterministic state updates, tenant-internal audited mutations, and routes
     that still require idempotency/outbox hardening before production.
-  - Current blocker count is 8 `required_before_production` routes after the
-    AI media/outbox, generate-resource, data/report export, and roster sync
-    idempotency slices. Normal
+  - Current blocker count is 5 `required_before_production` routes after the
+    AI media/outbox, generate-resource, data/report export, roster sync, and
+    assignment/LMS idempotency slices. Normal
     local readiness records the count; protected release sets
     `ENTERPRISE_ROUTE_SIDE_EFFECT_POLICY_STRICT=true` so those blockers fail the
     release gate until each route receives real idempotency/outbox or
@@ -99,7 +116,7 @@ Recent completed slice:
     revoke, roster sync job run, IdP directory event retry, and enterprise
     session revoke.
   - Remaining P1 central API work moved from unsorted classification to the
-    8-route protected-release blocker list emitted by
+    5-route protected-release blocker list emitted by
     `npm run verify:enterprise-route-side-effect-policy`.
 
 - 2026-07-01 route-matrix and Worker browser runtime gate

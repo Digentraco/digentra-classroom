@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Added shared route idempotency coverage for assignment delivery,
+  assignment LMS sync, and LMS sync retry routes. `POST
+  /api/enterprise/assignments/:id/delivery`, `POST
+  /api/enterprise/assignments/:id/lms-sync`, and `POST
+  /api/enterprise/lms-sync-runs/:id/retry` now require `Idempotency-Key`, bind
+  route `assignmentId` or `runId` plus validated request bodies into canonical
+  request hashes, replay completed PostgreSQL idempotency records before
+  duplicate delivery/LMS artifacts, and complete or fail records around the
+  synchronous assignment/LMS audit ledger. Web/mobile learning API helpers and
+  the shared smoke helper now send generated idempotency keys for these routes.
+  Focused verification: `npm run test:unit --
+  server/api/enterpriseLearningOperationsRoutes.test.ts
+  server/api/enterpriseRosterRoutes.test.ts
+  server/api/enterpriseDataGovernanceRoutes.test.ts
+  server/api/enterpriseOverviewRoutes.test.ts
+  src/features/enterprise/enterpriseApiLearning.test.ts
+  src/features/enterprise/enterpriseApiIdentityRoster.test.ts
+  src/features/enterprise/enterpriseApiOperations.test.ts
+  src/features/enterprise/enterpriseApiSecurityGovernance.test.ts
+  src/features/enterprise/enterpriseApiAiJobs.test.ts` passed 49/49, and
+  `npm run verify:enterprise-route-side-effect-policy` passed with 97 mutating
+  routes, 14 policy groups, and 5 `required_before_production` routes
+  remaining. Strict mode remains a deliberate launch blocker until those 5
+  routes are hardened.
+
 - 2026-07-01: Commit `86eb2e6` added shared Express route idempotency helper
   coverage for roster sync job upserts and manual runs. The new
   `runIdempotentEnterpriseMutation` helper centralizes `Idempotency-Key`
