@@ -199,6 +199,23 @@ context compaction.
   server/enterprise/enterpriseLegacyExpressRetirementContract.test.ts
   --reporter=dot` passed.
 
+- 2026-07-01: Pending commit removed the direct Express type dependency from
+  `server/api/enterpriseDataGovernanceRoutes.ts`. The route module now uses the
+  shared framework-neutral route registrar, ingress, and responder contracts
+  exported by `server/api/enterpriseRouteUtils.ts`, and the shared responder
+  status contract stays chainable so idempotent route helpers keep
+  `status(...).json(...)` behavior without importing framework response types.
+  Data export, retention, subject-request, data-governance hardening validation,
+  `getEnterpriseActorWithPermission` gates, idempotency replay, and snapshot
+  redaction behavior are preserved. `npm run verify:legacy-express-retirement`
+  now reports 9 remaining legacy Express source files with a maximum of 9, down
+  from 10. Focused verification: `npm run typecheck`, `npm run
+  verify:legacy-express-retirement`, `npm run verify:enterprise-route-auth`,
+  and `npx vitest run server/api/enterpriseDataGovernanceRoutes.test.ts
+  server/api/enterpriseRouteUtils.test.ts
+  server/enterprise/enterpriseLegacyExpressRetirementContract.test.ts
+  --reporter=dot` passed.
+
 - 2026-07-01: Commit `40a8d76` removed the Express type dependency from the
   shared enterprise route validation/error utility. `server/api/enterpriseRouteUtils.ts` now
   exports minimal framework-neutral header-reader and responder contracts

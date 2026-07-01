@@ -7,6 +7,18 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Data governance route Express type removal
+  - Removed the direct Express type dependency from
+    `server/api/enterpriseDataGovernanceRoutes.ts` by moving it onto the shared
+    framework-neutral route registrar, ingress, and responder contracts.
+  - Tightened `EnterpriseRouteResponder.status()` to preserve chainable
+    `status(...).json(...)` semantics for idempotent route helpers without
+    importing framework response types.
+  - Preserved data export, retention, subject-request, hardening validation,
+    permission gates, idempotency replay, and snapshot redaction behavior.
+  - `npm run verify:legacy-express-retirement` now reports 9 remaining legacy
+    Express source files, down from 10, with the maximum pinned at 9.
+
 - 2026-07-01 Template route Express type removal
   - Removed the direct Express type dependency from
     `server/api/enterpriseTemplateRoutes.ts` by introducing a narrow

@@ -15,7 +15,26 @@ export interface EnterpriseRouteJsonWriter {
 export interface EnterpriseRouteResponder extends EnterpriseRouteJsonWriter {
   req?: EnterpriseRouteHeaderReader;
   setHeader(name: string, value: number | string | readonly string[]): unknown;
-  status(statusCode: number): EnterpriseRouteJsonWriter;
+  status(statusCode: number): EnterpriseRouteResponder;
+}
+
+export interface EnterpriseRouteRequest extends EnterpriseRouteHeaderReader {
+  body?: unknown;
+  params: Record<string, string | string[] | undefined>;
+  query?: Record<string, unknown>;
+}
+
+export type EnterpriseRouteHandler = (
+  request: EnterpriseRouteRequest,
+  response: EnterpriseRouteResponder
+) => Promise<unknown> | unknown;
+
+export interface EnterpriseRouteRegistrar {
+  delete(path: string, handler: EnterpriseRouteHandler): unknown;
+  get(path: string, handler: EnterpriseRouteHandler): unknown;
+  patch(path: string, handler: EnterpriseRouteHandler): unknown;
+  post(path: string, handler: EnterpriseRouteHandler): unknown;
+  put(path: string, handler: EnterpriseRouteHandler): unknown;
 }
 
 export interface EnterpriseRouteValidationIssue {

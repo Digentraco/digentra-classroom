@@ -6,7 +6,6 @@ const defaultRootDir = process.cwd();
 
 export const allowedLegacyExpressSourceFiles = [
   "server/api/enterpriseAiRoutes.ts",
-  "server/api/enterpriseDataGovernanceRoutes.ts",
   "server/api/enterpriseGovernanceRoutes.ts",
   "server/api/enterpriseIdentityAccessRoutes.ts",
   "server/api/enterpriseLaunchOperationsRoutes.ts",

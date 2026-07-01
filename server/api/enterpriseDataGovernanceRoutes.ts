@@ -1,5 +1,13 @@
-import { Express, Request, Response } from "express";
-import { routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
+import {
+  routeParam,
+  sendRouteError,
+  sendValidationError
+} from "./enterpriseRouteUtils";
+import type {
+  EnterpriseRouteRegistrar,
+  EnterpriseRouteRequest,
+  EnterpriseRouteResponder
+} from "./enterpriseRouteUtils";
 import { runIdempotentEnterpriseMutation } from "./enterpriseRouteIdempotency";
 import {
   createDataExportSchema,
@@ -37,9 +45,10 @@ const dataExportOperationKey = "enterprise.data-governance.exports.create";
 const dataExportRoutePath = "/api/enterprise/data-governance/exports";
 const dataRetentionOperationKey = "enterprise.data-governance.retention-runs.create";
 const dataRetentionRoutePath = "/api/enterprise/data-governance/retention-runs";
+type DataGovernanceAuthIngress = Parameters<typeof getEnterpriseActorWithPermission>[1];
 
-export function registerEnterpriseDataGovernanceRoutes(app: Express) {
-  app.post("/api/enterprise/data-governance/exports", async (request: Request, response: Response) => {
+export function registerEnterpriseDataGovernanceRoutes(app: EnterpriseRouteRegistrar) {
+  app.post("/api/enterprise/data-governance/exports", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = createDataExportSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -49,7 +58,11 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "data.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as DataGovernanceAuthIngress,
+        "data.manage"
+      );
 
       await runIdempotentEnterpriseMutation({
         actor,
@@ -76,7 +89,7 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/data-governance/retention-runs", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/data-governance/retention-runs", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = runDataRetentionSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -86,7 +99,11 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "data.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as DataGovernanceAuthIngress,
+        "data.manage"
+      );
 
       await runIdempotentEnterpriseMutation({
         actor,
@@ -113,7 +130,7 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/data-governance/subject-requests", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/data-governance/subject-requests", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = createDataSubjectRequestSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -123,7 +140,11 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "data.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as DataGovernanceAuthIngress,
+        "data.manage"
+      );
   
       response.status(201).json({
         success: true,
@@ -140,7 +161,7 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
     }
   });
   
-  app.patch("/api/enterprise/data-governance/subject-requests/:id", async (request: Request, response: Response) => {
+  app.patch("/api/enterprise/data-governance/subject-requests/:id", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = updateDataSubjectRequestSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -150,7 +171,11 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "data.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as DataGovernanceAuthIngress,
+        "data.manage"
+      );
   
       response.json({
         success: true,
@@ -170,7 +195,7 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/security/data-governance-hardening", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/security/data-governance-hardening", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = hardenDataGovernanceReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
@@ -180,7 +205,11 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "data.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as DataGovernanceAuthIngress,
+        "data.manage"
+      );
       const result = await hardenEnterpriseDataGovernanceReadiness(
         parsed.data as HardenEnterpriseDataGovernanceInput,
         actor,
