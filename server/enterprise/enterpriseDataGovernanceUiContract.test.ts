@@ -33,9 +33,9 @@ function validDataGovernanceUiReport() {
             "Data subject request reason"
           ],
           proofAssertions: [
-            "Data export was recorded.",
-            "Retention dry run was recorded.",
-            "Student data request was created.",
+            "POST /api/enterprise/data-governance/exports",
+            "POST /api/enterprise/data-governance/retention-runs",
+            "POST /api/enterprise/data-governance/subject-requests",
             "Recent Exports",
             "Retention Runs",
             "Student Data Requests",
@@ -133,11 +133,11 @@ describe("enterprise Data Governance UI contract", () => {
     ).toContain("data_governance_ui_interaction_field_missing");
   });
 
-  it("rejects missing mutation proof text", () => {
+  it("rejects missing mutation response proof", () => {
     const report = validDataGovernanceUiReport();
     report.results[0].interactionEvidence.proofAssertions =
       report.results[0].interactionEvidence.proofAssertions.filter(
-        (assertion) => assertion !== "Student data request was created."
+        (assertion) => assertion !== "POST /api/enterprise/data-governance/subject-requests"
       );
 
     expect(

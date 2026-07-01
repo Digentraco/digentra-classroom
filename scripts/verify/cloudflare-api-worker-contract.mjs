@@ -3086,10 +3086,28 @@ function checkPackageScripts(packageJson) {
   const missingScripts = requiredScripts.filter((script) => !scripts[script]);
   const requiredDeps = ["hono", "pg"];
   const missingDeps = requiredDeps.filter((dep) => !packageJson.dependencies?.[dep]);
+  const dryRunScript = scripts["deploy:cloudflare-api:dry-run"] ?? "";
+  const dryRunScriptTokens = [
+    "CLOUDFLARE_ENV=production",
+    "wrangler versions upload",
+    "--config wrangler.api.jsonc",
+    "--env production",
+    "--name digentra-classroom-api-production",
+    "--dry-run",
+    "--outdir work/cloudflare-api-worker-dry-run"
+  ];
+  const missingDryRunTokens = dryRunScriptTokens.filter((token) => !dryRunScript.includes(token));
 
-  if (missingScripts.length || missingDeps.length || !packageJson.devDependencies?.wrangler) {
+  if (
+    missingScripts.length ||
+    missingDeps.length ||
+    missingDryRunTokens.length ||
+    !packageJson.devDependencies?.wrangler
+  ) {
     return failed("cloudflare-api-package-scripts", {
+      dryRunScript,
       missingDeps,
+      missingDryRunTokens,
       missingScripts,
       wranglerConfigured: Boolean(packageJson.devDependencies?.wrangler)
     });

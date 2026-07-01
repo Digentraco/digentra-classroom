@@ -7,6 +7,21 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Cloudflare API Worker signed-artifact bundle proof
+  - Changed `deploy:cloudflare-api:dry-run` from log-only
+    `wrangler deploy --dry-run` to config-bound
+    `wrangler versions upload --dry-run --outdir work/cloudflare-api-worker-dry-run`
+    for `digentra-classroom-api-production`.
+  - The signed-artifacts workflow now uploads
+    `work/cloudflare-api-worker-dry-run` alongside the dry-run log, API Worker
+    contract report, and Hyperdrive report.
+  - `verify:enterprise-signed-artifacts` now requires
+    `apiWorkerDryRunBundlePath` for the `cloudflare_api_worker` artifact and
+    local integrity validation rejects missing or empty dry-run bundle
+    directories before protected release can claim signed API Worker evidence.
+  - Local proof: `npm run deploy:cloudflare-api:dry-run` produced three files
+    under `work/cloudflare-api-worker-dry-run` totaling 7.3 MB.
+
 - 2026-07-01 Cloudflare API Worker protected version promotion gate
   - Protected `cloudflare-production` deployment now requires
     `previous_api_worker_version_id` in addition to the edge Worker rollback

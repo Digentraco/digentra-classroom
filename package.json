@@ -119,7 +119,7 @@
     "verify:cloudflare-hyperdrive-live": "node scripts/verify/cloudflare-hyperdrive-live-contract.mjs",
     "dev:cloudflare-api": "node scripts/dev/cloudflare-api-worker-dev.mjs",
     "local:api-worker:once": "node --import tsx scripts/dev/cloudflare-api-worker-http-bridge.ts",
-    "deploy:cloudflare-api:dry-run": "CLOUDFLARE_ENV=production wrangler deploy --dry-run --config wrangler.api.jsonc --env production",
+    "deploy:cloudflare-api:dry-run": "CLOUDFLARE_ENV=production wrangler versions upload --config wrangler.api.jsonc --env production --name digentra-classroom-api-production --dry-run --outdir work/cloudflare-api-worker-dry-run",
     "verify:mobile-release": "node scripts/verify/mobile-release-contract.mjs",
     "test": "npm run test:unit",
     "test:unit": "vitest run",

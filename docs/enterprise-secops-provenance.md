@@ -143,11 +143,13 @@ artifact digest.
 
 The `cloudflare_api_worker` artifact has an additional security-evidence
 contract. Its manifest entry must reference the API Worker contract report,
-Hyperdrive live report, and API Worker dry-run log under `work/`. Local
+Hyperdrive live report, API Worker dry-run log, and API Worker dry-run bundle
+directory under `work/`. Local
 integrity validation opens those files and rejects API release evidence unless
 the Worker route/binding contract is green, Hyperdrive production cache/TLS/user
-policy is green, and the dry-run log proves a Cloudflare Worker dry-run without
-secret material.
+policy is green, the dry-run log proves a Cloudflare Worker dry-run without
+secret material, and the dry-run bundle directory exists with at least one
+generated file.
 
 The enterprise readiness workflow has a least-privilege signed-artifacts job
 with `contents: read`, `id-token: write`, and `attestations: write`; the

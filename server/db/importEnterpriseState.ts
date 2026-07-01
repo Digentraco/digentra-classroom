@@ -1515,7 +1515,9 @@ export async function importEnterpriseStateFile(
     };
   }, getPostgresPool());
 
-  await clearEnterprisePostgresMirrorFailures(["identity", "operational"], { stateFilePath });
+  await clearEnterprisePostgresMirrorFailures(["identity", "operational", "tenant_admin"], {
+    stateFilePath
+  });
 
   return result;
 }

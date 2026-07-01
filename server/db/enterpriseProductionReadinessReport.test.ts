@@ -416,6 +416,7 @@ describe("enterprise protected production release gate", () => {
     "enterprise-live-response-redaction-env",
     "enterprise-observability-evidence-env",
     "cloudflare-live-edge-evidence-env",
+    "cloudflare-remote-resources-env",
     "enterprise-runtime-e2e-evidence-env",
     "enterprise-frontend-auth-gating-env"
   ];
@@ -481,6 +482,7 @@ describe("enterprise protected production release gate", () => {
         "enterprise-live-response-redaction-env",
         "enterprise-observability-evidence-env",
         "cloudflare-live-edge-evidence-env",
+        "cloudflare-remote-resources-env",
         "enterprise-runtime-e2e-evidence-env",
         "enterprise-frontend-auth-gating-env"
       ])

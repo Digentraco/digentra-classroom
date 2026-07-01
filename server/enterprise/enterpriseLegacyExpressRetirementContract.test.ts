@@ -30,7 +30,7 @@ async function createRetirementFixture() {
         },
         scripts: {
           "deploy:cloudflare-api:dry-run":
-            "CLOUDFLARE_ENV=production wrangler deploy --dry-run --config wrangler.api.jsonc --env production",
+            "CLOUDFLARE_ENV=production wrangler versions upload --config wrangler.api.jsonc --env production --name digentra-classroom-api-production --dry-run --outdir work/cloudflare-api-worker-dry-run",
           "dev:cloudflare-api": "node scripts/dev/cloudflare-api-worker-dev.mjs",
           "legacy:api:docker:build":
             "node scripts/dev/legacy-express-production-retired.mjs --forbid-docker-build",

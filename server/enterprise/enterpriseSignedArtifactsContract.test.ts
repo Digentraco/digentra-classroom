@@ -123,6 +123,7 @@ function validSignedArtifactEvidence() {
           ? {
               securityEvidence: {
                 apiWorkerContractReportPath: "work/cloudflare-api-worker-contract-report.json",
+                apiWorkerDryRunBundlePath: "work/cloudflare-api-worker-dry-run",
                 apiWorkerDryRunLogPath: "work/cloudflare-api-worker-dry-run.log",
                 hyperdriveLiveReportPath: "work/cloudflare-hyperdrive-live-report.json"
               }
@@ -272,6 +273,11 @@ async function writeCloudflareApiWorkerSecurityEvidenceFixture(rootDir: string) 
     "work/cloudflare-api-worker-dry-run.log",
     "wrangler cloudflare api worker dry-run completed"
   );
+  await writeFixtureFile(
+    rootDir,
+    "work/cloudflare-api-worker-dry-run/index.js",
+    "export default { fetch() { return new Response('ok'); } };"
+  );
 }
 
 describe("enterprise signed deployment artifact contract", () => {
@@ -364,13 +370,13 @@ describe("enterprise signed deployment artifact contract", () => {
     );
   });
 
-  it("requires Cloudflare API Worker artifacts to carry worker, Hyperdrive, and dry-run evidence", () => {
+  it("requires Cloudflare API Worker artifacts to carry worker, Hyperdrive, dry-run log, and bundle evidence", () => {
     const manifest = validSignedArtifactEvidence();
     const apiArtifact = manifest.artifacts.find((artifact) =>
       artifact.kind === "cloudflare_api_worker"
     );
 
-    delete (apiArtifact?.securityEvidence as Record<string, unknown>).hyperdriveLiveReportPath;
+    delete (apiArtifact?.securityEvidence as Record<string, unknown>).apiWorkerDryRunBundlePath;
 
     const validation = validateSignedArtifactEvidenceManifest(
       manifest,
@@ -403,6 +409,28 @@ describe("enterprise signed deployment artifact contract", () => {
     expect(validation.valid).toBe(false);
     expect(validation.violations).toContain(
       "signed_artifact_cloudflare_api_worker_dry_run_log_invalid"
+    );
+  });
+
+  it("rejects Cloudflare API Worker signed artifact evidence when the dry-run bundle is missing", async () => {
+    const rootDir = await mkdtemp(path.join(tmpdir(), "digentra-signed-artifacts-"));
+    tempRoots.push(rootDir);
+    const manifest = validSignedArtifactEvidence();
+    await writeLocalSignedArtifactFixture(rootDir, manifest);
+
+    await rm(path.join(rootDir, "work/cloudflare-api-worker-dry-run"), {
+      force: true,
+      recursive: true
+    });
+
+    const validation = await validateSignedArtifactEvidenceManifestWithLocalIntegrity(
+      manifest,
+      { now, rootDir }
+    );
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toContain(
+      "signed_artifact_cloudflare_api_worker_dry_run_bundle_missing"
     );
   });
 
@@ -844,6 +872,7 @@ jobs:
             work/enterprise-signed-artifacts-report-attestation.json
             work/cloudflare-api-worker-contract-report.json
             work/cloudflare-hyperdrive-live-report.json
+            work/cloudflare-api-worker-dry-run
             work/cloudflare-api-worker-dry-run.log
 `;
 

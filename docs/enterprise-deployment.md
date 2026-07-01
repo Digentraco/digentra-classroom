@@ -796,7 +796,7 @@ Production deployments must satisfy `.env.production.example`:
   Node container image: `npm run verify:cloudflare-api-worker`,
   `npm run verify:cloudflare-hyperdrive-live`, and
   `npm run deploy:cloudflare-api:dry-run` must produce the Worker contract,
-  Hyperdrive, and dry-run evidence before promotion. The protected Cloudflare
+  Hyperdrive, dry-run log, and dry-run bundle evidence before promotion. The protected Cloudflare
   deployment job depends on `production-database-release-evidence`, which runs
   from the `database-production` environment against secret-manager PostgreSQL
   URLs before any production traffic deployment is allowed. That job must also

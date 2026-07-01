@@ -827,8 +827,9 @@ Every Cloudflare promotion must capture:
   `npm run verify:cloudflare-api-worker`,
   `npm run verify:cloudflare-hyperdrive-live`, and Worker dry-run output from
   an audit-clean Wrangler version. The API Worker dry-run command is
-  `wrangler deploy --dry-run --config wrangler.api.jsonc --env production`
-  through `npm run deploy:cloudflare-api:dry-run`.
+  `wrangler versions upload --config wrangler.api.jsonc --env production --name digentra-classroom-api-production --dry-run --outdir work/cloudflare-api-worker-dry-run`
+  through `npm run deploy:cloudflare-api:dry-run`, and the generated bundle
+  directory must be retained with the signed-artifact evidence.
 - Worker version id, route/zone target, deploy actor, and rollback target
 - artifact bundle containing `work/*.json` readiness reports
 

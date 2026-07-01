@@ -32,6 +32,24 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Strengthened Cloudflare API Worker signed-artifact evidence from
+  log-only dry-run proof to a real dry-run bundle proof. The
+  `deploy:cloudflare-api:dry-run` package script now runs `wrangler versions
+  upload --config wrangler.api.jsonc --env production --name
+  digentra-classroom-api-production --dry-run --outdir
+  work/cloudflare-api-worker-dry-run`, and a local proof run produced three
+  files totaling 7.3 MB under `work/cloudflare-api-worker-dry-run`. The
+  signed-artifacts workflow uploads that bundle directory, and the signed
+  artifact verifier now requires `apiWorkerDryRunBundlePath` for the
+  `cloudflare_api_worker` artifact, failing local integrity when the directory
+  is missing or empty. Focused verification so far: `npx vitest run
+  server/enterprise/enterpriseSignedArtifactsContract.test.ts
+  server/enterprise/enterpriseLegacyExpressRetirementContract.test.ts
+  server/db/enterpriseDatabaseCompletionContract.test.ts --reporter=dot`,
+  `npm run verify:cloudflare-api-worker`,
+  `npm run verify:enterprise-signed-artifacts`,
+  `npm run verify:legacy-express-retirement`, and the new dry-run command.
+
 - 2026-07-01: Hardened the protected Cloudflare production deployment path so
   API Worker promotion is no longer represented by dry-run-only evidence. The
   manual workflow now requires `previous_api_worker_version_id`, captures API

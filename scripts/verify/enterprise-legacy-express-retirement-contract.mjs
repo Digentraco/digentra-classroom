@@ -39,7 +39,7 @@ const retiredLegacyScriptCommands = {
 
 const requiredWorkerScripts = {
   "deploy:cloudflare-api:dry-run":
-    "CLOUDFLARE_ENV=production wrangler deploy --dry-run --config wrangler.api.jsonc --env production",
+    "CLOUDFLARE_ENV=production wrangler versions upload --config wrangler.api.jsonc --env production --name digentra-classroom-api-production --dry-run --outdir work/cloudflare-api-worker-dry-run",
   "dev:cloudflare-api": "node scripts/dev/cloudflare-api-worker-dev.mjs",
   "verify:cloudflare-api-worker": "node scripts/verify/cloudflare-api-worker-contract.mjs"
 };

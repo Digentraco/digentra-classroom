@@ -299,7 +299,7 @@ describe("enterprise database completion contract", () => {
     expect(sourceContract("database-completion-gate-command").tokens).toEqual(
       expect.arrayContaining([
         "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
-        "\"deploy:cloudflare-api:dry-run\": \"CLOUDFLARE_ENV=production wrangler deploy --dry-run --config wrangler.api.jsonc --env production\""
+        "\"deploy:cloudflare-api:dry-run\": \"CLOUDFLARE_ENV=production wrangler versions upload --config wrangler.api.jsonc --env production --name digentra-classroom-api-production --dry-run --outdir work/cloudflare-api-worker-dry-run\""
       ])
     );
     expect(sourceContract("postgres-ui-read-model-smoke-persistent-evidence-artifact").tokens)

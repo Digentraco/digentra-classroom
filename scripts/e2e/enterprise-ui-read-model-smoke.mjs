@@ -702,7 +702,7 @@ async function visibleFieldByAccessibleLabel(page, name, label) {
   };
 }
 
-async function validateDataGovernanceActionEvidence(page) {
+async function validateDataGovernanceActionEvidence(page, { responses } = { responses: [] }) {
   const visibleActions = await Promise.all([
     visibleButtonByAccessibleName(page, /Record tenant data export as JSON/i, "Record tenant data export as JSON"),
     visibleButtonByAccessibleName(page, /Run data retention dry run/i, "Run data retention dry run"),
@@ -716,23 +716,38 @@ async function validateDataGovernanceActionEvidence(page) {
     visibleFieldByAccessibleLabel(page, /Data subject request reason/i, "Data subject request reason")
   ]);
   const proofAssertions = [
-    "Data export was recorded.",
-    "Retention dry run was recorded.",
-    "Student data request was created.",
+    "POST /api/enterprise/data-governance/exports",
+    "POST /api/enterprise/data-governance/retention-runs",
+    "POST /api/enterprise/data-governance/subject-requests",
     "Recent Exports",
     "Retention Runs",
     "Student Data Requests",
     "Governance Audit"
   ];
 
+  const exportResponseIndex = responses.length;
   await clickButtonByAccessibleName(page, /Record tenant data export as JSON/i);
-  await waitForBodyText(page, ["Data export was recorded.", "Recent Exports"], 20_000);
+  await waitForEnterpriseResponse(responses, "/api/enterprise/data-governance/exports", {
+    afterIndex: exportResponseIndex,
+    method: "POST"
+  });
+  await waitForBodyText(page, ["Recent Exports", "tenant export"], 20_000);
 
+  const retentionResponseIndex = responses.length;
   await clickButtonByAccessibleName(page, /Run data retention dry run/i);
-  await waitForBodyText(page, ["Retention dry run was recorded.", "Retention Runs"], 20_000);
+  await waitForEnterpriseResponse(responses, "/api/enterprise/data-governance/retention-runs", {
+    afterIndex: retentionResponseIndex,
+    method: "POST"
+  });
+  await waitForBodyText(page, ["Retention Runs", "dry run retention"], 20_000);
 
+  const subjectRequestResponseIndex = responses.length;
   await clickButtonByAccessibleName(page, /Create access data subject request/i);
-  await waitForBodyText(page, ["Student data request was created.", "Student Data Requests"], 20_000);
+  await waitForEnterpriseResponse(responses, "/api/enterprise/data-governance/subject-requests", {
+    afterIndex: subjectRequestResponseIndex,
+    method: "POST"
+  });
+  await waitForBodyText(page, ["Student Data Requests", "Guardian request"], 20_000);
 
   return {
     actions: [

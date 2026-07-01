@@ -37,9 +37,9 @@ const dataGovernanceBehaviorEvidence = {
     "Data subject request reason"
   ],
   interactionProofAssertions: [
-    "Data export was recorded.",
-    "Retention dry run was recorded.",
-    "Student data request was created.",
+    "POST /api/enterprise/data-governance/exports",
+    "POST /api/enterprise/data-governance/retention-runs",
+    "POST /api/enterprise/data-governance/subject-requests",
     "Recent Exports",
     "Retention Runs",
     "Student Data Requests",

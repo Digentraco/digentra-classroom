@@ -42,6 +42,7 @@ const requiredWorkflowTokens = [
   "work/enterprise-signed-artifacts-report-attestation.json",
   "work/cloudflare-api-worker-contract-report.json",
   "work/cloudflare-hyperdrive-live-report.json",
+  "work/cloudflare-api-worker-dry-run",
   "work/cloudflare-api-worker-dry-run.log"
 ];
 const protectedReleaseJobName = "cloudflare-protected-deployment:";
@@ -75,6 +76,7 @@ const requiredSourceReports = [
 ];
 const requiredCloudflareApiWorkerSecurityEvidencePaths = [
   "apiWorkerContractReportPath",
+  "apiWorkerDryRunBundlePath",
   "apiWorkerDryRunLogPath",
   "hyperdriveLiveReportPath"
 ];
@@ -198,6 +200,22 @@ function isEvidencePath(value, { allowBundle = false } = {}) {
     !/^https?:\/\//iu.test(normalized) &&
     normalized.startsWith("work/") &&
     allowedExtensions.some((extension) => normalized.endsWith(extension))
+  );
+}
+
+function isWorkDirectoryPath(value) {
+  if (!nonEmptyString(value)) {
+    return false;
+  }
+
+  const normalized = value.replaceAll("\\", "/");
+
+  return (
+    !path.isAbsolute(normalized) &&
+    !normalized.includes("..") &&
+    !/^https?:\/\//iu.test(normalized) &&
+    normalized.startsWith("work/") &&
+    !normalized.includes(".")
   );
 }
 
@@ -669,7 +687,11 @@ function validateCloudflareApiWorkerArtifactSecurityEvidence(artifact, violation
   }
 
   for (const field of requiredCloudflareApiWorkerSecurityEvidencePaths) {
-    if (!isEvidencePath(securityEvidence[field], { allowBundle: field.endsWith("LogPath") })) {
+    const validPath = field === "apiWorkerDryRunBundlePath"
+      ? isWorkDirectoryPath(securityEvidence[field])
+      : isEvidencePath(securityEvidence[field], { allowBundle: field.endsWith("LogPath") });
+
+    if (!validPath) {
       violations.push("signed_artifact_cloudflare_api_worker_security_evidence_required");
     }
   }
@@ -1292,6 +1314,24 @@ async function readEvidencePayload(filePath) {
   return readJson(filePath);
 }
 
+async function directoryContainsFile(dirPath) {
+  const entries = await fs.readdir(dirPath, { withFileTypes: true });
+
+  for (const entry of entries) {
+    const entryPath = path.join(dirPath, entry.name);
+
+    if (entry.isFile()) {
+      return true;
+    }
+
+    if (entry.isDirectory() && await directoryContainsFile(entryPath)) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
 async function validateCloudflareApiWorkerSecurityEvidenceLocalIntegrity(
   manifest,
   rootDirForArtifacts
@@ -1307,6 +1347,43 @@ async function validateCloudflareApiWorkerSecurityEvidenceLocalIntegrity(
       checks,
       violations
     };
+  }
+
+  const dryRunBundlePath = apiArtifact.securityEvidence.apiWorkerDryRunBundlePath;
+  const dryRunBundleCheck = {
+    artifactId: apiArtifact.id,
+    evidencePath: dryRunBundlePath,
+    field: "apiWorkerDryRunBundlePath",
+    status: "failed"
+  };
+
+  if (!isWorkDirectoryPath(dryRunBundlePath)) {
+    violations.push("signed_artifact_cloudflare_api_worker_security_evidence_required");
+    checks.push(dryRunBundleCheck);
+  } else {
+    const resolvedDryRunBundlePath = resolveWorkArtifactPath(
+      rootDirForArtifacts,
+      dryRunBundlePath
+    );
+
+    if (!resolvedDryRunBundlePath) {
+      violations.push("signed_artifact_cloudflare_api_worker_security_evidence_required");
+      checks.push(dryRunBundleCheck);
+    } else {
+      try {
+        dryRunBundleCheck.status = await directoryContainsFile(resolvedDryRunBundlePath)
+          ? "passed"
+          : "failed";
+
+        if (dryRunBundleCheck.status === "failed") {
+          violations.push("signed_artifact_cloudflare_api_worker_dry_run_bundle_invalid");
+        }
+      } catch {
+        violations.push("signed_artifact_cloudflare_api_worker_dry_run_bundle_missing");
+      }
+
+      checks.push(dryRunBundleCheck);
+    }
   }
 
   const validators = {

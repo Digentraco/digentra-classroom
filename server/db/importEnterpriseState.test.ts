@@ -346,7 +346,7 @@ describe("enterprise state import validation", () => {
 
     expect(importBehaviorHarness.clearMirrorFailures).toHaveBeenCalledOnce();
     expect(importBehaviorHarness.clearMirrorFailures).toHaveBeenCalledWith(
-      ["identity", "operational"],
+      ["identity", "operational", "tenant_admin"],
       { stateFilePath }
     );
   });

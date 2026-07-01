@@ -482,6 +482,7 @@ jobs:
             work/enterprise-signed-artifacts-evidence.json
             work/cloudflare-api-worker-contract-report.json
             work/cloudflare-hyperdrive-live-report.json
+            work/cloudflare-api-worker-dry-run
             work/cloudflare-api-worker-dry-run.log
           if-no-files-found: warn
 

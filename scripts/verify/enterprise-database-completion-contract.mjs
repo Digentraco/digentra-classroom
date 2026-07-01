@@ -488,7 +488,7 @@ export const sourceContracts = [
           "\"verify:enterprise-database-credential-isolation-live-evidence:env\": \"node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs --current-env\"",
           "\"verify:enterprise-api-lifecycle\": \"node scripts/verify/enterprise-api-lifecycle-contract.mjs\"",
           "\"verify:cloudflare-api-worker\": \"node scripts/verify/cloudflare-api-worker-contract.mjs\"",
-          "\"deploy:cloudflare-api:dry-run\": \"CLOUDFLARE_ENV=production wrangler deploy --dry-run --config wrangler.api.jsonc --env production\"",
+          "\"deploy:cloudflare-api:dry-run\": \"CLOUDFLARE_ENV=production wrangler versions upload --config wrangler.api.jsonc --env production --name digentra-classroom-api-production --dry-run --outdir work/cloudflare-api-worker-dry-run\"",
           "\"verify:enterprise-db\": \"npm run db:verify && npm run verify:enterprise-database-completion\"",
           "\"verify:enterprise:postgres\": \"ENTERPRISE_STATE_BACKEND=file npm run test:unit && ENTERPRISE_STATE_BACKEND=file npm run smoke:enterprise && ENTERPRISE_STATE_BACKEND=postgres node scripts/verify/enterprise-production-readiness.mjs --include-postgres\""
         ]
