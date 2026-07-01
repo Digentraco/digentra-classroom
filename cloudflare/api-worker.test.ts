@@ -340,6 +340,7 @@ function sessionAuthorityRow(input: {
   organizationUnitId?: string;
   organizationUnitName?: string;
   proof: WorkerSessionProofFixture;
+  revokedAt?: string | null;
   roles?: string[];
   status?: string;
   userStatus?: string;
@@ -347,7 +348,11 @@ function sessionAuthorityRow(input: {
   return {
     expires_at: new Date(input.proof.expiresAt),
     external_key: input.proof.payload.sessionId,
-    revoked_at: null,
+    revoked_at: input.revokedAt === undefined
+      ? null
+      : input.revokedAt === null
+        ? null
+        : new Date(input.revokedAt),
     roles: input.roles ?? ["school_admin"],
     status: input.status ?? "active",
     token_hash: input.proof.hash,
@@ -51246,6 +51251,79 @@ describe("Cloudflare API Worker", () => {
     expect(response.status).toBe(401);
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(fakeClient.calls.some((call) => call.text.includes("service_health_check"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects service-health when PostgreSQL marks the session revoked before service health SQL runs", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [
+        sessionAuthorityRow({
+          proof: sessionProof,
+          revokedAt: "2026-06-25T09:05:00.000Z"
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/service-health", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      serviceHealthPreviewEnv(),
+      context()
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("record_type = 'service_health_check'"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects service-health when spoofed tenant headers conflict with the PostgreSQL session proof", async () => {
+    const sessionProof = createWorkerSessionProof({
+      tenantId: "tenant_northview"
+    });
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/service-health", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_other",
+          "X-Digentra-User-Id": "user_attacker",
+          "X-Digentra-User-Role": "owner"
+        }
+      }),
+      serviceHealthPreviewEnv(),
+      context()
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("record_type = 'service_health_check'"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

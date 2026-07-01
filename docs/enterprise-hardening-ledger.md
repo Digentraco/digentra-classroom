@@ -16530,3 +16530,24 @@ context compaction.
   and security approval hashes, a change ticket, enabled keys, rotation, no
   pending deletion, and the existing KMS live evidence gate all pass; it never
   writes raw AWS ARNs, provider key ids, tokens, or secret values.
+
+- 2026-07-02: Added local-safe Worker service-health revoked/spoofed credential
+  behavior coverage for Order 6. `cloudflare/api-worker.test.ts` now proves
+  `GET /api/enterprise/service-health` rejects a PostgreSQL session authority
+  row carrying `revoked_at` as `enterprise_session_invalid`, rejects spoofed
+  tenant/user/role headers when they conflict with the session proof tenant,
+  rolls both paths back without `COMMIT`, closes the Hyperdrive client, and
+  stops before `record_type = 'service_health_check'` SQL. The Cloudflare API
+  Worker contract now requires those behavior test names while still executing
+  the Worker vitest suite as promotion evidence. Verification before ledger
+  logging: focused service-health auth-negative tests passed 2/2,
+  `npm run verify:cloudflare-api-worker` passed 9/9 with Worker behavior tests
+  924/924, `npm run typecheck`, `npm run lint`,
+  `npm run verify:enterprise-route-auth`, and `git diff --check` passed.
+  `npm run verify:enterprise-database-completion` was intentionally stopped
+  when it entered the `DATABASE_URL`-backed `test:e2e:enterprise-ui:postgres`
+  smoke against the managed DigitalOcean host; do not use that interrupted run
+  as completion evidence. No Cloudflare remote resource, Clerk resource, or KMS
+  resource was touched. Order 6 remains open for equivalent revoked/spoofed
+  coverage across the remaining Worker route classes plus live
+  Clerk/PostgreSQL session authority evidence.

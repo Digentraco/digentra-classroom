@@ -711,10 +711,27 @@ Recent completed slice:
     SQL. The Cloudflare API Worker verifier now extracts the operational read
     helper family and fails unless each helper calls the shared route
     authorization/quota helper.
+  - Added service-health revoked/spoofed credential behavior coverage:
+    PostgreSQL rows with `revoked_at` are rejected as
+    `enterprise_session_invalid`, spoofed tenant/user/role headers cannot
+    override the session proof tenant, both paths roll back without `COMMIT`,
+    close the Hyperdrive client, and stop before `service_health_check` SQL.
+    The Cloudflare API Worker verifier now requires these behavior test names
+    and still runs the Worker vitest suite instead of relying on string presence
+    alone.
   - Verified with focused service-health rate-limit test 1/1, full
     `cloudflare/api-worker.test.ts` 915/915,
     `npm run verify:cloudflare-api-worker` 8/8, `npm run typecheck`,
     `npm run lint`, and `git diff --check`.
+  - Latest local-safe verification for the revoked/spoofed service-health slice:
+    focused auth-negative tests passed 2/2, `npm run verify:cloudflare-api-worker`
+    passed 9/9 with Worker behavior tests 924/924, `npm run typecheck`,
+    `npm run lint`, `npm run verify:enterprise-route-auth`, and
+    `git diff --check` passed. `npm run verify:enterprise-database-completion`
+    was intentionally stopped when it entered the `DATABASE_URL`-backed
+    `test:e2e:enterprise-ui:postgres` smoke against the managed DigitalOcean
+    host; do not use that interrupted run as completion evidence. No Cloudflare
+    remote resource, Clerk resource, or KMS resource was touched.
   - Generalized the Worker app-level PostgreSQL quota/auth helper across the
     risk remediation plan write helper in `eff662a`: this helper now shares
     `authorizeWorkerSessionForRoute` after PostgreSQL tenant RLS setup and
@@ -1541,7 +1558,7 @@ current item. The order is based on launch risk and dependency shape.
 | 3 | P0 | Sagan | Protected Cloudflare production deployment proof | In progress | Protected deploy evidence uses real Cloudflare Worker version/status/route data; synthetic production version ids are forbidden. | `npm run verify:cloudflare-protected-deployment`, `npm run verify:cloudflare-live-edge-evidence:env` |
 | 4 | P0 | Sagan | Live edge, staging Hyperdrive, Queue/DLQ resources | Not started | DNS/TLS/WAF/HSTS/active Worker version/rollback evidence is live; staging Hyperdrive exists; Queue and DLQ resources are created and bound in staging/prod. | `npm run verify:cloudflare-hyperdrive-live`, Worker queue live smoke, `wrangler check` |
 | 5 | P0 | Fermat | Worker cutover matrix and Express production retirement | In progress | Route migration matrix is current; read/write routes are enabled domain-by-domain in Worker; Node Express is local/dev-only or explicitly non-production; API Worker preview smoke and HTTP harness smoke run without `legacy:api:once`; Worker browser runtime evidence now covers 12 enterprise surfaces fail-closed; delete the legacy harness only after live Hyperdrive/session evidence permits successful tenant-data Worker parity. | `npm run verify:cloudflare-api-worker`, `npm run smoke:cloudflare-edge-preview`, `npm run smoke:cloudflare-api-worker-preview`, `npm run smoke:cloudflare-api-worker-http-harness`, `npm run test:e2e:enterprise-worker-runtime`, live Worker route E2E |
-| 6 | P0 | Fermat | Worker app-level rate limit and auth negative evidence | In progress | `/api/enterprise/snapshot` now proves DB-backed cross-tenant and expired-session denial before hydration, PostgreSQL tenant+actor+route quota `429`, and fail-closed quota-store rollback. Remaining closure is rolling the same proof across the remaining Worker route classes, revoked/spoofed credential paths, `verify:enterprise-route-auth`, and live session authority evidence. | Worker 429 tests, `npm run verify:cloudflare-api-worker`, `npm run verify:enterprise-route-auth`, `npm run smoke:enterprise-route-auth-boundary`, session authority live evidence |
+| 6 | P0 | Fermat | Worker app-level rate limit and auth negative evidence | In progress | `/api/enterprise/snapshot` now proves DB-backed cross-tenant and expired-session denial before hydration, PostgreSQL tenant+actor+route quota `429`, and fail-closed quota-store rollback. `/api/enterprise/service-health` now also proves revoked PostgreSQL sessions and spoofed tenant/user/role headers fail before service-health SQL. Remaining closure is rolling equivalent proof across the remaining Worker route classes, `verify:enterprise-route-auth`, and live session authority evidence. | Worker 429/auth-negative tests, `npm run verify:cloudflare-api-worker`, `npm run verify:enterprise-route-auth`, `npm run smoke:enterprise-route-auth-boundary`, session authority live evidence |
 | 7 | P0 | Planck | Frontend production auth gate and snapshot authority | In progress | Production UI does not render protected tenant data before verified API/session hydration; local/mock snapshot fallback cannot become verified in production. Static/current-env proof now covers route classification, store authority promotion, Clerk public env, production SSO/API origins, seed-id denial, and runtime E2E manifest coverage for pre-SSO blocked UI plus post-session tenant UI. Remaining closure is producing those deployed browser/mobile runtime artifacts against real Clerk/session authority. | `npm run verify:enterprise-frontend-auth-gating`, `npm run verify:enterprise-frontend-auth-gating:env`, deployed production auth-gate E2E, `npm run verify:enterprise-runtime-e2e-evidence:env` |
 | 8 | P0 | Ramanujan | Runtime security headers, route auth, observability/privacy, and Cloudflare verifier behavior gates | Done | HTTP security headers, route authorization, observability/privacy, and Cloudflare Worker/deployment contracts execute real runtime tests instead of passing on source-token presence. HTTP security header, route-auth boundary, observability privacy, Cloudflare API Worker, and Cloudflare deployment local runtime proofs are behavior-backed. Protected/live-edge evidence remains a separate Sagan blocker. | `npm run verify:enterprise-http-security-headers`, `npm run verify:enterprise-route-auth`, `npm run verify:enterprise-observability-privacy`, `npm run verify:cloudflare-api-worker`, `npm run verify:cloudflare-deployment` |
 | 9 | P1 | Fermat | Central API validation, idempotency, platform outbox | Not started | All mutating routes have body/query/params validation, idempotency policy, and transaction-bound outbox records or explicit exemptions. | Supertest/Worker bad-input tests, `npm run verify:enterprise-idempotency-keys` |
@@ -1585,11 +1602,13 @@ Primary launch blockers:
 
 - Worker cutover is incomplete and Express still represents a second possible
   production runtime.
-- Worker-side application rate limiting is now proven for the snapshot
-  read-model route, but not yet across every Worker route class.
+- Worker-side application rate limiting is now proven for the snapshot and
+  service-health read routes, but not yet across every Worker route class.
 - Runtime auth is improved, and snapshot route-level negative proof now covers
-  expired and cross-tenant session proofs before hydration. Spoofed/revoked
-  credential paths and the remaining Worker route classes still need coverage.
+  expired and cross-tenant session proofs before hydration. Service-health now
+  covers revoked PostgreSQL sessions and spoofed tenant/user/role headers before
+  protected SQL; equivalent revoked/spoofed coverage still needs to reach the
+  remaining Worker route classes.
 - API validation, idempotency, platform outbox, sync generation failover, and
   response DTO allow-listing remain P1 hardening items.
 
@@ -1726,6 +1745,8 @@ into evidence. Do not start Worker monolith
 splitting, UI cleanup, or P2 migration policy until release-critical database
 backup/restore and Cloudflare evidence are no longer blocking the launch path.
 If protected Cloudflare execution is not approved or the required environment
-variables are still absent, use the rank-5 Ramanujan local-safe path and convert
-the remaining UI verifier source fragments to runtime interaction,
-accessibility, redaction, and screenshot evidence.
+variables are still absent, continue the local-safe Order 6 path by rolling
+revoked/spoofed credential and PostgreSQL route-quota proof across the remaining
+Worker route classes, then use the rank-5 Ramanujan path only for evidence
+verifiers that can be made behavior-backed without pretending to close live
+production evidence.
