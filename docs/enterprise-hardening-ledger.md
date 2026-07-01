@@ -16214,3 +16214,16 @@ context compaction.
   material in the keyring. This does not claim live provider keys exist; live
   closure still requires provider-side key provisioning and protected custody
   evidence.
+
+- 2026-07-01: Added KMS keyring live evidence gating for protected production
+  release. `digentra-enterprise-kms-keyring-live-evidence-v1` is materialized
+  from `PRODUCTION_KMS_KEYRING_LIVE_EVIDENCE_JSON` into
+  `work/enterprise-kms-keyring-live-evidence.json`, then verified by
+  `verify:enterprise-kms-keyring-live-evidence:env` before the production
+  release gate. The semantic validator binds the evidence to the checked-in
+  keyring SHA-256, requires all 16 prod/staging aliases to be provider-observed,
+  enabled, deletion-protected, rotation-enabled, and recently observed, requires
+  platform/security MFA-reviewed approvals, and rejects raw provider key ids,
+  ARNs, URLs, tokens, or secret values. This is still provider-neutral; actual
+  live closure needs the real provider inventory evidence secret populated in
+  the protected environment.

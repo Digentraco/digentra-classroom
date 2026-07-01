@@ -486,6 +486,13 @@ const authKeyCustodyEvidenceEnvCheck = {
   title: "Enterprise current-environment Clerk JWT and auth secret custody evidence"
 };
 
+const kmsKeyringLiveEvidenceEnvCheck = {
+  command: ["run", "verify:enterprise-kms-keyring-live-evidence:env"],
+  name: "enterprise-kms-keyring-live-evidence-env",
+  required: true,
+  title: "Enterprise current-environment KMS keyring live provider evidence"
+};
+
 const liveResponseRedactionEvidenceEnvCheck = {
   command: ["run", "verify:enterprise-live-response-redaction:env"],
   name: "enterprise-live-response-redaction-env",
@@ -564,6 +571,7 @@ const protectedReleaseCheckEnvByName = new Map([
       REQUIRE_ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE: "true",
       REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE: "true",
       REQUIRE_ENTERPRISE_FRONTEND_AUTH_GATING_EVIDENCE: "true",
+      REQUIRE_ENTERPRISE_KMS_KEYRING_LIVE_EVIDENCE: "true",
       REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE: "true",
       REQUIRE_ENTERPRISE_OBSERVABILITY_EVIDENCE: "true",
       REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE: "true",
@@ -596,6 +604,12 @@ const protectedReleaseCheckEnvByName = new Map([
     "enterprise-backup-key-custody-evidence-env",
     {
       REQUIRE_ENTERPRISE_BACKUP_KEY_CUSTODY_EVIDENCE: "true"
+    }
+  ],
+  [
+    "enterprise-kms-keyring-live-evidence-env",
+    {
+      REQUIRE_ENTERPRISE_KMS_KEYRING_LIVE_EVIDENCE: "true"
     }
   ],
   [
@@ -743,6 +757,7 @@ const protectedReleaseRequiredCheckNames = [
   "enterprise-database-credential-isolation-live-evidence-env",
   "enterprise-backup-key-custody-evidence-env",
   "enterprise-auth-key-custody-evidence-env",
+  "enterprise-kms-keyring-live-evidence-env",
   "enterprise-live-response-redaction-env",
   "enterprise-observability-evidence-env",
   "cloudflare-live-edge-evidence-env",
@@ -935,6 +950,19 @@ export function shouldRequireAuthKeyCustodyEvidenceEnvCheck(env = process.env, o
   );
 }
 
+export function shouldRequireKmsKeyringLiveEvidenceEnvCheck(env = process.env, options = {}) {
+  return (
+    options.protectedRelease === true ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_KMS_KEYRING_LIVE_EVIDENCE) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production" ||
+    ["production", "cloudflare-production"].includes(
+      env.DEPLOYMENT_TARGET?.trim().toLowerCase() ?? ""
+    )
+  );
+}
+
 export function shouldRequireProductionConfigCurrentEnvCheck(env = process.env, options = {}) {
   return (
     options.protectedRelease === true ||
@@ -942,6 +970,7 @@ export function shouldRequireProductionConfigCurrentEnvCheck(env = process.env, 
     envFlagEnabled(env.REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE) ||
     envFlagEnabled(env.REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE) ||
     envFlagEnabled(env.REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE) ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_KMS_KEYRING_LIVE_EVIDENCE) ||
     envFlagEnabled(env.REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE) ||
     envFlagEnabled(env.REQUIRE_ENTERPRISE_OBSERVABILITY_EVIDENCE) ||
     envFlagEnabled(env.REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE) ||
@@ -985,6 +1014,9 @@ export function buildProductionReadinessChecks(env = process.env, options = {}) 
       : []),
     ...(shouldRequireAuthKeyCustodyEvidenceEnvCheck(readinessEnv, options)
       ? [authKeyCustodyEvidenceEnvCheck]
+      : []),
+    ...(shouldRequireKmsKeyringLiveEvidenceEnvCheck(readinessEnv, options)
+      ? [kmsKeyringLiveEvidenceEnvCheck]
       : []),
     ...(shouldRequireLiveResponseRedactionEvidenceEnvCheck(readinessEnv)
       ? [liveResponseRedactionEvidenceEnvCheck]

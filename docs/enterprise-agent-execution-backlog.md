@@ -7,6 +7,18 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 KMS keyring live evidence gate
+  - Added `digentra-enterprise-kms-keyring-live-evidence-v1` for provider-side
+    proof that the 8 production and 8 staging Classroom KMS aliases exist.
+  - Protected release now materializes
+    `PRODUCTION_KMS_KEYRING_LIVE_EVIDENCE_JSON` into
+    `work/enterprise-kms-keyring-live-evidence.json` and runs
+    `verify:enterprise-kms-keyring-live-evidence:env` before the release gate.
+  - The evidence is SHA-256-bound to `docs/enterprise-kms-keyring.json` and
+    rejects raw provider key ids, ARNs, URLs, tokens, secret values, shared
+    Digentra/Core key scope, stale observations, or rotation/deletion-protection
+    drift.
+
 - 2026-07-01 Enterprise KMS keyring contract
   - Added the secret-free Classroom KMS keyring plan with 8 production keys and
     8 staging keys across database backup, AI provider credentials,
