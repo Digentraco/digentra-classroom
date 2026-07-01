@@ -245,7 +245,7 @@ context compaction.
   server/enterprise/enterpriseLegacyExpressRetirementContract.test.ts
   --reporter=dot` passed.
 
-- 2026-07-01: Pending commit removed the direct Express type dependency from
+- 2026-07-01: Commit `98a8693` removed the direct Express type dependency from
   `server/api/resourceGenerationRoutes.ts` and its focused route harness. The
   route module now uses the shared framework-neutral route registrar, request,
   and responder contracts while preserving production PostgreSQL-governed AI
