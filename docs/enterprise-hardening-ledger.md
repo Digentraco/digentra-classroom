@@ -32,6 +32,23 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Added a machine-readable legacy Express retirement contract.
+  `npm run verify:legacy-express-retirement` now proves `express` remains a
+  dev-only dependency, production Node/Express package scripts remain retired,
+  Cloudflare Worker scripts remain the production API surface, CI does not run
+  legacy production artifacts, and the remaining legacy `server/api` Express
+  source allow-list has not expanded. The gate reports 13 remaining allowed
+  legacy Express source files with a maximum of 13, so any new Express-backed
+  source file or production dependency drift fails. `npm run
+  smoke:enterprise-route-matrix` now asserts `api.runtime === "legacy"` before
+  exercising the 141-route/282-request regression matrix, preventing that smoke
+  from being mistaken for Worker production proof. Production readiness and the
+  security baseline now require the retirement gate. Focused verification:
+  `npm run verify:legacy-express-retirement`, `npm run test:unit --
+  server/enterprise/enterpriseLegacyExpressRetirementContract.test.ts`, `npm
+  run smoke:enterprise-route-matrix`, `npm run verify:enterprise-security-baseline`,
+  and `npm run typecheck` passed before ledger logging.
+
 - 2026-07-01: Commit `d31fb83` added shared route idempotency coverage for
   invitation creation and IdP directory sync operations. `POST
   /api/enterprise/invitations`, `POST

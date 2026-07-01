@@ -79,6 +79,12 @@ const baseChecks = [
     title: "Enterprise API graceful shutdown and readiness drain"
   },
   {
+    command: ["run", "verify:legacy-express-retirement"],
+    name: "legacy-express-retirement",
+    required: true,
+    title: "Legacy Express production retirement and deletion-progress contract"
+  },
+  {
     command: ["run", "verify:enterprise-route-auth"],
     name: "enterprise-route-auth",
     required: true,
@@ -707,6 +713,7 @@ const protectedReleaseRequiredCheckNames = [
   "enterprise-database-promotion-evidence",
   "npm-audit",
   "enterprise-signed-artifacts",
+  "legacy-express-retirement",
   "enterprise-route-side-effect-policy",
   "enterprise-ai-worker",
   "enterprise-production-config-env",

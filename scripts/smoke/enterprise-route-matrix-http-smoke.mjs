@@ -217,6 +217,11 @@ async function main() {
   });
 
   try {
+    assert(
+      api.runtime === "legacy",
+      `Enterprise route matrix smoke must run against the legacy Express regression harness while Express retirement is in progress; got ${api.runtime}.`
+    );
+
     const results = await mapWithConcurrency(matrix, 8, ({ endpoint, scenario }) =>
       smokeRequest(api.baseUrl, endpoint, scenario)
     );

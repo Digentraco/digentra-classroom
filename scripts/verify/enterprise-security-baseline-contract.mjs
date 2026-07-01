@@ -302,6 +302,10 @@ const packageRequiredScripts = new Map([
     "node scripts/verify/enterprise-api-lifecycle-contract.mjs"
   ],
   [
+    "verify:legacy-express-retirement",
+    "node scripts/verify/enterprise-legacy-express-retirement-contract.mjs"
+  ],
+  [
     "verify:cloudflare-api-worker",
     "node scripts/verify/cloudflare-api-worker-contract.mjs"
   ],
@@ -861,6 +865,20 @@ async function main() {
       readiness?.includes("verify:enterprise-api-lifecycle") &&
         readiness.includes("enterprise-api-lifecycle") &&
         readiness.includes("Enterprise API graceful shutdown and readiness drain")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-legacy-express-retirement",
+    "Production readiness gate runs the legacy Express production retirement contract",
+    Boolean(
+      readiness?.includes("verify:legacy-express-retirement") &&
+        readiness.includes("legacy-express-retirement") &&
+        readiness.includes("Legacy Express production retirement and deletion-progress contract")
     ),
     {
       path: readinessPath

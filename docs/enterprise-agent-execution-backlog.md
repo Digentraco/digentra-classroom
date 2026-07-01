@@ -7,6 +7,23 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 legacy Express retirement contract
+  - Added `npm run verify:legacy-express-retirement` as the measurable Express
+    retirement gate. It proves `express` is dev-only, production Node/Express
+    package scripts remain retired, Cloudflare Worker scripts remain the
+    production API surface, CI does not run legacy production artifacts, and the
+    remaining legacy Express source allow-list has not expanded.
+  - The current deletion target is now explicit in machine-readable evidence:
+    13 allowed `server/api` legacy Express source files remain and the maximum
+    is pinned at 13. Any new Express-backed source file or production dependency
+    drift fails the gate.
+  - `npm run smoke:enterprise-route-matrix` now asserts it is running against
+    `api.runtime === "legacy"`, so the 141-route/282-request smoke cannot be
+    mistaken for Worker production proof.
+  - Production readiness and the security baseline now require the retirement
+    gate, keeping Express as a bounded local regression harness until the
+    remaining 13 source files are deleted or migrated.
+
 - 2026-07-01 invitation/IdP directory route idempotency hardening
   - Brought `POST /api/enterprise/invitations`,
     `POST /api/enterprise/security/idp-directory-sync`,
