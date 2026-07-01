@@ -67460,86 +67460,59 @@ async function upsertAiModelConfigInPostgres(input: {
 }): Promise<EnterpriseAiModelConfig> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const providerDefaults = aiModelProviderDefaults(input.modelConfig.providerKey);
-    await client.query(aiModelProviderUpsertSql, [
-      input.modelConfig.providerKey,
-      providerDefaults.displayName,
-      providerDefaults.baseUrl,
-      providerDefaults.config
-    ]);
-    await client.query(aiModelConfigUpsertSql, [
-      tenantUuid,
-      input.modelConfig.providerKey,
-      input.modelConfig.modelId,
-      input.modelConfig.displayName,
-      input.modelConfig.modality,
-      input.modelConfig.status ?? "sandbox",
-      input.modelConfig.capabilities ?? {},
-      input.modelConfig.safetyPolicy ?? {},
-      input.modelConfig.costPolicy ?? {}
-    ]);
-    const result = await client.query(aiModelConfigReadbackSql, [
-      tenantUuid,
-      input.modelConfig.providerKey,
-      input.modelConfig.modelId,
-      input.modelConfig.modality
-    ]);
-    const row = result.rows[0];
-
-    if (!row) {
-      throw new WorkerAuthorizationError(404, "ai_model_config_not_found");
-    }
-
-    const modelConfig = aiModelConfigFromRow(row as AiModelConfigRow, input.tenantExternalKey);
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return modelConfig;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_model_config_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_model_config_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_model_config_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_model_config_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const providerDefaults = aiModelProviderDefaults(input.modelConfig.providerKey);
+      await client.query(aiModelProviderUpsertSql, [
+        input.modelConfig.providerKey,
+        providerDefaults.displayName,
+        providerDefaults.baseUrl,
+        providerDefaults.config
+      ]);
+      await client.query(aiModelConfigUpsertSql, [
+        tenantUuid,
+        input.modelConfig.providerKey,
+        input.modelConfig.modelId,
+        input.modelConfig.displayName,
+        input.modelConfig.modality,
+        input.modelConfig.status ?? "sandbox",
+        input.modelConfig.capabilities ?? {},
+        input.modelConfig.safetyPolicy ?? {},
+        input.modelConfig.costPolicy ?? {}
+      ]);
+      const result = await client.query(aiModelConfigReadbackSql, [
+        tenantUuid,
+        input.modelConfig.providerKey,
+        input.modelConfig.modelId,
+        input.modelConfig.modality
+      ]);
+      const row = result.rows[0];
+
+      if (!row) {
+        throw new WorkerAuthorizationError(404, "ai_model_config_not_found");
+      }
+
+      return aiModelConfigFromRow(row as AiModelConfigRow, input.tenantExternalKey);
+    }
+  });
 }
 
 async function rollbackAiModelConfigPolicyInPostgres(input: {
@@ -67555,128 +67528,102 @@ async function rollbackAiModelConfigPolicyInPostgres(input: {
 }): Promise<EnterpriseAiModelPolicyRollbackResult> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const currentResult = await client.query(aiModelConfigByIdForUpdateSql, [
-      tenantUuid,
-      input.modelConfigId
-    ]);
-    const currentRow = currentResult.rows[0];
-
-    if (!currentRow) {
-      throw new WorkerAuthorizationError(404, "ai_model_config_not_found");
-    }
-
-    const current = aiModelConfigFromRow(
-      currentRow as AiModelConfigRow,
-      input.tenantExternalKey
-    );
-    const rollbackAt = input.now.toISOString();
-    const targetStatus = input.rollback.status ?? current.status;
-    const rollbackMetadata = {
-      modelConfigId: current.id,
-      previousStatus: current.status,
-      rollbackAt,
-      rollbackReason: input.rollback.rollbackReason,
-      ...(input.rollback.rollbackTicket
-        ? { rollbackTicket: input.rollback.rollbackTicket }
-        : {}),
-      rolledBackByExternalKey: authority.userExternalKey,
-      targetStatus
-    };
-    const capabilities = {
-      ...(input.rollback.capabilities ?? current.capabilities),
-      modelPolicyRollback: {
-        ...rollbackMetadata,
-        previousCapabilities: current.capabilities
-      }
-    };
-    const safetyPolicy = {
-      ...(input.rollback.safetyPolicy ?? current.safetyPolicy),
-      modelPolicyRollback: {
-        ...rollbackMetadata,
-        previousSafetyPolicy: current.safetyPolicy
-      }
-    };
-    const costPolicy = {
-      ...(input.rollback.costPolicy ?? current.costPolicy),
-      modelPolicyRollback: {
-        ...rollbackMetadata,
-        previousCostPolicy: current.costPolicy
-      }
-    };
-
-    await client.query(aiModelConfigPolicyRollbackUpdateSql, [
-      tenantUuid,
-      current.id,
-      targetStatus,
-      capabilities,
-      safetyPolicy,
-      costPolicy
-    ]);
-
-    const readbackResult = await client.query(aiModelConfigByIdReadbackSql, [
-      tenantUuid,
-      current.id
-    ]);
-    const modelConfig = readbackResult.rows[0]
-      ? aiModelConfigFromRow(readbackResult.rows[0] as AiModelConfigRow, input.tenantExternalKey)
-      : undefined;
-
-    if (!modelConfig) {
-      throw new WorkerAuthorizationError(404, "ai_model_config_not_found");
-    }
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      modelConfig,
-      rollback: rollbackMetadata
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_model_config_policy_rollback_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_model_config_policy_rollback_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_model_config_policy_rollback_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_model_config_policy_rollback_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+      const currentResult = await client.query(aiModelConfigByIdForUpdateSql, [
+        tenantUuid,
+        input.modelConfigId
+      ]);
+      const currentRow = currentResult.rows[0];
+
+      if (!currentRow) {
+        throw new WorkerAuthorizationError(404, "ai_model_config_not_found");
+      }
+
+      const current = aiModelConfigFromRow(
+        currentRow as AiModelConfigRow,
+        input.tenantExternalKey
       );
-    });
-  }
+      const rollbackAt = input.now.toISOString();
+      const targetStatus = input.rollback.status ?? current.status;
+      const rollbackMetadata = {
+        modelConfigId: current.id,
+        previousStatus: current.status,
+        rollbackAt,
+        rollbackReason: input.rollback.rollbackReason,
+        ...(input.rollback.rollbackTicket
+          ? { rollbackTicket: input.rollback.rollbackTicket }
+          : {}),
+        rolledBackByExternalKey: authority.userExternalKey,
+        targetStatus
+      };
+      const capabilities = {
+        ...(input.rollback.capabilities ?? current.capabilities),
+        modelPolicyRollback: {
+          ...rollbackMetadata,
+          previousCapabilities: current.capabilities
+        }
+      };
+      const safetyPolicy = {
+        ...(input.rollback.safetyPolicy ?? current.safetyPolicy),
+        modelPolicyRollback: {
+          ...rollbackMetadata,
+          previousSafetyPolicy: current.safetyPolicy
+        }
+      };
+      const costPolicy = {
+        ...(input.rollback.costPolicy ?? current.costPolicy),
+        modelPolicyRollback: {
+          ...rollbackMetadata,
+          previousCostPolicy: current.costPolicy
+        }
+      };
+
+      await client.query(aiModelConfigPolicyRollbackUpdateSql, [
+        tenantUuid,
+        current.id,
+        targetStatus,
+        capabilities,
+        safetyPolicy,
+        costPolicy
+      ]);
+
+      const readbackResult = await client.query(aiModelConfigByIdReadbackSql, [
+        tenantUuid,
+        current.id
+      ]);
+      const modelConfig = readbackResult.rows[0]
+        ? aiModelConfigFromRow(readbackResult.rows[0] as AiModelConfigRow, input.tenantExternalKey)
+        : undefined;
+
+      if (!modelConfig) {
+        throw new WorkerAuthorizationError(404, "ai_model_config_not_found");
+      }
+
+      return {
+        modelConfig,
+        rollback: rollbackMetadata
+      };
+    }
+  });
 }
 
 async function upsertAiProviderCredentialInPostgres(input: {
@@ -67691,160 +67638,134 @@ async function upsertAiProviderCredentialInPostgres(input: {
 }): Promise<EnterpriseAiProviderCredentialResponse> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_provider_credential_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_provider_credential_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-    const providerDefaults = aiModelProviderDefaults(input.providerCredential.providerKey);
-    await client.query(aiModelProviderUpsertSql, [
-      input.providerCredential.providerKey,
-      providerDefaults.displayName,
-      providerDefaults.baseUrl,
-      providerDefaults.config
-    ]);
-
-    const effectiveStatus = input.providerCredential.status ?? "active";
-    const rotatedAt = input.providerCredential.rotateFromCredentialId
-      ? new Date().toISOString()
-      : undefined;
-    const rotationReason = input.providerCredential.rotationReason?.trim() ||
-      (input.providerCredential.rotateFromCredentialId ? "credential_rotation" : undefined);
-    let previousCredential: EnterpriseAiProviderCredentialResponse | undefined;
-
-    if (input.providerCredential.rotateFromCredentialId) {
-      if (effectiveStatus !== "active") {
-        throw new WorkerAuthorizationError(400, "rotated_provider_credential_must_be_active");
-      }
-
-      if (!input.providerCredential.externalKey?.trim()) {
-        throw new WorkerAuthorizationError(400, "rotated_provider_credential_requires_external_key");
-      }
-
-      const previousResult = await client.query(aiProviderCredentialPreviousForUpdateSql, [
-        tenantUuid,
-        input.providerCredential.rotateFromCredentialId,
-        input.providerCredential.providerKey
+      const providerDefaults = aiModelProviderDefaults(input.providerCredential.providerKey);
+      await client.query(aiModelProviderUpsertSql, [
+        input.providerCredential.providerKey,
+        providerDefaults.displayName,
+        providerDefaults.baseUrl,
+        providerDefaults.config
       ]);
 
-      if (!previousResult.rows[0]) {
-        throw new WorkerAuthorizationError(404, "provider_credential_to_rotate_not_found");
+      const effectiveStatus = input.providerCredential.status ?? "active";
+      const rotatedAt = input.providerCredential.rotateFromCredentialId
+        ? new Date().toISOString()
+        : undefined;
+      const rotationReason = input.providerCredential.rotationReason?.trim() ||
+        (input.providerCredential.rotateFromCredentialId ? "credential_rotation" : undefined);
+      let previousCredential: EnterpriseAiProviderCredentialResponse | undefined;
+
+      if (input.providerCredential.rotateFromCredentialId) {
+        if (effectiveStatus !== "active") {
+          throw new WorkerAuthorizationError(400, "rotated_provider_credential_must_be_active");
+        }
+
+        if (!input.providerCredential.externalKey?.trim()) {
+          throw new WorkerAuthorizationError(400, "rotated_provider_credential_requires_external_key");
+        }
+
+        const previousResult = await client.query(aiProviderCredentialPreviousForUpdateSql, [
+          tenantUuid,
+          input.providerCredential.rotateFromCredentialId,
+          input.providerCredential.providerKey
+        ]);
+
+        if (!previousResult.rows[0]) {
+          throw new WorkerAuthorizationError(404, "provider_credential_to_rotate_not_found");
+        }
+
+        previousCredential = await aiProviderCredentialFromRow(
+          previousResult.rows[0],
+          input.tenantExternalKey
+        );
+
+        if (previousCredential.status === "disabled") {
+          throw new WorkerAuthorizationError(409, "disabled_provider_credential_cannot_be_rotated");
+        }
+
+        if (previousCredential.externalKey === input.providerCredential.externalKey) {
+          throw new WorkerAuthorizationError(409, "rotated_provider_credential_requires_new_external_key");
+        }
       }
 
-      previousCredential = await aiProviderCredentialFromRow(
-        previousResult.rows[0],
+      const metadata = {
+        ...(input.providerCredential.metadata ?? {}),
+        ...(previousCredential
+          ? {
+              credentialRotation: {
+                rotatedAt,
+                rotatedFromCredentialId: previousCredential.id,
+                rotatedFromExternalKey: previousCredential.externalKey ?? null,
+                rotationDueAt: input.providerCredential.rotationDueAt ?? null,
+                rotationReason: rotationReason ?? null
+              }
+            }
+          : {})
+      };
+      const result = await client.query(aiProviderCredentialUpsertSql, [
+        tenantUuid,
+        input.providerCredential.providerKey,
+        input.providerCredential.externalKey ?? `default_${input.providerCredential.providerKey}`,
+        input.providerCredential.displayName,
+        effectiveStatus,
+        input.providerCredential.credentialType ?? "env",
+        input.providerCredential.secretRef,
+        input.providerCredential.secretHash ?? null,
+        JSON.stringify(input.providerCredential.allowedModalities ?? []),
+        JSON.stringify(metadata),
+        previousCredential?.id ?? null,
+        rotationReason ?? null,
+        input.providerCredential.rotationDueAt ?? null,
+        rotatedAt ?? null,
         input.tenantExternalKey
-      );
+      ]);
+      const row = result.rows[0];
 
-      if (previousCredential.status === "disabled") {
-        throw new WorkerAuthorizationError(409, "disabled_provider_credential_cannot_be_rotated");
+      if (!row) {
+        throw new WorkerAuthorizationError(404, "ai_provider_credential_not_found");
       }
 
-      if (previousCredential.externalKey === input.providerCredential.externalKey) {
-        throw new WorkerAuthorizationError(409, "rotated_provider_credential_requires_new_external_key");
-      }
-    }
+      const credential = await aiProviderCredentialFromRow(row, input.tenantExternalKey);
 
-    const metadata = {
-      ...(input.providerCredential.metadata ?? {}),
-      ...(previousCredential
-        ? {
+      if (previousCredential) {
+        await client.query(aiProviderCredentialDisablePreviousSql, [
+          tenantUuid,
+          previousCredential.id,
+          JSON.stringify({
             credentialRotation: {
               rotatedAt,
-              rotatedFromCredentialId: previousCredential.id,
-              rotatedFromExternalKey: previousCredential.externalKey ?? null,
+              rotatedToCredentialId: credential.id,
+              rotatedToExternalKey: credential.externalKey ?? null,
               rotationDueAt: input.providerCredential.rotationDueAt ?? null,
               rotationReason: rotationReason ?? null
             }
-          }
-        : {})
-    };
-    const result = await client.query(aiProviderCredentialUpsertSql, [
-      tenantUuid,
-      input.providerCredential.providerKey,
-      input.providerCredential.externalKey ?? `default_${input.providerCredential.providerKey}`,
-      input.providerCredential.displayName,
-      effectiveStatus,
-      input.providerCredential.credentialType ?? "env",
-      input.providerCredential.secretRef,
-      input.providerCredential.secretHash ?? null,
-      JSON.stringify(input.providerCredential.allowedModalities ?? []),
-      JSON.stringify(metadata),
-      previousCredential?.id ?? null,
-      rotationReason ?? null,
-      input.providerCredential.rotationDueAt ?? null,
-      rotatedAt ?? null,
-      input.tenantExternalKey
-    ]);
-    const row = result.rows[0];
+          }),
+          credential.id
+        ]);
+      }
 
-    if (!row) {
-      throw new WorkerAuthorizationError(404, "ai_provider_credential_not_found");
+      return credential;
     }
-
-    const credential = await aiProviderCredentialFromRow(row, input.tenantExternalKey);
-
-    if (previousCredential) {
-      await client.query(aiProviderCredentialDisablePreviousSql, [
-        tenantUuid,
-        previousCredential.id,
-        JSON.stringify({
-          credentialRotation: {
-            rotatedAt,
-            rotatedToCredentialId: credential.id,
-            rotatedToExternalKey: credential.externalKey ?? null,
-            rotationDueAt: input.providerCredential.rotationDueAt ?? null,
-            rotationReason: rotationReason ?? null
-          }
-        }),
-        credential.id
-      ]);
-    }
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return credential;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_provider_credential_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
-    }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_provider_credential_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 async function readAiProviderObservabilityFromPostgres(input: {

@@ -2593,7 +2593,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "readEnterpriseIncidentQueueFromPostgres",
     "readReviewTaskQueueFromPostgres"
   ];
-  const enterpriseOperationalReadTransactionHelperFunctions = [
+  const enterprisePostgresTransactionHelperFunctions = [
     "readAiSafetyEvaluationSummaryFromPostgres",
     "readAiEvaluationRegressionReportFromPostgres",
     "readAiPolicyDecisionsFromPostgres",
@@ -2614,6 +2614,9 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "readRenewalEvidenceFromPostgres",
     "readGeneratedResourcesFromPostgres",
     "readUsageReportFromPostgres",
+    "upsertAiModelConfigInPostgres",
+    "rollbackAiModelConfigPolicyInPostgres",
+    "upsertAiProviderCredentialInPostgres",
     "readCurriculumCoverageFromPostgres",
     "readRiskRegisterFromPostgres",
     "readProgressAnalyticsFromPostgres",
@@ -2959,14 +2962,14 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       !functionSource.includes("authorizeWorkerSessionForAnyRoute({")
     );
   });
-  const missingTransactionHelperFunctions = enterpriseOperationalReadTransactionHelperFunctions.filter(
+  const missingTransactionHelperFunctions = enterprisePostgresTransactionHelperFunctions.filter(
     (functionName) => {
       const functionSource = topLevelFunctionSource(apiWorkerSource, functionName);
 
       return !functionSource.includes("withWorkerPostgresTransaction({");
     }
   );
-  const unsafeTransactionLifecycleFunctions = enterpriseOperationalReadTransactionHelperFunctions.filter(
+  const unsafeTransactionLifecycleFunctions = enterprisePostgresTransactionHelperFunctions.filter(
     (functionName) => {
       const functionSource = topLevelFunctionSource(apiWorkerSource, functionName);
 
@@ -3051,7 +3054,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "Enterprise tenant plan, organization unit, branding, workspace, export, and launch operations settings write helpers",
       "Enterprise AI safety and IdP directory readiness hardening write helpers"
     ],
-    transactionHelperFunctions: enterpriseOperationalReadTransactionHelperFunctions,
+    transactionHelperFunctions: enterprisePostgresTransactionHelperFunctions,
     tests: path.relative(rootDir, apiWorkerTestPath)
   });
 }
