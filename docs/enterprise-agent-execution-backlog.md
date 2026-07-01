@@ -7,6 +7,19 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Learning operations route Express type removal
+  - Removed the direct Express type dependency from
+    `server/api/enterpriseLearningOperationsRoutes.ts` and its focused route
+    harness by moving them onto the shared framework-neutral route registrar,
+    request, and responder contracts.
+  - Preserved implementation checklist/activation, session revocation and
+    policy exceptions, assignment creation/delivery/rubric/submission/review,
+    LMS sync/retry, service-health/trust summaries, approval submission,
+    review task, permission gate, idempotency replay/failure, object-ownership,
+    and secret redaction behavior.
+  - `npm run verify:legacy-express-retirement` now reports 2 remaining legacy
+    Express source files, down from 3, with the maximum pinned at 2.
+
 - 2026-07-01 Identity access route Express type removal
   - Removed the direct Express type dependency from
     `server/api/enterpriseIdentityAccessRoutes.ts` and its focused unit route

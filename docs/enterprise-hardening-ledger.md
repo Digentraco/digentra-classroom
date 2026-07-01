@@ -33,6 +33,20 @@ context compaction.
 ## Latest Material Update
 
 - 2026-07-01: Removed the direct Express type dependency from the enterprise
+  learning-operations route module and its focused route harness.
+  `server/api/enterpriseLearningOperationsRoutes.ts` now uses the shared
+  framework-neutral route registrar, request, and responder contracts while
+  preserving implementation checklist/activation, session revocation and
+  policy exceptions, assignment creation/delivery/rubric/submission/review,
+  LMS sync/retry, service-health/trust summaries, approval submission, review
+  task, permission gate, idempotency replay/failure, object-ownership, and
+  secret redaction behavior. The legacy Express retirement verifier now
+  reports 2 remaining legacy source files with the maximum pinned at 2, so the
+  allow-list cannot expand back to the prior 3-file state. Focused
+  learning-operations tests, typecheck, route-auth coverage, and
+  legacy-retirement verification passed.
+
+- 2026-07-01: Removed the direct Express type dependency from the enterprise
   identity-access route module and its focused unit route harness.
   `server/api/enterpriseIdentityAccessRoutes.ts` now uses the shared
   framework-neutral route registrar, request, and responder contracts while
