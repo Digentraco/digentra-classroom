@@ -32,9 +32,10 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-01: Added shared Express route idempotency helper coverage for roster
-  sync job upserts and manual runs. The new `runIdempotentEnterpriseMutation`
-  helper centralizes `Idempotency-Key` extraction, canonical request-hash
+- 2026-07-01: Commit `86eb2e6` added shared Express route idempotency helper
+  coverage for roster sync job upserts and manual runs. The new
+  `runIdempotentEnterpriseMutation` helper centralizes `Idempotency-Key`
+  extraction, canonical request-hash
   binding, PostgreSQL idempotency claim/replay/completion/failure marking, and
   local file-backend behavior so future side-effect routes do not copy per-file
   helper logic. `POST /api/enterprise/roster/sync-jobs` and

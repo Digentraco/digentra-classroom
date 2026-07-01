@@ -7,7 +7,7 @@ status and commit the change.
 
 Recent completed slice:
 
-- 2026-07-01 roster sync route idempotency hardening
+- 2026-07-01 roster sync route idempotency hardening (`86eb2e6`)
   - Added a shared Express route idempotency helper and moved data/report export
     routes onto it so future side-effect route hardening does not keep copying
     per-file helper logic.
