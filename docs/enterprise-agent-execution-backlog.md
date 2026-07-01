@@ -7,6 +7,22 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Cloudflare Worker secret inventory gate
+  - Extended `npm run verify:cloudflare-remote-resources` and
+    `npm run verify:cloudflare-remote-resources:env` so the protected
+    Cloudflare resource gate also checks Worker secret inventory by name.
+  - The API Worker requires `ENTERPRISE_METRICS_ACCESS_TOKEN` as a remote
+    Cloudflare Worker secret. IdP webhook encryption and media storage secrets
+    become required only when their Worker feature flags are enabled.
+  - Raw database URLs, migration URLs, backup encryption keys, global
+    provider API keys, and persistent session-token secrets remain forbidden
+    Worker bindings. The edge Worker currently fails closed if any remote
+    secret is present.
+  - Current live result: resource inventory is present, but
+    `npm run verify:cloudflare-remote-resources:env` fails closed because
+    `ENTERPRISE_METRICS_ACCESS_TOKEN` is missing from
+    `digentra-classroom-api-production`.
+
 - 2026-07-01 Cloudflare remote resource creation and deploy
   - Created the Cloudflare production AI outbox dead-letter Queue
     `digentra-classroom-ai-outbox-dispatch-dlq` and dispatch Queue
@@ -15,14 +31,16 @@ Recent completed slice:
     version `e6500b62-649a-4bbd-86c0-a0743624dc92`.
   - Deployed `digentra-classroom-edge-production`; Cloudflare reports active
     version `ea721c64-a760-4d1a-aba2-a92ebe36e2ef`.
-  - `npm run verify:cloudflare-remote-resources:env` now passes 7/7. The
-    dispatch Queue shows one producer and one consumer, and
+  - The resource-only inventory passed after creation and deploy. After the
+    Worker secret inventory gate was added, the same current-env command now
+    also requires API Worker remote secrets. The dispatch Queue shows one
+    producer and one consumer, and
     `wrangler queues consumer list digentra-classroom-ai-outbox-dispatch`
     shows the API Worker consumer wired to the DLQ with batch size 10,
     max retries 5, max concurrency 2, and retry delay 300 seconds.
-  - Remaining Cloudflare launch work is DNS/route/live-edge evidence and the
-    protected production deployment evidence packet, not remote resource
-    existence.
+  - Remaining Cloudflare launch work is API Worker secret inventory,
+    DNS/route/live-edge evidence, and the protected production deployment
+    evidence packet, not remote Worker/Queue existence.
 
 - 2026-07-01 Cloudflare remote resource inventory gate (`c27d0e05`)
   - Added `npm run verify:cloudflare-remote-resources` for static
@@ -1242,11 +1260,12 @@ Primary launch blockers:
   harness smoke. Remote Cloudflare Worker scripts and the
   `digentra-classroom-ai-outbox-dispatch` Queue/DLQ were later created in the
   Cloudflare account, and the resource inventory gate passed against current
-  env. A follow-up local-safe config slice moved production Worker/API/CORS
+  env before Worker secret inventory was added. A follow-up local-safe config
+  slice moved production Worker/API/CORS
   hostnames off `.digentra.example` and added negative verifier behavior checks
-  for reserved/local/staging hostnames. The remaining Order 3 closure is to
-  redeploy that corrected config through the protected path and collect live
-  DNS/route/protected promotion evidence.
+  for reserved/local/staging hostnames. The remaining Order 3 closure is to set
+  the required API Worker remote secret, redeploy that corrected config through
+  the protected path, and collect live DNS/route/protected promotion evidence.
 
 ## Next Cursor
 
@@ -1255,14 +1274,16 @@ promotion remains blocked until provider-level PITR/latest-restorable-time
 evidence exists or the recovery policy is explicitly changed. While that
 external provider decision is pending, continue with the next actionable P0:
 Order 3 protected Cloudflare production deployment proof. Remote Worker and
-Queue resources now exist, but the next Order 3 slice is to redeploy the
-corrected production host config through the protected Cloudflare path, collect
-the protected deployment evidence manifest, run live edge evidence against
+Queue resources now exist, but the API Worker remote secret inventory is still
+missing `ENTERPRISE_METRICS_ACCESS_TOKEN`. The next Order 3 slice is to set that
+secret through the approved Cloudflare credential path, redeploy the corrected
+production host config through the protected Cloudflare path, collect the
+protected deployment evidence manifest, run live edge evidence against
 `api.classroom.digentra.co`, and close any live manifest violations without
-introducing secret material. Do not start Worker monolith splitting, UI cleanup,
-or P2 migration policy until release-critical database backup/restore and
-Cloudflare evidence are no longer blocking the launch path. If protected
-Cloudflare execution is not approved or the required environment variables are
-still absent, use the rank-5 Ramanujan local-safe path and convert the remaining
-UI verifier source fragments to runtime interaction, accessibility, redaction,
-and screenshot evidence.
+introducing raw secret material into evidence. Do not start Worker monolith
+splitting, UI cleanup, or P2 migration policy until release-critical database
+backup/restore and Cloudflare evidence are no longer blocking the launch path.
+If protected Cloudflare execution is not approved or the required environment
+variables are still absent, use the rank-5 Ramanujan local-safe path and convert
+the remaining UI verifier source fragments to runtime interaction,
+accessibility, redaction, and screenshot evidence.

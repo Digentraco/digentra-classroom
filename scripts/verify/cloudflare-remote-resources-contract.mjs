@@ -9,8 +9,44 @@ const packagePath = path.join(rootDir, "package.json");
 const workflowPath = path.join(rootDir, ".github", "workflows", "enterprise-readiness.yml");
 const wranglerApiConfigPath = path.join(rootDir, "wrangler.api.jsonc");
 const wranglerEdgeConfigPath = path.join(rootDir, "wrangler.jsonc");
+const apiWorkerSourcePath = path.join(rootDir, "cloudflare", "api-worker.ts");
 const reportPath = path.join(rootDir, "work", "cloudflare-remote-resources-report.json");
 const checkCurrentEnv = process.argv.includes("--current-env");
+
+const requiredApiWorkerSecretNames = [
+  "ENTERPRISE_METRICS_ACCESS_TOKEN"
+];
+
+const conditionalApiWorkerSecretRules = [
+  {
+    flag: "ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL",
+    secretName: "ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY"
+  },
+  {
+    flag: "ENABLE_WORKER_AI_MEDIA_ASSET_ACCESS_READ_MODEL",
+    secretName: "ENTERPRISE_MEDIA_STORAGE_SECRET_ACCESS_KEY"
+  },
+  {
+    flag: "ENABLE_WORKER_AI_MEDIA_ASSET_LIFECYCLE_WRITE_MODEL",
+    secretName: "ENTERPRISE_MEDIA_STORAGE_SECRET_ACCESS_KEY"
+  },
+  {
+    flag: "ENABLE_WORKER_AI_MEDIA_ASSETS_READ_MODEL",
+    secretName: "ENTERPRISE_MEDIA_STORAGE_SECRET_ACCESS_KEY"
+  }
+];
+
+const forbiddenApiWorkerSecretNames = [
+  "DATABASE_URL",
+  "DATABASE_MIGRATION_URL",
+  "DATABASE_BACKUP_URL",
+  "DATABASE_BACKUP_ENCRYPTION_KEY",
+  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_GENERATIVE_AI_API_KEY",
+  "FAL_KEY",
+  "ENTERPRISE_SESSION_TOKEN_SECRET"
+];
 
 const expectedScripts = new Map([
   [
@@ -191,6 +227,50 @@ function parseWranglerJson(stdout) {
   }
 }
 
+function parseWranglerSecretList(stdout) {
+  const clean = stripAnsi(stdout).trim();
+
+  if (!clean) {
+    return [];
+  }
+
+  const starts = [clean.indexOf("["), clean.indexOf("{")].filter((index) => index !== -1);
+  const start = starts.length ? Math.min(...starts) : -1;
+  const end = Math.max(clean.lastIndexOf("]"), clean.lastIndexOf("}"));
+
+  if (start === -1 || end === -1 || end <= start) {
+    return [];
+  }
+
+  try {
+    const payload = JSON.parse(clean.slice(start, end + 1));
+    const entries = Array.isArray(payload)
+      ? payload
+      : Array.isArray(payload?.secrets)
+        ? payload.secrets
+        : Array.isArray(payload?.result)
+          ? payload.result
+          : [];
+
+    return [
+      ...new Set(
+        entries
+          .map((entry) => {
+            if (typeof entry === "string") {
+              return entry;
+            }
+
+            return entry?.name ?? entry?.key ?? entry?.binding ?? entry?.secret_name;
+          })
+          .filter((entry) => typeof entry === "string" && entry.trim().length > 0)
+          .map((entry) => entry.trim())
+      )
+    ].sort();
+  } catch {
+    return [];
+  }
+}
+
 function queueListContains(output, queueName) {
   return stripAnsi(output).split(/\s+/u).includes(queueName);
 }
@@ -278,6 +358,147 @@ function checkConfigContracts(apiConfig, edgeConfig) {
         edgeWorkerName,
         hyperdriveId: hyperdriveBinding.id
       });
+}
+
+function expectedApiWorkerSecrets(apiConfig) {
+  const productionVars = apiConfig.env?.production?.vars ?? {};
+  const expected = new Set(requiredApiWorkerSecretNames);
+
+  for (const rule of conditionalApiWorkerSecretRules) {
+    if (productionVars[rule.flag] === "true") {
+      expected.add(rule.secretName);
+    }
+  }
+
+  return [...expected].sort();
+}
+
+function checkSecretConfigContract(apiConfig, edgeConfig, apiWorkerSource) {
+  const productionApiVars = apiConfig.env?.production?.vars ?? {};
+  const productionEdgeVars = edgeConfig.env?.production?.vars ?? {};
+  const expectedSecrets = expectedApiWorkerSecrets(apiConfig);
+  const expectedSecretsInPlainVars = expectedSecrets.filter(
+    (secretName) => productionApiVars[secretName] !== undefined
+  );
+  const forbiddenPlainApiVars = forbiddenApiWorkerSecretNames.filter(
+    (secretName) => productionApiVars[secretName] !== undefined
+  );
+  const edgeSecretPlainVars = [
+    ...requiredApiWorkerSecretNames,
+    ...conditionalApiWorkerSecretRules.map((rule) => rule.secretName),
+    ...forbiddenApiWorkerSecretNames
+  ].filter((secretName, index, names) => (
+    names.indexOf(secretName) === index && productionEdgeVars[secretName] !== undefined
+  ));
+  const missingWorkerSourceTokens = [
+    "forbiddenRuntimeBindings",
+    ...requiredApiWorkerSecretNames,
+    ...forbiddenApiWorkerSecretNames
+  ].filter((token) => !apiWorkerSource.includes(token));
+  const violations = [];
+
+  if (expectedSecretsInPlainVars.length > 0) {
+    violations.push("required_api_worker_secret_in_plain_vars");
+  }
+  if (forbiddenPlainApiVars.length > 0) {
+    violations.push("forbidden_api_worker_secret_in_plain_vars");
+  }
+  if (edgeSecretPlainVars.length > 0) {
+    violations.push("edge_worker_secret_in_plain_vars");
+  }
+  if (missingWorkerSourceTokens.length > 0) {
+    violations.push("api_worker_secret_contract_token_missing");
+  }
+
+  return violations.length
+    ? failed("cloudflare-worker-secret-config-contract", {
+        edgeSecretPlainVars,
+        expectedSecrets,
+        expectedSecretsInPlainVars,
+        forbiddenPlainApiVars,
+        missingWorkerSourceTokens,
+        violations
+      })
+    : passed("cloudflare-worker-secret-config-contract", {
+        edgeWorkerSecretPolicy: "no_runtime_secrets",
+        expectedApiWorkerSecrets: expectedSecrets,
+        forbiddenApiWorkerSecrets: forbiddenApiWorkerSecretNames
+      });
+}
+
+async function checkWorkerSecretInventory(apiConfig) {
+  const expectedSecrets = expectedApiWorkerSecrets(apiConfig);
+  const apiCommand = "wrangler secret list --config wrangler.api.jsonc --env production --format json";
+  const edgeCommand = "wrangler secret list --config wrangler.jsonc --env production --format json";
+  const [apiResult, edgeResult] = await Promise.all([
+    runWrangler([
+      "secret",
+      "list",
+      "--config",
+      "wrangler.api.jsonc",
+      "--env",
+      "production",
+      "--format",
+      "json"
+    ]),
+    runWrangler([
+      "secret",
+      "list",
+      "--config",
+      "wrangler.jsonc",
+      "--env",
+      "production",
+      "--format",
+      "json"
+    ])
+  ]);
+
+  if (apiResult.exitCode !== 0) {
+    return failed("cloudflare-remote-api-worker-secrets", {
+      ...commandDetails(apiCommand, apiResult),
+      reason: "api_worker_secret_inventory_unavailable"
+    });
+  }
+  if (edgeResult.exitCode !== 0) {
+    return failed("cloudflare-remote-edge-worker-secrets", {
+      ...commandDetails(edgeCommand, edgeResult),
+      reason: "edge_worker_secret_inventory_unavailable"
+    });
+  }
+
+  const apiSecretNames = parseWranglerSecretList(apiResult.stdout);
+  const edgeSecretNames = parseWranglerSecretList(edgeResult.stdout);
+  const apiSecretSet = new Set(apiSecretNames);
+  const missingRequired = expectedSecrets.filter((secretName) => !apiSecretSet.has(secretName));
+  const forbiddenPresent = forbiddenApiWorkerSecretNames.filter((secretName) => (
+    apiSecretSet.has(secretName)
+  ));
+  const unexpectedEdgeSecrets = edgeSecretNames;
+
+  if (
+    missingRequired.length > 0 ||
+    forbiddenPresent.length > 0 ||
+    unexpectedEdgeSecrets.length > 0
+  ) {
+    return failed("cloudflare-remote-worker-secret-inventory", {
+      apiCommand,
+      apiSecretNames,
+      edgeCommand,
+      edgeSecretNames,
+      expectedApiWorkerSecrets: expectedSecrets,
+      forbiddenPresent,
+      missingRequired,
+      unexpectedEdgeSecrets
+    });
+  }
+
+  return passed("cloudflare-remote-worker-secret-inventory", {
+    apiCommand,
+    apiSecretNames,
+    edgeCommand,
+    edgeSecretNames,
+    expectedApiWorkerSecrets: expectedSecrets
+  });
 }
 
 async function checkWorkerDeployment(name, configPath) {
@@ -388,17 +609,19 @@ async function checkHyperdrive(apiConfig) {
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
-  const [packageJson, workflowSource, apiConfig, edgeConfig] = await Promise.all([
+  const [packageJson, workflowSource, apiConfig, edgeConfig, apiWorkerSource] = await Promise.all([
     readJsonc(packagePath),
     fs.readFile(workflowPath, "utf8"),
     readJsonc(wranglerApiConfigPath),
-    readJsonc(wranglerEdgeConfigPath)
+    readJsonc(wranglerEdgeConfigPath),
+    fs.readFile(apiWorkerSourcePath, "utf8")
   ]);
   const required = cloudflareRemoteResourceEvidenceRequired();
   const checks = [
     checkPackageScripts(packageJson),
     checkWorkflowWiring(workflowSource),
-    checkConfigContracts(apiConfig, edgeConfig)
+    checkConfigContracts(apiConfig, edgeConfig),
+    checkSecretConfigContract(apiConfig, edgeConfig, apiWorkerSource)
   ];
 
   if (required) {
@@ -406,7 +629,8 @@ async function main() {
       await checkWorkerDeployment("api", "wrangler.api.jsonc"),
       await checkWorkerDeployment("edge", "wrangler.jsonc"),
       await checkQueues(),
-      await checkHyperdrive(apiConfig)
+      await checkHyperdrive(apiConfig),
+      await checkWorkerSecretInventory(apiConfig)
     );
   } else {
     checks.push(

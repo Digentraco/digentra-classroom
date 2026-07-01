@@ -169,6 +169,19 @@ Cloudflare resources already exist:
 - AI outbox dispatch Queue: `digentra-classroom-ai-outbox-dispatch`
 - AI outbox dead-letter Queue: `digentra-classroom-ai-outbox-dispatch-dlq`
 
+The same gate also checks Worker secret inventory by name, without reading
+secret values. The API Worker must have `ENTERPRISE_METRICS_ACCESS_TOKEN` as a
+Cloudflare Worker secret before protected production promotion. If
+`ENABLE_WORKER_IDP_DIRECTORY_WEBHOOK_WRITE_MODEL=true`, the API Worker must also
+have `ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY`; if any AI media asset
+Worker read/write flag is enabled, it must also have
+`ENTERPRISE_MEDIA_STORAGE_SECRET_ACCESS_KEY`. The edge Worker currently has no
+runtime secret contract and the gate fails if edge secrets are present. Raw
+database URLs, migration URLs, backup encryption keys, global provider API keys,
+and persistent session-token secrets remain forbidden Worker bindings because
+production API data access must go through `HYPERDRIVE.connectionString` and
+tenant/provider credentials must stay in their governed stores.
+
 ## Production Host Contract
 
 Production Worker config must use Digentra Classroom production hostnames, not
@@ -204,8 +217,11 @@ Current production inventory evidence from July 1, 2026:
 - Dispatch Queue consumer: `digentra-classroom-api-production`, DLQ
   `digentra-classroom-ai-outbox-dispatch-dlq`, batch size `10`, max retries
   `5`, max concurrency `2`, retry delay `300`
-- `npm run verify:cloudflare-remote-resources:env` passed 7/7 after the
-  resource creation and deploy.
+- The resource inventory portion passed after the resource creation and deploy.
+  After the Worker secret inventory gate was added, the current live check fails
+  closed until `ENTERPRISE_METRICS_ACCESS_TOKEN` is set on
+  `digentra-classroom-api-production`. This is an intentional launch blocker,
+  not a code failure.
 
 Tenant-scoped data must not use Hyperdrive query caching. Hyperdrive caching is
 disabled for the production API Worker config, and

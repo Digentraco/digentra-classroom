@@ -16013,3 +16013,18 @@ context compaction.
   Worker, Queue, secret, route, or Pages resource was modified remotely in this
   local config/gate slice; the corrected config still needs a protected deploy
   and live edge evidence before P0-04 can close.
+
+- 2026-07-01: Added Cloudflare Worker secret inventory enforcement to the
+  remote resource gate. `scripts/verify/cloudflare-remote-resources-contract.mjs`
+  now treats `ENTERPRISE_METRICS_ACCESS_TOKEN` as a required API Worker remote
+  secret, requires IdP webhook and media storage secrets only when their Worker
+  feature flags are enabled, rejects raw database URLs, migration URLs, backup
+  encryption keys, global provider API keys, and persistent session-token
+  secrets as Worker bindings, and fails if the edge Worker carries unexpected
+  remote secrets. Static verification passed with
+  `npm run verify:cloudflare-remote-resources` (4 passed, 1 skipped). Live
+  read-only verification intentionally failed closed with
+  `npm run verify:cloudflare-remote-resources:env` because Cloudflare reported
+  no API Worker or edge Worker secrets and the API Worker is missing
+  `ENTERPRISE_METRICS_ACCESS_TOKEN`. No Cloudflare secret value was read, set,
+  or modified in this slice.
