@@ -117,6 +117,7 @@
     "verify:cloudflare-live-edge-evidence:env": "node scripts/verify/cloudflare-live-edge-evidence-contract.mjs --current-env",
     "verify:cloudflare-remote-resources": "node scripts/verify/cloudflare-remote-resources-contract.mjs",
     "verify:cloudflare-remote-resources:env": "node scripts/verify/cloudflare-remote-resources-contract.mjs --current-env",
+    "cloudflare:approval-evidence:write": "node scripts/deploy/write-cloudflare-approval-evidence.mjs",
     "cloudflare:live-edge:evidence:collect": "node scripts/deploy/collect-cloudflare-live-edge-evidence.mjs",
     "verify:cloudflare-api-worker": "node scripts/verify/cloudflare-api-worker-contract.mjs",
     "verify:cloudflare-hyperdrive-live": "node scripts/verify/cloudflare-hyperdrive-live-contract.mjs",

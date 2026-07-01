@@ -16153,3 +16153,25 @@ context compaction.
   Cloudflare secret, GitHub secret, or production credential value was read,
   printed, set, or modified in this local gate slice; live closure still
   requires a real protected evidence manifest and production workflow run.
+
+- 2026-07-01: Added an explicit signed external approval fallback for
+  Cloudflare protected production promotion. The preferred path remains native
+  GitHub `cloudflare-production` environment required reviewers with
+  self-review prevention and admin bypass disabled. When the current GitHub
+  billing plan cannot provide that feature, `CLOUDFLARE_APPROVAL_MODEL=external_signed_approval`
+  now requires `work/cloudflare-production-approval-evidence.json` with schema
+  `digentra-cloudflare-production-approval-v1`, RSA-SHA256 signature
+  verification against `CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY`, a canonical
+  payload digest, at least two MFA-reviewed `security` and `platform`
+  approvers, no self-review, matching `CHG-*` ticket, matching git commit,
+  API Worker and edge Worker version/rollback ids, route pattern, signed
+  artifact bundle digests, required source reports, bounded timestamps, and no
+  secret-like keys or values. The protected workflow can materialize the signed
+  JSON from `CLOUDFLARE_PRODUCTION_APPROVAL_EVIDENCE_JSON` without logging its
+  contents, the deployment evidence builder pins its SHA-256 digest, and
+  `verify:cloudflare-protected-deployment:env` now passes the production
+  approval policy only when either native GitHub protection or the signed
+  external approval validates. Focused protected-deployment tests passed 14/14;
+  static `verify:cloudflare-protected-deployment` passed with 3 passed and 4
+  skipped; current-env verification intentionally still fails until native
+  GitHub protection or real signed approval evidence is supplied.

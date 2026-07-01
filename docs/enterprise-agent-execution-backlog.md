@@ -1373,10 +1373,15 @@ Primary launch blockers:
   Worker secret inventory, and `verify:cloudflare-remote-resources:env` passes
   9/9. `verify:cloudflare-protected-deployment:env` now also checks the live
   GitHub environment protection policy and currently fails because the account
-  plan rejected required-reviewer protection. The remaining Order 3 closure is
-  to upgrade/configure GitHub environment required-reviewer protection or
-  explicitly revise the approval model in code, then redeploy through the
-  protected workflow and collect live DNS/route/protected promotion evidence.
+  plan rejected required-reviewer protection. The verifier now has an explicit
+  `external_signed_approval` fallback that requires a separately signed
+  `digentra-cloudflare-production-approval-v1` manifest, RSA-SHA256
+  verification, two MFA-reviewed security/platform approvers, target/version
+  binding, signed-artifact digest binding, and secret-free source reports. The
+  remaining Order 3 closure is to upgrade/configure GitHub environment
+  required-reviewer protection or provide real signed external approval
+  evidence, then redeploy through the protected workflow and collect live
+  DNS/route/protected promotion evidence.
 
 ## Next Cursor
 
@@ -1386,16 +1391,16 @@ evidence exists or the recovery policy is explicitly changed. While that
 external provider decision is pending, continue with the next actionable P0:
 Order 3 protected Cloudflare production deployment proof. Remote Worker, Queue,
 Hyperdrive, and API Worker metrics-secret inventory now exist and the
-current-env remote resource gate passes 9/9. The next Order 3 slice is to
-resolve the GitHub environment protection blocker: either move the repository
-or billing plan to one that supports required-reviewer environment protection,
-or explicitly design and encode an alternate approval model in
-`verify:cloudflare-protected-deployment:env`. Only after that should the
-protected Cloudflare workflow run, redeploy the corrected production host
-config through that path, collect the protected deployment evidence manifest,
-run live edge evidence against `api.classroom.digentra.co`, and close any live
-manifest violations without introducing raw secret material into evidence. Do
-not start Worker monolith
+current-env remote resource gate passes 9/9. The external signed approval model
+is now encoded in `verify:cloudflare-protected-deployment:env`, but no real
+signed approval evidence has been supplied yet. The next Order 3 slice is to
+close the protected approval policy with either native GitHub required-reviewer
+environment protection or a real `digentra-cloudflare-production-approval-v1`
+JSON signed by the approved release key, then run the protected Cloudflare
+workflow, redeploy the corrected production host config through that path,
+collect the protected deployment evidence manifest, run live edge evidence
+against `api.classroom.digentra.co`, and close any live manifest violations
+without introducing raw secret material into evidence. Do not start Worker monolith
 splitting, UI cleanup, or P2 migration policy until release-critical database
 backup/restore and Cloudflare evidence are no longer blocking the launch path.
 If protected Cloudflare execution is not approved or the required environment

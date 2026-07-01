@@ -205,9 +205,9 @@ Current live bootstrap status from July 1, 2026: the
 `ENTERPRISE_METRICS_ACCESS_TOKEN` as a `secret_text` binding. The secret value
 was freshly generated and was not printed, committed, or written to evidence.
 GitHub rejected wait-timer environment protection on the current billing plan,
-so the environment currently has no protection rules; required-reviewer
-hardening remains a separate environment administration task before final
-production promotion.
+so the environment currently has no protection rules. Native GitHub
+required-reviewer hardening remains the preferred environment administration
+task before final production promotion.
 
 Protected deployment verification now checks this live state directly. In
 current-environment mode, `verify:cloudflare-protected-deployment:env` queries
@@ -222,8 +222,24 @@ unless the environment has:
 The current live check fails because the environment has an empty
 `protection_rules` array and `can_admins_bypass=true`. This is a launch blocker:
 do not treat the protected deployment manifest's approval fields as sufficient
-until the GitHub environment policy is live, or until a reviewed alternate
-approval model is explicitly designed and encoded in the verifier.
+until either the GitHub environment policy is live or the signed external
+approval fallback below is supplied and verified.
+
+If the GitHub plan cannot support native environment required reviewers, the
+only accepted fallback is `CLOUDFLARE_APPROVAL_MODEL=external_signed_approval`.
+The protected workflow materializes
+`CLOUDFLARE_PRODUCTION_APPROVAL_EVIDENCE_JSON` into
+`work/cloudflare-production-approval-evidence.json`, and
+`build-cloudflare-protected-deployment-evidence.mjs` records that file's
+SHA-256 digest in the protected deployment manifest. The verifier then requires
+schema `digentra-cloudflare-production-approval-v1`, `RS256` signature
+verification with `CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY`, a payload hash over
+canonical JSON, at least two MFA-reviewed approvers including `security` and
+`platform`, no self-review, matching `CHG-*` ticket, matching git commit,
+matching API Worker and edge Worker version ids, matching rollback version ids,
+matching route pattern, matching signed-artifact bundle digests, required source
+reports, bounded timestamps, and no secret-like keys or values. A manifest-only
+approval or unsigned JSON file is not sufficient.
 
 ## Production Host Contract
 
@@ -887,7 +903,10 @@ The evidence manifest must prove:
 - `npx wrangler@latest deployments status --env production --json` was captured
 - `wrangler deployments status` output was archived as production state evidence
 - the GitHub environment was `cloudflare-production` with required reviewers and
-  self-review prevention
+  self-review prevention, or the `external_signed_approval` fallback carried a
+  target-bound `digentra-cloudflare-production-approval-v1` manifest with a
+  verified RSA signature, two MFA-reviewed approvers, and matching deployment
+  digests
 - the Worker route is HTTPS, production-only, and tied to the checked-in
   Cloudflare security policy id
 - signed artifact evidence includes both the `cloudflare_api_worker` and

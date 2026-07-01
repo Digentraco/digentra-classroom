@@ -1,9 +1,11 @@
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, createSign, generateKeyPairSync } from "node:crypto";
 import fs from "node:fs/promises";
 import { describe, expect, it } from "vitest";
 import {
   validateCloudflareProtectedDeploymentFileEvidence,
   cloudflareProtectedDeploymentEvidenceRequired,
+  validateCloudflareProtectedApprovalPolicy,
+  validateExternalCloudflareApprovalEvidence,
   validateGitHubEnvironmentProtection,
   validateCloudflareProtectedDeploymentManifest,
   validateCloudflareProtectedDeploymentWorkflow
@@ -17,6 +19,34 @@ function sha256(char: string) {
 
 function digest(value: string) {
   return `sha256:${createHash("sha256").update(value).digest("hex")}`;
+}
+
+function sortJsonForSignature(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map((entry) => sortJsonForSignature(entry));
+  }
+
+  if (!value || typeof value !== "object") {
+    return value;
+  }
+
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, entryValue]) => [key, sortJsonForSignature(entryValue)])
+  );
+}
+
+function approvalSignaturePayload(approvalEvidence: Record<string, unknown>) {
+  const { signature: _signature, ...payload } = approvalEvidence;
+  return JSON.stringify(sortJsonForSignature(payload));
+}
+
+function publicKeySha256(publicKeyPem: string) {
+  const publicKey = createPublicKey(publicKeyPem);
+  return `sha256:${createHash("sha256").update(
+    publicKey.export({ format: "der", type: "spki" })
+  ).digest("hex")}`;
 }
 
 function validCloudflareDeploymentEvidence() {
@@ -212,6 +242,77 @@ function validSignedArtifactEvidence(
   };
 }
 
+function validExternalApprovalEvidence(
+  manifest = validCloudflareDeploymentEvidence(),
+  signedArtifactEvidenceSha256 = sha256("9")
+) {
+  const { privateKey, publicKey } = generateKeyPairSync("rsa", {
+    modulusLength: 2048
+  });
+  const publicKeyPem = publicKey.export({ format: "pem", type: "spki" }).toString();
+  const approvalEvidence: Record<string, unknown> = {
+    approvalId: "cloudflare_approval_2026_06_20_enterprise",
+    approvalModel: "external_signed_approval",
+    approvedBy: "platform-approver@digentra.example",
+    approvers: [
+      {
+        approvedAt: "2026-06-20T10:46:00.000Z",
+        identity: "security-approver@digentra.example",
+        mfaVerified: true,
+        role: "security"
+      },
+      {
+        approvedAt: "2026-06-20T10:47:00.000Z",
+        identity: "platform-approver@digentra.example",
+        mfaVerified: true,
+        role: "platform"
+      }
+    ],
+    artifactDigests: {
+      cloudflareApiWorkerBundleSha256: manifest.apiWorkerVersion.bundleSha256,
+      cloudflareWorkerBundleSha256: manifest.workerVersion.bundleSha256,
+      signedArtifactEvidenceSha256
+    },
+    changeTicket: manifest.approvals.changeTicket,
+    expiresAt: "2026-06-26T11:00:00.000Z",
+    generatedAt: "2026-06-20T11:00:00.000Z",
+    gitCommitSha: manifest.gitCommitSha,
+    preventSelfReview: true,
+    productionTargets: {
+      apiWorkerName: manifest.environment.apiWorkerName,
+      apiWorkerVersionId: manifest.apiWorkerVersion.versionId,
+      githubEnvironment: "cloudflare-production",
+      previousApiWorkerVersionId: manifest.rollback.apiPreviousVersionId,
+      previousWorkerVersionId: manifest.rollback.previousVersionId,
+      routePattern: manifest.environment.routePattern,
+      workerName: manifest.environment.workerName,
+      workerVersionId: manifest.workerVersion.versionId
+    },
+    requestedBy: "release-requester@digentra.example",
+    reviewerCount: 2,
+    schema: "digentra-cloudflare-production-approval-v1",
+    sourceReports: manifest.sourceReports
+  };
+  const payload = approvalSignaturePayload(approvalEvidence);
+  const signer = createSign("RSA-SHA256");
+  signer.update(payload);
+  signer.end();
+  approvalEvidence.signature = {
+    algorithm: "RS256",
+    payloadSha256: digest(payload),
+    publicKeySha256: publicKeySha256(publicKeyPem),
+    signatureBase64: signer.sign(privateKey).toString("base64"),
+    signedAt: "2026-06-20T10:48:00.000Z"
+  };
+
+  return {
+    approvalEvidence,
+    publicKeyPem,
+    sha256: digest(`${JSON.stringify(approvalEvidence, null, 2)}\n`),
+    signedArtifactEvidenceSha256
+  };
+}
+
 describe("Cloudflare protected deployment contract", () => {
   it("requires live GitHub environment reviewer protection for protected promotion", () => {
     const validation = validateGitHubEnvironmentProtection({
@@ -256,6 +357,85 @@ describe("Cloudflare protected deployment contract", () => {
         "cloudflare_github_environment_reviewer_count_invalid",
         "cloudflare_github_environment_prevent_self_review_required",
         "cloudflare_github_environment_admin_bypass_must_be_disabled"
+      ])
+    );
+  });
+
+  it("accepts signed external approval evidence when native GitHub environment protection is unavailable", () => {
+    const manifest = validCloudflareDeploymentEvidence();
+    const external = validExternalApprovalEvidence(manifest);
+    const approvals = manifest.approvals as typeof manifest.approvals & {
+      approvalModel: string;
+      evidencePath: string;
+      evidenceSha256: string;
+    };
+    approvals.approvalModel = "external_signed_approval";
+    approvals.evidencePath = "work/cloudflare-production-approval-evidence.json";
+    approvals.evidenceSha256 = external.sha256;
+
+    const externalApproval = validateExternalCloudflareApprovalEvidence(
+      external.approvalEvidence,
+      manifest,
+      {
+        approvalEvidenceSha256: external.sha256,
+        now,
+        publicKeyPem: external.publicKeyPem,
+        signedArtifactEvidenceSha256: external.signedArtifactEvidenceSha256
+      }
+    );
+    const manifestValidation = validateCloudflareProtectedDeploymentManifest(manifest, {
+      externalApprovalValidation: externalApproval,
+      now,
+      signedArtifactEvidence: validSignedArtifactEvidence()
+    });
+    const policy = validateCloudflareProtectedApprovalPolicy({
+      externalApproval,
+      githubEnvironment: validateGitHubEnvironmentProtection({
+        can_admins_bypass: true,
+        name: "cloudflare-production",
+        protection_rules: []
+      })
+    });
+
+    expect(externalApproval).toMatchObject({
+      secretFindings: [],
+      valid: true,
+      violations: []
+    });
+    expect(manifestValidation).toMatchObject({
+      valid: true,
+      violations: []
+    });
+    expect(policy).toMatchObject({
+      approvalModel: "external_signed_approval",
+      externalSignedApprovalValid: true,
+      nativeGitHubEnvironmentValid: false,
+      valid: true
+    });
+  });
+
+  it("rejects unsigned, self-reviewed, or target-drifted external approval fallback evidence", () => {
+    const manifest = validCloudflareDeploymentEvidence();
+    const external = validExternalApprovalEvidence(manifest);
+    const invalid = JSON.parse(JSON.stringify(external.approvalEvidence));
+    invalid.requestedBy = invalid.approvedBy;
+    invalid.productionTargets.workerVersionId = "00000000-0000-4000-8000-000000000099";
+    invalid.artifactDigests.cloudflareWorkerBundleSha256 = sha256("0");
+    invalid.signature.signatureBase64 = Buffer.from("tampered").toString("base64");
+
+    const validation = validateExternalCloudflareApprovalEvidence(invalid, manifest, {
+      now,
+      publicKeyPem: external.publicKeyPem,
+      signedArtifactEvidenceSha256: external.signedArtifactEvidenceSha256
+    });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "cloudflare_external_approval_artifact_digest_mismatch",
+        "cloudflare_external_approval_self_review_forbidden",
+        "cloudflare_external_approval_signature_invalid",
+        "cloudflare_external_approval_target_mismatch"
       ])
     );
   });
@@ -592,6 +772,10 @@ jobs:
       deployments: read
     env:
       GH_TOKEN: \${{ github.token }}
+      CLOUDFLARE_APPROVAL_MODEL: \${{ vars.CLOUDFLARE_APPROVAL_MODEL }}
+      CLOUDFLARE_APPROVAL_EVIDENCE_PATH: work/cloudflare-production-approval-evidence.json
+      CLOUDFLARE_APPROVAL_EVIDENCE_JSON: \${{ secrets.CLOUDFLARE_PRODUCTION_APPROVAL_EVIDENCE_JSON }}
+      CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY: \${{ vars.CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY }}
       CLOUDFLARE_API_WORKER_NAME: digentra-classroom-api-production
       CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID: \${{ inputs.previous_api_worker_version_id }}
@@ -636,6 +820,9 @@ jobs:
         with:
           name: production-database-release-evidence
           path: work
+      - name: Materialize Cloudflare production approval evidence
+        if: env.CLOUDFLARE_APPROVAL_MODEL == 'external_signed_approval'
+        run: npm run cloudflare:approval-evidence:write
       - run: node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs
       - run: npm run verify:cloudflare-protected-deployment:env
       - run: npm run cloudflare:live-edge:evidence:collect

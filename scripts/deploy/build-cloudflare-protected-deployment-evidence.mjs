@@ -9,6 +9,7 @@ const defaultEvidencePath = path.join(
   "work",
   "cloudflare-protected-deployment-evidence.json"
 );
+const defaultApprovalEvidencePath = "work/cloudflare-production-approval-evidence.json";
 const dryRunBundleDir = path.join(rootDir, "work", "cloudflare-worker-dry-run");
 const apiWorkerDryRunBundleDir = path.join(rootDir, "work", "cloudflare-api-worker-dry-run");
 const apiWorkerDryRunLogPath = "work/cloudflare-api-worker-version-dry-run.log";
@@ -95,6 +96,16 @@ async function hashFile(relativePath) {
   };
 }
 
+function approvalModel() {
+  const configured = process.env.CLOUDFLARE_APPROVAL_MODEL?.trim();
+  return configured || "github_environment_required_reviewers";
+}
+
+function approvalEvidencePath() {
+  const configured = process.env.CLOUDFLARE_APPROVAL_EVIDENCE_PATH?.trim();
+  return configured || defaultApprovalEvidencePath;
+}
+
 function evidenceOutputPath() {
   const configured = process.env.CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH?.trim();
   if (!configured) {
@@ -129,11 +140,22 @@ async function main() {
   const statusJson = await hashFile(statusJsonPath);
   const versionCaptureJson = await hashFile(versionCaptureJsonPath);
   const outputPath = evidenceOutputPath();
+  const selectedApprovalModel = approvalModel();
+  const approvalEvidence = selectedApprovalModel === "external_signed_approval"
+    ? await hashFile(approvalEvidencePath())
+    : undefined;
   const manifest = {
     approvals: {
       approvedAt: now.toISOString(),
       approvedBy: requireEnv("CLOUDFLARE_APPROVED_BY"),
+      approvalModel: selectedApprovalModel,
       changeTicket: requireEnv("CLOUDFLARE_CHANGE_TICKET"),
+      ...(approvalEvidence
+        ? {
+            evidencePath: approvalEvidence.path,
+            evidenceSha256: approvalEvidence.sha256
+          }
+        : {}),
       githubEnvironment: "cloudflare-production",
       preventSelfReview: true,
       requiredReviewers: true,

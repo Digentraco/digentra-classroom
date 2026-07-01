@@ -1,4 +1,5 @@
-import { createHash } from "node:crypto";
+import { createHash, createPublicKey, createVerify } from "node:crypto";
+import { Buffer } from "node:buffer";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -14,6 +15,7 @@ const defaultEvidencePath = path.join(
   "cloudflare-protected-deployment-evidence.json"
 );
 const evidenceSchema = "digentra-cloudflare-protected-deployment-v1";
+const externalApprovalEvidenceSchema = "digentra-cloudflare-production-approval-v1";
 const maxFutureSkewMinutes = 5;
 const maxEvidenceAgeHours = 24;
 const maxEvidenceValidityDays = 7;
@@ -29,6 +31,9 @@ const requiredWorkflowTokens = [
   "CLOUDFLARE_API_WORKER_NAME: digentra-classroom-api-production",
   "CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID: ${{ inputs.previous_api_worker_version_id }}",
   "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json",
+  "CLOUDFLARE_APPROVAL_EVIDENCE_PATH: work/cloudflare-production-approval-evidence.json",
+  "CLOUDFLARE_APPROVAL_EVIDENCE_JSON: ${{ secrets.CLOUDFLARE_PRODUCTION_APPROVAL_EVIDENCE_JSON }}",
+  "CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY: ${{ vars.CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY }}",
   "CLOUDFLARE_ROUTE_HOST: ${{ vars.CLOUDFLARE_ROUTE_HOST }}",
   "CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}",
   "ENTERPRISE_METRICS_ACCESS_TOKEN: ${{ secrets.ENTERPRISE_METRICS_ACCESS_TOKEN }}",
@@ -42,6 +47,8 @@ const requiredWorkflowTokens = [
   "npm run verify:cloudflare-remote-resources:env",
   "npm run verify:enterprise-production-config:env",
   "npm run verify:enterprise:production-release",
+  "Materialize Cloudflare production approval evidence",
+  "npm run cloudflare:approval-evidence:write",
   "npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --dry-run --outdir work/cloudflare-api-worker-dry-run",
   "npx wrangler@latest versions list --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --json > work/cloudflare-api-worker-versions-before.json",
   "npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --tag \"$CLOUDFLARE_CHANGE_TICKET\"",
@@ -465,6 +472,242 @@ function collectSecretFindings(value, prefix = "$", findings = []) {
   return findings;
 }
 
+function sortJsonForSignature(value) {
+  if (Array.isArray(value)) {
+    return value.map((entry) => sortJsonForSignature(entry));
+  }
+
+  if (!isRecord(value)) {
+    return value;
+  }
+
+  return Object.fromEntries(
+    Object.entries(value)
+      .sort(([left], [right]) => left.localeCompare(right))
+      .map(([key, entryValue]) => [key, sortJsonForSignature(entryValue)])
+  );
+}
+
+function approvalPayloadForSignature(approvalEvidence) {
+  if (!isRecord(approvalEvidence)) {
+    return undefined;
+  }
+
+  const { signature: _signature, ...payload } = approvalEvidence;
+  return sortJsonForSignature(payload);
+}
+
+function canonicalApprovalPayload(approvalEvidence) {
+  const payload = approvalPayloadForSignature(approvalEvidence);
+
+  return payload ? JSON.stringify(payload) : undefined;
+}
+
+function sha256OfString(value) {
+  return `sha256:${createHash("sha256").update(value).digest("hex")}`;
+}
+
+function normalizePem(value) {
+  if (!nonEmptyString(value)) {
+    return undefined;
+  }
+
+  return value.replaceAll("\\n", "\n").trim();
+}
+
+function publicKeySha256(publicKeyPem) {
+  try {
+    const key = createPublicKey(publicKeyPem);
+    const der = key.export({ format: "der", type: "spki" });
+    return `sha256:${createHash("sha256").update(der).digest("hex")}`;
+  } catch {
+    return undefined;
+  }
+}
+
+function verifyApprovalSignature(approvalEvidence, publicKeyPem) {
+  const canonicalPayload = canonicalApprovalPayload(approvalEvidence);
+  const signature = approvalEvidence?.signature;
+
+  if (!canonicalPayload || !isRecord(signature) || !nonEmptyString(publicKeyPem)) {
+    return false;
+  }
+
+  if (signature.algorithm !== "RS256" || !nonEmptyString(signature.signatureBase64)) {
+    return false;
+  }
+
+  try {
+    const verifier = createVerify("RSA-SHA256");
+    verifier.update(canonicalPayload);
+    verifier.end();
+    return verifier.verify(publicKeyPem, Buffer.from(signature.signatureBase64, "base64"));
+  } catch {
+    return false;
+  }
+}
+
+function evidenceDigestMatches(value, actualDigest) {
+  return !nonEmptyString(value) || (hasSha256(value) && value === actualDigest);
+}
+
+export function validateExternalCloudflareApprovalEvidence(
+  approvalEvidence,
+  manifest,
+  options = {}
+) {
+  const now = options.now ?? new Date().toISOString();
+  const violations = [];
+  const secretFindings = collectSecretFindings(approvalEvidence);
+  const publicKeyPem = normalizePem(options.publicKeyPem);
+  const canonicalPayload = canonicalApprovalPayload(approvalEvidence);
+  const payloadSha256 = canonicalPayload ? sha256OfString(canonicalPayload) : undefined;
+  const expectedPublicKeySha256 = publicKeyPem ? publicKeySha256(publicKeyPem) : undefined;
+  const signature = approvalEvidence?.signature;
+  const approvers = Array.isArray(approvalEvidence?.approvers) ? approvalEvidence.approvers : [];
+  const roles = new Set(
+    approvers
+      .map((approver) => typeof approver?.role === "string" ? approver.role : undefined)
+      .filter(Boolean)
+  );
+  const targets = approvalEvidence?.productionTargets;
+  const artifactDigests = approvalEvidence?.artifactDigests;
+  const generatedAt = parseTimestamp(approvalEvidence?.generatedAt);
+  const expiresAt = parseTimestamp(approvalEvidence?.expiresAt);
+  const generatedBy = approvalEvidence?.requestedBy;
+  const approvedBy = approvalEvidence?.approvedBy;
+
+  if (!isRecord(approvalEvidence)) {
+    violations.push("cloudflare_external_approval_evidence_must_be_object");
+  }
+  if (approvalEvidence?.schema !== externalApprovalEvidenceSchema) {
+    violations.push("cloudflare_external_approval_schema_invalid");
+  }
+  if (approvalEvidence?.approvalModel !== "external_signed_approval") {
+    violations.push("cloudflare_external_approval_model_invalid");
+  }
+  if (!/^cloudflare_approval_[a-z0-9_:-]+$/u.test(String(approvalEvidence?.approvalId ?? ""))) {
+    violations.push("cloudflare_external_approval_id_invalid");
+  }
+  if (approvalEvidence?.gitCommitSha !== manifest?.gitCommitSha || !hasGitCommitSha(approvalEvidence?.gitCommitSha)) {
+    violations.push("cloudflare_external_approval_git_sha_mismatch");
+  }
+  if (
+    approvalEvidence?.changeTicket !== manifest?.approvals?.changeTicket ||
+    !hasChangeTicket(approvalEvidence?.changeTicket)
+  ) {
+    violations.push("cloudflare_external_approval_change_ticket_mismatch");
+  }
+  if (!isNotFutureTimestamp(approvalEvidence?.generatedAt, now)) {
+    violations.push("cloudflare_external_approval_generated_at_invalid");
+  }
+  if (!expiresAt || !generatedAt || expiresAt <= generatedAt) {
+    violations.push("cloudflare_external_approval_expires_at_after_generated_at_required");
+  } else if (expiresAt - generatedAt > maxEvidenceValidityDays * 24 * 60 * 60_000) {
+    violations.push("cloudflare_external_approval_validity_window_too_long");
+  }
+  if (!nonEmptyString(generatedBy) || !nonEmptyString(approvedBy) || generatedBy === approvedBy) {
+    violations.push("cloudflare_external_approval_self_review_forbidden");
+  }
+  if (
+    approvalEvidence?.preventSelfReview !== true ||
+    !Number.isInteger(approvalEvidence?.reviewerCount) ||
+    approvalEvidence.reviewerCount < 2 ||
+    approvers.length < 2 ||
+    !roles.has("security") ||
+    !roles.has("platform") ||
+    approvers.some((approver) =>
+      !isRecord(approver) ||
+      !nonEmptyString(approver.identity) ||
+      approver.identity === generatedBy ||
+      approver.mfaVerified !== true ||
+      !isNotFutureTimestamp(approver.approvedAt, now)
+    )
+  ) {
+    violations.push("cloudflare_external_approval_reviewer_controls_required");
+  }
+  if (
+    !isRecord(targets) ||
+    targets.githubEnvironment !== "cloudflare-production" ||
+    targets.workerName !== manifest?.environment?.workerName ||
+    targets.workerVersionId !== manifest?.workerVersion?.versionId ||
+    targets.previousWorkerVersionId !== manifest?.rollback?.previousVersionId ||
+    targets.apiWorkerName !== manifest?.environment?.apiWorkerName ||
+    targets.apiWorkerVersionId !== manifest?.apiWorkerVersion?.versionId ||
+    targets.previousApiWorkerVersionId !== manifest?.rollback?.apiPreviousVersionId ||
+    targets.routePattern !== manifest?.environment?.routePattern
+  ) {
+    violations.push("cloudflare_external_approval_target_mismatch");
+  }
+  if (
+    !isRecord(artifactDigests) ||
+    artifactDigests.cloudflareWorkerBundleSha256 !== manifest?.workerVersion?.bundleSha256 ||
+    artifactDigests.cloudflareApiWorkerBundleSha256 !== manifest?.apiWorkerVersion?.bundleSha256 ||
+    !evidenceDigestMatches(
+      artifactDigests.signedArtifactEvidenceSha256,
+      options.signedArtifactEvidenceSha256
+    )
+  ) {
+    violations.push("cloudflare_external_approval_artifact_digest_mismatch");
+  }
+  if (
+    !Array.isArray(approvalEvidence?.sourceReports) ||
+    requiredSourceReports.some((report) => !approvalEvidence.sourceReports.includes(report)) ||
+    !approvalEvidence.sourceReports.every((report) => isEvidencePath(report))
+  ) {
+    violations.push("cloudflare_external_approval_source_reports_required");
+  }
+  if (
+    !isRecord(signature) ||
+    signature.algorithm !== "RS256" ||
+    signature.payloadSha256 !== payloadSha256 ||
+    !hasSha256(signature.payloadSha256) ||
+    signature.publicKeySha256 !== expectedPublicKeySha256 ||
+    !isNotFutureTimestamp(signature.signedAt, now) ||
+    verifyApprovalSignature(approvalEvidence, publicKeyPem) !== true
+  ) {
+    violations.push("cloudflare_external_approval_signature_invalid");
+  }
+  if (options.approvalEvidenceSha256 && !evidenceDigestMatches(manifest?.approvals?.evidenceSha256, options.approvalEvidenceSha256)) {
+    violations.push("cloudflare_external_approval_manifest_digest_mismatch");
+  }
+  if (secretFindings.length) {
+    violations.push("cloudflare_external_approval_must_not_contain_secret_material");
+  }
+
+  return {
+    approvalId: approvalEvidence?.approvalId,
+    payloadSha256,
+    publicKeySha256: expectedPublicKeySha256,
+    secretFindings,
+    valid: violations.length === 0,
+    violations
+  };
+}
+
+export function validateCloudflareProtectedApprovalPolicy({
+  externalApproval,
+  githubEnvironment
+}) {
+  const nativeValid = githubEnvironment?.valid === true;
+  const externalValid = externalApproval?.valid === true;
+
+  return {
+    approvalModel: nativeValid ? "github_environment_required_reviewers" : (
+      externalValid ? "external_signed_approval" : "unverified"
+    ),
+    nativeGitHubEnvironmentValid: nativeValid,
+    externalSignedApprovalValid: externalValid,
+    valid: nativeValid || externalValid,
+    violations: nativeValid || externalValid
+      ? []
+      : [
+          ...(githubEnvironment?.violations ?? []),
+          ...(externalApproval?.violations ?? ["cloudflare_external_approval_evidence_missing"])
+        ]
+  };
+}
+
 export function validateGitHubEnvironmentProtection(environment) {
   const violations = [];
   const protectionRules = Array.isArray(environment?.protection_rules)
@@ -662,9 +905,11 @@ export function validateCloudflareProtectedDeploymentManifest(manifest, options 
   }
 
   const approvals = manifest?.approvals;
+  const approvalModel = approvals?.approvalModel ?? "github_environment_required_reviewers";
   if (
     !isRecord(approvals) ||
     approvals.githubEnvironment !== "cloudflare-production" ||
+    !["github_environment_required_reviewers", "external_signed_approval"].includes(approvalModel) ||
     approvals.requiredReviewers !== true ||
     !Number.isInteger(approvals.reviewerCount) ||
     approvals.reviewerCount < 1 ||
@@ -674,6 +919,16 @@ export function validateCloudflareProtectedDeploymentManifest(manifest, options 
     !isNotFutureTimestamp(approvals.approvedAt, now)
   ) {
     violations.push("cloudflare_deployment_protected_approval_required");
+  }
+  if (
+    approvalModel === "external_signed_approval" &&
+    (
+      !isEvidencePath(approvals?.evidencePath) ||
+      !hasSha256(approvals?.evidenceSha256) ||
+      options.externalApprovalValidation?.valid !== true
+    )
+  ) {
+    violations.push("cloudflare_deployment_external_approval_evidence_required");
   }
 
   const wrangler = manifest?.wrangler;
@@ -1050,6 +1305,10 @@ async function main() {
     valid: !evidenceRequired,
     violations: []
   };
+  let externalApprovalValidation = {
+    valid: false,
+    violations: []
+  };
 
   if (evidencePathValue || evidenceRequired) {
     if (!evidencePathValue) {
@@ -1068,21 +1327,61 @@ async function main() {
       try {
         const manifest = await readJson(resolvedEvidencePath);
         let signedArtifactEvidence;
+        let signedArtifactEvidenceSha256;
         let signedArtifactEvidenceReadFailed = false;
+        let externalApprovalEvidenceReadFailed = false;
 
         if (isEvidencePath(manifest?.signedArtifacts?.evidencePath)) {
           try {
-            signedArtifactEvidence = await readJson(
-              path.resolve(rootDir, manifest.signedArtifacts.evidencePath)
+            const signedArtifactEvidencePath = path.resolve(
+              rootDir,
+              manifest.signedArtifacts.evidencePath
             );
+            const signedArtifactEvidenceContents = await fs.readFile(
+              signedArtifactEvidencePath,
+              "utf8"
+            );
+            signedArtifactEvidenceSha256 = sha256OfString(signedArtifactEvidenceContents);
+            signedArtifactEvidence = JSON.parse(signedArtifactEvidenceContents);
           } catch {
             signedArtifactEvidenceReadFailed = true;
           }
         }
 
+        const approvalEvidencePath =
+          process.env.CLOUDFLARE_APPROVAL_EVIDENCE_PATH?.trim() ||
+          manifest?.approvals?.evidencePath;
+        const approvalPublicKeyPem = normalizePem(
+          process.env.CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY
+        );
+
+        if (isEvidencePath(approvalEvidencePath)) {
+          try {
+            const approvalEvidenceContents = await fs.readFile(
+              path.resolve(rootDir, approvalEvidencePath),
+              "utf8"
+            );
+            const approvalEvidence = JSON.parse(approvalEvidenceContents);
+            externalApprovalValidation = validateExternalCloudflareApprovalEvidence(
+              approvalEvidence,
+              manifest,
+              {
+                approvalEvidenceSha256: sha256OfString(approvalEvidenceContents),
+                publicKeyPem: approvalPublicKeyPem,
+                signedArtifactEvidenceSha256
+              }
+            );
+          } catch {
+            externalApprovalEvidenceReadFailed = true;
+          }
+        }
+
         manifestValidation = validateCloudflareProtectedDeploymentManifest(
           manifest,
-          { signedArtifactEvidence }
+          {
+            externalApprovalValidation,
+            signedArtifactEvidence
+          }
         );
         const fileEvidenceViolations = await validateCloudflareProtectedDeploymentFileEvidence(
           manifest
@@ -1107,6 +1406,20 @@ async function main() {
             ]
           };
         }
+        if (externalApprovalEvidenceReadFailed) {
+          externalApprovalValidation = {
+            valid: false,
+            violations: ["cloudflare_external_approval_evidence_read_failed"]
+          };
+          manifestValidation = {
+            ...manifestValidation,
+            valid: false,
+            violations: [
+              ...manifestValidation.violations,
+              "cloudflare_external_approval_evidence_read_failed"
+            ]
+          };
+        }
       } catch (error) {
         manifestValidation = {
           ...manifestValidation,
@@ -1120,6 +1433,10 @@ async function main() {
   if (evidenceRequired || checkCurrentEnv) {
     githubEnvironmentProtection = runGitHubEnvironmentProtectionProbe();
   }
+  const approvalPolicyValidation = validateCloudflareProtectedApprovalPolicy({
+    externalApproval: externalApprovalValidation,
+    githubEnvironment: githubEnvironmentProtection
+  });
 
   const manifestEvidenceConfigured = evidenceRequired || Boolean(evidencePathValue);
   let manifestEvidenceStatus = "skipped";
@@ -1176,9 +1493,35 @@ async function main() {
       required: evidenceRequired || checkCurrentEnv,
       status:
         evidenceRequired || checkCurrentEnv
-          ? (githubEnvironmentProtection.valid ? "passed" : "failed")
+          ? (
+              githubEnvironmentProtection.valid
+                ? "passed"
+                : (approvalPolicyValidation.valid ? "skipped" : "failed")
+            )
           : "skipped",
       title: "Cloudflare production GitHub environment has required reviewer protection and admin bypass disabled"
+    },
+    {
+      details: externalApprovalValidation,
+      name: "cloudflare-external-signed-approval",
+      required:
+        (evidenceRequired || checkCurrentEnv) &&
+        approvalPolicyValidation.approvalModel === "external_signed_approval",
+      status:
+        externalApprovalValidation.valid
+          ? "passed"
+          : (approvalPolicyValidation.approvalModel === "external_signed_approval" ? "failed" : "skipped"),
+      title: "Cloudflare production fallback approval evidence is signed and target-bound"
+    },
+    {
+      details: approvalPolicyValidation,
+      name: "cloudflare-production-approval-policy",
+      required: evidenceRequired || checkCurrentEnv,
+      status:
+        evidenceRequired || checkCurrentEnv
+          ? (approvalPolicyValidation.valid ? "passed" : "failed")
+          : "skipped",
+      title: "Cloudflare production promotion has native GitHub protection or a signed external approval"
     }
   ];
   const failed = results.filter((result) => result.status === "failed");

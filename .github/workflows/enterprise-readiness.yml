@@ -732,6 +732,10 @@ jobs:
       deployments: read
     env:
       CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json
+      CLOUDFLARE_APPROVAL_MODEL: ${{ vars.CLOUDFLARE_APPROVAL_MODEL }}
+      CLOUDFLARE_APPROVAL_EVIDENCE_PATH: work/cloudflare-production-approval-evidence.json
+      CLOUDFLARE_APPROVAL_EVIDENCE_JSON: ${{ secrets.CLOUDFLARE_PRODUCTION_APPROVAL_EVIDENCE_JSON }}
+      CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY: ${{ vars.CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY }}
       GH_TOKEN: ${{ github.token }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID: ${{ inputs.previous_worker_version_id }}
@@ -985,6 +989,10 @@ jobs:
 
       - name: Capture Cloudflare deployment status
         run: WRANGLER_LOG=none npx wrangler@latest deployments status --env production --name "$CLOUDFLARE_WORKER_NAME" --json > work/cloudflare-deployment-status.json
+
+      - name: Materialize Cloudflare production approval evidence
+        if: env.CLOUDFLARE_APPROVAL_MODEL == 'external_signed_approval'
+        run: npm run cloudflare:approval-evidence:write
 
       - name: Build Cloudflare protected deployment evidence
         run: node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs
