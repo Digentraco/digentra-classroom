@@ -1,6 +1,13 @@
-import { Express, Request, Response } from "express";
 import { runIdempotentEnterpriseMutation } from "./enterpriseRouteIdempotency";
-import { routeBodyObject, routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
+import {
+  type EnterpriseRouteRegistrar,
+  type EnterpriseRouteRequest,
+  type EnterpriseRouteResponder,
+  routeBodyObject,
+  routeParam,
+  sendRouteError,
+  sendValidationError
+} from "./enterpriseRouteUtils";
 import {
   createClassroomSchema,
   createStudentSchema,
@@ -41,8 +48,10 @@ const rosterSyncJobRoutePath = "/api/enterprise/roster/sync-jobs";
 const rosterSyncJobRunOperationKey = "enterprise.roster.sync-jobs.run";
 const rosterSyncJobRunRoutePath = "/api/enterprise/roster/sync-jobs/:id/run";
 
-export function registerEnterpriseRosterRoutes(app: Express) {
-  app.post("/api/enterprise/teacher-seats", async (request: Request, response: Response) => {
+type RosterAuthIngress = Parameters<typeof getEnterpriseActorWithPermission>[1];
+
+export function registerEnterpriseRosterRoutes(app: EnterpriseRouteRegistrar) {
+  app.post("/api/enterprise/teacher-seats", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = createTeacherSeatSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -52,7 +61,11 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "roster.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as RosterAuthIngress,
+        "roster.manage"
+      );
   
       response.status(201).json({
         success: true,
@@ -65,7 +78,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/classrooms", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/classrooms", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = createClassroomSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -75,7 +88,11 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "roster.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as RosterAuthIngress,
+        "roster.manage"
+      );
   
       response.status(201).json({
         success: true,
@@ -88,7 +105,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/students", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/students", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = createStudentSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -98,7 +115,11 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "roster.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as RosterAuthIngress,
+        "roster.manage"
+      );
   
       response.status(201).json({
         success: true,
@@ -111,7 +132,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/roster/imports", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/roster/imports", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = runRosterImportSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -121,7 +142,11 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "roster.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as RosterAuthIngress,
+        "roster.manage"
+      );
       const result = await runRosterImport(parsed.data as RunRosterImportInput, actor, snapshot);
   
       response.status(
@@ -140,7 +165,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/roster/sync-jobs", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/roster/sync-jobs", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = upsertRosterSyncJobSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -150,7 +175,11 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "roster.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as RosterAuthIngress,
+        "roster.manage"
+      );
   
       await runIdempotentEnterpriseMutation({
         actor,
@@ -173,7 +202,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/roster/sync-jobs/:id/run", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/roster/sync-jobs/:id/run", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsedBody = emptyRouteBodySchema.safeParse(routeBodyObject(request.body));
 
     if (!parsedBody.success) {
@@ -192,7 +221,11 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "roster.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as RosterAuthIngress,
+        "roster.manage"
+      );
   
       await runIdempotentEnterpriseMutation({
         actor,
@@ -219,7 +252,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     }
   });
   
-  app.patch("/api/enterprise/roster/import-issues/:id", async (request: Request, response: Response) => {
+  app.patch("/api/enterprise/roster/import-issues/:id", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = updateRosterImportIssueSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -229,7 +262,11 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "roster.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as RosterAuthIngress,
+        "roster.manage"
+      );
   
       response.json({
         success: true,
@@ -249,7 +286,7 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     }
   });
   
-  app.patch("/api/enterprise/admin-notifications/:id", async (request: Request, response: Response) => {
+  app.patch("/api/enterprise/admin-notifications/:id", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = updateAdminNotificationSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -259,7 +296,11 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "roster.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as RosterAuthIngress,
+        "roster.manage"
+      );
   
       response.json({
         success: true,

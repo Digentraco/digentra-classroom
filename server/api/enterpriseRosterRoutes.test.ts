@@ -1,4 +1,3 @@
-import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   claimEnterpriseIdempotencyKey,
@@ -18,6 +17,12 @@ import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
 import { upsertRosterSyncJobSchema } from "./enterpriseApiSchemas";
 import { registerEnterpriseRosterRoutes } from "./enterpriseRosterRoutes";
+import {
+  type EnterpriseRouteHandler,
+  type EnterpriseRouteRegistrar,
+  type EnterpriseRouteRequest,
+  type EnterpriseRouteResponder
+} from "./enterpriseRouteUtils";
 
 const repositoryMocks = vi.hoisted(() => ({
   createClassroomGroup: vi.fn(),
@@ -75,17 +80,19 @@ vi.mock("../enterprise/enterpriseRuntimeBackend", async (importOriginal) => {
   };
 });
 
-type RouteHandler = (request: Request, response: Response) => Promise<void>;
+type RouteHandler = EnterpriseRouteHandler;
 
 function createRegisteredPatchHandler(routePath: string): RouteHandler {
   const handlers = new Map<string, RouteHandler>();
   const app = {
+    delete: vi.fn(),
     get: vi.fn(),
     patch: vi.fn((path: string, routeHandler: RouteHandler) => {
       handlers.set(path, routeHandler);
     }),
-    post: vi.fn()
-  } as unknown as Express;
+    post: vi.fn(),
+    put: vi.fn()
+  } satisfies EnterpriseRouteRegistrar;
 
   registerEnterpriseRosterRoutes(app);
 
@@ -101,12 +108,14 @@ function createRegisteredPatchHandler(routePath: string): RouteHandler {
 function createRegisteredPostHandler(routePath: string): RouteHandler {
   const handlers = new Map<string, RouteHandler>();
   const app = {
+    delete: vi.fn(),
     get: vi.fn(),
     patch: vi.fn(),
     post: vi.fn((path: string, routeHandler: RouteHandler) => {
       handlers.set(path, routeHandler);
-    })
-  } as unknown as Express;
+    }),
+    put: vi.fn()
+  } satisfies EnterpriseRouteRegistrar;
 
   registerEnterpriseRosterRoutes(app);
 
@@ -121,7 +130,7 @@ function createRegisteredPostHandler(routePath: string): RouteHandler {
 
 function createMockRequest(
   body: unknown,
-  params: Request["params"],
+  params: EnterpriseRouteRequest["params"],
   headers: Record<string, string | undefined> = {}
 ) {
   const normalizedHeaders = new Map(
@@ -139,11 +148,11 @@ function createMockRequest(
       return normalizedHeaders.get(name.toLowerCase());
     },
     params
-  } as unknown as Request;
+  } satisfies EnterpriseRouteRequest;
 }
 
-function createMockResponse(request: Request) {
-  let response: Response;
+function createMockResponse(request: EnterpriseRouteRequest) {
+  let response: EnterpriseRouteResponder;
   const json = vi.fn((_payload: unknown) => response);
   const setHeader = vi.fn((_name: string, _value: string) => response);
   const status = vi.fn((_statusCode: number) => response);
@@ -153,7 +162,7 @@ function createMockResponse(request: Request) {
     req: request,
     setHeader,
     status
-  } as unknown as Response;
+  } satisfies EnterpriseRouteResponder;
 
   return { json, response, setHeader, status };
 }

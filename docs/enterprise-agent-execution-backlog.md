@@ -7,6 +7,17 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Roster route Express type removal
+  - Removed the direct Express type dependency from
+    `server/api/enterpriseRosterRoutes.ts` and its focused route harness by
+    moving them onto the shared framework-neutral route registrar, request, and
+    responder contracts.
+  - Preserved teacher-seat, classroom, student, roster import, roster sync job,
+    roster import issue, admin notification, idempotency, permission gate, and
+    secret redaction behavior.
+  - `npm run verify:legacy-express-retirement` now reports 7 remaining legacy
+    Express source files, down from 8, with the maximum pinned at 7.
+
 - 2026-07-01 Launch operations route Express type removal
   - Removed the direct Express type dependency from
     `server/api/enterpriseLaunchOperationsRoutes.ts` by moving it onto the
