@@ -209,6 +209,22 @@ so the environment currently has no protection rules; required-reviewer
 hardening remains a separate environment administration task before final
 production promotion.
 
+Protected deployment verification now checks this live state directly. In
+current-environment mode, `verify:cloudflare-protected-deployment:env` queries
+`cloudflare-production` through GitHub's deployment environments API and fails
+unless the environment has:
+
+- a `required_reviewers` protection rule
+- at least one reviewer
+- `prevent_self_review=true`
+- `can_admins_bypass=false`
+
+The current live check fails because the environment has an empty
+`protection_rules` array and `can_admins_bypass=true`. This is a launch blocker:
+do not treat the protected deployment manifest's approval fields as sufficient
+until the GitHub environment policy is live, or until a reviewed alternate
+approval model is explicitly designed and encoded in the verifier.
+
 ## Production Host Contract
 
 Production Worker config must use Digentra Classroom production hostnames, not

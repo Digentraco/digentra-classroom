@@ -729,8 +729,10 @@ jobs:
     environment: cloudflare-production
     permissions:
       contents: read
+      deployments: read
     env:
       CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json
+      GH_TOKEN: ${{ github.token }}
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID: ${{ inputs.previous_worker_version_id }}
       CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID: ${{ inputs.previous_api_worker_version_id }}

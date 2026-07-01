@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -22,6 +23,8 @@ const requiredWorkflowTokens = [
   "previous_api_worker_version_id:",
   "cloudflare-protected-deployment:",
   "environment: cloudflare-production",
+  "deployments: read",
+  "GH_TOKEN: ${{ github.token }}",
   "CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}",
   "CLOUDFLARE_API_WORKER_NAME: digentra-classroom-api-production",
   "CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID: ${{ inputs.previous_api_worker_version_id }}",
@@ -460,6 +463,94 @@ function collectSecretFindings(value, prefix = "$", findings = []) {
   }
 
   return findings;
+}
+
+export function validateGitHubEnvironmentProtection(environment) {
+  const violations = [];
+  const protectionRules = Array.isArray(environment?.protection_rules)
+    ? environment.protection_rules
+    : [];
+  const requiredReviewersRule = protectionRules.find(
+    (rule) => isRecord(rule) && rule.type === "required_reviewers"
+  );
+  const reviewerCount = Array.isArray(requiredReviewersRule?.reviewers)
+    ? requiredReviewersRule.reviewers.length
+    : 0;
+
+  if (!isRecord(environment)) {
+    violations.push("cloudflare_github_environment_payload_invalid");
+  }
+  if (environment?.name !== "cloudflare-production") {
+    violations.push("cloudflare_github_environment_name_invalid");
+  }
+  if (!requiredReviewersRule) {
+    violations.push("cloudflare_github_environment_required_reviewers_missing");
+  }
+  if (reviewerCount < 1) {
+    violations.push("cloudflare_github_environment_reviewer_count_invalid");
+  }
+  if (requiredReviewersRule?.prevent_self_review !== true) {
+    violations.push("cloudflare_github_environment_prevent_self_review_required");
+  }
+  if (environment?.can_admins_bypass !== false) {
+    violations.push("cloudflare_github_environment_admin_bypass_must_be_disabled");
+  }
+
+  return {
+    canAdminsBypass: environment?.can_admins_bypass,
+    environmentName: environment?.name,
+    protectionRuleTypes: protectionRules
+      .map((rule) => rule?.type)
+      .filter((type) => typeof type === "string"),
+    reviewerCount,
+    valid: violations.length === 0,
+    violations
+  };
+}
+
+function runGitHubEnvironmentProtectionProbe(env = process.env) {
+  const repository = env.GITHUB_REPOSITORY?.trim() || "Digentra/digentraclassroom";
+  const environmentName = env.CLOUDFLARE_GITHUB_ENVIRONMENT?.trim() || "cloudflare-production";
+  const command = process.platform === "win32" ? "gh.exe" : "gh";
+  const result = spawnSync(
+    command,
+    ["api", `repos/${repository}/environments/${environmentName}`],
+    {
+      cwd: rootDir,
+      encoding: "utf8",
+      env: {
+        ...env,
+        GH_TOKEN: env.GH_TOKEN || env.GITHUB_TOKEN || env.GH_TOKEN
+      },
+      maxBuffer: 1024 * 1024 * 4
+    }
+  );
+
+  if (result.status !== 0) {
+    return {
+      command: `${command} api repos/${repository}/environments/${environmentName}`,
+      error: result.error?.message,
+      exitCode: result.status,
+      stderrTail: result.stderr?.trim().split(/\r?\n/u).slice(-12).join("\n"),
+      valid: false,
+      violations: ["cloudflare_github_environment_probe_failed"]
+    };
+  }
+
+  try {
+    const environment = JSON.parse(result.stdout);
+    return {
+      command: `${command} api repos/${repository}/environments/${environmentName}`,
+      ...validateGitHubEnvironmentProtection(environment)
+    };
+  } catch (error) {
+    return {
+      command: `${command} api repos/${repository}/environments/${environmentName}`,
+      error: error.message,
+      valid: false,
+      violations: ["cloudflare_github_environment_probe_parse_failed"]
+    };
+  }
 }
 
 export function cloudflareProtectedDeploymentEvidenceRequired(env = process.env, options = {}) {
@@ -955,6 +1046,10 @@ async function main() {
     violations: [],
     workerVersionId: undefined
   };
+  let githubEnvironmentProtection = {
+    valid: !evidenceRequired,
+    violations: []
+  };
 
   if (evidencePathValue || evidenceRequired) {
     if (!evidencePathValue) {
@@ -1022,6 +1117,10 @@ async function main() {
     }
   }
 
+  if (evidenceRequired || checkCurrentEnv) {
+    githubEnvironmentProtection = runGitHubEnvironmentProtectionProbe();
+  }
+
   const manifestEvidenceConfigured = evidenceRequired || Boolean(evidencePathValue);
   let manifestEvidenceStatus = "skipped";
   if (manifestEvidenceConfigured) {
@@ -1070,6 +1169,16 @@ async function main() {
       required: manifestEvidenceConfigured,
       status: manifestEvidenceStatus,
       title: "Cloudflare protected deployment manifest validates dry-run, approval, and rollback evidence"
+    },
+    {
+      details: githubEnvironmentProtection,
+      name: "cloudflare-github-environment-protection",
+      required: evidenceRequired || checkCurrentEnv,
+      status:
+        evidenceRequired || checkCurrentEnv
+          ? (githubEnvironmentProtection.valid ? "passed" : "failed")
+          : "skipped",
+      title: "Cloudflare production GitHub environment has required reviewer protection and admin bypass disabled"
     }
   ];
   const failed = results.filter((result) => result.status === "failed");

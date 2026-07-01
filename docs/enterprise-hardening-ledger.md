@@ -32,6 +32,20 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Added a live GitHub environment protection check to the
+  Cloudflare protected deployment verifier. The protected deployment workflow
+  now grants read-only deployment metadata access and exposes `GH_TOKEN` so
+  `verify:cloudflare-protected-deployment:env` can query
+  `cloudflare-production` before promotion. The verifier fails closed unless
+  the GitHub environment has a `required_reviewers` protection rule with at
+  least one reviewer, `prevent_self_review=true`, and `can_admins_bypass=false`.
+  Focused coverage passed with `npx vitest run
+  server/enterprise/cloudflareProtectedDeploymentContract.test.ts --reporter=dot`
+  (12/12), and the static verifier passed. The current live environment now
+  fails this new current-env check because protection rules are empty, reviewer
+  count is zero, prevent-self-review is absent, and admin bypass is still true.
+  This is now an explicit launch blocker instead of a documentation-only gap.
+
 - 2026-07-01: Bootstrapped the Cloudflare API Worker metrics secret bridge for
   the production remote-resource gate without printing or storing the secret
   value. A fresh random `ENTERPRISE_METRICS_ACCESS_TOKEN` was written to the

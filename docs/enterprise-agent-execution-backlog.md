@@ -7,6 +7,23 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Cloudflare GitHub environment protection live gate
+  - Attempted to set `required_reviewers`, `prevent_self_review=true`, and
+    `can_admins_bypass=false` on the GitHub `cloudflare-production`
+    environment using the REST environment API.
+  - GitHub rejected the required-reviewers protection rule with HTTP 422,
+    stating that the current billing plan does not support the rule.
+  - Added live protection validation to
+    `verify:cloudflare-protected-deployment:env`. The current-env verifier now
+    queries the GitHub environment through `gh api` and fails unless
+    `required_reviewers` exists, reviewer count is positive,
+    `prevent_self_review=true`, and `can_admins_bypass=false`.
+  - The workflow now exposes `GH_TOKEN` and `deployments: read` so the protected
+    deployment job can perform this read-only policy check before promotion.
+  - Current live result: `cloudflare-production` has empty protection rules,
+    `reviewerCount=0`, and `can_admins_bypass=true`, so protected promotion is
+    correctly blocked before DNS/route traffic evidence can be claimed.
+
 - 2026-07-01 Cloudflare API Worker metrics secret bootstrap
   - Created the GitHub `cloudflare-production` environment and set
     `ENTERPRISE_METRICS_ACCESS_TOKEN` as an environment secret without printing
@@ -1354,10 +1371,12 @@ Primary launch blockers:
   for reserved/local/staging hostnames. The required API Worker metrics secret
   is now present in both GitHub environment secret inventory and Cloudflare
   Worker secret inventory, and `verify:cloudflare-remote-resources:env` passes
-  9/9. The remaining Order 3 closure is to configure GitHub environment
-  required-reviewer protection or explicitly revise the approval model, then
-  redeploy through the protected workflow and collect live
-  DNS/route/protected promotion evidence.
+  9/9. `verify:cloudflare-protected-deployment:env` now also checks the live
+  GitHub environment protection policy and currently fails because the account
+  plan rejected required-reviewer protection. The remaining Order 3 closure is
+  to upgrade/configure GitHub environment required-reviewer protection or
+  explicitly revise the approval model in code, then redeploy through the
+  protected workflow and collect live DNS/route/protected promotion evidence.
 
 ## Next Cursor
 
@@ -1368,12 +1387,15 @@ external provider decision is pending, continue with the next actionable P0:
 Order 3 protected Cloudflare production deployment proof. Remote Worker, Queue,
 Hyperdrive, and API Worker metrics-secret inventory now exist and the
 current-env remote resource gate passes 9/9. The next Order 3 slice is to
-configure GitHub `cloudflare-production` required-reviewer protection or
-explicitly revise the approval model, run the protected Cloudflare workflow,
-redeploy the corrected production host config through that path, collect the
-protected deployment evidence manifest, run live edge evidence against
-`api.classroom.digentra.co`, and close any live manifest violations without
-introducing raw secret material into evidence. Do not start Worker monolith
+resolve the GitHub environment protection blocker: either move the repository
+or billing plan to one that supports required-reviewer environment protection,
+or explicitly design and encode an alternate approval model in
+`verify:cloudflare-protected-deployment:env`. Only after that should the
+protected Cloudflare workflow run, redeploy the corrected production host
+config through that path, collect the protected deployment evidence manifest,
+run live edge evidence against `api.classroom.digentra.co`, and close any live
+manifest violations without introducing raw secret material into evidence. Do
+not start Worker monolith
 splitting, UI cleanup, or P2 migration policy until release-critical database
 backup/restore and Cloudflare evidence are no longer blocking the launch path.
 If protected Cloudflare execution is not approved or the required environment

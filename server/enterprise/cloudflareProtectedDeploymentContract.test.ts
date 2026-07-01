@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   validateCloudflareProtectedDeploymentFileEvidence,
   cloudflareProtectedDeploymentEvidenceRequired,
+  validateGitHubEnvironmentProtection,
   validateCloudflareProtectedDeploymentManifest,
   validateCloudflareProtectedDeploymentWorkflow
 } from "../../scripts/verify/cloudflare-protected-deployment-contract.mjs";
@@ -212,6 +213,53 @@ function validSignedArtifactEvidence(
 }
 
 describe("Cloudflare protected deployment contract", () => {
+  it("requires live GitHub environment reviewer protection for protected promotion", () => {
+    const validation = validateGitHubEnvironmentProtection({
+      can_admins_bypass: false,
+      name: "cloudflare-production",
+      protection_rules: [
+        {
+          prevent_self_review: true,
+          reviewers: [
+            {
+              reviewer: {
+                id: 220346818,
+                login: "Digentra"
+              },
+              type: "User"
+            }
+          ],
+          type: "required_reviewers"
+        }
+      ]
+    });
+
+    expect(validation).toMatchObject({
+      protectionRuleTypes: ["required_reviewers"],
+      reviewerCount: 1,
+      valid: true,
+      violations: []
+    });
+  });
+
+  it("rejects live GitHub environments without required reviewers or with admin bypass", () => {
+    const validation = validateGitHubEnvironmentProtection({
+      can_admins_bypass: true,
+      name: "cloudflare-production",
+      protection_rules: []
+    });
+
+    expect(validation.valid).toBe(false);
+    expect(validation.violations).toEqual(
+      expect.arrayContaining([
+        "cloudflare_github_environment_required_reviewers_missing",
+        "cloudflare_github_environment_reviewer_count_invalid",
+        "cloudflare_github_environment_prevent_self_review_required",
+        "cloudflare_github_environment_admin_bypass_must_be_disabled"
+      ])
+    );
+  });
+
   it("accepts protected production deployment evidence with Wrangler dry-run and rollback proof", () => {
     const validation = validateCloudflareProtectedDeploymentManifest(
       validCloudflareDeploymentEvidence(),
@@ -539,7 +587,11 @@ on:
 jobs:
   cloudflare-protected-deployment:
     environment: cloudflare-production
+    permissions:
+      contents: read
+      deployments: read
     env:
+      GH_TOKEN: \${{ github.token }}
       CLOUDFLARE_API_WORKER_NAME: digentra-classroom-api-production
       CLOUDFLARE_API_TOKEN: \${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID: \${{ inputs.previous_api_worker_version_id }}
