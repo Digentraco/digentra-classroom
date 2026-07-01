@@ -7,7 +7,7 @@ status and commit the change.
 
 Recent completed slice:
 
-- 2026-07-01 route utility Express type removal
+- 2026-07-01 route utility Express type removal (`40a8d76`)
   - Removed the Express `Request`/`Response` type dependency from
     `server/api/enterpriseRouteUtils.ts` by introducing minimal
     framework-neutral header-reader and responder contracts for route

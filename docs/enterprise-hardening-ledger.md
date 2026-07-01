@@ -32,8 +32,8 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-01: Removed the Express type dependency from the shared enterprise
-  route validation/error utility. `server/api/enterpriseRouteUtils.ts` now
+- 2026-07-01: Commit `40a8d76` removed the Express type dependency from the
+  shared enterprise route validation/error utility. `server/api/enterpriseRouteUtils.ts` now
   exports minimal framework-neutral header-reader and responder contracts
   instead of importing Express `Request`/`Response`, and
   `server/api/enterpriseRouteUtils.test.ts` uses those contracts for route
