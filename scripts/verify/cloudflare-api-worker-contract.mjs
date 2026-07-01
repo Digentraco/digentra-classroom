@@ -2604,6 +2604,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "readAiGenerationJobFromPostgres",
     "readAiMediaAssetsFromPostgres",
     "readAiMediaAssetForAccessFromPostgres",
+    "mutateAiMediaAssetLifecycleInPostgres",
     "readAiOutboxEventsFromPostgres",
     "claimAiOutboxEventsInPostgres",
     "recordAiOutboxDispatchResultInPostgres",

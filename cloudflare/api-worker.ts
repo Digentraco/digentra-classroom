@@ -66328,125 +66328,96 @@ async function mutateAiMediaAssetLifecycleInPostgres(input: {
 }): Promise<EnterpriseMediaAsset> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const existingResult = await client.query(aiMediaAssetReadModelSql, [
-      tenantUuid,
-      input.mediaAssetId
-    ]);
-    const existing = existingResult.rows[0]
-      ? mediaAssetFromRow(existingResult.rows[0] as MediaAssetRow, input.tenantExternalKey)
-      : undefined;
-
-    if (!existing) {
-      throw new WorkerAuthorizationError(404, "ai_media_asset_not_found");
-    }
-
-    if (input.action === "quarantine" && existing.status === "deleted") {
-      throw new WorkerAuthorizationError(409, "ai_media_asset_already_deleted");
-    }
-
-    if (input.action === "delete" && existing.status === "deleted") {
-      await client.query("COMMIT");
-      inTransaction = false;
-
-      return existing;
-    }
-
-    const changedAt = input.now.toISOString();
-    const metadataPatch = {
-      lifecycle: {
-        action: input.action,
-        actorExternalKey: authority.userExternalKey,
-        ...(input.lifecycle.reason ? { reason: input.lifecycle.reason } : {}),
-        updatedAt: changedAt
-      }
-    };
-    const mutationSql = input.action === "quarantine"
-      ? aiMediaAssetQuarantineMutationSql
-      : aiMediaAssetDeleteMutationSql;
-    const mutationResult = await client.query(mutationSql, [
-      tenantUuid,
-      input.mediaAssetId,
-      metadataPatch
-    ]);
-    const mediaAsset = mutationResult.rows[0]
-      ? mediaAssetFromRow(mutationResult.rows[0] as MediaAssetRow, input.tenantExternalKey)
-      : undefined;
-
-    if (!mediaAsset) {
-      throw new WorkerAuthorizationError(404, "ai_media_asset_not_found");
-    }
-
-    const outboxPayload = {
-      assetId: mediaAsset.id,
-      ...(input.lifecycle.reason ? { reason: input.lifecycle.reason } : {}),
-      storageKey: mediaAsset.storageKey,
-      updatedAt: changedAt
-    };
-
-    assertNoOutboxSecretFields(outboxPayload, mediaAssetPayloadError);
-
-    const outboxResult = await client.query(aiMediaAssetLifecycleOutboxInsertSql, [
-      tenantUuid,
-      mediaAsset.id,
-      input.action === "quarantine"
-        ? "ai.media_asset.quarantined"
-        : "ai.media_asset.deleted",
-      outboxPayload
-    ]);
-
-    if (!outboxResult.rows[0]) {
-      throw new Error("ai_media_asset_lifecycle_outbox_insert_failed");
-    }
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return mediaAsset;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_media_asset_lifecycle_write_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_media_asset_lifecycle_write_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_media_asset_lifecycle_write_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_media_asset_lifecycle_write_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const existingResult = await client.query(aiMediaAssetReadModelSql, [
+        tenantUuid,
+        input.mediaAssetId
+      ]);
+      const existing = existingResult.rows[0]
+        ? mediaAssetFromRow(existingResult.rows[0] as MediaAssetRow, input.tenantExternalKey)
+        : undefined;
+
+      if (!existing) {
+        throw new WorkerAuthorizationError(404, "ai_media_asset_not_found");
+      }
+
+      if (input.action === "quarantine" && existing.status === "deleted") {
+        throw new WorkerAuthorizationError(409, "ai_media_asset_already_deleted");
+      }
+
+      if (input.action === "delete" && existing.status === "deleted") {
+        return existing;
+      }
+
+      const changedAt = input.now.toISOString();
+      const metadataPatch = {
+        lifecycle: {
+          action: input.action,
+          actorExternalKey: authority.userExternalKey,
+          ...(input.lifecycle.reason ? { reason: input.lifecycle.reason } : {}),
+          updatedAt: changedAt
+        }
+      };
+      const mutationSql = input.action === "quarantine"
+        ? aiMediaAssetQuarantineMutationSql
+        : aiMediaAssetDeleteMutationSql;
+      const mutationResult = await client.query(mutationSql, [
+        tenantUuid,
+        input.mediaAssetId,
+        metadataPatch
+      ]);
+      const mediaAsset = mutationResult.rows[0]
+        ? mediaAssetFromRow(mutationResult.rows[0] as MediaAssetRow, input.tenantExternalKey)
+        : undefined;
+
+      if (!mediaAsset) {
+        throw new WorkerAuthorizationError(404, "ai_media_asset_not_found");
+      }
+
+      const outboxPayload = {
+        assetId: mediaAsset.id,
+        ...(input.lifecycle.reason ? { reason: input.lifecycle.reason } : {}),
+        storageKey: mediaAsset.storageKey,
+        updatedAt: changedAt
+      };
+
+      assertNoOutboxSecretFields(outboxPayload, mediaAssetPayloadError);
+
+      const outboxResult = await client.query(aiMediaAssetLifecycleOutboxInsertSql, [
+        tenantUuid,
+        mediaAsset.id,
+        input.action === "quarantine"
+          ? "ai.media_asset.quarantined"
+          : "ai.media_asset.deleted",
+        outboxPayload
+      ]);
+
+      if (!outboxResult.rows[0]) {
+        throw new Error("ai_media_asset_lifecycle_outbox_insert_failed");
+      }
+
+      return mediaAsset;
+    }
+  });
 }
 
 async function readAiOutboxEventsFromPostgres(input: {
