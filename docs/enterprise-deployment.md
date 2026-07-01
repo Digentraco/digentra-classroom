@@ -832,6 +832,13 @@ Production deployments must satisfy `.env.production.example`:
   migration posture to the same release.
   Cloudflare protected production deployment evidence is mandatory before the
   protected production Worker promotion can be approved.
+- `npm run verify:cloudflare-remote-resources` checks the static wiring for
+  remote Cloudflare resource inventory evidence. The protected production
+  workflow runs `npm run verify:cloudflare-remote-resources:env`, which uses
+  read-only Wrangler calls to prove the production API Worker, edge Worker,
+  AI outbox dispatch Queue, dead-letter Queue, and Hyperdrive config exist
+  before promotion. Missing Worker/Queue resources are launch blockers, not
+  warnings; creating them is a separately approved infrastructure action.
 - `npm run verify:enterprise-integration-allowlist` checks the shared outbound
   integration URL validator, AI job webhook submission, AI outbox webhook
   delivery, safe route error behavior, production env contract, and this

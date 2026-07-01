@@ -26,9 +26,11 @@ const requiredWorkflowTokens = [
   "CLOUDFLARE_ROUTE_HOST: ${{ vars.CLOUDFLARE_ROUTE_HOST }}",
   "CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}",
   "REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: \"true\"",
+  "REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE: \"true\"",
   "npm run verify:cloudflare-deployment",
   "npm run verify:cloudflare-api-worker",
   "npm run verify:cloudflare-hyperdrive-live",
+  "npm run verify:cloudflare-remote-resources:env",
   "npm run verify:enterprise-production-config:env",
   "npm run verify:enterprise:production-release",
   "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
@@ -49,6 +51,7 @@ const requiredWorkflowTokens = [
   "work/cloudflare-protected-deployment-evidence.json",
   "work/cloudflare-worker-dry-run",
   "work/cloudflare-worker-version-capture.json",
+  "work/cloudflare-remote-resources-report.json",
   "work/cloudflare-worker-versions-after.json",
   "work/cloudflare-worker-versions-before.json"
 ];

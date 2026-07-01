@@ -155,7 +155,7 @@ async function main() {
         }),
         {
           ...baseEnv,
-          DATABASE_URL: "postgres://digentra_app:secret@db.example/digentra_classroom"
+          DATABASE_URL: "postgres://db.example/digentra_classroom"
         } as ApiWorkerBindings,
         context()
       );

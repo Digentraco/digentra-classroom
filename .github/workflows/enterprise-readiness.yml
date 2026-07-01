@@ -841,6 +841,7 @@ jobs:
       OPENAI_MODEL: gpt-5.4
       RATE_LIMIT_STORE: postgres
       REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE: "true"
+      REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE: "true"
       REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS: "true"
       REQUIRE_DB_ROLE_DRILL: "true"
       REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE: "true"
@@ -886,6 +887,9 @@ jobs:
 
       - name: Verify Cloudflare Hyperdrive production config
         run: npm run verify:cloudflare-hyperdrive-live
+
+      - name: Verify Cloudflare remote Worker and Queue resources
+        run: npm run verify:cloudflare-remote-resources:env
 
       - name: Download signed artifact evidence manifest
         uses: actions/download-artifact@v4
@@ -967,5 +971,6 @@ jobs:
             work/cloudflare-wrangler-version-upload.log
             work/cloudflare-api-worker-contract-report.json
             work/cloudflare-hyperdrive-live-report.json
+            work/cloudflare-remote-resources-report.json
             work/cloudflare-api-worker-dry-run.log
           if-no-files-found: warn

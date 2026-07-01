@@ -158,6 +158,22 @@ The production Hyperdrive config for Digentra Classroom is:
 - origin connection limit: `20`
 - SQL query caching: disabled
 
+Production remote resource inventory is a separate release gate. Static
+validation runs with `npm run verify:cloudflare-remote-resources`; protected
+production promotion runs `npm run verify:cloudflare-remote-resources:env`.
+The current-env gate is read-only and fails closed unless all expected
+Cloudflare resources already exist:
+
+- API Worker: `digentra-classroom-api-production`
+- edge Worker: `digentra-classroom-edge-production`
+- AI outbox dispatch Queue: `digentra-classroom-ai-outbox-dispatch`
+- AI outbox dead-letter Queue: `digentra-classroom-ai-outbox-dispatch-dlq`
+- Hyperdrive: `digentra-classroom-postgres-production`
+
+Do not treat `wrangler deploy --dry-run` output as proof that those remote
+resources exist. Missing Worker or Queue resources require an explicit,
+reviewed infrastructure action before production traffic promotion.
+
 Tenant-scoped data must not use Hyperdrive query caching. Hyperdrive caching is
 disabled for the production API Worker config, and
 `DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA=true` is a release contract.

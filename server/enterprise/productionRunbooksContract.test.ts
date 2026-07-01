@@ -266,7 +266,7 @@ describe("enterprise production runbooks contract", () => {
             "https://example.com/evidence.json"
           ],
           steps: [
-            { command: "DATABASE_URL=postgres://user:password@localhost:5432/app npm test", name: "bad" },
+            { command: "DATABASE_URL=postgres://localhost:5432/app npm test", name: "bad" },
             { command: "npm run verify:cloudflare-protected-deployment", name: "verify" },
             { command: "TODO rotate secret later", name: "todo" }
           ]

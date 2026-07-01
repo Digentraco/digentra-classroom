@@ -20,7 +20,8 @@ const staticRuntimeContractEnv = {
 const protectedReleaseProductionEnv = {
   APP_ENV: "production",
   DEPLOYMENT_TARGET: "cloudflare-production",
-  MOBILE_RELEASE_CHANNEL: "production"
+  MOBILE_RELEASE_CHANNEL: "production",
+  REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE: "true"
 };
 
 const postgresProfileStaticCheckEnv = {
@@ -437,6 +438,12 @@ const baseChecks = [
     title: "Cloudflare live edge DNS, TLS, WAF, and Worker evidence contract"
   },
   {
+    command: ["run", "verify:cloudflare-remote-resources"],
+    name: "cloudflare-remote-resources",
+    required: true,
+    title: "Cloudflare remote Worker, Queue, DLQ, and Hyperdrive inventory contract"
+  },
+  {
     command: ["run", "verify:mobile-release"],
     name: "mobile-release",
     required: true,
@@ -491,6 +498,13 @@ const cloudflareLiveEdgeEvidenceEnvCheck = {
   name: "cloudflare-live-edge-evidence-env",
   required: true,
   title: "Cloudflare current-environment live edge evidence"
+};
+
+const cloudflareRemoteResourcesEnvCheck = {
+  command: ["run", "verify:cloudflare-remote-resources:env"],
+  name: "cloudflare-remote-resources-env",
+  required: true,
+  title: "Cloudflare current-environment Worker, Queue, DLQ, and Hyperdrive inventory evidence"
 };
 
 const runtimeE2eEvidenceEnvCheck = {
@@ -724,6 +738,7 @@ const protectedReleaseRequiredCheckNames = [
   "enterprise-live-response-redaction-env",
   "enterprise-observability-evidence-env",
   "cloudflare-live-edge-evidence-env",
+  "cloudflare-remote-resources-env",
   "enterprise-runtime-e2e-evidence-env",
   "enterprise-frontend-auth-gating-env",
   "mobile-release"
@@ -839,6 +854,25 @@ export function shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(env = process.en
   );
 }
 
+export function shouldRequireCloudflareRemoteResourcesEnvCheck(env = process.env, options = {}) {
+  return (
+    options.protectedRelease === true ||
+    envFlagEnabled(env.REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production" ||
+    (
+      env.DEPLOYMENT_TARGET?.trim().toLowerCase() === "cloudflare" &&
+      (
+        env.APP_ENV?.trim().toLowerCase() === "production" ||
+        env.NODE_ENV?.trim().toLowerCase() === "production" ||
+        env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production"
+      )
+    ) ||
+    env.DEPLOYMENT_TARGET?.trim().toLowerCase() === "cloudflare-production"
+  );
+}
+
 export function shouldRequireRuntimeE2eEvidenceEnvCheck(env = process.env) {
   return (
     envFlagEnabled(env.REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE) ||
@@ -934,6 +968,9 @@ export function buildProductionReadinessChecks(env = process.env, options = {}) 
       : []),
     ...(shouldRequireCloudflareLiveEdgeEvidenceEnvCheck(readinessEnv)
       ? [cloudflareLiveEdgeEvidenceEnvCheck]
+      : []),
+    ...(shouldRequireCloudflareRemoteResourcesEnvCheck(readinessEnv, options)
+      ? [cloudflareRemoteResourcesEnvCheck]
       : []),
     ...(shouldRequireRuntimeE2eEvidenceEnvCheck(readinessEnv)
       ? [runtimeE2eEvidenceEnvCheck]

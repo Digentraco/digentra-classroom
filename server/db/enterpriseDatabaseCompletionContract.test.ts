@@ -74,7 +74,7 @@ describe("enterprise database completion contract", () => {
       writeFileSync(
         envFile,
         [
-          "DATABASE_URL=postgres://file-user:file-pass@localhost:5432/filedb",
+          "DATABASE_URL=postgres://localhost:5432/filedb",
           "ENTERPRISE_STATE_BACKEND=file",
           "PATH=/tmp/evil-path",
           "npm_config_registry=https://evil.example.test"
@@ -93,7 +93,7 @@ describe("enterprise database completion contract", () => {
         }
       );
 
-      expect(env.DATABASE_URL).toBe("postgres://file-user:file-pass@localhost:5432/filedb");
+      expect(env.DATABASE_URL).toBe("postgres://localhost:5432/filedb");
       expect(env.ENTERPRISE_STATE_BACKEND).toBe("postgres");
       expect(env.CI).toBe("true");
       expect(env.PATH).toBe("/usr/bin");

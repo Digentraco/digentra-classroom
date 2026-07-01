@@ -124,6 +124,8 @@ const docRequiredTokens = [
   "npm run verify:cloudflare-deployment",
   "npm run verify:cloudflare-api-worker",
   "npm run verify:cloudflare-hyperdrive-live",
+  "npm run verify:cloudflare-remote-resources",
+  "npm run verify:cloudflare-remote-resources:env",
   "npm run deploy:cloudflare-api:dry-run",
   "npm run verify:cloudflare-protected-deployment",
   "npm run verify:cloudflare-live-edge-evidence",
@@ -436,6 +438,14 @@ const packageRequiredScripts = new Map([
   [
     "verify:cloudflare-live-edge-evidence:env",
     "node scripts/verify/cloudflare-live-edge-evidence-contract.mjs --current-env"
+  ],
+  [
+    "verify:cloudflare-remote-resources",
+    "node scripts/verify/cloudflare-remote-resources-contract.mjs"
+  ],
+  [
+    "verify:cloudflare-remote-resources:env",
+    "node scripts/verify/cloudflare-remote-resources-contract.mjs --current-env"
   ],
   [
     "verify:enterprise-access-control-ui",
@@ -1617,6 +1627,21 @@ async function main() {
         readiness.includes("verify:cloudflare-live-edge-evidence:env") &&
         readiness.includes("cloudflare-live-edge-evidence") &&
         readiness.includes("cloudflare-live-edge-evidence-env")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-cloudflare-remote-resources",
+    "Production readiness gate runs static and current-env Cloudflare remote resource inventory contracts",
+    Boolean(
+      readiness?.includes("verify:cloudflare-remote-resources") &&
+        readiness.includes("verify:cloudflare-remote-resources:env") &&
+        readiness.includes("cloudflare-remote-resources") &&
+        readiness.includes("cloudflare-remote-resources-env")
     ),
     {
       path: readinessPath

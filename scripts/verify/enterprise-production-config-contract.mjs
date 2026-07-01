@@ -209,6 +209,7 @@ const requiredDocumentedKeys = [
   "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS",
   "REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE",
   "REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE",
+  "REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE",
   "REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH",
   "REQUIRE_ENTERPRISE_SESSION",
   "REQUIRE_ENTERPRISE_SSO_JWT",
@@ -330,6 +331,7 @@ const productionRequiredKeys = [
   "REQUIRE_CLOUDFLARE_WAF_RATE_LIMITS",
   "REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE",
   "REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE",
+  "REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE",
   "REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH",
   "REQUIRE_ENTERPRISE_SESSION",
   "REQUIRE_ENTERPRISE_SSO_JWT",
@@ -807,6 +809,15 @@ function validateLocalExample(results, env) {
       ]
     }
   );
+  pushResult(
+    results,
+    "local-example-cloudflare-remote-resource-evidence-disabled",
+    "Local example does not require Cloudflare remote resource inventory evidence",
+    env.REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE === "false",
+    {
+      key: "REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE"
+    }
+  );
 }
 
 function validateNoPublicSecrets(results, env, sourceName) {
@@ -898,6 +909,15 @@ function validateProductionPolicy(results, env, options) {
       isWorkJsonPath(env.CLOUDFLARE_LIVE_EDGE_EVIDENCE_PATH ?? ""),
     {
       keys: ["REQUIRE_CLOUDFLARE_LIVE_EDGE_EVIDENCE", "CLOUDFLARE_LIVE_EDGE_EVIDENCE_PATH"]
+    }
+  );
+  pushResult(
+    results,
+    `${options.sourceName}-cloudflare-remote-resource-evidence-required`,
+    `${options.sourceName} requires Cloudflare remote Worker/Queue inventory evidence before production promotion`,
+    boolIsEnabled(env.REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE ?? ""),
+    {
+      key: "REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE"
     }
   );
   pushResult(
