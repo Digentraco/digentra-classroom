@@ -1,4 +1,3 @@
-import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   deleteAiMediaAsset,
@@ -34,7 +33,13 @@ import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import { listEnterpriseAiOperationsEvidenceFromPostgres } from "../enterprise/enterprisePostgresOperationalRecords";
 import { getEnterpriseSnapshot } from "../enterprise/enterpriseRepository";
 import { registerEnterpriseAiRoutes } from "./enterpriseAiRoutes";
-import type { EnterpriseRouteErrorPayload } from "./enterpriseRouteUtils";
+import type {
+  EnterpriseRouteErrorPayload,
+  EnterpriseRouteHandler,
+  EnterpriseRouteRegistrar,
+  EnterpriseRouteRequest,
+  EnterpriseRouteResponder
+} from "./enterpriseRouteUtils";
 
 const validAiWebhookSignature = `sha256=${"a".repeat(64)}`;
 
@@ -130,18 +135,19 @@ vi.mock("../enterprise/enterprisePostgresOperationalRecords", () => ({
   listEnterpriseAiOperationsEvidenceFromPostgres: vi.fn()
 }));
 
-type RouteHandler = (request: Request, response: Response) => Promise<void>;
+type RouteHandler = EnterpriseRouteHandler;
 
 function createRegisteredPostHandler(routePath: string): RouteHandler {
   const handlers = new Map<string, RouteHandler>();
   const app = {
     delete: vi.fn(),
     get: vi.fn(),
+    patch: vi.fn(),
     post: vi.fn((path: string, routeHandler: RouteHandler) => {
       handlers.set(path, routeHandler);
     }),
     put: vi.fn()
-  } as unknown as Express;
+  } as unknown as EnterpriseRouteRegistrar;
 
   registerEnterpriseAiRoutes(app);
 
@@ -161,9 +167,10 @@ function createRegisteredGetHandler(routePath: string): RouteHandler {
     get: vi.fn((path: string, routeHandler: RouteHandler) => {
       handlers.set(path, routeHandler);
     }),
+    patch: vi.fn(),
     post: vi.fn(),
     put: vi.fn()
-  } as unknown as Express;
+  } as unknown as EnterpriseRouteRegistrar;
 
   registerEnterpriseAiRoutes(app);
 
@@ -181,11 +188,12 @@ function createRegisteredPutHandler(routePath: string): RouteHandler {
   const app = {
     delete: vi.fn(),
     get: vi.fn(),
+    patch: vi.fn(),
     post: vi.fn(),
     put: vi.fn((path: string, routeHandler: RouteHandler) => {
       handlers.set(path, routeHandler);
     })
-  } as unknown as Express;
+  } as unknown as EnterpriseRouteRegistrar;
 
   registerEnterpriseAiRoutes(app);
 
@@ -201,9 +209,9 @@ function createRegisteredPutHandler(routePath: string): RouteHandler {
 function createMockRequest(input: {
   body?: unknown;
   headers?: Record<string, string | undefined>;
-  params?: Record<string, string>;
+  params?: EnterpriseRouteRequest["params"];
   query?: Record<string, unknown>;
-}) {
+}): EnterpriseRouteRequest {
   const headers = new Map(
     Object.entries(input.headers ?? {}).map(([key, value]) => [key.toLowerCase(), value])
   );
@@ -215,11 +223,11 @@ function createMockRequest(input: {
     },
     params: input.params ?? {},
     query: input.query ?? {}
-  } as unknown as Request;
+  } as unknown as EnterpriseRouteRequest;
 }
 
-function createMockResponse(request: Request) {
-  let response: Response;
+function createMockResponse(request: EnterpriseRouteRequest) {
+  let response: EnterpriseRouteResponder;
   const headers = new Map<string, string>();
   const json = vi.fn((_payload: unknown) => response);
   const setHeader = vi.fn((name: string, value: number | string | readonly string[]) => {
@@ -233,7 +241,7 @@ function createMockResponse(request: Request) {
     req: request,
     setHeader,
     status
-  } as unknown as Response;
+  } as unknown as EnterpriseRouteResponder;
 
   return { headers, json, response, status };
 }

@@ -5,7 +5,6 @@ import { pathToFileURL } from "node:url";
 const defaultRootDir = process.cwd();
 
 export const allowedLegacyExpressSourceFiles = [
-  "server/api/enterpriseAiRoutes.ts",
   "server/api/generate-resource.ts"
 ];
 

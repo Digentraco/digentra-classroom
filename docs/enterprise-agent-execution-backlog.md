@@ -7,6 +7,18 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 AI route Express type removal
+  - Removed the direct Express type dependency from
+    `server/api/enterpriseAiRoutes.ts` and its focused AI route harness by
+    moving them onto the shared framework-neutral route registrar, request,
+    and responder contracts.
+  - Preserved provider credential, budget, observability, operations evidence,
+    model config, AI job, media asset, outbox dispatch/retry, fal.ai webhook,
+    permission gate, idempotency replay/failure, signed webhook validation,
+    payload safety, and secret redaction behavior.
+  - `npm run verify:legacy-express-retirement` now reports 1 remaining legacy
+    Express source file, down from 2, with the maximum pinned at 1.
+
 - 2026-07-01 Learning operations route Express type removal
   - Removed the direct Express type dependency from
     `server/api/enterpriseLearningOperationsRoutes.ts` and its focused route

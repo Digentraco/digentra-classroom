@@ -1,6 +1,8 @@
-import type { Express, Request, Response } from "express";
 import { z } from "zod";
 import {
+  type EnterpriseRouteRegistrar,
+  type EnterpriseRouteRequest,
+  type EnterpriseRouteResponder,
   requiredHeader,
   requiredSignedWebhookSignatureHeader,
   requiredSignedWebhookTimestampHeader,
@@ -410,16 +412,17 @@ async function markIdempotencyFailure(input: {
 }
 
 type EnterpriseAiRouteActor = ReturnType<typeof getEnterpriseActorWithPermission>;
+type EnterpriseAiAuthIngress = Parameters<typeof getEnterpriseActorWithPermission>[1];
 
 async function runIdempotentAiMutation(input: {
   actor: EnterpriseAiRouteActor;
   buildResponseBody: () => Promise<Record<string, unknown>>;
   operationKey: string;
-  request: Request;
+  request: EnterpriseRouteRequest;
   requestBody: unknown;
   requestMethod: "DELETE" | "POST";
   requestPath: string;
-  response: Response;
+  response: EnterpriseRouteResponder;
   responseStatus: number;
 }): Promise<void> {
   let idempotencyRecordId: string | undefined;
@@ -470,11 +473,11 @@ async function runIdempotentAiMutation(input: {
   }
 }
 
-export function registerEnterpriseAiRoutes(app: Express) {
-  app.get("/api/enterprise/ai/provider-credentials", async (request: Request, response: Response) => {
+export function registerEnterpriseAiRoutes(app: EnterpriseRouteRegistrar) {
+  app.get("/api/enterprise/ai/provider-credentials", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
 
       response.json({
         success: true,
@@ -489,7 +492,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.put("/api/enterprise/ai/provider-credentials", async (request: Request, response: Response) => {
+  app.put("/api/enterprise/ai/provider-credentials", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiProviderCredentialSchema.safeParse(request.body ?? {});
 
     if (!parsed.success) {
@@ -499,7 +502,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
 
       response.json({
         success: true,
@@ -515,10 +518,10 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.get("/api/enterprise/ai/budget", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/ai/budget", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
 
       response.json({
         success: true,
@@ -531,7 +534,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.get("/api/enterprise/ai/provider-observability", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/ai/provider-observability", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiProviderObservabilityQuerySchema.safeParse(request.query ?? {});
 
     if (!parsed.success) {
@@ -541,7 +544,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
 
       response.json({
         success: true,
@@ -555,10 +558,10 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.get("/api/enterprise/ai/evaluation-regressions", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/ai/evaluation-regressions", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
 
       response.json({
         success: true,
@@ -572,7 +575,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.get("/api/enterprise/ai/operations-evidence", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/ai/operations-evidence", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiOperationsEvidenceQuerySchema.safeParse(request.query ?? {});
 
     if (!parsed.success) {
@@ -582,7 +585,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
       const evidence = await listEnterpriseAiOperationsEvidenceFromPostgres({
         category: parsed.data.category,
         limit: parsed.data.limit,
@@ -610,7 +613,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.get("/api/enterprise/ai/policy-decisions", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/ai/policy-decisions", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiBoundedListQuerySchema.safeParse(request.query ?? {});
 
     if (!parsed.success) {
@@ -620,7 +623,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
       const limit = parsed.data.limit ?? 50;
 
       response.json({
@@ -634,7 +637,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.get("/api/enterprise/ai/model-configs", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/ai/model-configs", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiModelConfigsQuerySchema.safeParse(request.query ?? {});
 
     if (!parsed.success) {
@@ -644,7 +647,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "enterprise.read");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "enterprise.read");
 
       response.json({
         success: true,
@@ -659,7 +662,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.put("/api/enterprise/ai/model-configs", async (request: Request, response: Response) => {
+  app.put("/api/enterprise/ai/model-configs", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiModelConfigSchema.safeParse(request.body ?? {});
 
     if (!parsed.success) {
@@ -669,7 +672,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
 
       response.json({
         success: true,
@@ -683,7 +686,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.post("/api/enterprise/ai/model-configs/:id/rollback", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/ai/model-configs/:id/rollback", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiModelPolicyRollbackSchema.safeParse(request.body ?? {});
 
     if (!parsed.success) {
@@ -693,7 +696,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
 
       response.json({
         success: true,
@@ -709,7 +712,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.get("/api/enterprise/ai/jobs", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/ai/jobs", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiBoundedListQuerySchema.safeParse(request.query ?? {});
 
     if (!parsed.success) {
@@ -719,7 +722,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "resource.generate");
 
       response.json({
         success: true,
@@ -733,10 +736,10 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.get("/api/enterprise/ai/jobs/:id", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/ai/jobs/:id", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "resource.generate");
 
       response.json({
         success: true,
@@ -747,7 +750,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.get("/api/enterprise/ai/media-assets", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/ai/media-assets", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiBoundedListQuerySchema.safeParse(request.query ?? {});
 
     if (!parsed.success) {
@@ -757,7 +760,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "resource.generate");
 
       response.json({
         success: true,
@@ -771,7 +774,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.get("/api/enterprise/ai/media-assets/:id/access", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/ai/media-assets/:id/access", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiMediaAssetAccessQuerySchema.safeParse(request.query ?? {});
 
     if (!parsed.success) {
@@ -781,7 +784,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "resource.generate");
       const mediaAsset = await getAiMediaAsset({
         mediaAssetId: routeParam(request.params.id),
         tenantExternalKey: actor.tenantId
@@ -806,7 +809,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.post("/api/enterprise/ai/media-assets/:id/quarantine", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/ai/media-assets/:id/quarantine", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiMediaAssetLifecycleSchema.safeParse(request.body ?? {});
 
     if (!parsed.success) {
@@ -816,7 +819,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
       const mediaAssetId = routeParam(request.params.id);
 
       await runIdempotentAiMutation({
@@ -846,7 +849,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.delete("/api/enterprise/ai/media-assets/:id", async (request: Request, response: Response) => {
+  app.delete("/api/enterprise/ai/media-assets/:id", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiMediaAssetLifecycleSchema.safeParse(request.body ?? {});
 
     if (!parsed.success) {
@@ -856,7 +859,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
       const mediaAssetId = routeParam(request.params.id);
 
       await runIdempotentAiMutation({
@@ -886,7 +889,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.get("/api/enterprise/ai/outbox-events", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/ai/outbox-events", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiOutboxEventsQuerySchema.safeParse(request.query ?? {});
 
     if (!parsed.success) {
@@ -896,7 +899,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
 
       response.json({
         success: true,
@@ -911,7 +914,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.post("/api/enterprise/ai/outbox-events/dispatch", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/ai/outbox-events/dispatch", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiOutboxDispatchSchema.safeParse(request.body ?? {});
 
     if (!parsed.success) {
@@ -921,7 +924,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
 
       if (!hasConfiguredAiOutboxWebhookDestination()) {
         throw new EnterpriseRepositoryError(
@@ -954,7 +957,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.post("/api/enterprise/ai/outbox-events/:id/retry", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/ai/outbox-events/:id/retry", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsedBody = emptyAiRouteBodySchema.safeParse(routeBodyObject(request.body));
 
     if (!parsedBody.success) {
@@ -964,7 +967,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "security.manage");
       const outboxEventId = routeParam(request.params.id);
 
       await runIdempotentAiMutation({
@@ -991,7 +994,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.post("/api/enterprise/ai/jobs", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/ai/jobs", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiJobInputSchema.safeParse(request.body ?? {});
 
     if (!parsed.success) {
@@ -1004,7 +1007,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, "resource.generate");
       idempotencyTenantExternalKey = actor.tenantId;
       const idempotencyKey = idempotencyKeyFromRequest(request);
       const requestHash = enterpriseIdempotencyRequestHash({
@@ -1056,7 +1059,7 @@ export function registerEnterpriseAiRoutes(app: Express) {
     }
   });
 
-  app.post("/api/enterprise/ai/webhooks/fal", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/ai/webhooks/fal", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = aiWebhookPayloadSchema.safeParse(request.body ?? {});
 
     if (!parsed.success) {

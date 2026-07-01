@@ -33,6 +33,20 @@ context compaction.
 ## Latest Material Update
 
 - 2026-07-01: Removed the direct Express type dependency from the enterprise
+  AI route module and its focused route harness. `server/api/enterpriseAiRoutes.ts`
+  now uses the shared framework-neutral route registrar, request, and
+  responder contracts while preserving provider credential, budget,
+  observability, operations evidence, model config, AI job, media asset,
+  outbox dispatch/retry, fal.ai webhook, permission gate, idempotency
+  replay/failure, signed webhook validation, payload safety, and secret
+  redaction behavior. The legacy Express retirement verifier now reports 1
+  remaining legacy source file with the maximum pinned at 1, so the allow-list
+  cannot expand back to the prior 2-file state. Focused AI route tests,
+  typecheck, route-auth coverage, route side-effect policy, route validation
+  matrix, route matrix, Cloudflare API Worker contract, lint, and
+  legacy-retirement verification passed.
+
+- 2026-07-01: Removed the direct Express type dependency from the enterprise
   learning-operations route module and its focused route harness.
   `server/api/enterpriseLearningOperationsRoutes.ts` now uses the shared
   framework-neutral route registrar, request, and responder contracts while
