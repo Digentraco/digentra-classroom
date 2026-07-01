@@ -17,6 +17,7 @@ const staticContracts = [
     name: "auth-key-custody-package-scripts",
     title: "Auth key custody commands are exposed",
     tokens: [
+      "\"db:auth-key-custody-evidence:template\": \"node scripts/db/write-auth-key-custody-evidence-template.mjs\"",
       "\"db:auth-key-custody-evidence:write\": \"node scripts/db/write-auth-key-custody-evidence-from-env.mjs\"",
       "\"verify:enterprise-auth-key-custody\": \"node scripts/verify/enterprise-auth-key-custody-contract.mjs\"",
       "\"verify:enterprise-auth-key-custody:env\": \"node scripts/verify/enterprise-auth-key-custody-contract.mjs --current-env\""
@@ -47,6 +48,18 @@ const staticContracts = [
     ]
   },
   {
+    file: "scripts/db/write-auth-key-custody-evidence-template.mjs",
+    name: "auth-key-custody-template-writer",
+    title: "Auth key custody evidence template writer is secret-free and non-authoritative",
+    tokens: [
+      "DEFAULT_AUTH_KEY_CUSTODY_EVIDENCE_TEMPLATE_PATH",
+      "buildAuthKeyCustodyEvidenceTemplate",
+      "ENTERPRISE_AUTH_KEY_CUSTODY_EVIDENCE_TEMPLATE_PATH",
+      "templateOnly: true",
+      "jwt.[redacted]"
+    ]
+  },
+  {
     file: "scripts/db/write-auth-key-custody-evidence-from-env.mjs",
     name: "auth-key-custody-materializer",
     title: "Auth key custody materializer avoids stdout secret leaks",
@@ -64,7 +77,9 @@ const staticContracts = [
     title: "Auth key custody validator enforces Clerk JWT, session-secret, rotation, and Worker secret boundaries",
     tokens: [
       "digentra-auth-key-custody-evidence-v1",
+      "buildAuthKeyCustodyEvidenceTemplate",
       "buildAuthKeyCustodyEvidenceGate",
+      "auth-key-custody-template-cannot-satisfy-release-gate",
       "invalid-clerk-jwt-template",
       "clerk-production-instance-not-configured",
       "forbidden-worker-secret-ref",

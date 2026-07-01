@@ -7,6 +7,17 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Auth key custody evidence operator template
+  - Added `db:auth-key-custody-evidence:template` to generate
+    `work/enterprise-auth-key-custody-evidence.template.json` for the protected
+    Clerk/session secret custody manifest.
+  - The template includes all required Clerk, session authority, custodian,
+    approval, secret ref, and Worker secret policy fields while using only
+    placeholder SHA-256 digests and safe replacement text.
+  - The semantic gate rejects `templateOnly: true`, so this is an operator aid
+    and cannot satisfy production auth cutover until replaced by real protected
+    evidence.
+
 - 2026-07-01 Cloudflare external approval evidence template
   - Added `cloudflare:approval-evidence:template` to generate
     `work/cloudflare-production-approval-evidence.template.json` for the

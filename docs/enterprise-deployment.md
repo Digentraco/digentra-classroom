@@ -600,6 +600,9 @@ Production deployments must satisfy `.env.production.example`:
   signing, session token secret custody, Worker secret allowlist, rotation
   cadence, MFA-reviewed custodians, and reviewer approvals without storing raw
   secret values, raw tokens, full keys, or credential-bearing URLs.
+  `npm run db:auth-key-custody-evidence:template` can generate a secret-free
+  operator template for this manifest, but `templateOnly: true` is rejected by
+  the release gate and must never be promoted as production evidence.
 - `REQUIRE_ENTERPRISE_SSO_JWT=true`
 - `REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM=true`
 - `ENTERPRISE_SSO_JWT_ISSUER` is the HTTPS issuer for the connected IdP

@@ -107,6 +107,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-database-provider-recovery-evidence",
   "npm run verify:enterprise-backup-key-custody",
   "npm run verify:enterprise-backup-key-custody:env",
+  "npm run db:auth-key-custody-evidence:template",
   "npm run verify:enterprise-auth-key-custody",
   "npm run verify:enterprise-auth-key-custody:env",
   "npm run verify:enterprise-kms-keyring",
@@ -611,6 +612,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-backup-key-custody:env",
     "node scripts/verify/enterprise-backup-key-custody-contract.mjs --current-env"
+  ],
+  [
+    "db:auth-key-custody-evidence:template",
+    "node scripts/db/write-auth-key-custody-evidence-template.mjs"
   ],
   [
     "verify:enterprise-auth-key-custody",

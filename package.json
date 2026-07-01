@@ -34,6 +34,7 @@
     "db:credential-isolation-live-evidence": "tsx scripts/db/buildDatabaseCredentialIsolationEvidence.ts",
     "db:provider-recovery-evidence:write": "node scripts/db/write-provider-recovery-evidence-from-env.mjs",
     "db:backup-key-custody-evidence:write": "node scripts/db/write-backup-key-custody-evidence-from-env.mjs",
+    "db:auth-key-custody-evidence:template": "node scripts/db/write-auth-key-custody-evidence-template.mjs",
     "db:auth-key-custody-evidence:write": "node scripts/db/write-auth-key-custody-evidence-from-env.mjs",
     "db:kms-keyring-live-evidence:template": "node scripts/db/write-kms-keyring-live-evidence-template.mjs",
     "db:kms-keyring-live-evidence:write": "node scripts/db/write-kms-keyring-live-evidence-from-env.mjs",

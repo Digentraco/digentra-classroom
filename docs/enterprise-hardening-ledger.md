@@ -16154,6 +16154,17 @@ context compaction.
   printed, set, or modified in this local gate slice; live closure still
   requires a real protected evidence manifest and production workflow run.
 
+- 2026-07-01: Added a non-authoritative auth key custody operator template.
+  `db:auth-key-custody-evidence:template` writes
+  `work/enterprise-auth-key-custody-evidence.template.json` with all required
+  Clerk, session authority, custodian, approval, secret ref, and Worker secret
+  policy fields but only placeholder SHA-256 digests and safe replacement text.
+  `buildAuthKeyCustodyEvidenceGate` rejects `templateOnly: true` with
+  `auth-key-custody-template-cannot-satisfy-release-gate`, so the template
+  cannot satisfy production auth cutover until replaced by real protected
+  evidence. No Clerk key, provider API key, JWT, database URL, webhook secret,
+  private key, or credential value was read, printed, set, or modified.
+
 - 2026-07-01: Added an explicit signed external approval fallback for
   Cloudflare protected production promotion. The preferred path remains native
   GitHub `cloudflare-production` environment required reviewers with

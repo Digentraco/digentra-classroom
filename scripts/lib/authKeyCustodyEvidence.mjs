@@ -4,6 +4,8 @@ export const AUTH_KEY_CUSTODY_EVIDENCE_SCHEMA =
   "digentra-auth-key-custody-evidence-v1";
 export const DEFAULT_AUTH_KEY_CUSTODY_EVIDENCE_PATH =
   "work/enterprise-auth-key-custody-evidence.json";
+export const DEFAULT_AUTH_KEY_CUSTODY_EVIDENCE_TEMPLATE_PATH =
+  "work/enterprise-auth-key-custody-evidence.template.json";
 
 const allowedCustodyProviders = new Set([
   "aws_secrets_manager",
@@ -95,6 +97,14 @@ function parseTimestamp(value) {
   };
 }
 
+function addDays(timestampMs, days) {
+  return new Date(timestampMs + days * 24 * 60 * 60 * 1000).toISOString();
+}
+
+function addMinutes(timestampMs, minutes) {
+  return new Date(timestampMs + minutes * 60 * 1000).toISOString();
+}
+
 function minutesBetween(later, earlier) {
   return (later.timestampMs - earlier.timestampMs) / 60000;
 }
@@ -175,6 +185,118 @@ export function resolveAuthKeyCustodyEvidencePath(evidencePath, options = {}) {
   return {
     path: absolutePath,
     relativePath
+  };
+}
+
+export function buildAuthKeyCustodyEvidenceTemplate(options = {}) {
+  const generatedAt = parseTimestamp(options.generatedAt ?? new Date().toISOString());
+  const generatedAtIso = generatedAt?.iso ?? new Date().toISOString();
+  const generatedAtMs = generatedAt?.timestampMs ?? Date.parse(generatedAtIso);
+  const placeholderSha256 = `sha256:${"0".repeat(64)}`;
+
+  return {
+    approvals: [
+      {
+        approvedAt: generatedAtIso,
+        reviewerSha256: placeholderSha256,
+        role: "identity-owner",
+        ticket: "REPLACE_WITH_CHANGE_TICKET"
+      },
+      {
+        approvedAt: generatedAtIso,
+        reviewerSha256: placeholderSha256,
+        role: "security-owner",
+        ticket: "REPLACE_WITH_CHANGE_TICKET"
+      }
+    ],
+    capturedAt: generatedAtIso,
+    clerk: {
+      applicationIdSha256: placeholderSha256,
+      instanceIdSha256: placeholderSha256,
+      issuer: "https://replace-with-clerk-issuer.example.com",
+      jwksUrl: "https://replace-with-clerk-issuer.example.com/.well-known/jwks.json",
+      jwtAudience: "digentra-classroom-api",
+      jwtTemplateName: "digentra-classroom-api",
+      productionInstanceConfigured: true,
+      publishableKeyPrefix: "pk_live",
+      webhookSigningEnabled: true
+    },
+    custodians: [
+      {
+        identitySha256: placeholderSha256,
+        mfaRequired: true,
+        reviewedAt: generatedAtIso,
+        role: "identity-owner"
+      },
+      {
+        identitySha256: placeholderSha256,
+        mfaRequired: true,
+        reviewedAt: generatedAtIso,
+        role: "platform-owner"
+      },
+      {
+        identitySha256: placeholderSha256,
+        mfaRequired: true,
+        reviewedAt: generatedAtIso,
+        role: "security-owner"
+      }
+    ],
+    environment: "production",
+    expiresAt: addMinutes(generatedAtMs, 60),
+    schema: AUTH_KEY_CUSTODY_EVIDENCE_SCHEMA,
+    secretCustody: {
+      emergencyRotationRunbookSha256: placeholderSha256,
+      lastRotationDrillAt: addDays(generatedAtMs, -7),
+      provider: "cloudflare_secrets_store",
+      region: "global",
+      rotationCadenceDays: 90
+    },
+    secretRefs: [...requiredSecretRefs].map((name) => ({
+      custodyRefSha256: placeholderSha256,
+      lastRotatedAt: addDays(generatedAtMs, -7),
+      name,
+      nextRotationDueAt: addDays(generatedAtMs, 60),
+      rotationEnabled: true,
+      scope: name === "ENTERPRISE_METRICS_ACCESS_TOKEN" ? "worker-secret" : "server-only"
+    })),
+    sessionAuthority: {
+      exactIssuedTokenHashStored: true,
+      nativeSecureStoreProof: true,
+      postgresSessionAuthority: true,
+      sessionAudience: "digentra-classroom-api",
+      sessionTokenSecretMinBytes: 64,
+      webCookieHostOnly: true
+    },
+    source: {
+      capturedBy: "REPLACE_WITH_PROTECTED_WORKFLOW_ACTOR",
+      changeTicket: "REPLACE_WITH_CHANGE_TICKET",
+      evidenceArtifacts: [
+        {
+          label: "clerk-production-custody-export",
+          path: "work/auth-key-custody/clerk-production-custody.json",
+          sha256: placeholderSha256
+        },
+        {
+          label: "secret-custody-inventory",
+          path: "work/auth-key-custody/secret-custody-inventory.json",
+          sha256: placeholderSha256
+        }
+      ],
+      kind: "secret-manager-export"
+    },
+    templateInstructions: [
+      "Populate this file from the protected production environment only.",
+      "Replace placeholder SHA-256 digests with digests of redacted source reports under work/.",
+      "Do not include raw Clerk keys, provider API keys, JWTs, database URLs, tokens, webhook secrets, private keys, or credential values."
+    ],
+    templateOnly: true,
+    workerSecretPolicy: {
+      allowedWorkerSecrets: ["ENTERPRISE_METRICS_ACCESS_TOKEN"],
+      clerkServerSecretsForbidden: true,
+      providerApiSecretsForbidden: true,
+      rawDatabaseSecretsForbidden: true,
+      sessionTokenSecretForbidden: true
+    }
   };
 }
 
@@ -637,6 +759,10 @@ export function buildAuthKeyCustodyEvidenceGate(evidence, options = {}) {
 
   if (evidence.schema !== AUTH_KEY_CUSTODY_EVIDENCE_SCHEMA) {
     issues.push("invalid-schema");
+  }
+
+  if (evidence.templateOnly === true) {
+    issues.push("auth-key-custody-template-cannot-satisfy-release-gate");
   }
 
   if (evidence.environment !== "production") {

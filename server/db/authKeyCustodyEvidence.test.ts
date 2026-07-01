@@ -2,6 +2,7 @@ import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   AUTH_KEY_CUSTODY_EVIDENCE_SCHEMA,
+  buildAuthKeyCustodyEvidenceTemplate,
   buildAuthKeyCustodyEvidenceGate,
   DEFAULT_AUTH_KEY_CUSTODY_EVIDENCE_PATH,
   resolveAuthKeyCustodyEvidencePath
@@ -154,6 +155,25 @@ describe("auth key custody evidence path guard", () => {
 });
 
 describe("auth key custody evidence guard", () => {
+  it("builds a secret-free operator template that cannot satisfy the release gate", () => {
+    const template = buildAuthKeyCustodyEvidenceTemplate({
+      generatedAt: "2026-06-29T10:50:00.000Z"
+    });
+    const gate = buildAuthKeyCustodyEvidenceGate(template, {
+      now: "2026-06-29T11:00:00.000Z"
+    });
+
+    expect(template).toMatchObject({
+      schema: AUTH_KEY_CUSTODY_EVIDENCE_SCHEMA,
+      templateOnly: true
+    });
+    expect(gate).toMatchObject({
+      status: "invalid"
+    });
+    expect(gate.issues).toContain("auth-key-custody-template-cannot-satisfy-release-gate");
+    expect(gate.issues.some((issue) => issue.startsWith("secret-like-"))).toBe(false);
+  });
+
   it("accepts fresh Clerk JWT, session-secret, Worker secret, and rotation custody evidence", () => {
     expect(
       buildAuthKeyCustodyEvidenceGate(authKeyCustodyFixture(), {
