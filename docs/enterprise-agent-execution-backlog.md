@@ -7,7 +7,7 @@ status and commit the change.
 
 Recent completed slice:
 
-- 2026-07-01 AI media/outbox route idempotency hardening
+- 2026-07-01 AI media/outbox route idempotency hardening (`5d5dfe6`)
   - Added a shared `runIdempotentAiMutation` helper for AI route side-effect
     actions. AI media quarantine/delete and manual AI outbox retry/dispatch now
     require `Idempotency-Key`, bind route object ids into the request hash,

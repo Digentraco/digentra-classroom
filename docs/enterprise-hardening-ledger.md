@@ -32,10 +32,10 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-01: AI media lifecycle and manual AI outbox side-effect routes now
-  use a shared `runIdempotentAiMutation` helper. Media quarantine/delete and
-  outbox retry/dispatch require `Idempotency-Key`, include route object ids in
-  the request hash, replay completed responses with
+- 2026-07-01: Commit `5d5dfe6` moved AI media lifecycle and manual AI outbox
+  side-effect routes onto a shared `runIdempotentAiMutation` helper. Media
+  quarantine/delete and outbox retry/dispatch require `Idempotency-Key`, include
+  route object ids in the request hash, replay completed responses with
   `x-digentra-idempotency-replayed`, and mark PostgreSQL idempotency records
   completed or failed. The route side-effect policy now records those four
   routes as implemented and reduces protected-release blockers from 18 to 14.
