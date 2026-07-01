@@ -870,9 +870,20 @@ function isTransientDevServerError(message) {
 }
 
 function isIgnoredDevServerConsoleMessage(message) {
+  const isProductionEvidence =
+    process.env.NODE_ENV === "production" ||
+    process.env.IS_ENTERPRISE_PRODUCTION_BUILD === "true";
+
   return (
     message.includes("net::ERR_NETWORK_IO_SUSPENDED") ||
-    message.includes("Disconnected from Metro (1006)")
+    message.includes("Disconnected from Metro (1006)") ||
+    (!isProductionEvidence &&
+      message.includes("Clerk has been loaded with development keys")) ||
+    (!isProductionEvidence &&
+      message.includes("clerk.accounts.dev") &&
+      message.includes("blocked by CORS policy")) ||
+    (!isProductionEvidence &&
+      message.includes("Failed to load resource: net::ERR_FAILED"))
   );
 }
 

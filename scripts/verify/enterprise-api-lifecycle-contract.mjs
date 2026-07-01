@@ -7,7 +7,7 @@ const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-api-lifecycle-report.json");
 
 export const apiLifecycleContractFiles = {
-  apiEntry: "server/api/generate-resource.ts",
+  apiEntry: "server/legacy/legacyExpressApi.ts",
   databaseCompletion: "scripts/verify/enterprise-database-completion-contract.mjs",
   deploymentDoc: "docs/enterprise-deployment.md",
   gapReport: "docs/enterprise-production-readiness-gap-report.md",

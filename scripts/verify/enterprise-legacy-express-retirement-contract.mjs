@@ -4,9 +4,7 @@ import { pathToFileURL } from "node:url";
 
 const defaultRootDir = process.cwd();
 
-export const allowedLegacyExpressSourceFiles = [
-  "server/api/generate-resource.ts"
-];
+export const allowedLegacyExpressSourceFiles = [];
 
 export const legacyExpressRetirementThresholds = {
   maxLegacyExpressSourceFiles: allowedLegacyExpressSourceFiles.length
@@ -100,7 +98,8 @@ export async function evaluateLegacyExpressRetirementContract(options = {}) {
   const [
     packageJsonText,
     workflow,
-    serverEntry,
+    legacyEntry,
+    apiShim,
     retiredHelper,
     routeMatrixSmoke,
     gapReport,
@@ -108,6 +107,7 @@ export async function evaluateLegacyExpressRetirementContract(options = {}) {
   ] = await Promise.all([
     readOptional(rootDir, "package.json"),
     readOptional(rootDir, ".github/workflows/enterprise-readiness.yml"),
+    readOptional(rootDir, "server/legacy/legacyExpressApi.ts"),
     readOptional(rootDir, "server/api/generate-resource.ts"),
     readOptional(rootDir, "scripts/dev/legacy-express-production-retired.mjs"),
     readOptional(rootDir, "scripts/smoke/enterprise-route-matrix-http-smoke.mjs"),
@@ -161,11 +161,16 @@ export async function evaluateLegacyExpressRetirementContract(options = {}) {
     "unknown legacy Express production artifact command",
     "process.exit(1)"
   ]);
-  const serverEntryMissing = missingTokens(serverEntry, [
+  const legacyEntryMissing = missingTokens(legacyEntry, [
     "assertLegacyExpressApiProductionStartAllowed",
     "legacyExpressApiProductionSignals",
     "Legacy Express API production start is retired; deploy the Cloudflare API Worker instead.",
     "registerGracefulShutdown(server)"
+  ]);
+  const apiShimMissing = missingTokens(apiShim, [
+    "../legacy/legacyExpressApi",
+    "buildApiReadinessResponse",
+    "authorizeMetricsRequest"
   ]);
   const routeMatrixMissing = missingTokens(routeMatrixSmoke, [
     "api.runtime === \"legacy\"",
@@ -229,8 +234,11 @@ export async function evaluateLegacyExpressRetirementContract(options = {}) {
   pushResult(results, "legacy-express-retired-helper-fails-closed", helperMissing.length === 0, {
     missing: helperMissing
   });
-  pushResult(results, "legacy-express-entrypoint-production-signals-fail-closed", serverEntryMissing.length === 0, {
-    missing: serverEntryMissing
+  pushResult(results, "legacy-express-entrypoint-production-signals-fail-closed", legacyEntryMissing.length === 0, {
+    missing: legacyEntryMissing
+  });
+  pushResult(results, "api-generate-resource-shim-points-to-legacy-harness", apiShimMissing.length === 0, {
+    missing: apiShimMissing
   });
   pushResult(results, "ci-does-not-run-legacy-express-production-artifacts", workflowForbidden.length === 0, {
     workflowForbidden

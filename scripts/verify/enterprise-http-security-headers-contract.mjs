@@ -297,7 +297,7 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const apiMiddlewarePath = path.join(rootDir, "server", "middleware", "securityHeaders.ts");
-  const apiEntryPath = path.join(rootDir, "server", "api", "generate-resource.ts");
+  const apiEntryPath = path.join(rootDir, "server", "legacy", "legacyExpressApi.ts");
   const edgeRouterPath = path.join(rootDir, "cloudflare", "edge-router.ts");
   const packagePath = path.join(rootDir, "package.json");
   const readinessPath = path.join(rootDir, "scripts", "verify", "enterprise-production-readiness.mjs");

@@ -813,7 +813,7 @@ export const sourceContracts = [
     ]
   },
   {
-    file: "server/api/generate-resource.ts",
+    file: "server/legacy/legacyExpressApi.ts",
     title: "Runtime endpoints use sanitized readiness checks",
     checks: [
       {

@@ -38,6 +38,7 @@ const apiWorkerBehaviorTestCommandPaths = [
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
+const legacyExpressApiPath = path.join(rootDir, "server", "legacy", "legacyExpressApi.ts");
 
 const forbiddenWorkerSecrets = [
   "DATABASE_URL",
@@ -439,7 +440,7 @@ async function readServerApiSources() {
     .filter((name) => name.endsWith(".ts") && !name.endsWith(".test.ts") && !name.endsWith(".d.ts"))
     .sort();
 
-  return Promise.all(
+  const apiSources = await Promise.all(
     routeFiles.map(async (name) => {
       const absolutePath = path.join(serverApiDir, name);
 
@@ -450,6 +451,14 @@ async function readServerApiSources() {
       };
     })
   );
+
+  const legacyExpressSource = {
+    absolutePath: legacyExpressApiPath,
+    relativePath: path.relative(rootDir, legacyExpressApiPath),
+    source: await fs.readFile(legacyExpressApiPath, "utf8")
+  };
+
+  return [...apiSources, legacyExpressSource];
 }
 
 function hasOnlyHttpsOrigins(value) {

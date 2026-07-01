@@ -50,12 +50,21 @@ async function createRetirementFixture() {
   );
   await writeFixtureFile(
     rootDir,
-    "server/api/generate-resource.ts",
+    "server/legacy/legacyExpressApi.ts",
     [
       "assertLegacyExpressApiProductionStartAllowed",
       "legacyExpressApiProductionSignals",
       "Legacy Express API production start is retired; deploy the Cloudflare API Worker instead.",
       "registerGracefulShutdown(server)"
+    ].join("\n")
+  );
+  await writeFixtureFile(
+    rootDir,
+    "server/api/generate-resource.ts",
+    [
+      "../legacy/legacyExpressApi",
+      "buildApiReadinessResponse",
+      "authorizeMetricsRequest"
     ].join("\n")
   );
   await writeFixtureFile(

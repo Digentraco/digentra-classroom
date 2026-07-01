@@ -202,7 +202,7 @@ export async function evaluateEnterpriseAiWorkerContract(options = {}) {
     results,
     "ai-worker-build-artifact",
     containsAll(buildScriptSource, [
-      "server/api/generate-resource.ts",
+      "server/legacy/legacyExpressApi.ts",
       "server/ai/enterpriseAiWorker.ts",
       "entryNames: \"[dir]/[name]\"",
       "outdir"

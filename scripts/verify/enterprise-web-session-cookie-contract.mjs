@@ -153,7 +153,7 @@ function checkCookieHelper(source, testSource) {
 function checkServerAuthBoundary(sources) {
   const missing = [
     ...missingFragments(sources.identityRoutes, [
-      "setEnterpriseSessionTokenCookie(response, auth);",
+      "setEnterpriseSessionTokenCookie(response as unknown as IdentitySessionCookieResponder, auth);",
       "acceptEnterpriseInvitation",
       "createEnterpriseDemoSession",
       "createEnterpriseSsoSession"

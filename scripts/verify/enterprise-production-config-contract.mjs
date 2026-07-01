@@ -15,7 +15,7 @@ const runtimeConfigTestPath = path.join(rootDir, "server", "config", "runtimeCon
 const productionRuntimePath = path.join(rootDir, "server", "config", "productionRuntime.ts");
 const loadLocalEnvPath = path.join(rootDir, "server", "config", "loadLocalEnv.ts");
 const loadLocalEnvTestPath = path.join(rootDir, "server", "config", "loadLocalEnv.test.ts");
-const apiEntrypointPath = path.join(rootDir, "server", "api", "generate-resource.ts");
+const apiEntrypointPath = path.join(rootDir, "server", "legacy", "legacyExpressApi.ts");
 const enterpriseRuntimeReadinessPath = path.join(
   rootDir,
   "server",
@@ -2155,7 +2155,7 @@ async function validateLocalDotenvLoaderGuard(results) {
       missingLoaderFragments.length === 0 &&
       missingTestFragments.length === 0,
     {
-      entrypoint: "server/api/generate-resource.ts",
+      entrypoint: "server/legacy/legacyExpressApi.ts",
       file: "server/config/loadLocalEnv.ts",
       missingEntrypointFragments,
       missingLoaderFragments,

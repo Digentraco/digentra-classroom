@@ -7,6 +7,25 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Generate-resource legacy harness relocation
+  - Moved the retired local Express API runtime out of `server/api` and into
+    `server/legacy/legacyExpressApi.ts`; `server/api/generate-resource.ts`
+    is now a framework-free compatibility shim for tests and typed imports.
+  - Preserved health, metrics authorization, readiness drain, route
+    registration, rate limiting, local dotenv loading, and production-start
+    fail-closed behavior while moving legacy dev/start scripts and the
+    local build entrypoint to the explicit legacy harness location.
+  - `npm run verify:legacy-express-retirement` now reports 0 remaining legacy
+    Express source files in `server/api`, with the maximum pinned at 0.
+  - Report export mutations now release the UI save lock after the
+    authoritative export snapshot is persisted, then refresh usage, renewal,
+    launch, trust, and audit read models in a guarded background refresh so
+    consecutive report exports do not block on secondary read-model latency.
+  - Verification: `npm run verify:enterprise-database-completion` returned
+    992/992 checks passed, file UI smoke returned 12 surfaces and 180 observed
+    endpoints, and Postgres UI smoke returned 13 surfaces and 164 observed
+    endpoints.
+
 - 2026-07-01 AI route Express type removal
   - Removed the direct Express type dependency from
     `server/api/enterpriseAiRoutes.ts` and its focused AI route harness by

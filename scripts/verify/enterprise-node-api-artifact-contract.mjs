@@ -10,7 +10,7 @@ export const retiredNodeApiArtifactFiles = {
   dockerfile: "Dockerfile.api",
   packageJson: "package.json",
   retiredHelper: "scripts/dev/legacy-express-production-retired.mjs",
-  serverEntry: "server/api/generate-resource.ts",
+  serverEntry: "server/legacy/legacyExpressApi.ts",
   workflow: ".github/workflows/enterprise-readiness.yml",
   workerConfig: "wrangler.api.jsonc"
 };
@@ -100,7 +100,7 @@ export async function evaluateRetiredNodeApiArtifactContract(options = {}) {
     " AS production",
     "NODE_ENV=production",
     "APP_ENV=production",
-    "CMD [\"node\", \"dist/server/api/generate-resource.js\"]"
+    "CMD [\"node\", \"dist/server/legacy/legacyExpressApi.js\"]"
   ]);
   const dockerfileMissing = missingTokens(sources.dockerfile, [
     "legacy Express/Node API production container is retired",

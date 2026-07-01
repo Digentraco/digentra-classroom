@@ -53,7 +53,7 @@ const sourceContracts = [
           "aiOperationsEvidenceQuerySchema",
           "listEnterpriseAiOperationsEvidenceFromPostgres",
           "buildEnterpriseAiOperationsEvidenceExport",
-          "getEnterpriseActorWithPermission(snapshot, request, \"security.manage\")"
+          "getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, \"security.manage\")"
         ]
       }
     ]

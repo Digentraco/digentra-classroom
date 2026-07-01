@@ -332,7 +332,7 @@ async function main() {
 
   const httpMetricsPath = path.join(rootDir, "server", "observability", "httpMetrics.ts");
   const testPath = path.join(rootDir, "server", "observability", "httpMetrics.test.ts");
-  const apiPath = path.join(rootDir, "server", "api", "generate-resource.ts");
+  const apiPath = path.join(rootDir, "server", "legacy", "legacyExpressApi.ts");
   const metricsTestPath = path.join(rootDir, "server", "api", "generate-resource.metrics.test.ts");
   const runtimeReadinessPath = path.join(
     rootDir,

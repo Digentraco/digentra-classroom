@@ -105,6 +105,34 @@ type EnterpriseStoreTenantActions = Pick<
   | "setMode"
 >;
 
+function refreshReportExportReadModels(set: EnterpriseStoreSet, get: EnterpriseStoreGet) {
+  void (async () => {
+    try {
+      const [
+        usageReport,
+        renewalEvidencePacket,
+        launchEvidencePacket,
+        trustEvidencePacket
+      ] = await Promise.all([
+        fetchEnterpriseUsageReport(),
+        fetchEnterpriseRenewalEvidencePacket(),
+        fetchEnterpriseLaunchEvidencePacket(),
+        fetchEnterpriseTrustEvidencePacket()
+      ]);
+
+      set({
+        usageReport,
+        renewalEvidencePacket,
+        launchEvidencePacket,
+        trustEvidencePacket
+      });
+      await get().loadAuditLog();
+    } catch (error) {
+      set({ error: errorMessage(error) });
+    }
+  })();
+}
+
 export function createEnterpriseStoreTenantActions(
   set: EnterpriseStoreSet,
   get: EnterpriseStoreGet
@@ -117,22 +145,12 @@ export function createEnterpriseStoreTenantActions(
 
       try {
         const snapshot = await createEnterpriseReportExport(input);
-        const usageReport = await fetchEnterpriseUsageReport();
-        const renewalEvidencePacket = await fetchEnterpriseRenewalEvidencePacket();
-        const launchEvidencePacket = await fetchEnterpriseLaunchEvidencePacket();
-        const trustEvidencePacket = await fetchEnterpriseTrustEvidencePacket();
         set({
           snapshot,
-          usageReport,
-          renewalEvidencePacket,
-          launchEvidencePacket,
-          trustEvidencePacket,
           mode: snapshot.user.mode,
           isSaving: false
         });
-        await get().loadAuditLog();
-        await get().loadLaunchEvidencePacket();
-        await get().loadTrustEvidencePacket();
+        refreshReportExportReadModels(set, get);
       } catch (error) {
         set({
           snapshot: previousSnapshot,

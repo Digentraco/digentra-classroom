@@ -215,7 +215,7 @@ const sourceContracts = [
           "rotateFromCredentialId",
           "rotationReason",
           "rotationDueAt",
-          "getEnterpriseActorWithPermission(snapshot, request, \"security.manage\")"
+          "getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, \"security.manage\")"
         ]
       },
       {

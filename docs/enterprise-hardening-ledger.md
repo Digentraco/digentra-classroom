@@ -32,6 +32,27 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Moved the retired local Express API runtime out of `server/api`
+  and into `server/legacy/legacyExpressApi.ts`. `server/api/generate-resource.ts`
+  is now a framework-free compatibility shim that re-exports the legacy
+  harness surface for existing focused tests and typed imports, while
+  `legacy:api:dev`, `legacy:api:once`, `legacy:api:start`, and the local
+  legacy build entrypoint point at the explicit legacy harness location.
+  Health, metrics authorization, readiness drain, route registration, rate
+  limiting, local dotenv loading, and production-start fail-closed behavior
+  remain intact. The legacy Express retirement verifier now reports 0
+  remaining Express source files under `server/api` with the maximum pinned
+  at 0. Report export mutations now release the UI save lock after the
+  authoritative export snapshot is persisted, then refresh usage, renewal,
+  launch, trust, and audit read models in a guarded background refresh so
+  consecutive report exports do not block on secondary read-model latency.
+  Verification passed: `npm run verify:enterprise-database-completion`
+  returned 992/992 checks, file UI smoke covered 12 surfaces and 180 observed
+  endpoints, Postgres UI smoke covered 13 surfaces and 164 observed endpoints,
+  plus typecheck, lint, route matrix, validation matrix, side-effect policy,
+  Cloudflare/API/production-config/security-baseline/continuity gates, build,
+  diff check, and `npm audit --audit-level=moderate`.
+
 - 2026-07-01: Removed the direct Express type dependency from the enterprise
   AI route module and its focused route harness. `server/api/enterpriseAiRoutes.ts`
   now uses the shared framework-neutral route registrar, request, and

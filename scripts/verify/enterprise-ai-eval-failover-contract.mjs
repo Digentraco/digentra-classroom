@@ -98,7 +98,7 @@ const sourceContracts = [
         tokens: [
           "\"/api/enterprise/ai/evaluation-regressions\"",
           "buildEnterpriseAiEvaluationRegressionReport",
-          "getEnterpriseActorWithPermission(snapshot, request, \"security.manage\")"
+          "getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, \"security.manage\")"
         ]
       }
     ]

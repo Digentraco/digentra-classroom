@@ -99,7 +99,7 @@ const sourceContracts = [
         tokens: [
           "\"/api/enterprise/ai/provider-observability\"",
           "aiProviderObservabilityQuerySchema",
-          "getEnterpriseActorWithPermission(snapshot, request, \"security.manage\")",
+          "getEnterpriseActorWithPermission(snapshot, request as unknown as EnterpriseAiAuthIngress, \"security.manage\")",
           "getAiProviderObservabilityReport"
         ]
       },

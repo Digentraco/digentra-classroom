@@ -11,7 +11,7 @@ const externalPackages = Object.keys({
   ...(packageJson.peerDependencies ?? {})
 });
 const entryPointRelativePaths = [
-  "server/api/generate-resource.ts",
+  "server/legacy/legacyExpressApi.ts",
   "server/ai/enterpriseAiWorker.ts"
 ];
 const outdir = path.join(rootDir, "dist");
