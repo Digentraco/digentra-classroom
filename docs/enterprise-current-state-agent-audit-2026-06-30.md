@@ -97,9 +97,13 @@ Primary blockers:
   Hono API Worker entrypoint directly without starting `legacy:api:once`,
   proving Worker health/CORS/provenance, host allowlisting, raw
   `DATABASE_URL` rejection, Hyperdrive-required readiness, and tenant-data
-  Hyperdrive cache fail-closed behavior. Remaining closure is protected
-  Cloudflare/live-edge evidence and deleting the legacy Express harness after
-  the remaining local smoke/e2e dependencies are fully Worker-native.
+  Hyperdrive cache fail-closed behavior. `npm run smoke:cloudflare-api-worker-http-harness`
+  now starts the shared enterprise API harness in Worker mode over HTTP,
+  without `legacy:api:once`, proving bridge provenance, health/readiness,
+  Worker CORS/enterprise headers, and disabled tenant-data route fail-closed
+  behavior. Remaining closure is protected Cloudflare/live-edge evidence and
+  deleting the legacy Express harness after the remaining local smoke/e2e
+  dependencies are fully Worker-native.
 - Worker app-level rate-limit and auth-negative evidence is proven for the
   snapshot read-model route, the first representative read/write route classes
   (`GET /api/enterprise/ai/operations-evidence` and
@@ -364,9 +368,10 @@ Completed in the current pass:
   `work/cloudflare-api-worker-vitest-report.json`.
 - `scripts/verify/cloudflare-deployment-contract.mjs` now runs
   `cloudflare/edge-router.test.ts` and `npm run smoke:cloudflare-edge-preview`
-  plus `npm run smoke:cloudflare-api-worker-preview` before reporting success.
-  The latest verifier run records edge-router behavior, edge-preview smoke, and
-  API Worker preview smoke checks in
+  plus `npm run smoke:cloudflare-api-worker-preview` and
+  `npm run smoke:cloudflare-api-worker-http-harness` before reporting success.
+  The latest verifier run records edge-router behavior, edge-preview smoke, API
+  Worker preview smoke, and Worker HTTP harness smoke checks in
   `work/cloudflare-deployment-behavior-report.json`.
 - `scripts/verify/enterprise-route-auth-coverage.mjs` now keeps the static
   analyzer as protected-route inventory but also runs

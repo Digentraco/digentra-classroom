@@ -44,6 +44,17 @@ const apiWorkerPreviewSmokeReportPath = path.join(
   "work",
   "cloudflare-api-worker-preview-smoke-report.json"
 );
+const apiWorkerHttpHarnessSmokePath = path.join(
+  rootDir,
+  "scripts",
+  "smoke",
+  "cloudflare-api-worker-http-harness-smoke.mjs"
+);
+const apiWorkerHttpHarnessSmokeReportPath = path.join(
+  rootDir,
+  "work",
+  "cloudflare-api-worker-http-harness-smoke-report.json"
+);
 const edgeRouterBehaviorTestCommandPath = path.join("cloudflare", "edge-router.test.ts");
 
 const forbiddenSecretKeys = [
@@ -400,7 +411,8 @@ function checkDocsAndAutomation(
     "verify:cloudflare-protected-deployment",
     "verify:enterprise",
     "smoke:cloudflare-edge-preview",
-    "smoke:cloudflare-api-worker-preview"
+    "smoke:cloudflare-api-worker-preview",
+    "smoke:cloudflare-api-worker-http-harness"
   ];
   const missingPackageScripts = requiredPackageScripts.filter(
     (scriptName) => !packageJson.scripts?.[scriptName]
@@ -408,6 +420,7 @@ function checkDocsAndAutomation(
   const requiredWorkflowFragments = [
     "npm run smoke:cloudflare-edge-preview",
     "npm run smoke:cloudflare-api-worker-preview",
+    "npm run smoke:cloudflare-api-worker-http-harness",
     "npm run verify:cloudflare-protected-deployment",
     "environment: cloudflare-production",
     "npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run --outdir work/cloudflare-worker-dry-run",
@@ -439,6 +452,8 @@ function checkDocsAndAutomation(
     "cloudflare-edge-preview-smoke",
     "smoke:cloudflare-api-worker-preview",
     "cloudflare-api-worker-preview-smoke",
+    "smoke:cloudflare-api-worker-http-harness",
+    "cloudflare-api-worker-http-harness-smoke",
     "verify:cloudflare-deployment",
     "verify:cloudflare-protected-deployment",
     "cloudflare-protected-deployment"
@@ -631,7 +646,37 @@ async function runCloudflareDeploymentBehaviorChecks() {
     apiWorkerSmokeSummary?.passed === 5 &&
     apiWorkerSmokeSummary?.failed === 0 &&
     apiWorkerSmokeSummary?.total === 5;
+  const apiWorkerHttpHarnessSmokeRun = await runChildCommand("npm", [
+    "run",
+    "smoke:cloudflare-api-worker-http-harness"
+  ]);
+  const apiWorkerHttpHarnessSmokeCliReport = parseLastJsonObject(
+    apiWorkerHttpHarnessSmokeRun.stdout
+  );
+  const apiWorkerHttpHarnessSmokeArtifact = await readJsonReport(
+    apiWorkerHttpHarnessSmokeReportPath
+  );
+  const apiWorkerHttpHarnessSmokeSummary =
+    apiWorkerHttpHarnessSmokeArtifact?.summary ?? apiWorkerHttpHarnessSmokeCliReport?.summary;
+  const apiWorkerHttpHarnessSmokeValid =
+    apiWorkerHttpHarnessSmokeRun.exitCode === 0 &&
+    apiWorkerHttpHarnessSmokeArtifact?.ok === true &&
+    apiWorkerHttpHarnessSmokeArtifact?.runtime === "cloudflare-api-worker-http-harness" &&
+    apiWorkerHttpHarnessSmokeSummary?.passed === 4 &&
+    apiWorkerHttpHarnessSmokeSummary?.failed === 0 &&
+    apiWorkerHttpHarnessSmokeSummary?.total === 4;
   const behaviorReport = {
+    apiWorkerHttpHarnessSmoke: {
+      command: apiWorkerHttpHarnessSmokeRun.command,
+      exitCode: apiWorkerHttpHarnessSmokeRun.exitCode,
+      reportPath: apiWorkerHttpHarnessSmokeReportPath,
+      runtime: apiWorkerHttpHarnessSmokeArtifact?.runtime,
+      scriptPath: apiWorkerHttpHarnessSmokePath,
+      stderr: truncateOutput(apiWorkerHttpHarnessSmokeRun.stderr),
+      stdout: truncateOutput(apiWorkerHttpHarnessSmokeRun.stdout),
+      summary: apiWorkerHttpHarnessSmokeSummary,
+      valid: apiWorkerHttpHarnessSmokeValid
+    },
     apiWorkerPreviewSmoke: {
       command: apiWorkerSmokeRun.command,
       exitCode: apiWorkerSmokeRun.exitCode,
@@ -665,7 +710,7 @@ async function runCloudflareDeploymentBehaviorChecks() {
     generatedAt: new Date().toISOString(),
     reportPath: behaviorReportPath,
     schema: "digentra-cloudflare-deployment-runtime-behavior-v1",
-    valid: edgeRouterValid && smokeValid && apiWorkerSmokeValid
+    valid: edgeRouterValid && smokeValid && apiWorkerSmokeValid && apiWorkerHttpHarnessSmokeValid
   };
 
   await fs.writeFile(behaviorReportPath, `${JSON.stringify(behaviorReport, null, 2)}\n`, "utf8");
@@ -676,6 +721,7 @@ async function runCloudflareDeploymentBehaviorChecks() {
 function checkCloudflareDeploymentBehavior(behaviorReport) {
   if (!behaviorReport?.valid) {
     return failed("cloudflare-deployment-behavior", {
+      apiWorkerHttpHarnessSmoke: behaviorReport?.apiWorkerHttpHarnessSmoke,
       apiWorkerPreviewSmoke: behaviorReport?.apiWorkerPreviewSmoke,
       edgePreviewSmoke: behaviorReport?.edgePreviewSmoke,
       edgeRouter: behaviorReport?.edgeRouter,
@@ -684,6 +730,12 @@ function checkCloudflareDeploymentBehavior(behaviorReport) {
   }
 
   return passed("cloudflare-deployment-behavior", {
+    apiWorkerHttpHarnessSmoke: {
+      command: behaviorReport.apiWorkerHttpHarnessSmoke.command,
+      reportPath: behaviorReport.apiWorkerHttpHarnessSmoke.reportPath,
+      runtime: behaviorReport.apiWorkerHttpHarnessSmoke.runtime,
+      summary: behaviorReport.apiWorkerHttpHarnessSmoke.summary
+    },
     apiWorkerPreviewSmoke: {
       command: behaviorReport.apiWorkerPreviewSmoke.command,
       reportPath: behaviorReport.apiWorkerPreviewSmoke.reportPath,

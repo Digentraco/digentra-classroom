@@ -6,6 +6,20 @@ import path from "node:path";
 export const rootDir = process.cwd();
 
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+const forbiddenWorkerEnvKeys = [
+  "DATABASE_URL",
+  "DATABASE_MIGRATION_URL",
+  "DATABASE_BACKUP_URL",
+  "DATABASE_RESTORE_URL",
+  "DATABASE_ROLE_DRILL_URL",
+  "DATABASE_BACKUP_ENCRYPTION_KEY",
+  "OPENAI_API_KEY",
+  "GEMINI_API_KEY",
+  "GOOGLE_GENERATIVE_AI_API_KEY",
+  "FAL_KEY",
+  "ENTERPRISE_SESSION_TOKEN_SECRET",
+  "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET"
+];
 
 export function assert(condition, message) {
   if (!condition) {
@@ -112,6 +126,40 @@ async function waitForHealth(port, serverProcess) {
   throw new Error(`Enterprise API did not become healthy: ${lastError?.message ?? "timeout"}`);
 }
 
+function enterpriseApiRuntime(env) {
+  const runtime = (
+    env?.ENTERPRISE_E2E_API_RUNTIME ??
+    process.env.ENTERPRISE_E2E_API_RUNTIME ??
+    "legacy"
+  ).trim().toLowerCase();
+
+  if (["worker", "cloudflare", "cloudflare-worker", "api-worker"].includes(runtime)) {
+    return "worker";
+  }
+
+  return "legacy";
+}
+
+function workerSafeProcessEnv() {
+  const sanitized = { ...process.env };
+
+  for (const key of forbiddenWorkerEnvKeys) {
+    delete sanitized[key];
+  }
+
+  return sanitized;
+}
+
+function workerSafeSpawnEnv(env) {
+  const sanitized = { ...env };
+
+  for (const key of forbiddenWorkerEnvKeys) {
+    delete sanitized[key];
+  }
+
+  return sanitized;
+}
+
 export async function startEnterpriseApi({
   env,
   label = "enterprise-smoke",
@@ -128,21 +176,31 @@ export async function startEnterpriseApi({
   const shouldInjectStateFile = requestedBackend !== "postgres";
   const resolvedStateFile =
     stateFile ?? path.join(rootDir, "work", `${label}-${Date.now()}-${port}.json`);
-  const serverProcess = spawn(npmCommand, ["run", "legacy:api:once"], {
+  const runtime = enterpriseApiRuntime(env);
+  const command = runtime === "worker"
+    ? ["run", "local:api-worker:once"]
+    : ["run", "legacy:api:once"];
+  const baseEnv = runtime === "worker" ? workerSafeProcessEnv() : process.env;
+  const spawnEnv = {
+    ...baseEnv,
+    AI_DEFAULT_VIDEO_PROVIDER: "fal",
+    DIGENTRA_LOAD_DOTENV: "false",
+    ...(runtime === "legacy"
+      ? {
+          FAL_KEY: "",
+          GEMINI_API_KEY: "",
+          GOOGLE_GENERATIVE_AI_API_KEY: "",
+          OPENAI_API_KEY: ""
+        }
+      : {}),
+    PORT: String(port),
+    ...(shouldInjectStateFile ? { ENTERPRISE_STATE_FILE: resolvedStateFile } : {}),
+    ...(env ?? {})
+  };
+  const serverProcess = spawn(npmCommand, command, {
     cwd: rootDir,
     detached: process.platform !== "win32",
-    env: {
-      ...process.env,
-      AI_DEFAULT_VIDEO_PROVIDER: "fal",
-      DIGENTRA_LOAD_DOTENV: "false",
-      FAL_KEY: "",
-      GEMINI_API_KEY: "",
-      GOOGLE_GENERATIVE_AI_API_KEY: "",
-      OPENAI_API_KEY: "",
-      PORT: String(port),
-      ...(shouldInjectStateFile ? { ENTERPRISE_STATE_FILE: resolvedStateFile } : {}),
-      ...(env ?? {})
-    },
+    env: runtime === "worker" ? workerSafeSpawnEnv(spawnEnv) : spawnEnv,
     stdio: ["ignore", "pipe", "pipe"]
   });
 
@@ -165,6 +223,7 @@ export async function startEnterpriseApi({
     baseUrl: `http://127.0.0.1:${port}`,
     output: () => output,
     port,
+    runtime,
     serverProcess,
     stateFile: resolvedStateFile
   };

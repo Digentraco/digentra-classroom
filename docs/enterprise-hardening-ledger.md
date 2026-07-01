@@ -15699,3 +15699,19 @@ context compaction.
   and deployment runbooks. Remaining closure: migrate the local smoke/e2e
   harnesses that still spawn the retired Express API onto Worker-native
   execution, then delete the legacy Express harness in one controlled slice.
+
+- 2026-07-01: Added the first Worker-native HTTP harness cutover slice. The
+  shared enterprise API smoke utility now accepts `ENTERPRISE_E2E_API_RUNTIME=worker`
+  and starts `local:api-worker:once`, which serves the Hono Cloudflare API
+  Worker through a small local HTTP bridge instead of `legacy:api:once`. Worker
+  mode sanitizes DB/provider/session secret environment variables before the
+  child process starts. `npm run smoke:cloudflare-api-worker-http-harness`
+  proves the bridge provenance, `/api/enterprise/health`, `/readyz`,
+  Worker CORS/enterprise headers, and disabled tenant-data route fail-closed
+  behavior over real HTTP. The smoke is wired into package scripts, enterprise
+  readiness CI, production readiness, Cloudflare deployment behavior
+  verification, the security baseline contract, and deployment runbooks.
+  Remaining closure: move the browser E2E scripts onto Worker runtime mode
+  surface by surface once their required tenant read/write Worker flags are
+  enabled against PostgreSQL/Hyperdrive evidence, then remove the legacy
+  Express local harness.

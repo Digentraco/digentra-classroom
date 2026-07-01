@@ -77,8 +77,16 @@ verifies `/api/enterprise/health` CORS, Worker runtime provenance, host
 allowlisting, raw `DATABASE_URL` binding rejection, Hyperdrive-required
 readiness, and the tenant-data Hyperdrive query-cache fail-closed guard.
 
+`npm run smoke:cloudflare-api-worker-http-harness` starts the local enterprise
+API harness in `ENTERPRISE_E2E_API_RUNTIME=worker` mode and serves the Hono API
+Worker through a tiny HTTP bridge instead of `legacy:api:once`. The smoke proves
+the harness emits Worker bridge provenance, health and readiness work over HTTP,
+API Worker CORS/enterprise headers are applied, and disabled tenant-data Worker
+routes fail closed.
+
 The smokes write `work/cloudflare-edge-preview-smoke-report.json` and
-`work/cloudflare-api-worker-preview-smoke-report.json`. They are wired into
+`work/cloudflare-api-worker-preview-smoke-report.json`, and
+`work/cloudflare-api-worker-http-harness-smoke-report.json`. They are wired into
 `npm run verify:enterprise`, `npm run verify:enterprise:postgres`, the
 Cloudflare deployment behavior contract, and the enterprise readiness workflow.
 
@@ -714,6 +722,7 @@ Every Cloudflare promotion must capture:
 - `npm run verify:enterprise` or `npm run verify:enterprise:postgres` output
 - `npm run smoke:cloudflare-edge-preview` output
 - `npm run smoke:cloudflare-api-worker-preview` output
+- `npm run smoke:cloudflare-api-worker-http-harness` output
 - `npm run verify:cloudflare-deployment` output
 - `npm run verify:cloudflare-api-worker` output
 - `npm run deploy:cloudflare-api:dry-run` output for the API Worker

@@ -102,6 +102,9 @@ jobs:
       - name: Run Cloudflare API Worker preview smoke
         run: npm run smoke:cloudflare-api-worker-preview
 
+      - name: Run Cloudflare API Worker HTTP harness smoke
+        run: npm run smoke:cloudflare-api-worker-http-harness
+
       - name: Run Cloudflare API Worker contract
         run: npm run verify:cloudflare-api-worker
 
