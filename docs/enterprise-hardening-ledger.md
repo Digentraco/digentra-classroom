@@ -32,8 +32,8 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-01: Removed the Express type dependency from the shared route
-  idempotency helper and the domain idempotency key parser.
+- 2026-07-01: Commit `e111733` removed the Express type dependency from the
+  shared route idempotency helper and the domain idempotency key parser.
   `server/api/enterpriseRouteIdempotency.ts` now uses framework-neutral
   request/response contracts instead of importing `Request`/`Response` from
   Express, and `server/enterprise/enterpriseApiIdempotency.ts` now accepts a

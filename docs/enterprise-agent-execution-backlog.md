@@ -7,7 +7,7 @@ status and commit the change.
 
 Recent completed slice:
 
-- 2026-07-01 idempotency helper Express type removal
+- 2026-07-01 idempotency helper Express type removal (`e111733`)
   - Removed the Express type dependency from `server/api/enterpriseRouteIdempotency.ts`
     by introducing framework-neutral request/response contracts for the shared
     idempotent mutation helper.
