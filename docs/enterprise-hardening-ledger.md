@@ -32,6 +32,26 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `d6dc172` expanded the Cloudflare API Worker browser
+  runtime evidence from a single School Console probe to 12 enterprise
+  surfaces: School, Roster, Security Settings, Assignments, Data Governance,
+  Reports, Billing, Implementation, Access Control, District Launch,
+  Compliance Policy, and Admin Command Center. Each surface now runs through
+  the Worker HTTP harness instead of `legacy:api:once`, records a screenshot,
+  proves the recovery retry action is accessible, and observes
+  `/api/enterprise/snapshot` fail closed with `503` while tenant-data Worker
+  routes remain disabled pending live Hyperdrive/session evidence. The
+  database-completion contract now runs `test:e2e:enterprise-worker-runtime`
+  and validates `work/e2e/enterprise-worker-runtime-browser-report.json` for
+  `runtime=cloudflare-api-worker-browser`, `api.runtime=worker`, 12 surfaces,
+  tenant-route fail-closed counts, clean browser console evidence, screenshots,
+  and retry controls. Verification passed: `npm run
+  test:e2e:enterprise-worker-runtime`, `npx vitest run
+  server/db/enterpriseDatabaseCompletionContract.test.ts`, `npm run
+  smoke:cloudflare-api-worker-http-harness`, `npm run
+  verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, and
+  `git diff --check`.
+
 - 2026-07-01: Moved the retired local Express API runtime out of `server/api`
   and into `server/legacy/legacyExpressApi.ts`. `server/api/generate-resource.ts`
   is now a framework-free compatibility shim that re-exports the legacy

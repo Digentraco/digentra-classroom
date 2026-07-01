@@ -47,8 +47,10 @@ PostgreSQL as the authoritative system of record.
 - `npm run test:e2e:enterprise-worker-runtime` is the first browser gate that
   starts Expo web against the Cloudflare API Worker HTTP harness instead of
   `legacy:api:once`. It must remain green before treating a frontend route as
-  Worker-compatible: the School Console has to render fail-closed recovery UI,
-  expose the retry action accessibly, and observe Worker tenant routes as `503`.
+  Worker-compatible: the covered enterprise surfaces have to render
+  fail-closed recovery UI, expose the retry action accessibly, and observe
+  Worker tenant routes as `503` until live Hyperdrive/session evidence allows
+  successful tenant-data route parity.
 - `wrangler.api.jsonc` is the API Worker deploy contract. Production uses
   Cloudflare Hyperdrive binding `HYPERDRIVE`, `nodejs_compat`, and
   `compatibility_date=2026-06-25`; Worker code reads database connectivity from
@@ -935,6 +937,12 @@ Production deployments must satisfy `.env.production.example`:
 - `npm run smoke:cloudflare-api-worker-http-harness` starts the local
   enterprise API harness in Worker mode over HTTP, without `legacy:api:once`,
   and writes `work/cloudflare-api-worker-http-harness-smoke-report.json`.
+- `npm run test:e2e:enterprise-worker-runtime` writes
+  `work/e2e/enterprise-worker-runtime-browser-report.json` plus one screenshot
+  per covered enterprise surface. `verify:enterprise-database-completion`
+  validates that artifact for Worker runtime provenance, 12-surface coverage,
+  fail-closed tenant-route evidence, clean browser console evidence, and retry
+  controls.
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,
   public runtime config, signed/PostgreSQL session auth flags, secret boundaries,
   and, when required, the machine-readable mobile store release evidence manifest.

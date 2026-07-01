@@ -87,11 +87,11 @@ that legacy migration headers (`X-Digentra-User-Id`, `X-Digentra-Role`) pass
 preflight while authorization still fails closed without a verified session.
 
 `npm run test:e2e:enterprise-worker-runtime` launches Expo web against the same
-Worker HTTP harness. It verifies the School Console renders the Worker
-fail-closed recovery state, the retry control is exposed through an accessible
-button name, `/api/enterprise/*` tenant routes are observed as `503` from the
-browser, and `/api/enterprise/health` proves Cloudflare Worker runtime plus
-allowed-origin CORS. The API Worker uses
+Worker HTTP harness. It verifies 12 enterprise surfaces render the Worker
+fail-closed recovery state, each surface exposes the retry control through an
+accessible button name, `/api/enterprise/*` tenant routes are observed as `503`
+from the browser, and `/api/enterprise/health` proves Cloudflare Worker runtime
+plus allowed-origin CORS. The API Worker uses
 `Cross-Origin-Resource-Policy: cross-origin` for JSON API responses so explicit
 credentialed CORS allowlist decisions are not blocked by browser resource
 policy during web/mobile migration.
@@ -99,10 +99,11 @@ policy during web/mobile migration.
 The smokes write `work/cloudflare-edge-preview-smoke-report.json` and
 `work/cloudflare-api-worker-preview-smoke-report.json`, and
 `work/cloudflare-api-worker-http-harness-smoke-report.json`; the browser gate
-writes `work/e2e/enterprise-worker-runtime-browser-report.json` plus a
-School Console screenshot. They are wired into `npm run verify:enterprise`,
-`npm run verify:enterprise:postgres`, the Cloudflare deployment behavior
-contract, production readiness, and the enterprise readiness workflow.
+writes `work/e2e/enterprise-worker-runtime-browser-report.json` plus one
+screenshot per covered enterprise surface. They are wired into `npm run
+verify:enterprise`, `npm run verify:enterprise:postgres`, the Cloudflare
+deployment behavior contract, database-completion artifact validation,
+production readiness, and the enterprise readiness workflow.
 
 ## Protected Rollback And Blue-Green Release
 
