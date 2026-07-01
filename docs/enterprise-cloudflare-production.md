@@ -241,6 +241,16 @@ matching route pattern, matching signed-artifact bundle digests, required source
 reports, bounded timestamps, and no secret-like keys or values. A manifest-only
 approval or unsigned JSON file is not sufficient.
 
+The signed fallback is now a pre-promotion control, not a post-deployment
+attestation. The protected workflow uploads and resolves both the API Worker and
+edge Worker candidate version ids first, then runs
+`npm run verify:cloudflare-approval-evidence:env`, and only after that gate
+passes may either `wrangler versions deploy` command run. The pre-promotion
+gate builds its candidate manifest from the resolved version ids, dry-run bundle
+digests, rollback ids, production route pattern, change ticket, git SHA, signed
+artifact evidence digest, and required source reports. If any candidate changes
+after approval, the approval is invalid and production traffic is not promoted.
+
 ## Production Host Contract
 
 Production Worker config must use Digentra Classroom production hostnames, not

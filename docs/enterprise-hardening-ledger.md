@@ -16175,3 +16175,20 @@ context compaction.
   static `verify:cloudflare-protected-deployment` passed with 3 passed and 4
   skipped; current-env verification intentionally still fails until native
   GitHub protection or real signed approval evidence is supplied.
+
+- 2026-07-01: Moved the Cloudflare signed approval fallback from protected
+  deployment evidence semantics into an explicit pre-promotion gate. The
+  protected workflow now uploads and resolves both the API Worker and edge
+  Worker candidate version ids, materializes the signed approval evidence when
+  `CLOUDFLARE_APPROVAL_MODEL=external_signed_approval`, runs
+  `npm run verify:cloudflare-approval-evidence:env`, and only then executes
+  either Worker `wrangler versions deploy` command. The new verifier builds the
+  approval candidate from resolved version ids, dry-run bundle SHA-256 digests,
+  rollback ids, route pattern, change ticket, git SHA, signed-artifact evidence
+  digest, and required source reports, then requires native GitHub protection
+  or signed external approval to validate against that candidate. Focused
+  protected-deployment coverage now proves valid candidate-bound approval,
+  candidate digest drift rejection, and late approval-gate rejection. Static
+  `verify:cloudflare-protected-deployment` passed; live closure still requires
+  real native GitHub reviewer protection or real signed approval evidence plus
+  a protected workflow run.

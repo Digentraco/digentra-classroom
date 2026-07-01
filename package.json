@@ -111,6 +111,7 @@
     "verify:enterprise-production-config:env": "node scripts/verify/enterprise-production-config-contract.mjs --current-env",
     "verify:enterprise-local-postgres-compose": "node scripts/verify/enterprise-local-postgres-compose-contract.mjs",
     "verify:cloudflare-deployment": "node scripts/verify/cloudflare-deployment-contract.mjs",
+    "verify:cloudflare-approval-evidence:env": "node scripts/verify/cloudflare-approval-evidence-contract.mjs",
     "verify:cloudflare-protected-deployment": "node scripts/verify/cloudflare-protected-deployment-contract.mjs",
     "verify:cloudflare-protected-deployment:env": "node scripts/verify/cloudflare-protected-deployment-contract.mjs --current-env",
     "verify:cloudflare-live-edge-evidence": "node scripts/verify/cloudflare-live-edge-evidence-contract.mjs",

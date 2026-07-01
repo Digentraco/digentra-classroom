@@ -49,6 +49,8 @@ const requiredWorkflowTokens = [
   "npm run verify:enterprise:production-release",
   "Materialize Cloudflare production approval evidence",
   "npm run cloudflare:approval-evidence:write",
+  "Run Cloudflare production approval gate",
+  "npm run verify:cloudflare-approval-evidence:env",
   "npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --dry-run --outdir work/cloudflare-api-worker-dry-run",
   "npx wrangler@latest versions list --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --json > work/cloudflare-api-worker-versions-before.json",
   "npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name \"$CLOUDFLARE_API_WORKER_NAME\" --tag \"$CLOUDFLARE_CHANGE_TICKET\"",
@@ -751,7 +753,7 @@ export function validateGitHubEnvironmentProtection(environment) {
   };
 }
 
-function runGitHubEnvironmentProtectionProbe(env = process.env) {
+export function runGitHubEnvironmentProtectionProbe(env = process.env) {
   const repository = env.GITHUB_REPOSITORY?.trim() || "Digentra/digentraclassroom";
   const environmentName = env.CLOUDFLARE_GITHUB_ENVIRONMENT?.trim() || "cloudflare-production";
   const command = process.platform === "win32" ? "gh.exe" : "gh";
@@ -816,10 +818,20 @@ export function validateCloudflareProtectedDeploymentWorkflow(workflow) {
   const missing = requiredWorkflowTokens.filter((token) => !workflow?.includes(token));
   const secretSyncIndex = workflow?.indexOf("Sync Cloudflare API Worker runtime secrets") ?? -1;
   const remoteResourceGateIndex = workflow?.indexOf("npm run verify:cloudflare-remote-resources:env") ?? -1;
+  const approvalGateIndex =
+    workflow?.indexOf("npm run verify:cloudflare-approval-evidence:env") ?? -1;
+  const approvalMaterializeIndex =
+    workflow?.indexOf("Materialize Cloudflare production approval evidence") ?? -1;
+  const apiWorkerResolveIndex =
+    workflow?.indexOf("node scripts/deploy/resolve-cloudflare-worker-version-id.mjs --before=work/cloudflare-api-worker-versions-before.json --after=work/cloudflare-api-worker-versions-after.json --capture=work/cloudflare-api-worker-version-capture.json --github-env-name=CLOUDFLARE_API_WORKER_VERSION_ID") ?? -1;
   const apiWorkerDeployIndex =
     workflow?.indexOf("npx wrangler@latest versions deploy \"$CLOUDFLARE_API_WORKER_VERSION_ID@100\"") ?? -1;
   const edgeWorkerUploadIndex =
     workflow?.indexOf("npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name \"$CLOUDFLARE_WORKER_NAME\" --dry-run") ?? -1;
+  const edgeWorkerResolveIndex =
+    workflow?.indexOf("Resolve uploaded Cloudflare Worker version id") ?? -1;
+  const edgeWorkerDeployIndex =
+    workflow?.indexOf("npx wrangler@latest versions deploy \"$CLOUDFLARE_WORKER_VERSION_ID@100\"") ?? -1;
   const evidenceBuildIndex =
     workflow?.indexOf("node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs") ?? -1;
 
@@ -833,9 +845,9 @@ export function validateCloudflareProtectedDeploymentWorkflow(workflow) {
   if (
     apiWorkerDeployIndex === -1 ||
     edgeWorkerUploadIndex === -1 ||
-    apiWorkerDeployIndex > edgeWorkerUploadIndex
+    apiWorkerDeployIndex > edgeWorkerDeployIndex
   ) {
-    missing.push("cloudflare_api_worker_deploy_before_edge_worker_promotion");
+    missing.push("cloudflare_api_worker_deploy_before_edge_worker_deploy");
   }
   if (
     apiWorkerDeployIndex === -1 ||
@@ -843,6 +855,31 @@ export function validateCloudflareProtectedDeploymentWorkflow(workflow) {
     apiWorkerDeployIndex > evidenceBuildIndex
   ) {
     missing.push("cloudflare_api_worker_deploy_before_protected_evidence_claim");
+  }
+  if (
+    approvalMaterializeIndex === -1 ||
+    approvalGateIndex === -1 ||
+    approvalMaterializeIndex > approvalGateIndex
+  ) {
+    missing.push("cloudflare_approval_evidence_materialized_before_gate");
+  }
+  if (
+    apiWorkerResolveIndex === -1 ||
+    edgeWorkerResolveIndex === -1 ||
+    approvalGateIndex === -1 ||
+    apiWorkerResolveIndex > approvalGateIndex ||
+    edgeWorkerResolveIndex > approvalGateIndex
+  ) {
+    missing.push("cloudflare_candidate_versions_resolved_before_approval_gate");
+  }
+  if (
+    approvalGateIndex === -1 ||
+    apiWorkerDeployIndex === -1 ||
+    edgeWorkerDeployIndex === -1 ||
+    approvalGateIndex > apiWorkerDeployIndex ||
+    approvalGateIndex > edgeWorkerDeployIndex
+  ) {
+    missing.push("cloudflare_approval_gate_before_worker_deploy");
   }
 
   return {

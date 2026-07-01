@@ -7,6 +7,26 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Cloudflare pre-promotion approval gate
+  - Added `verify:cloudflare-approval-evidence:env` as a separate protected
+    production gate that runs after both API Worker and edge Worker candidate
+    version ids are uploaded/resolved and before either `wrangler versions
+    deploy` command can run.
+  - The gate builds a candidate approval manifest from resolved API/edge Worker
+    version ids, dry-run bundle digests, rollback ids, route pattern, change
+    ticket, git SHA, signed-artifact evidence digest, and required source
+    reports, then validates either native GitHub environment protection or the
+    signed external approval fallback against that candidate.
+  - The protected workflow now materializes signed approval evidence before the
+    approval gate, runs the approval gate before API Worker deploy, and then
+    deploys API Worker before edge Worker promotion.
+  - Focused protected-deployment tests now prove valid candidate-bound approval,
+    target drift rejection, and late approval-gate rejection. Static
+    `verify:cloudflare-protected-deployment` also passes.
+  - Remaining live closure is still external: provide real native GitHub
+    required-reviewer protection or real signed approval evidence, then run the
+    protected Cloudflare workflow and collect live DNS/route/runtime evidence.
+
 - 2026-07-01 Cloudflare GitHub environment protection live gate
   - Attempted to set `required_reviewers`, `prevent_self_review=true`, and
     `can_admins_bypass=false` on the GitHub `cloudflare-production`
@@ -1392,15 +1412,17 @@ external provider decision is pending, continue with the next actionable P0:
 Order 3 protected Cloudflare production deployment proof. Remote Worker, Queue,
 Hyperdrive, and API Worker metrics-secret inventory now exist and the
 current-env remote resource gate passes 9/9. The external signed approval model
-is now encoded in `verify:cloudflare-protected-deployment:env`, but no real
-signed approval evidence has been supplied yet. The next Order 3 slice is to
-close the protected approval policy with either native GitHub required-reviewer
-environment protection or a real `digentra-cloudflare-production-approval-v1`
-JSON signed by the approved release key, then run the protected Cloudflare
-workflow, redeploy the corrected production host config through that path,
-collect the protected deployment evidence manifest, run live edge evidence
-against `api.classroom.digentra.co`, and close any live manifest violations
-without introducing raw secret material into evidence. Do not start Worker monolith
+is now encoded in `verify:cloudflare-protected-deployment:env`, and the separate
+`verify:cloudflare-approval-evidence:env` gate now enforces that approval before
+any Worker version deploy command. No real signed approval evidence has been
+supplied yet. The next Order 3 slice is to close the protected approval policy
+with either native GitHub required-reviewer environment protection or a real
+`digentra-cloudflare-production-approval-v1` JSON signed by the approved release
+key, then run the protected Cloudflare workflow, redeploy the corrected
+production host config through that path, collect the protected deployment
+evidence manifest, run live edge evidence against `api.classroom.digentra.co`,
+and close any live manifest violations without introducing raw secret material
+into evidence. Do not start Worker monolith
 splitting, UI cleanup, or P2 migration policy until release-critical database
 backup/restore and Cloudflare evidence are no longer blocking the launch path.
 If protected Cloudflare execution is not approved or the required environment
