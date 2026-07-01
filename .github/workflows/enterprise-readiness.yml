@@ -108,6 +108,12 @@ jobs:
       - name: Run Cloudflare API Worker contract
         run: npm run verify:cloudflare-api-worker
 
+      - name: Run browser E2E against Cloudflare API Worker runtime
+        run: npm run test:e2e:enterprise-worker-runtime
+
+      - name: Run enterprise API route matrix HTTP smoke
+        run: npm run smoke:enterprise-route-matrix
+
       - name: Run live PostgreSQL verifier
         env:
           CI_DB_APP_PASSWORD: digentra_app_ci

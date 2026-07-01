@@ -30,7 +30,15 @@ PostgreSQL as the authoritative system of record.
   Express app in an edge adapter as the migration strategy; move endpoints into
   Worker-native Hono handlers, keep Express only for legacy/local regression
   tests while extracting domain modules, and delete it after parity and live
-  evidence are complete.
+  evidence are complete. While that harness exists, `npm run
+  smoke:enterprise-route-matrix` must stay green; it exercises the generated
+  141-route Express contract over HTTP in anonymous and spoofed-header/no-session
+  scenarios so the local legacy surface cannot silently reopen.
+- `npm run test:e2e:enterprise-worker-runtime` is the first browser gate that
+  starts Expo web against the Cloudflare API Worker HTTP harness instead of
+  `legacy:api:once`. It must remain green before treating a frontend route as
+  Worker-compatible: the School Console has to render fail-closed recovery UI,
+  expose the retry action accessibly, and observe Worker tenant routes as `503`.
 - `wrangler.api.jsonc` is the API Worker deploy contract. Production uses
   Cloudflare Hyperdrive binding `HYPERDRIVE`, `nodejs_compat`, and
   `compatibility_date=2026-06-25`; Worker code reads database connectivity from

@@ -27,6 +27,16 @@ is focused through `--surface=desktop-enterprise-reports`, and Express remains
 production-retired but intentionally present as a legacy local regression harness
 until smoke/e2e entrypoints no longer depend on `legacy:api:once`.
 
+2026-07-01 route-matrix/Worker-browser note: the local Express regression
+surface now has `npm run smoke:enterprise-route-matrix`, which exercises the
+generated 141-endpoint contract over HTTP in anonymous and spoofed-header
+no-session scenarios. The first Worker-native frontend browser gate,
+`npm run test:e2e:enterprise-worker-runtime`, launches Expo web against the
+Cloudflare API Worker HTTP harness, observes tenant routes as 503, and proves the
+School Console recovery UI plus accessible retry action. This is local
+Worker-harness evidence only; protected live Cloudflare traffic evidence remains
+open.
+
 ## Canonical Agent Execution Queue
 
 This is the report order for implementation. The order follows hard launch

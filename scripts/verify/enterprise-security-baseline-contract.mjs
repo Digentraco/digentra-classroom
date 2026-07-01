@@ -55,6 +55,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-http-security-headers",
   "npm run verify:enterprise-observability-privacy",
   "npm run smoke:enterprise-route-auth-boundary",
+  "npm run smoke:enterprise-route-matrix",
   "npm run verify:enterprise-sso-live-evidence",
   "npm run verify:enterprise-sso-live-evidence:env",
   "npm run verify:enterprise-session-authority-live-evidence",
@@ -83,6 +84,7 @@ const docRequiredTokens = [
   "npm run test:e2e:enterprise-role-journey",
   "npm run verify:enterprise-session-tenant-operation-ui",
   "npm run test:e2e:enterprise-session-tenant-operation",
+  "npm run test:e2e:enterprise-worker-runtime",
   "npm run verify:enterprise-district-launch-ui",
   "npm run verify:enterprise-compliance-policy-ui",
   "npm run verify:enterprise-admin-command-center-ui",
@@ -326,6 +328,10 @@ const packageRequiredScripts = new Map([
     "node --import tsx scripts/smoke/enterprise-route-auth-boundary-smoke.mjs"
   ],
   [
+    "smoke:enterprise-route-matrix",
+    "node scripts/smoke/enterprise-route-matrix-http-smoke.mjs"
+  ],
+  [
     "verify:enterprise-sso-live-evidence",
     "node --import tsx scripts/verify/enterprise-sso-live-evidence-contract.mjs"
   ],
@@ -376,6 +382,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-runtime-e2e-evidence:env",
     "node scripts/verify/enterprise-runtime-e2e-evidence-contract.mjs --current-env"
+  ],
+  [
+    "test:e2e:enterprise-worker-runtime",
+    "node scripts/e2e/enterprise-worker-runtime-browser-smoke.mjs"
   ],
   [
     "verify:enterprise-security-baseline",
@@ -895,6 +905,19 @@ async function main() {
     Boolean(
       readiness?.includes("smoke:enterprise-route-auth-boundary") &&
         readiness.includes("enterprise-route-auth-boundary-smoke")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-route-matrix-http-smoke",
+    "Production readiness gate runs the full enterprise API route matrix HTTP fail-closed smoke",
+    Boolean(
+      readiness?.includes("smoke:enterprise-route-matrix") &&
+        readiness.includes("enterprise-route-matrix-http-smoke")
     ),
     {
       path: readinessPath
@@ -1485,6 +1508,19 @@ async function main() {
     Boolean(
       readiness?.includes("smoke:cloudflare-api-worker-http-harness") &&
         readiness.includes("cloudflare-api-worker-http-harness-smoke")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-enterprise-worker-runtime-browser-e2e",
+    "Production readiness gate runs browser E2E against the Cloudflare API Worker runtime",
+    Boolean(
+      readiness?.includes("test:e2e:enterprise-worker-runtime") &&
+        readiness.includes("enterprise-worker-runtime-browser-e2e")
     ),
     {
       path: readinessPath

@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Added a runtime HTTP route-matrix gate for the full generated
+  Express enterprise API contract and a Worker-native browser E2E gate for the
+  first frontend surface running against the Cloudflare API Worker harness. The
+  new `npm run smoke:enterprise-route-matrix` starts the legacy Express API only
+  as a local regression harness, reads `ENTERPRISE_API_ENDPOINTS`, and exercises
+  all current 141 endpoints across anonymous and spoofed-header/no-session
+  scenarios, failing on unexpected 2xx, 404, 5xx, HTML error pages, stack traces,
+  or secret-shaped response leakage while preserving only public operations
+  probes. The Worker runtime E2E now launches Expo web against
+  `local:api-worker:once`, proves the School Console renders the Worker
+  fail-closed recovery state, verifies the accessible retry action, observes
+  Worker tenant routes as 503, and records screenshot/report evidence. The
+  Cloudflare API Worker CORS contract now allows legacy migration headers
+  `X-Digentra-User-Id` and `X-Digentra-Role`, uses
+  `Cross-Origin-Resource-Policy: cross-origin` for CORS-compatible JSON API
+  calls, and the HTTP harness asserts both disabled tenant-route CORS and legacy
+  preflight behavior. Verified before ledger logging: `npm run
+  smoke:enterprise-route-matrix` passed with 141 endpoints and 282 HTTP
+  requests, `npm run test:e2e:enterprise-worker-runtime` passed with four
+  Worker tenant routes observed as 503, and `npm run
+  smoke:cloudflare-api-worker-http-harness` passed 5/5.
+
 - 2026-07-01: Hardened runtime PostgreSQL TLS and logical restore drill TLS
   handling so remote managed PostgreSQL connections fail closed unless
   `DATABASE_SSL=true`, certificate verification remains enabled, and a trusted

@@ -115,6 +115,12 @@ const baseChecks = [
     title: "Enterprise signed-session route authorization boundary smoke"
   },
   {
+    command: ["run", "smoke:enterprise-route-matrix"],
+    name: "enterprise-route-matrix-http-smoke",
+    required: true,
+    title: "Enterprise API route matrix HTTP fail-closed smoke"
+  },
+  {
     command: ["run", "verify:enterprise-access-control-ui"],
     name: "enterprise-access-control-ui",
     required: true,
@@ -381,6 +387,12 @@ const baseChecks = [
     name: "cloudflare-api-worker-http-harness-smoke",
     required: true,
     title: "Cloudflare API Worker HTTP harness smoke"
+  },
+  {
+    command: ["run", "test:e2e:enterprise-worker-runtime"],
+    name: "enterprise-worker-runtime-browser-e2e",
+    required: true,
+    title: "Enterprise browser E2E against Cloudflare API Worker runtime"
   },
   {
     command: ["run", "verify:cloudflare-api-worker"],

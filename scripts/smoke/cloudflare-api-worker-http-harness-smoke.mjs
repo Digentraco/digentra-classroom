@@ -118,8 +118,36 @@ async function main() {
 
       assert(response.status === 503, "Disabled tenant-data Worker routes should fail closed.");
       assert(
+        response.headers.get("Access-Control-Allow-Origin") === webOrigin,
+        "Disabled tenant-data Worker route should preserve API Worker CORS."
+      );
+      assert(
         response.payload.error === "worker_snapshot_read_model_route_disabled",
         "Disabled tenant-data Worker route should use a safe error code."
+      );
+    }));
+
+    checks.push(await runCheck("worker-http-harness-legacy-client-cors-preflight", async () => {
+      const response = await fetch(`${api.baseUrl}/api/enterprise/snapshot`, {
+        headers: {
+          "access-control-request-headers":
+            "x-digentra-request-id,x-digentra-role,x-digentra-tenant-id,x-digentra-user-id",
+          "access-control-request-method": "GET",
+          origin: webOrigin
+        },
+        method: "OPTIONS"
+      });
+      const allowedHeaders = response.headers.get("Access-Control-Allow-Headers") ?? "";
+
+      assert(response.status === 204, "Worker CORS preflight should succeed for legacy client headers.");
+      assert(
+        response.headers.get("Access-Control-Allow-Origin") === webOrigin,
+        "Worker CORS preflight should echo the allowed origin."
+      );
+      assert(
+        allowedHeaders.includes("X-Digentra-User-Id") &&
+          allowedHeaders.includes("X-Digentra-Role"),
+        "Worker CORS preflight should allow legacy client identity headers while migration is active."
       );
     }));
   } finally {

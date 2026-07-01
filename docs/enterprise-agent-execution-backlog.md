@@ -7,6 +7,28 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 route-matrix and Worker browser runtime gate
+  - Added `npm run smoke:enterprise-route-matrix` as a local legacy Express
+    regression gate while Worker cutover remains in progress. It reads the
+    generated 141-route enterprise API contract and sends 282 HTTP negative
+    requests across anonymous and spoofed-header/no-session scenarios, failing
+    on unexpected 2xx, 404, 5xx, HTML/stack traces, or secret-shaped leakage.
+  - Added `npm run test:e2e:enterprise-worker-runtime` so Expo web runs against
+    the Cloudflare API Worker HTTP harness instead of `legacy:api:once`, proves
+    the School Console renders Worker fail-closed recovery UI, verifies the
+    accessible retry action, observes four Worker tenant routes as 503, and
+    writes report/screenshot evidence.
+  - Hardened the API Worker CORS migration boundary by allowing
+    `X-Digentra-User-Id` and `X-Digentra-Role` preflight headers, using
+    `Cross-Origin-Resource-Policy: cross-origin` for CORS-compatible JSON API
+    responses, and extending `smoke:cloudflare-api-worker-http-harness` to
+    assert disabled-route CORS plus legacy client preflight behavior.
+  - Verified with `npm run smoke:enterprise-route-matrix`, `npm run
+    test:e2e:enterprise-worker-runtime`, and `npm run
+    smoke:cloudflare-api-worker-http-harness`. Continue with remaining
+    production live evidence and full Worker/Express retirement; do not treat
+    this as live Cloudflare traffic evidence.
+
 - Current Order 6 slice
   - Generalized the Worker app-level PostgreSQL quota/auth helper across the
     generate-resource initialization path in `8fd6cfe`: `POST

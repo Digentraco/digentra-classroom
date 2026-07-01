@@ -9984,9 +9984,11 @@ const defaultCorsHeaders = [
   "X-Digentra-Ai-Timestamp",
   "X-Digentra-Actor-Id",
   "X-Digentra-Request-Id",
+  "X-Digentra-Role",
   "X-Digentra-Session-Id",
   "X-Digentra-Session-Token",
-  "X-Digentra-Tenant-Id"
+  "X-Digentra-Tenant-Id",
+  "X-Digentra-User-Id"
 ];
 const workerRateLimitRequestIdPattern = /^[A-Za-z0-9._:-]{1,120}$/;
 const workerRateLimitIdentityRefPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
@@ -69266,7 +69268,7 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       },
       crossOriginEmbedderPolicy: false,
       crossOriginOpenerPolicy: "same-origin",
-      crossOriginResourcePolicy: "same-site",
+      crossOriginResourcePolicy: "cross-origin",
       originAgentCluster: "?1",
       permissionsPolicy: {
         camera: false,
