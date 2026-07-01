@@ -260,7 +260,7 @@ context compaction.
   server/enterprise/enterpriseLegacyExpressRetirementContract.test.ts
   --reporter=dot` passed.
 
-- 2026-07-01: Pending commit removed the direct Express type dependency from
+- 2026-07-01: Commit `f016382` removed the direct Express type dependency from
   `server/api/enterpriseGovernanceRoutes.ts` and its focused route harness. The
   route module now uses the shared framework-neutral route registrar, request,
   and responder contracts while preserving workspace mode, SSO configuration,
