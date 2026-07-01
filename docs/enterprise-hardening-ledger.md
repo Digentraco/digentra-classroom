@@ -15700,7 +15700,8 @@ context compaction.
   harnesses that still spawn the retired Express API onto Worker-native
   execution, then delete the legacy Express harness in one controlled slice.
 
-- 2026-07-01: Added the first Worker-native HTTP harness cutover slice. The
+- 2026-07-01: Added the first Worker-native HTTP harness cutover slice in
+  `42ed89c`. The
   shared enterprise API smoke utility now accepts `ENTERPRISE_E2E_API_RUNTIME=worker`
   and starts `local:api-worker:once`, which serves the Hono Cloudflare API
   Worker through a small local HTTP bridge instead of `legacy:api:once`. Worker
