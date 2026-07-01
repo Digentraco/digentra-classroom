@@ -579,6 +579,13 @@ Production deployments must satisfy `.env.production.example`:
 - `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` is the live Clerk publishable key for web
   and native clients; production builds must use `pk_live_...`, never a
   `pk_test_...` key
+- Local operators may use `clerk auth login`, `clerk link`, and
+  `clerk env pull` to populate `.env.local`; `.env.local` must stay
+  uncommitted and must never be copied into Worker bindings or evidence.
+- The Expo callback runtime requests a Clerk session JWT with template
+  `digentra-classroom-api`. The Clerk production instance must define that JWT
+  template before protected release, and its issuer/JWKS must match the
+  backend `CLERK_JWT_ISSUER` and `CLERK_JWKS_URL` evidence.
 - Clerk JWT verification is an external identity proof only. Production routes
   must still exchange it for a Digentra enterprise session, store the exact
   issued session proof hash in `enterprise_sessions`, and require PostgreSQL

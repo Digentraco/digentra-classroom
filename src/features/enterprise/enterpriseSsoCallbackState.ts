@@ -273,3 +273,26 @@ export function buildEnterpriseSsoCallbackExchangeInput(
     tenantId: callbackState.tenantId
   };
 }
+
+export function buildEnterpriseClerkSsoExchangeInput(input: {
+  callbackState: EnterpriseSsoCallbackState;
+  deviceName?: string;
+  idToken?: string | null;
+}): EnterpriseSsoCallbackExchangeInput | undefined {
+  if (input.callbackState.status !== "pending" || !input.callbackState.tenantId) {
+    return undefined;
+  }
+
+  const idToken = safeCompactJwt(input.idToken ?? "");
+
+  if (!idToken) {
+    return undefined;
+  }
+
+  return {
+    deviceName: input.deviceName ?? "Digentra Classroom Clerk session",
+    idToken,
+    requestId: input.callbackState.requestId,
+    tenantId: input.callbackState.tenantId
+  };
+}

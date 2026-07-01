@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { enterpriseSnapshot } from "./mockEnterpriseData";
 import {
+  buildEnterpriseClerkSsoExchangeInput,
   buildEnterpriseSsoCallbackExchangeInput,
   buildEnterpriseSsoCallbackState,
   sanitizeEnterpriseSsoCallbackUrl
@@ -113,6 +114,63 @@ describe("enterprise SSO callback state", () => {
         },
         malformedState
       )
+    ).toBeUndefined();
+  });
+
+  it("builds a backend-only exchange payload from an active Clerk session JWT", () => {
+    const idToken = [
+      "eyJhbGciOiJSUzI1NiJ9",
+      "eyJzdWIiOiJjbGVya191c2VyXzAwMSJ9",
+      "signature_123"
+    ].join(".");
+    const state = buildEnterpriseSsoCallbackState(
+      {
+        request_id: "req_clerk_session",
+        tenant_id: "tenant_northview"
+      },
+      enterpriseSnapshot
+    );
+    const exchangeInput = buildEnterpriseClerkSsoExchangeInput({
+      callbackState: state,
+      deviceName: "Clerk callback test",
+      idToken
+    });
+
+    expect(exchangeInput).toEqual({
+      deviceName: "Clerk callback test",
+      idToken,
+      requestId: "req_clerk_session",
+      tenantId: "tenant_northview"
+    });
+    expect(JSON.stringify(state)).not.toContain(idToken);
+  });
+
+  it("does not exchange Clerk session tokens for failed callbacks or malformed JWTs", () => {
+    const failedState = buildEnterpriseSsoCallbackState(
+      {
+        error: "access_denied",
+        tenant_id: "tenant_northview"
+      },
+      enterpriseSnapshot
+    );
+    const pendingState = buildEnterpriseSsoCallbackState(
+      {
+        tenant_id: "tenant_northview"
+      },
+      enterpriseSnapshot
+    );
+
+    expect(
+      buildEnterpriseClerkSsoExchangeInput({
+        callbackState: failedState,
+        idToken: "header.payload.signature"
+      })
+    ).toBeUndefined();
+    expect(
+      buildEnterpriseClerkSsoExchangeInput({
+        callbackState: pendingState,
+        idToken: "raw-secret-token"
+      })
     ).toBeUndefined();
   });
 

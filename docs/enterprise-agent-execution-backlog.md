@@ -7,6 +7,26 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Clerk Expo session exchange wiring
+  - Clerk CLI login, app link, and `clerk env pull` were completed locally; the
+    pulled `.env.local` remains uncommitted.
+  - Added `@clerk/expo` and `EnterpriseClerkProvider`, wrapping the Expo root
+    layout while keeping web on browser cookies and native on Clerk's Expo token
+    cache.
+  - Added the hardcoded product audience/template constant
+    `digentra-classroom-api` and wired the SSO callback screen to request a
+    Clerk session JWT only when Clerk is loaded and signed in.
+  - The callback still exchanges through `/api/enterprise/auth/sso-session` and
+    only persists tenant account selection after the backend Digentra session is
+    issued.
+  - Static verifiers now require the provider file, token-cache boundary, Clerk
+    callback token path, and Clerk-specific callback parser tests.
+  - The session/tenant E2E sweep initially caught a regression where a status
+    dependency cancelled the in-flight exchange after a 201 backend response;
+    that effect loop was fixed and the sweep now passes.
+  - Remaining live auth closure: configure/prove the production Clerk instance,
+    JWT template, issuer/JWKS, and deployed session authority evidence.
+
 - 2026-07-01 Cloudflare API Worker signed-artifact bundle proof
   - Changed `deploy:cloudflare-api:dry-run` from log-only
     `wrangler deploy --dry-run` to config-bound

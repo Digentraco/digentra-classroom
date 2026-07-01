@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
+import { useAuth } from "@clerk/expo";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -9,15 +10,21 @@ import {
   KeyRound,
   ShieldCheck
 } from "lucide-react-native";
-import { ENTERPRISE_SSO_HANDOFF_URL } from "@/config/appConfig";
+import {
+  CLERK_PUBLISHABLE_KEY,
+  CLERK_SESSION_JWT_TEMPLATE,
+  ENTERPRISE_SSO_HANDOFF_URL
+} from "@/config/appConfig";
 import { Screen } from "@/components/Screen";
 import { StatusPill } from "@/components/StatusPill";
 import { useEnterpriseStore } from "@/features/enterprise/enterpriseStore";
 import { exchangeEnterpriseSsoCallbackSession } from "@/features/enterprise/enterpriseApiAuth";
 import {
+  buildEnterpriseClerkSsoExchangeInput,
   buildEnterpriseSsoCallbackExchangeInput,
   buildEnterpriseSsoCallbackState,
-  sanitizeEnterpriseSsoCallbackUrl
+  sanitizeEnterpriseSsoCallbackUrl,
+  type EnterpriseSsoCallbackExchangeInput
 } from "@/features/enterprise/enterpriseSsoCallbackState";
 import { tenantAccountSelectionFromSnapshot } from "@/features/enterprise/enterpriseTenantAccountPersistence";
 import { colors } from "@/theme/colors";
@@ -37,6 +44,11 @@ function scrubSsoCallbackUrl() {
 }
 
 type CallbackExchangeStatus = "idle" | "exchanging" | "succeeded" | "failed";
+type ClerkSsoCallbackAuth = {
+  getToken?: (options?: { template?: string }) => Promise<string | null>;
+  isLoaded: boolean;
+  isSignedIn: boolean;
+};
 
 function routeParamsSignature(params: Record<string, string | string[] | undefined>) {
   const entries = Object.entries(params).map(
@@ -49,12 +61,15 @@ function routeParamsSignature(params: Record<string, string | string[] | undefin
   return JSON.stringify(entries.sort((left, right) => left[0].localeCompare(right[0])));
 }
 
-export function SsoCallbackScreen() {
+function SsoCallbackScreenContent({ clerkAuth }: { clerkAuth?: ClerkSsoCallbackAuth }) {
   const params = useLocalSearchParams();
   const { selectTenantAccount, snapshot } = useEnterpriseStore();
   const [persisted, setPersisted] = useState(false);
   const [exchangeStatus, setExchangeStatus] = useState<CallbackExchangeStatus>("idle");
   const [exchangeError, setExchangeError] = useState("");
+  const [clerkExchangeInput, setClerkExchangeInput] = useState<
+    EnterpriseSsoCallbackExchangeInput | undefined
+  >();
   const lastExchangeKeyRef = useRef("");
   const callbackParamsSignature = routeParamsSignature(params);
   const callbackParams = useMemo(
@@ -73,6 +88,11 @@ export function SsoCallbackScreen() {
     () => buildEnterpriseSsoCallbackExchangeInput(callbackParams, callbackState),
     [callbackParams, callbackState]
   );
+  const effectiveExchangeInput = callbackExchangeInput ?? clerkExchangeInput;
+  const hasClerkAuth = Boolean(clerkAuth);
+  const clerkGetToken = clerkAuth?.getToken;
+  const clerkIsLoaded = clerkAuth?.isLoaded ?? false;
+  const clerkIsSignedIn = clerkAuth?.isSignedIn ?? false;
   const callbackFailed = callbackState.status === "failed";
   const exchangeFailed = exchangeStatus === "failed";
   const exchangeSucceeded = exchangeStatus === "succeeded";
@@ -106,10 +126,12 @@ export function SsoCallbackScreen() {
         : callbackState.title;
   const callbackMessage = exchangeSucceeded
     ? "Backend session exchange completed. Signed enterprise session is active for this workspace."
-    : exchangeRunning
-      ? "Completing backend session exchange before workspace access."
+      : exchangeRunning
+        ? "Completing backend session exchange before workspace access."
       : exchangeFailed
         ? exchangeError
+        : !callbackExchangeInput && clerkIsLoaded && !clerkIsSignedIn
+          ? "Complete Clerk sign-in before the backend can issue this workspace session."
         : callbackState.message;
   const RecoveryIcon =
     callbackState.recoveryKind === "access_review" ? ClipboardCheck : KeyRound;
@@ -117,23 +139,90 @@ export function SsoCallbackScreen() {
   useEffect(() => {
     let cancelled = false;
 
+    async function resolveClerkSessionToken() {
+      if (
+        callbackExchangeInput ||
+        callbackFailed ||
+        callbackState.status !== "pending" ||
+        !callbackState.tenantId ||
+        !hasClerkAuth
+      ) {
+        setClerkExchangeInput(undefined);
+        return;
+      }
+
+      if (!clerkIsLoaded) {
+        return;
+      }
+
+      if (!clerkIsSignedIn || !clerkGetToken) {
+        setClerkExchangeInput(undefined);
+        return;
+      }
+
+      try {
+        const idToken = await clerkGetToken({
+          template: CLERK_SESSION_JWT_TEMPLATE
+        });
+
+        if (cancelled) {
+          return;
+        }
+
+        setClerkExchangeInput(
+          buildEnterpriseClerkSsoExchangeInput({
+            callbackState,
+            idToken
+          })
+        );
+      } catch {
+        if (!cancelled) {
+          setClerkExchangeInput(undefined);
+          setExchangeError(
+            "Clerk session token could not be prepared for backend exchange."
+          );
+          setExchangeStatus("failed");
+        }
+      }
+    }
+
+    void resolveClerkSessionToken();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    callbackExchangeInput,
+    callbackFailed,
+    callbackState,
+    hasClerkAuth,
+    clerkGetToken,
+    clerkIsLoaded,
+    clerkIsSignedIn
+  ]);
+
+  useEffect(() => {
+    let cancelled = false;
+
     async function exchangeCallbackState() {
       scrubSsoCallbackUrl();
 
-      if (!callbackExchangeInput) {
+      if (!effectiveExchangeInput) {
         if (!cancelled) {
           setPersisted(false);
-          setExchangeStatus("idle");
+          setExchangeStatus((currentStatus) =>
+            currentStatus === "failed" ? currentStatus : "idle"
+          );
         }
         return;
       }
 
       const persistKey = [
-        callbackExchangeInput.tenantId,
-        callbackExchangeInput.requestId,
-        callbackExchangeInput.idToken ? "jwt" : "claims",
-        callbackExchangeInput.email ?? "",
-        callbackExchangeInput.idToken?.length ?? 0
+        effectiveExchangeInput.tenantId,
+        effectiveExchangeInput.requestId,
+        effectiveExchangeInput.idToken ? "jwt" : "claims",
+        effectiveExchangeInput.email ?? "",
+        effectiveExchangeInput.idToken?.length ?? 0
       ].join(":");
 
       if (lastExchangeKeyRef.current === persistKey) {
@@ -149,7 +238,7 @@ export function SsoCallbackScreen() {
       }
 
       try {
-        const auth = await exchangeEnterpriseSsoCallbackSession(callbackExchangeInput);
+        const auth = await exchangeEnterpriseSsoCallbackSession(effectiveExchangeInput);
         const selection = tenantAccountSelectionFromSnapshot(auth.snapshot, "callback");
         await selectTenantAccount(selection, { hydrateAfterSelect: false });
 
@@ -175,7 +264,7 @@ export function SsoCallbackScreen() {
     return () => {
       cancelled = true;
     };
-  }, [callbackExchangeInput, selectTenantAccount]);
+  }, [effectiveExchangeInput, selectTenantAccount]);
 
   function retrySsoHandoff() {
     if (ENTERPRISE_SSO_HANDOFF_URL) {
@@ -332,6 +421,24 @@ export function SsoCallbackScreen() {
       </View>
     </Screen>
   );
+}
+
+function ClerkSsoCallbackScreen() {
+  const auth = useAuth();
+
+  return (
+    <SsoCallbackScreenContent
+      clerkAuth={{
+        getToken: auth.getToken,
+        isLoaded: auth.isLoaded,
+        isSignedIn: Boolean(auth.isSignedIn)
+      }}
+    />
+  );
+}
+
+export function SsoCallbackScreen() {
+  return CLERK_PUBLISHABLE_KEY ? <ClerkSsoCallbackScreen /> : <SsoCallbackScreenContent />;
 }
 
 const styles = StyleSheet.create({

@@ -194,9 +194,11 @@
   },
   "overrides": {
     "js-yaml": "4.2.0",
-    "uuid": "11.1.1"
+    "uuid": "11.1.1",
+    "ws": "8.21.0"
   },
   "dependencies": {
+    "@clerk/expo": "^3.6.5",
     "@expo/router-server": "^56.0.14",
     "@expo/vector-icons": "^15.0.3",
     "@fal-ai/client": "^1.10.1",
@@ -232,10 +234,10 @@
     "@types/pg": "^8.20.0",
     "@types/react": "^19.2.17",
     "@types/supertest": "^7.2.0",
+    "cors": "^2.8.5",
     "esbuild": "^0.28.1",
     "eslint": "^9.39.1",
     "eslint-config-expo": "^56.0.4",
-    "cors": "^2.8.5",
     "express": "^5.2.1",
     "playwright": "^1.61.0",
     "supertest": "^7.2.2",

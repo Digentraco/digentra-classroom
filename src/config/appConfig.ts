@@ -339,4 +339,6 @@ export const ENTERPRISE_SSO_HANDOFF_URL =
 export const CLERK_PUBLISHABLE_KEY =
   normalizeConfiguredClerkPublishableKey(process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY);
 
+export const CLERK_SESSION_JWT_TEMPLATE = "digentra-classroom-api";
+
 export const APP_VERSION = "0.1.0";

@@ -49,11 +49,34 @@ const wiringContracts = [
     checks: [
       {
         name: "layout-wraps-stack-with-route-guard",
-        tokens: ["EnterpriseRouteGuard", "<EnterpriseRouteGuard>", "<Stack", "sso-callback"]
+        tokens: [
+          "EnterpriseClerkProvider",
+          "<EnterpriseClerkProvider>",
+          "EnterpriseRouteGuard",
+          "<EnterpriseRouteGuard>",
+          "<Stack",
+          "sso-callback"
+        ]
       }
     ],
     file: "src/app/_layout.tsx",
     title: "Expo root layout route gating"
+  },
+  {
+    checks: [
+      {
+        name: "expo-clerk-provider-uses-native-token-cache-only",
+        tokens: [
+          "ClerkProvider",
+          "@clerk/expo/token-cache",
+          "CLERK_PUBLISHABLE_KEY",
+          "Platform.OS === \"web\" ? undefined : tokenCache",
+          "publishableKey={CLERK_PUBLISHABLE_KEY}"
+        ]
+      }
+    ],
+    file: "src/features/enterprise/EnterpriseClerkProvider.tsx",
+    title: "Expo Clerk provider keeps web cookie and native token storage separated"
   },
   {
     checks: [

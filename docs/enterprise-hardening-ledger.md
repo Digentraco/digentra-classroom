@@ -32,6 +32,35 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Wired Clerk into the Expo runtime and SSO callback exchange path.
+  The local Clerk CLI is logged in, linked to the Digentra Classroom Clerk app,
+  and `.env.local` has been pulled without committing secrets. The app now
+  wraps routes in `EnterpriseClerkProvider`; web leaves Clerk token persistence
+  to browser cookies while native uses the Clerk Expo token cache. The
+  production SSO callback screen can now request a Clerk session JWT using the
+  `digentra-classroom-api` template and exchange it through
+  `/api/enterprise/auth/sso-session` before tenant account persistence or
+  workspace navigation. The callback parser keeps Clerk JWTs out of client
+  state snapshots, and the verifier now requires the provider wiring, callback
+  template exchange path, and Clerk-specific regression tests. During browser
+  sweep validation, a React effect dependency bug was caught where the backend
+  session exchange returned 201 but the callback screen stayed in `Exchanging`;
+  the effect now avoids cancelling the in-flight exchange on status changes.
+  Focused verification passed: `npx vitest run
+  src/features/enterprise/enterpriseSsoCallbackState.test.ts
+  src/config/appConfig.test.ts
+  src/features/enterprise/enterpriseApiRuntime.test.ts --reporter=dot`,
+  `npm run verify:enterprise-frontend-auth-gating`,
+  `npm run verify:enterprise-session-tenant-operation-ui`,
+  `npm run test:unit -- --reporter=dot` with 430/430 files and 3552/3552 tests
+  passing, `npm run typecheck`, `npm run lint`, and
+  `npm audit --audit-level=high`. The production metrics test fixtures were
+  also aligned with the remote PostgreSQL TLS policy by supplying
+  `DATABASE_SSL=true` plus a test CA bundle instead of weakening the runtime
+  fail-closed check. Live closure still requires the production Clerk
+  instance/JWT template/JWKS evidence and deployed session authority evidence
+  before C1/H7 can be closed.
+
 - 2026-07-01: Strengthened Cloudflare API Worker signed-artifact evidence from
   log-only dry-run proof to a real dry-run bundle proof. The
   `deploy:cloudflare-api:dry-run` package script now runs `wrangler versions
