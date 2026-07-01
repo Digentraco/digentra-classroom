@@ -662,9 +662,9 @@ async function runCloudflareDeploymentBehaviorChecks() {
     apiWorkerHttpHarnessSmokeRun.exitCode === 0 &&
     apiWorkerHttpHarnessSmokeArtifact?.ok === true &&
     apiWorkerHttpHarnessSmokeArtifact?.runtime === "cloudflare-api-worker-http-harness" &&
-    apiWorkerHttpHarnessSmokeSummary?.passed === 4 &&
+    apiWorkerHttpHarnessSmokeSummary?.passed === 5 &&
     apiWorkerHttpHarnessSmokeSummary?.failed === 0 &&
-    apiWorkerHttpHarnessSmokeSummary?.total === 4;
+    apiWorkerHttpHarnessSmokeSummary?.total === 5;
   const behaviorReport = {
     apiWorkerHttpHarnessSmoke: {
       command: apiWorkerHttpHarnessSmokeRun.command,
