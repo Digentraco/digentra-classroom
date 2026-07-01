@@ -1,5 +1,4 @@
 import { createSign, generateKeyPairSync } from "crypto";
-import type { Express, Request, Response } from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   claimEnterpriseIdempotencyKey,
@@ -21,6 +20,12 @@ import {
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
 import { enterpriseSessionTokenCookieName } from "../enterprise/enterpriseSessionCookies";
+import type {
+  EnterpriseRouteHandler,
+  EnterpriseRouteRegistrar,
+  EnterpriseRouteRequest,
+  EnterpriseRouteResponder
+} from "./enterpriseRouteUtils";
 import { registerEnterpriseIdentityAccessRoutes } from "./enterpriseIdentityAccessRoutes";
 
 const repositoryMocks = vi.hoisted(() => ({
@@ -102,20 +107,22 @@ vi.mock("../enterprise/enterpriseRuntimeBackend", async (importOriginal) => {
   };
 });
 
-type RouteHandler = (request: Request, response: Response) => Promise<void>;
+type RouteHandler = EnterpriseRouteHandler;
 
 function registeredHandlers() {
   const patchHandlers = new Map<string, RouteHandler>();
   const postHandlers = new Map<string, RouteHandler>();
   const app = {
+    delete: vi.fn(),
     get: vi.fn(),
     patch: vi.fn((path: string, routeHandler: RouteHandler) => {
       patchHandlers.set(path, routeHandler);
     }),
     post: vi.fn((path: string, routeHandler: RouteHandler) => {
       postHandlers.set(path, routeHandler);
-    })
-  } as unknown as Express;
+    }),
+    put: vi.fn()
+  } as unknown as EnterpriseRouteRegistrar;
 
   registerEnterpriseIdentityAccessRoutes(app);
 
@@ -193,7 +200,7 @@ function configureSsoJwtEnv(): void {
 
 function createMockRequest(
   body: unknown = {},
-  params: Request["params"] = {},
+  params: EnterpriseRouteRequest["params"] = {},
   headers: Record<string, string> = {}
 ) {
   const normalizedHeaders = Object.fromEntries(
@@ -212,11 +219,13 @@ function createMockRequest(
       return normalizedHeaders[normalizedName];
     },
     params
-  } as unknown as Request;
+  } as EnterpriseRouteRequest;
 }
 
-function createMockResponse(request: Request) {
-  let response: Response;
+function createMockResponse(request: EnterpriseRouteRequest) {
+  let response: EnterpriseRouteResponder & {
+    getHeader(name: string): number | string | readonly string[] | undefined;
+  };
   const headers = new Map<string, number | string | readonly string[]>();
   const json = vi.fn((_payload: unknown) => response);
   const getHeader = vi.fn((name: string) => headers.get(name));
@@ -232,7 +241,7 @@ function createMockResponse(request: Request) {
     req: request,
     setHeader,
     status
-  } as unknown as Response;
+  };
 
   return { getHeader, headers, json, response, setHeader, status };
 }

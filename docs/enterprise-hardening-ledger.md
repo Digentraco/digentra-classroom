@@ -33,6 +33,20 @@ context compaction.
 ## Latest Material Update
 
 - 2026-07-01: Removed the direct Express type dependency from the enterprise
+  identity-access route module and its focused unit route harness.
+  `server/api/enterpriseIdentityAccessRoutes.ts` now uses the shared
+  framework-neutral route registrar, request, and responder contracts while
+  preserving RBAC role/user mutations, access reviews, deprovisioning,
+  invitation/idempotency flows, demo/SSO session bootstrap, signed SSO JWT
+  verification handoff, secure session cookie behavior, IdP directory
+  readiness/hardening/sync/job/webhook flows, permission gates, replay
+  controls, and secret redaction behavior. The legacy Express retirement
+  verifier now reports 3 remaining legacy source files with the maximum pinned
+  at 3, so the allow-list cannot expand back to the prior 4-file state.
+  Focused identity-access tests, HTTP boundary tests, typecheck, route-auth
+  coverage, and legacy-retirement verification passed.
+
+- 2026-07-01: Removed the direct Express type dependency from the enterprise
   overview route module and its focused route harness. `server/api/enterpriseOverviewRoutes.ts`
   now uses the shared framework-neutral route registrar, request, and responder
   contracts while preserving enterprise snapshot, analytics, resource history,

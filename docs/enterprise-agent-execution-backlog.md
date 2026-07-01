@@ -7,6 +7,19 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Identity access route Express type removal
+  - Removed the direct Express type dependency from
+    `server/api/enterpriseIdentityAccessRoutes.ts` and its focused unit route
+    harness by moving them onto the shared framework-neutral route registrar,
+    request, and responder contracts.
+  - Preserved RBAC role/user mutations, access reviews, deprovisioning,
+    invitation/idempotency flows, demo/SSO session bootstrap, signed SSO JWT
+    verification handoff, secure session cookie behavior, IdP directory
+    readiness/hardening/sync/job/webhook flows, permission gates, replay
+    controls, and secret redaction behavior.
+  - `npm run verify:legacy-express-retirement` now reports 3 remaining legacy
+    Express source files, down from 4, with the maximum pinned at 3.
+
 - 2026-07-01 Overview route Express type removal
   - Removed the direct Express type dependency from
     `server/api/enterpriseOverviewRoutes.ts` and its focused route harness by

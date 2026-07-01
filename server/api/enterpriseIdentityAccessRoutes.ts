@@ -1,6 +1,8 @@
-import { Express, Request, Response } from "express";
 import { runIdempotentEnterpriseMutation } from "./enterpriseRouteIdempotency";
 import {
+  type EnterpriseRouteRegistrar,
+  type EnterpriseRouteRequest,
+  type EnterpriseRouteResponder,
   requiredSignedWebhookSignatureHeader,
   requiredSignedWebhookTimestampHeader,
   routeBodyObject,
@@ -90,9 +92,13 @@ const idpDirectorySyncJobRunRoutePath = "/api/enterprise/security/idp-directory-
 const idpDirectoryEventRetryOperationKey = "enterprise.idp-directory.events.retry";
 const idpDirectoryEventRetryRoutePath =
   "/api/enterprise/security/idp-directory-sync/events/:eventId/retry";
+type IdentityAuthIngress = Parameters<typeof getEnterpriseActorWithPermission>[1];
+type IdentityRequestContextIngress = Parameters<typeof getEnterpriseRequestContext>[1];
+type IdentitySsoJwtIngress = Parameters<typeof resolveEnterpriseSsoSessionInputFromJwt>[0]["request"];
+type IdentitySessionCookieResponder = Parameters<typeof setEnterpriseSessionTokenCookie>[0];
 
-export function registerEnterpriseIdentityAccessRoutes(app: Express) {
-  app.patch("/api/enterprise/access-control/roles/:role", async (request: Request, response: Response) => {
+export function registerEnterpriseIdentityAccessRoutes(app: EnterpriseRouteRegistrar) {
+  app.patch("/api/enterprise/access-control/roles/:role", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const role = enterpriseRoleSchema.safeParse(routeParam(request.params.role));
     const parsed = updateRolePermissionsSchema.safeParse(request.body);
   
@@ -108,7 +114,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
   
       response.json({
         success: true,
@@ -126,7 +132,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.patch("/api/enterprise/access-control/users/:userId/roles", async (request: Request, response: Response) => {
+  app.patch("/api/enterprise/access-control/users/:userId/roles", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const userId = routeParam(request.params.userId);
     const parsed = updateUserRolesSchema.safeParse(request.body);
   
@@ -137,7 +143,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
   
       response.json({
         success: true,
@@ -155,7 +161,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/access-control/reviews", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/access-control/reviews", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = createAccessReviewSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
@@ -165,7 +171,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
       const result = await createAccessReview(
         parsed.data as CreateAccessReviewInput,
         actor,
@@ -182,7 +188,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/access-control/reviews/:id/complete", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/access-control/reviews/:id/complete", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = completeAccessReviewSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -192,7 +198,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
       const result = await completeAccessReview(
         {
           id: routeParam(request.params.id),
@@ -212,7 +218,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/security/access-review-hardening", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/security/access-review-hardening", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = hardenAccessReviewReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
@@ -222,7 +228,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
       const result = await hardenEnterpriseAccessReviewReadiness(
         parsed.data as HardenEnterpriseAccessReviewInput,
         actor,
@@ -238,7 +244,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/users/:userId/deprovision", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/users/:userId/deprovision", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const userId = routeParam(request.params.userId);
     const parsed = deprovisionEnterpriseUserSchema.safeParse(request.body);
   
@@ -249,7 +255,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
       const result = await deprovisionEnterpriseUser(
         {
           userId,
@@ -272,7 +278,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/invitations", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/invitations", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = createInvitationSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -282,7 +288,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
 
       await runIdempotentEnterpriseMutation({
         actor,
@@ -307,7 +313,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/invitations/:id/revoke", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/invitations/:id/revoke", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsedBody = emptyRouteBodySchema.safeParse(routeBodyObject(request.body));
 
     if (!parsedBody.success) {
@@ -317,7 +323,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
 
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
   
       response.json({
         success: true,
@@ -330,7 +336,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/auth/accept-invitation", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/auth/accept-invitation", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = acceptInvitationSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -340,14 +346,14 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const context = getEnterpriseRequestContext(snapshot, request);
+      const context = getEnterpriseRequestContext(snapshot, request as unknown as IdentityRequestContextIngress);
   
       const auth = await acceptEnterpriseInvitation(
         parsed.data as AcceptEnterpriseInvitationInput,
         context,
         snapshot
       );
-      setEnterpriseSessionTokenCookie(response, auth);
+      setEnterpriseSessionTokenCookie(response as unknown as IdentitySessionCookieResponder, auth);
 
       response.json({
         success: true,
@@ -358,7 +364,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/auth/demo-session", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/auth/demo-session", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = createDemoSessionSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -368,14 +374,14 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const context = getEnterpriseRequestContext(snapshot, request);
+      const context = getEnterpriseRequestContext(snapshot, request as unknown as IdentityRequestContextIngress);
   
       const auth = await createEnterpriseDemoSession(
         parsed.data as CreateEnterpriseDemoSessionInput,
         context,
         snapshot
       );
-      setEnterpriseSessionTokenCookie(response, auth);
+      setEnterpriseSessionTokenCookie(response as unknown as IdentitySessionCookieResponder, auth);
 
       response.status(201).json({
         success: true,
@@ -386,7 +392,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/auth/sso-session", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/auth/sso-session", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = createSsoSessionSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -396,11 +402,11 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const context = getEnterpriseRequestContext(snapshot, request);
+      const context = getEnterpriseRequestContext(snapshot, request as unknown as IdentityRequestContextIngress);
       const ssoSessionInput = resolveEnterpriseSsoSessionInputFromJwt({
         expectedTenantId: context.tenantId,
         parsedInput: parsed.data,
-        request
+        request: request as unknown as IdentitySsoJwtIngress
       });
   
       const auth = await createEnterpriseSsoSession(
@@ -408,7 +414,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
         context,
         snapshot
       );
-      setEnterpriseSessionTokenCookie(response, auth);
+      setEnterpriseSessionTokenCookie(response as unknown as IdentitySessionCookieResponder, auth);
 
       response.status(201).json({
         success: true,
@@ -419,10 +425,10 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/security/idp-directory-readiness", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/security/idp-directory-readiness", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "enterprise.read");
+      getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "enterprise.read");
   
       response.json({
         success: true,
@@ -433,7 +439,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/security/idp-directory-hardening", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/security/idp-directory-hardening", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = hardenIdpDirectoryReadinessSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -443,7 +449,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
   
       const result = await hardenEnterpriseIdpDirectoryReadiness(
         {
@@ -469,7 +475,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/security/idp-directory-sync", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/security/idp-directory-sync", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = runIdentityProviderDirectorySyncSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -479,7 +485,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
 
       await runIdempotentEnterpriseMutation({
         actor,
@@ -512,7 +518,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/security/idp-directory-sync/jobs", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/security/idp-directory-sync/jobs", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = identityProviderDirectorySyncJobSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -522,7 +528,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
 
       await runIdempotentEnterpriseMutation({
         actor,
@@ -547,7 +553,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
 
-  app.post("/api/enterprise/security/idp-directory-sync/jobs/:jobId/run", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/security/idp-directory-sync/jobs/:jobId/run", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const parsed = runIdentityProviderDirectorySyncJobSchema.safeParse({
         ...routeBodyObject(request.body),
@@ -560,7 +566,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
       }
 
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
 
       await runIdempotentEnterpriseMutation({
         actor,
@@ -595,7 +601,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/security/idp-directory-sync/events/:eventId/retry", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/security/idp-directory-sync/events/:eventId/retry", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsedBody = emptyRouteBodySchema.safeParse(routeBodyObject(request.body));
 
     if (!parsedBody.success) {
@@ -614,7 +620,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as IdentityAuthIngress, "security.manage");
 
       await runIdempotentEnterpriseMutation({
         actor,
@@ -649,7 +655,7 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/security/idp-directory-sync/webhook/:jobId", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/security/idp-directory-sync/webhook/:jobId", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = identityProviderDirectoryWebhookSchema.safeParse(request.body);
   
     if (!parsed.success) {
