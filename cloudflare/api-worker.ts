@@ -65023,164 +65023,138 @@ async function hardenIdpDirectoryReadinessInPostgres(input: {
 }): Promise<WorkerHardenIdpDirectoryReadinessResult> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const tenantResult = await client.query(ssoConfigurationForUpdateSql, [
-      tenantUuid,
-      input.tenantExternalKey
-    ]);
-
-    if (!tenantResult.rows[0]) {
-      throw new WorkerAuthorizationError(503, "tenant_identity_configuration_missing");
-    }
-
-    const securityPolicy = tenantSecurityPolicyFromRow(tenantResult.rows[0]);
-    const sso = workerSsoConfigurationOrDefault(tenantResult.rows[0]);
-    const organizationUnit = await resolveWorkerSsoReadinessOrganizationUnit({
-      client,
-      organizationUnitId: input.requestBody.organizationUnitId,
-      tenantUuid
-    });
-    const staffResult = await client.query(idpDirectoryHardeningStaffForUpdateSql, [
-      tenantUuid
-    ]);
-    const providerName =
-      input.requestBody.providerName?.trim() ||
-      `${sso.provider} SCIM`;
-    const adapter =
-      input.requestBody.adapter ??
-      workerIdpDirectoryAdapterFromProviderName(providerName);
-    const staffEmailDomain =
-      input.requestBody.staffEmailDomain ??
-      securityPolicy.allowedEmailDomains[0] ??
-      "northview.edu";
-    const adminGroup = input.requestBody.adminGroup ?? "northview-admins";
-    const users = workerIdpDirectoryHardeningUsers({
-      adminGroup,
-      organizationUnit,
-      staffEmailDomain,
-      staffRows: staffResult.rows
-    });
-    const existingEmails = new Set(
-      staffResult.rows
-        .map(workerIdpDirectoryStaffRowEmail)
-        .filter((email): email is string => Boolean(email))
-    );
-    const nowIso = input.now.toISOString();
-    const dryRun = buildWorkerIdpDirectorySyncRun({
-      authority,
-      existingEmails,
-      mode: "dry_run",
-      nowIso,
-      providerName,
-      tenantExternalKey: input.tenantExternalKey,
-      users
-    });
-    const applyRun = buildWorkerIdpDirectorySyncRun({
-      authority,
-      existingEmails,
-      mode: "apply",
-      nowIso,
-      providerName,
-      tenantExternalKey: input.tenantExternalKey,
-      users
-    });
-
-    for (const run of [dryRun, applyRun]) {
-      await upsertWorkerOperationalRecord({
+  return withWorkerPostgresTransaction({
+    beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+    clientEndError: "idp_directory_hardening_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "idp_directory_hardening_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
         client,
-        organizationUnitUuid: organizationUnit?.uuid ?? null,
-        record: workerIdpDirectorySyncRunRecordWrite({
-          occurredAt: nowIso,
-          run
-        }),
-        tenantUuid
-      });
-      await appendWorkerAuditLogEntry({
-        action: "idp.directory_sync.run",
-        authority,
-        client,
-        createdAt: input.now,
-        entityId: run.id,
-        entityType: "idp_directory_sync",
-        metadata: {
-          ...workerIdpDirectorySyncRunAuditMetadata(run),
-          adapter
-        },
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
         request: input.request,
-        requestId: input.requestId,
+        sessionProof,
         tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
-    }
 
-    const idpDirectoryResult = await client.query(idpDirectoryReadinessSql, [
-      tenantUuid,
-      [...idpDirectoryReadinessRecordTypes]
-    ]);
-    const idpDirectoryReadiness = await buildIdpDirectoryReadinessSummaryFromPostgres({
-      rows: idpDirectoryResult.rows,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
-      authority,
-      client,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
+      const tenantResult = await client.query(ssoConfigurationForUpdateSql, [
+        tenantUuid,
+        input.tenantExternalKey
+      ]);
 
-    await client.query("COMMIT");
-    inTransaction = false;
+      if (!tenantResult.rows[0]) {
+        throw new WorkerAuthorizationError(503, "tenant_identity_configuration_missing");
+      }
 
-    return {
-      applyRun,
-      dryRun,
-      idpDirectoryReadiness,
-      procurementReadiness: evidencePackets.procurementReadiness
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "idp_directory_hardening_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+      const securityPolicy = tenantSecurityPolicyFromRow(tenantResult.rows[0]);
+      const sso = workerSsoConfigurationOrDefault(tenantResult.rows[0]);
+      const organizationUnit = await resolveWorkerSsoReadinessOrganizationUnit({
+        client,
+        organizationUnitId: input.requestBody.organizationUnitId,
+        tenantUuid
       });
-    }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "idp_directory_hardening_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+      const staffResult = await client.query(idpDirectoryHardeningStaffForUpdateSql, [
+        tenantUuid
+      ]);
+      const providerName =
+        input.requestBody.providerName?.trim() ||
+        `${sso.provider} SCIM`;
+      const adapter =
+        input.requestBody.adapter ??
+        workerIdpDirectoryAdapterFromProviderName(providerName);
+      const staffEmailDomain =
+        input.requestBody.staffEmailDomain ??
+        securityPolicy.allowedEmailDomains[0] ??
+        "northview.edu";
+      const adminGroup = input.requestBody.adminGroup ?? "northview-admins";
+      const users = workerIdpDirectoryHardeningUsers({
+        adminGroup,
+        organizationUnit,
+        staffEmailDomain,
+        staffRows: staffResult.rows
+      });
+      const existingEmails = new Set(
+        staffResult.rows
+          .map(workerIdpDirectoryStaffRowEmail)
+          .filter((email): email is string => Boolean(email))
       );
-    });
-  }
+      const nowIso = input.now.toISOString();
+      const dryRun = buildWorkerIdpDirectorySyncRun({
+        authority,
+        existingEmails,
+        mode: "dry_run",
+        nowIso,
+        providerName,
+        tenantExternalKey: input.tenantExternalKey,
+        users
+      });
+      const applyRun = buildWorkerIdpDirectorySyncRun({
+        authority,
+        existingEmails,
+        mode: "apply",
+        nowIso,
+        providerName,
+        tenantExternalKey: input.tenantExternalKey,
+        users
+      });
+
+      for (const run of [dryRun, applyRun]) {
+        await upsertWorkerOperationalRecord({
+          client,
+          organizationUnitUuid: organizationUnit?.uuid ?? null,
+          record: workerIdpDirectorySyncRunRecordWrite({
+            occurredAt: nowIso,
+            run
+          }),
+          tenantUuid
+        });
+        await appendWorkerAuditLogEntry({
+          action: "idp.directory_sync.run",
+          authority,
+          client,
+          createdAt: input.now,
+          entityId: run.id,
+          entityType: "idp_directory_sync",
+          metadata: {
+            ...workerIdpDirectorySyncRunAuditMetadata(run),
+            adapter
+          },
+          request: input.request,
+          requestId: input.requestId,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        });
+      }
+
+      const idpDirectoryResult = await client.query(idpDirectoryReadinessSql, [
+        tenantUuid,
+        [...idpDirectoryReadinessRecordTypes]
+      ]);
+      const idpDirectoryReadiness = await buildIdpDirectoryReadinessSummaryFromPostgres({
+        rows: idpDirectoryResult.rows,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+        authority,
+        client,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return {
+        applyRun,
+        dryRun,
+        idpDirectoryReadiness,
+        procurementReadiness: evidencePackets.procurementReadiness
+      };
+    }
+  });
 }
 
 async function readAiEvaluationRegressionReportFromPostgres(input: {
