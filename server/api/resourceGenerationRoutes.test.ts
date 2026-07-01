@@ -1,4 +1,3 @@
-import type { Express, Request, Response } from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultResourceInput } from "../../src/features/resource-generation/options";
 import { runSynchronousEnterpriseAiGenerationJob } from "../ai/aiJobPipeline";
@@ -21,6 +20,12 @@ import {
 } from "../enterprise/authorization";
 import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
 import { registerResourceGenerationRoutes } from "./resourceGenerationRoutes";
+import {
+  type EnterpriseRouteHandler,
+  type EnterpriseRouteRegistrar,
+  type EnterpriseRouteRequest,
+  type EnterpriseRouteResponder
+} from "./enterpriseRouteUtils";
 
 vi.mock("../ai/aiJobPipeline", () => ({
   runSynchronousEnterpriseAiGenerationJob: vi.fn(async (_job, _actor, execute) => {
@@ -78,17 +83,21 @@ vi.mock("../enterprise/enterpriseRuntimeBackend", async (importOriginal) => {
   };
 });
 
-type ResourceGenerationHandler = (request: Request, response: Response) => Promise<void>;
+type ResourceGenerationHandler = EnterpriseRouteHandler;
 
 function createRegisteredHandler(options = { useDemoGeneration: true }): ResourceGenerationHandler {
   let handler: ResourceGenerationHandler | undefined;
   const app = {
+    delete: vi.fn(),
+    get: vi.fn(),
+    patch: vi.fn(),
     post: vi.fn((path: string, routeHandler: ResourceGenerationHandler) => {
       if (path === "/api/generate-resource") {
         handler = routeHandler;
       }
-    })
-  } as unknown as Express;
+    }),
+    put: vi.fn()
+  } satisfies EnterpriseRouteRegistrar;
 
   registerResourceGenerationRoutes(app, options);
 
@@ -116,12 +125,13 @@ function createMockRequest(
     body,
     header(name: string) {
       return normalizedHeaders.get(name.toLowerCase());
-    }
-  } as unknown as Request;
+    },
+    params: {}
+  } satisfies EnterpriseRouteRequest;
 }
 
-function createMockResponse(request: Request) {
-  let response: Response;
+function createMockResponse(request: EnterpriseRouteRequest) {
+  let response: EnterpriseRouteResponder;
   const status = vi.fn((_statusCode: number) => response);
   const json = vi.fn((_payload: unknown) => response);
   const setHeader = vi.fn();
@@ -131,7 +141,7 @@ function createMockResponse(request: Request) {
     json,
     setHeader,
     status
-  } as unknown as Response;
+  } satisfies EnterpriseRouteResponder;
 
   return { json, response, setHeader, status };
 }

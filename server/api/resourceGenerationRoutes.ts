@@ -1,4 +1,3 @@
-import type { Express, Request, Response } from "express";
 import { createDemoResource } from "../../src/features/resource-generation/demoGenerator";
 import { parseGeneratedResource } from "../../src/features/resource-generation/parseGeneratedResource";
 import type {
@@ -13,7 +12,13 @@ import {
 } from "../ai/aiJobPipeline";
 import type { EnterpriseAiProviderRuntimeCredential } from "../ai/aiJobRepository";
 import { tryParseJson } from "../ai/repairJson";
-import { sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
+import {
+  type EnterpriseRouteRegistrar,
+  type EnterpriseRouteRequest,
+  type EnterpriseRouteResponder,
+  sendRouteError,
+  sendValidationError
+} from "./enterpriseRouteUtils";
 import {
   claimEnterpriseIdempotencyKey,
   completeEnterpriseIdempotencyKey,
@@ -190,9 +195,9 @@ async function markIdempotencyFailure(input: {
 async function runIdempotentResourceGeneration(input: {
   actor: EnterpriseActor;
   options: ResourceGenerationRouteOptions;
-  request: Request;
+  request: EnterpriseRouteRequest;
   requestBody: ResourceInput;
-  response: Response;
+  response: EnterpriseRouteResponder;
   snapshot: Awaited<ReturnType<typeof getEnterpriseSnapshot>>;
 }): Promise<void> {
   const idempotencyKey = idempotencyKeyFromRequest(input.request);
@@ -273,10 +278,10 @@ async function runIdempotentResourceGeneration(input: {
 }
 
 export function registerResourceGenerationRoutes(
-  app: Express,
+  app: EnterpriseRouteRegistrar,
   options: ResourceGenerationRouteOptions
 ): void {
-  app.post("/api/generate-resource", async (request: Request, response: Response) => {
+  app.post("/api/generate-resource", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsedInput = resourceInputSchema.safeParse(request.body);
 
     if (!parsedInput.success) {
@@ -289,7 +294,11 @@ export function registerResourceGenerationRoutes(
     try {
       assertProductionGovernedAiRuntime();
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as Parameters<typeof getEnterpriseActorWithPermission>[1],
+        "resource.generate"
+      );
       await runIdempotentResourceGeneration({
         actor,
         options,

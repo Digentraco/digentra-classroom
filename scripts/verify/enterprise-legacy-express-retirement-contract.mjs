@@ -10,8 +10,7 @@ export const allowedLegacyExpressSourceFiles = [
   "server/api/enterpriseIdentityAccessRoutes.ts",
   "server/api/enterpriseLearningOperationsRoutes.ts",
   "server/api/enterpriseOverviewRoutes.ts",
-  "server/api/generate-resource.ts",
-  "server/api/resourceGenerationRoutes.ts"
+  "server/api/generate-resource.ts"
 ];
 
 export const legacyExpressRetirementThresholds = {

@@ -7,6 +7,18 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Resource generation route Express type removal
+  - Removed the direct Express type dependency from
+    `server/api/resourceGenerationRoutes.ts` and its focused route harness by
+    moving them onto the shared framework-neutral route registrar, request, and
+    responder contracts.
+  - Preserved production PostgreSQL-governed AI runtime fail-closed behavior,
+    `resource.generate` permission gating, AI policy preflight, synchronous AI
+    job execution, safety evaluation, and PostgreSQL idempotency replay/failure
+    behavior.
+  - `npm run verify:legacy-express-retirement` now reports 6 remaining legacy
+    Express source files, down from 7, with the maximum pinned at 6.
+
 - 2026-07-01 Roster route Express type removal
   - Removed the direct Express type dependency from
     `server/api/enterpriseRosterRoutes.ts` and its focused route harness by

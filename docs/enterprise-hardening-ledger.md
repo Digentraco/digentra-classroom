@@ -245,6 +245,21 @@ context compaction.
   server/enterprise/enterpriseLegacyExpressRetirementContract.test.ts
   --reporter=dot` passed.
 
+- 2026-07-01: Pending commit removed the direct Express type dependency from
+  `server/api/resourceGenerationRoutes.ts` and its focused route harness. The
+  route module now uses the shared framework-neutral route registrar, request,
+  and responder contracts while preserving production PostgreSQL-governed AI
+  runtime fail-closed behavior, `resource.generate` permission gating, AI policy
+  preflight, synchronous AI job execution, safety evaluation, PostgreSQL
+  idempotency replay/failure behavior, and route-auth boundary coverage. `npm
+  run verify:legacy-express-retirement` now reports 6 remaining legacy Express
+  source files with a maximum of 6, down from 7. Focused verification: `npm run
+  typecheck`, `npm run verify:legacy-express-retirement`, `npm run
+  verify:enterprise-route-auth`, and `npx vitest run
+  server/api/resourceGenerationRoutes.test.ts
+  server/enterprise/enterpriseLegacyExpressRetirementContract.test.ts
+  --reporter=dot` passed.
+
 - 2026-07-01: Commit `40a8d76` removed the Express type dependency from the
   shared enterprise route validation/error utility. `server/api/enterpriseRouteUtils.ts` now
   exports minimal framework-neutral header-reader and responder contracts
