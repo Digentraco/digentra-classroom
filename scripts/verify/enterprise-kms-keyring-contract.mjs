@@ -17,7 +17,7 @@ const requiredPurposeIds = [
   "media-assets",
   "data-exports"
 ];
-const requiredManagedEnvironments = ["production", "staging"];
+const requiredManagedEnvironments = ["production"];
 const allowedProviderClasses = new Set([
   "external_kms",
   "aws_kms",
@@ -148,8 +148,8 @@ export function validateEnterpriseKmsKeyring(keyring) {
 
   const counts = keyring?.requiredKeyCounts ?? {};
   pushIf(issues, counts.production !== 8, "kms-keyring-production-count-must-be-8");
-  pushIf(issues, counts.staging !== 8, "kms-keyring-staging-count-must-be-8");
-  pushIf(issues, counts.managedTotal !== 16, "kms-keyring-managed-total-must-be-16");
+  pushIf(issues, counts.staging !== 0, "kms-keyring-staging-count-must-be-0");
+  pushIf(issues, counts.managedTotal !== 8, "kms-keyring-managed-total-must-be-8");
   pushIf(issues, counts.localDevelopment !== 0, "kms-keyring-local-dev-must-not-use-managed-kms");
   pushIf(
     issues,
@@ -279,7 +279,7 @@ async function main() {
       details: validation,
       name: "enterprise-kms-keyring-contract",
       status: validation.status === "valid" ? "passed" : "failed",
-      title: "Enterprise KMS keyring defines isolated prod/staging purpose keys"
+      title: "Enterprise KMS keyring defines isolated production AWS purpose keys"
     });
   }
 

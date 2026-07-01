@@ -253,7 +253,7 @@ export function buildKmsKeyringLiveEvidenceTemplate(keyring, options = {}) {
       deletionProtectionRequired: true,
       managementPlaneMfaRequired: true,
       providerAccountSha256: "sha256:REPLACE_WITH_PROVIDER_ACCOUNT_HASH",
-      providerClass: "external_kms"
+      providerClass: asArray(keyring?.keys)[0]?.providerClass ?? "aws_kms"
     },
     schema: KMS_KEYRING_LIVE_EVIDENCE_SCHEMA,
     source: {

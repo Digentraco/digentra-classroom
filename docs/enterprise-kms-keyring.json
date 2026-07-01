@@ -21,8 +21,8 @@
   },
   "requiredKeyCounts": {
     "production": 8,
-    "staging": 8,
-    "managedTotal": 16,
+    "staging": 0,
+    "managedTotal": 8,
     "localDevelopment": 0
   },
   "environments": {
@@ -32,9 +32,10 @@
       "required": true
     },
     "staging": {
-      "managed": true,
+      "managed": false,
       "aliasPrefix": "classroom-staging",
-      "required": true
+      "mode": "no-customer-data-no-prod-secrets",
+      "required": false
     },
     "localDevelopment": {
       "managed": false,
@@ -131,7 +132,7 @@
       "alias": "classroom-prod-db-backup",
       "environment": "production",
       "purpose": "db-backup",
-      "providerClass": "external_kms",
+      "providerClass": "aws_kms",
       "rotationCadenceDays": 90,
       "scope": "digentra-classroom-only"
     },
@@ -139,7 +140,7 @@
       "alias": "classroom-prod-ai-provider-credentials",
       "environment": "production",
       "purpose": "ai-provider-credentials",
-      "providerClass": "external_kms",
+      "providerClass": "aws_kms",
       "rotationCadenceDays": 90,
       "scope": "digentra-classroom-only"
     },
@@ -147,7 +148,7 @@
       "alias": "classroom-prod-webhook-outbox",
       "environment": "production",
       "purpose": "webhook-outbox",
-      "providerClass": "external_kms",
+      "providerClass": "aws_kms",
       "rotationCadenceDays": 90,
       "scope": "digentra-classroom-only"
     },
@@ -155,7 +156,7 @@
       "alias": "classroom-prod-auth-session",
       "environment": "production",
       "purpose": "auth-session",
-      "providerClass": "external_kms",
+      "providerClass": "aws_kms",
       "rotationCadenceDays": 90,
       "scope": "digentra-classroom-only"
     },
@@ -163,7 +164,7 @@
       "alias": "classroom-prod-sso-idp-material",
       "environment": "production",
       "purpose": "sso-idp-material",
-      "providerClass": "external_kms",
+      "providerClass": "aws_kms",
       "rotationCadenceDays": 90,
       "scope": "digentra-classroom-only"
     },
@@ -171,7 +172,7 @@
       "alias": "classroom-prod-release-signing",
       "environment": "production",
       "purpose": "release-signing",
-      "providerClass": "external_kms",
+      "providerClass": "aws_kms",
       "rotationCadenceDays": 90,
       "scope": "digentra-classroom-only"
     },
@@ -179,7 +180,7 @@
       "alias": "classroom-prod-media-assets",
       "environment": "production",
       "purpose": "media-assets",
-      "providerClass": "external_kms",
+      "providerClass": "aws_kms",
       "rotationCadenceDays": 90,
       "scope": "digentra-classroom-only"
     },
@@ -187,71 +188,7 @@
       "alias": "classroom-prod-data-exports",
       "environment": "production",
       "purpose": "data-exports",
-      "providerClass": "external_kms",
-      "rotationCadenceDays": 90,
-      "scope": "digentra-classroom-only"
-    },
-    {
-      "alias": "classroom-staging-db-backup",
-      "environment": "staging",
-      "purpose": "db-backup",
-      "providerClass": "external_kms",
-      "rotationCadenceDays": 90,
-      "scope": "digentra-classroom-only"
-    },
-    {
-      "alias": "classroom-staging-ai-provider-credentials",
-      "environment": "staging",
-      "purpose": "ai-provider-credentials",
-      "providerClass": "external_kms",
-      "rotationCadenceDays": 90,
-      "scope": "digentra-classroom-only"
-    },
-    {
-      "alias": "classroom-staging-webhook-outbox",
-      "environment": "staging",
-      "purpose": "webhook-outbox",
-      "providerClass": "external_kms",
-      "rotationCadenceDays": 90,
-      "scope": "digentra-classroom-only"
-    },
-    {
-      "alias": "classroom-staging-auth-session",
-      "environment": "staging",
-      "purpose": "auth-session",
-      "providerClass": "external_kms",
-      "rotationCadenceDays": 90,
-      "scope": "digentra-classroom-only"
-    },
-    {
-      "alias": "classroom-staging-sso-idp-material",
-      "environment": "staging",
-      "purpose": "sso-idp-material",
-      "providerClass": "external_kms",
-      "rotationCadenceDays": 90,
-      "scope": "digentra-classroom-only"
-    },
-    {
-      "alias": "classroom-staging-release-signing",
-      "environment": "staging",
-      "purpose": "release-signing",
-      "providerClass": "external_kms",
-      "rotationCadenceDays": 90,
-      "scope": "digentra-classroom-only"
-    },
-    {
-      "alias": "classroom-staging-media-assets",
-      "environment": "staging",
-      "purpose": "media-assets",
-      "providerClass": "external_kms",
-      "rotationCadenceDays": 90,
-      "scope": "digentra-classroom-only"
-    },
-    {
-      "alias": "classroom-staging-data-exports",
-      "environment": "staging",
-      "purpose": "data-exports",
-      "providerClass": "external_kms",
+      "providerClass": "aws_kms",
       "rotationCadenceDays": 90,
       "scope": "digentra-classroom-only"
     }

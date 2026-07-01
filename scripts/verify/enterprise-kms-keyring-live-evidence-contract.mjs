@@ -24,6 +24,7 @@ const staticContracts = [
     tokens: [
       "\"db:kms-keyring-live-evidence:template\": \"node scripts/db/write-kms-keyring-live-evidence-template.mjs\"",
       "\"db:kms-keyring-live-evidence:write\": \"node scripts/db/write-kms-keyring-live-evidence-from-env.mjs\"",
+      "\"db:kms-keyring-live-evidence:collect:aws\": \"node scripts/db/collect-aws-kms-keyring-live-evidence.mjs\"",
       "\"verify:enterprise-kms-keyring-live-evidence\": \"node scripts/verify/enterprise-kms-keyring-live-evidence-contract.mjs\"",
       "\"verify:enterprise-kms-keyring-live-evidence:env\": \"node scripts/verify/enterprise-kms-keyring-live-evidence-contract.mjs --current-env\""
     ]
@@ -76,6 +77,21 @@ const staticContracts = [
     ]
   },
   {
+    file: "scripts/db/collect-aws-kms-keyring-live-evidence.mjs",
+    name: "kms-keyring-live-evidence-aws-collector",
+    title: "AWS KMS keyring live evidence collector is read-only, secret-free, and gate-backed",
+    tokens: [
+      "awsJson([\"kms\", \"list-aliases\"",
+      "\"describe-key\"",
+      "\"get-key-rotation-status\"",
+      "awsJson([\"sts\", \"get-caller-identity\"",
+      "buildAwsKmsKeyringLiveEvidence",
+      "buildKmsKeyringLiveEvidenceGate",
+      "ENTERPRISE_KMS_SECURITY_APPROVER_SHA256",
+      "arn:aws:kms:[redacted]"
+    ]
+  },
+  {
     file: "scripts/lib/kmsKeyringLiveEvidence.mjs",
     name: "kms-keyring-live-evidence-semantic-validator",
     title: "KMS keyring live evidence validator enforces provider existence, rotation, isolation, and secret-free metadata",
@@ -96,7 +112,7 @@ const staticContracts = [
       "KMS keyring live evidence",
       "npm run verify:enterprise-kms-keyring-live-evidence",
       "npm run verify:enterprise-kms-keyring-live-evidence:env",
-      "8 production keys plus 8 staging keys"
+      "8 production AWS KMS keys"
     ]
   }
 ];

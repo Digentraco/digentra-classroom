@@ -7,6 +7,10 @@ import {
   buildKmsKeyringLiveEvidenceGate,
   KMS_KEYRING_LIVE_EVIDENCE_SCHEMA
 } from "../../scripts/lib/kmsKeyringLiveEvidence.mjs";
+import {
+  AWS_KMS_REDACTED_INVENTORY_SCHEMA,
+  buildAwsKmsKeyringLiveEvidence
+} from "../../scripts/lib/awsKmsKeyringLiveEvidence.mjs";
 
 const now = "2026-07-01T12:00:00.000Z";
 
@@ -100,7 +104,7 @@ function validEvidence() {
 }
 
 describe("enterprise KMS keyring live evidence contract", () => {
-  it("accepts fresh provider evidence for all planned production and staging keys", () => {
+  it("accepts fresh provider evidence for all planned production AWS keys", () => {
     const keyring = loadKeyringWithDigest();
     const gate = buildKmsKeyringLiveEvidenceGate(validEvidence(), keyring.data, {
       expectedKeyringSha256: keyring.sha256,
@@ -110,10 +114,10 @@ describe("enterprise KMS keyring live evidence contract", () => {
     expect(gate).toMatchObject({
       issues: [],
       keyCounts: {
-        planned: 16,
+        planned: 8,
         production: 8,
-        proven: 16,
-        staging: 8
+        proven: 8,
+        staging: 0
       },
       status: "valid"
     });
@@ -125,7 +129,7 @@ describe("enterprise KMS keyring live evidence contract", () => {
     evidence.keys[0].rawProviderIdentifierStored = true;
     evidence.keys[0].providerKeyId = "arn:aws:kms:us-east-1:123456789012:key/raw-id";
     evidence.keys = evidence.keys.filter(
-      (key: { alias: string }) => key.alias !== "classroom-staging-data-exports"
+      (key: { alias: string }) => key.alias !== "classroom-prod-data-exports"
     );
 
     const gate = buildKmsKeyringLiveEvidenceGate(evidence, keyring.data, {
@@ -138,7 +142,7 @@ describe("enterprise KMS keyring live evidence contract", () => {
       expect.arrayContaining([
         "kms-live-key-count-mismatch",
         "kms-live-key-raw-provider-id-not-denied:classroom-prod-db-backup",
-        "missing-kms-live-key:classroom-staging-data-exports",
+        "missing-kms-live-key:classroom-prod-data-exports",
         "secret-like-key:keys.0.providerKeyId",
         "secret-like-value:keys.0.providerKeyId"
       ])
@@ -194,5 +198,85 @@ describe("enterprise KMS keyring live evidence contract", () => {
         "invalid-kms-live-key-provider-resource-sha256:classroom-prod-db-backup"
       ])
     );
+  });
+
+  it("builds valid AWS KMS live evidence from redacted provider observations", () => {
+    const keyring = loadKeyringWithDigest();
+    const generatedAt = "2026-07-01T11:30:00.000Z";
+    const awsAliases = {
+      Aliases: keyring.data.keys.map((plannedKey: { alias: string }) => ({
+        AliasName: `alias/${plannedKey.alias}`,
+        TargetKeyId: `key-${plannedKey.alias}`
+      }))
+    };
+    const describeByAlias = Object.fromEntries(
+      keyring.data.keys.map((plannedKey: { alias: string }) => [
+        plannedKey.alias,
+        {
+          KeyMetadata: {
+            Arn: `arn:aws:kms:us-east-1:123456789012:key/${plannedKey.alias}`,
+            Enabled: true,
+            KeyId: `key-${plannedKey.alias}`,
+            KeyState: "Enabled",
+            KeyUsage: "ENCRYPT_DECRYPT",
+            MultiRegion: false
+          }
+        }
+      ])
+    );
+    const rotationByAlias = Object.fromEntries(
+      keyring.data.keys.map((plannedKey: { alias: string }) => [
+        plannedKey.alias,
+        {
+          KeyRotationEnabled: true,
+          NextRotationDate: "2026-08-30T11:30:00.000Z",
+          RotationPeriodInDays: 90
+        }
+      ])
+    );
+    const collected = buildAwsKmsKeyringLiveEvidence({
+      approvals: [
+        {
+          approvedAt: "2026-07-01T10:30:00.000Z",
+          approverSha256: sha256("platform-owner@example.com"),
+          mfaReviewed: true,
+          role: "platform-owner"
+        },
+        {
+          approvedAt: "2026-07-01T10:45:00.000Z",
+          approverSha256: sha256("security-owner@example.com"),
+          mfaReviewed: true,
+          role: "security-owner"
+        }
+      ],
+      awsAliases,
+      callerIdentity: {
+        Account: "123456789012"
+      },
+      capturedBy: "aws-kms-readonly-collector",
+      changeTicket: "CHG-KMS-20260701",
+      crossRegionRecoveryReviewed: true,
+      describeByAlias,
+      generatedAt,
+      keyring: keyring.data,
+      keyringSha256: keyring.sha256,
+      rotationByAlias
+    });
+    const gate = buildKmsKeyringLiveEvidenceGate(collected.evidence, keyring.data, {
+      expectedKeyringSha256: keyring.sha256,
+      now
+    });
+    const serializedEvidence = JSON.stringify(collected.evidence);
+    const serializedInventory = JSON.stringify(collected.redactedInventory);
+
+    expect(collected.issues).toEqual([]);
+    expect(collected.redactedInventory).toMatchObject({
+      rawProviderIdentifiersStored: false,
+      schema: AWS_KMS_REDACTED_INVENTORY_SCHEMA
+    });
+    expect(serializedEvidence).not.toContain("arn:aws:kms");
+    expect(serializedEvidence).not.toContain("key-classroom-prod");
+    expect(serializedInventory).not.toContain("arn:aws:kms");
+    expect(gate.status).toBe("valid");
   });
 });

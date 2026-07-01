@@ -40,6 +40,7 @@
     "db:auth-key-custody-evidence:write": "node scripts/db/write-auth-key-custody-evidence-from-env.mjs",
     "db:kms-keyring-live-evidence:template": "node scripts/db/write-kms-keyring-live-evidence-template.mjs",
     "db:kms-keyring-live-evidence:write": "node scripts/db/write-kms-keyring-live-evidence-from-env.mjs",
+    "db:kms-keyring-live-evidence:collect:aws": "node scripts/db/collect-aws-kms-keyring-live-evidence.mjs",
     "db:backfill-operational-record-payload-digests": "tsx scripts/db/backfillOperationalRecordPayloadDigests.ts",
     "db:prune-idempotency": "tsx scripts/db/pruneApiIdempotencyKeys.ts",
     "db:verify": "npm run typecheck && node --import tsx server/db/verifyEnterpriseDatabase.ts",

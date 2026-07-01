@@ -7,6 +7,20 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Production-only AWS KMS evidence collector
+  - Product decision: keep managed KMS to 8 production AWS KMS keys only; do
+    not create the extra 8 staging managed keys. Staging remains allowed only
+    under a no-customer-data/no-production-secrets constraint.
+  - Updated `docs/enterprise-kms-keyring.json` so the checked-in plan requires
+    the 8 `classroom-prod-*` AWS KMS aliases and zero managed staging keys.
+  - Added `db:kms-keyring-live-evidence:collect:aws` as a read-only AWS CLI
+    collector for existing aliases. It reads KMS aliases, key metadata,
+    rotation status, and caller identity, then writes only SHA-256 provider
+    digests plus a redacted inventory under `work/`.
+  - The collector fails closed without platform/security approval hashes,
+    a change ticket, enabled keys, rotation, no pending deletion, and a valid
+    live evidence gate.
+
 - 2026-07-01 Live response redaction evidence operator template
   - Added `response:redaction-evidence:template` to generate
     `work/enterprise-live-response-redaction-evidence.template.json` for
@@ -82,7 +96,7 @@ Recent completed slice:
   - Added `db:kms-keyring-live-evidence:template` to generate
     `work/enterprise-kms-keyring-live-evidence.template.json` from the checked-in
     keyring.
-  - The template includes all 16 planned production/staging aliases and only
+  - The template includes the 8 planned production AWS aliases and only
     placeholder SHA-256 digest fields, so operators can populate
     `PRODUCTION_KMS_KEYRING_LIVE_EVIDENCE_JSON` from provider inventory without
     copying raw provider key ids, ARNs, URLs, tokens, or secret values.
@@ -92,7 +106,7 @@ Recent completed slice:
 
 - 2026-07-01 KMS keyring live evidence gate
   - Added `digentra-enterprise-kms-keyring-live-evidence-v1` for provider-side
-    proof that the 8 production and 8 staging Classroom KMS aliases exist.
+    proof that the 8 production Classroom AWS KMS aliases exist.
   - Protected release now materializes
     `PRODUCTION_KMS_KEYRING_LIVE_EVIDENCE_JSON` into
     `work/enterprise-kms-keyring-live-evidence.json` and runs
@@ -103,8 +117,8 @@ Recent completed slice:
     drift.
 
 - 2026-07-01 Enterprise KMS keyring contract
-  - Added the secret-free Classroom KMS keyring plan with 8 production keys and
-    8 staging keys across database backup, AI provider credentials,
+  - Added the secret-free Classroom KMS keyring plan, now narrowed to 8
+    production AWS KMS keys across database backup, AI provider credentials,
     webhook/outbox, auth/session, SSO/IdP material, release signing, media
     assets, and data exports.
   - `verify:enterprise-kms-keyring` now fails closed on shared Digentra/Core

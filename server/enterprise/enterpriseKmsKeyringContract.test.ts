@@ -9,15 +9,15 @@ function loadCheckedInKeyring() {
 }
 
 describe("enterprise KMS keyring contract", () => {
-  it("accepts the checked-in Classroom production and staging keyring plan", () => {
+  it("accepts the checked-in Classroom production-only AWS keyring plan", () => {
     const validation = validateEnterpriseKmsKeyring(loadCheckedInKeyring());
 
     expect(validation).toMatchObject({
       issues: [],
       keyCounts: {
-        managedTotal: 16,
+        managedTotal: 8,
         production: 8,
-        staging: 8
+        staging: 0
       },
       purposeIds: [
         "ai-provider-credentials",
@@ -35,12 +35,12 @@ describe("enterprise KMS keyring contract", () => {
 
   it("rejects missing purpose keys, shared-product scope, and secret material", () => {
     const keyring = loadCheckedInKeyring();
-    const productionDataExport = keyring.keys.find(
-      (key: { alias?: string }) => key.alias === "classroom-prod-data-exports"
+    const productionDbBackup = keyring.keys.find(
+      (key: { alias?: string }) => key.alias === "classroom-prod-db-backup"
     );
-    productionDataExport.scope = "digentra-shared";
+    productionDbBackup.scope = "digentra-shared";
     keyring.keys = keyring.keys.filter(
-      (key: { alias?: string }) => key.alias !== "classroom-staging-data-exports"
+      (key: { alias?: string }) => key.alias !== "classroom-prod-data-exports"
     );
     keyring.unapprovedApiKey = "sk-live-this-value-must-never-enter-keyring";
 
@@ -50,9 +50,9 @@ describe("enterprise KMS keyring contract", () => {
     expect(validation.issues).toEqual(
       expect.arrayContaining([
         "kms-keyring-key-count-invalid",
-        "kms-key-scope-must-be-classroom-only:classroom-prod-data-exports",
-        "kms-keyring-staging-key-count-invalid",
-        "kms-keyring-staging-purpose-cardinality-invalid:data-exports",
+        "kms-key-scope-must-be-classroom-only:classroom-prod-db-backup",
+        "kms-keyring-production-key-count-invalid",
+        "kms-keyring-production-purpose-cardinality-invalid:data-exports",
         "kms-keyring-must-not-contain-secret-material"
       ])
     );

@@ -16244,9 +16244,10 @@ context compaction.
 
 - 2026-07-01: Added the Classroom Enterprise KMS keyring contract as a
   secret-free planning and release-gate artifact. `docs/enterprise-kms-keyring.json`
-  requires 8 production keys and 8 staging keys for database backup, AI provider
+  now requires 8 production AWS KMS keys for database backup, AI provider
   credentials, webhook/outbox, auth/session, SSO/IdP material, release signing,
-  media assets, and data exports. `verify:enterprise-kms-keyring` rejects shared
+  media assets, and data exports, while staging managed KMS is disabled under a
+  no-customer-data/no-production-secrets constraint. `verify:enterprise-kms-keyring` rejects shared
   Digentra/Core scope, per-tenant KMS defaults, managed local-development KMS,
   count drift, missing purpose cardinality, rotation drift, and raw secret-like
   material in the keyring. This does not claim live provider keys exist; live
@@ -16259,8 +16260,8 @@ context compaction.
   `work/enterprise-kms-keyring-live-evidence.json`, then verified by
   `verify:enterprise-kms-keyring-live-evidence:env` before the production
   release gate. The semantic validator binds the evidence to the checked-in
-  keyring SHA-256, requires all 16 prod/staging aliases to be provider-observed,
-  enabled, deletion-protected, rotation-enabled, and recently observed, requires
+  keyring SHA-256, requires the 8 production AWS KMS aliases to be
+  provider-observed, enabled, deletion-protected, rotation-enabled, and recently observed, requires
   platform/security MFA-reviewed approvals, and rejects raw provider key ids,
   ARNs, URLs, tokens, or secret values. This is still provider-neutral; actual
   live closure needs the real provider inventory evidence secret populated in
@@ -16269,8 +16270,8 @@ context compaction.
 - 2026-07-01: Added a non-authoritative KMS live evidence operator template.
   `db:kms-keyring-live-evidence:template` writes
   `work/enterprise-kms-keyring-live-evidence.template.json` from the checked-in
-  Classroom KMS keyring so the provider inventory can be filled for all 16
-  aliases using only SHA-256 digests, source artifact hashes, timestamps, and
+  Classroom KMS keyring so the provider inventory can be filled for the 8
+  production AWS aliases using only SHA-256 digests, source artifact hashes, timestamps, and
   MFA-reviewed approvals. The template explicitly carries `templateOnly: true`,
   and the semantic release gate rejects that marker with
   `kms-live-evidence-template-cannot-satisfy-release-gate`, so the helper
@@ -16317,3 +16318,15 @@ context compaction.
   `live-response-redaction-template-cannot-satisfy-release-gate`, so this
   checklist cannot substitute for `verify:enterprise-live-response-redaction:env`
   validating reviewed live runtime response/header digest evidence.
+
+- 2026-07-01: Switched the Classroom KMS plan to production-only AWS KMS based
+  on the product owner's cost/ops decision. The checked-in keyring now requires
+  only the 8 `classroom-prod-*` AWS KMS aliases; managed staging KMS is disabled
+  and staging is constrained to no customer data and no production secrets.
+  Added `db:kms-keyring-live-evidence:collect:aws`, a read-only AWS CLI
+  collector that observes existing aliases, key metadata, rotation status, and
+  caller identity, then writes only SHA-256 key/resource/account digests and a
+  redacted inventory under `work/`. The collector fails closed unless platform
+  and security approval hashes, a change ticket, enabled keys, rotation, no
+  pending deletion, and the existing KMS live evidence gate all pass; it never
+  writes raw AWS ARNs, provider key ids, tokens, or secret values.
