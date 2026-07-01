@@ -32,8 +32,9 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-01: Added a machine-readable legacy Express retirement contract.
-  `npm run verify:legacy-express-retirement` now proves `express` remains a
+- 2026-07-01: Commit `3307e6d` added a machine-readable legacy Express
+  retirement contract. `npm run verify:legacy-express-retirement` now proves
+  `express` remains a
   dev-only dependency, production Node/Express package scripts remain retired,
   Cloudflare Worker scripts remain the production API surface, CI does not run
   legacy production artifacts, and the remaining legacy `server/api` Express

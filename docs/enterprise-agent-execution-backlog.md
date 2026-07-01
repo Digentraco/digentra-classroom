@@ -7,7 +7,7 @@ status and commit the change.
 
 Recent completed slice:
 
-- 2026-07-01 legacy Express retirement contract
+- 2026-07-01 legacy Express retirement contract (`3307e6d`)
   - Added `npm run verify:legacy-express-retirement` as the measurable Express
     retirement gate. It proves `express` is dev-only, production Node/Express
     package scripts remain retired, Cloudflare Worker scripts remain the
