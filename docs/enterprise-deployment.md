@@ -492,8 +492,9 @@ Production deployments must satisfy `.env.production.example`:
 - `REQUIRE_DB_ROLE_DRILL=true`
 - `DATABASE_SSL=true`, `DATABASE_SSL_REJECT_UNAUTHORIZED=true`, and
   `DATABASE_SSL_CA_CERT` supplied by the database provider certificate bundle;
-  smoke-test helpers also accept `DATABASE_CA_CERT` as an alias but still fail
-  closed for non-local PostgreSQL hosts without a trusted CA
+  runtime database config, smoke-test helpers, and logical restore drills also
+  accept `DATABASE_CA_CERT` as an alias but still fail closed for non-local
+  PostgreSQL hosts without a trusted CA or with certificate verification disabled
 - `DB_RUNTIME_ROLE`, `DB_MIGRATION_ROLE`, `DB_OWNER_ROLE`, and
   `DB_BACKUP_ROLE`, and `DB_RESTORE_ROLE` are distinct PostgreSQL roles;
   `DATABASE_URL` must authenticate as `DB_RUNTIME_ROLE`,

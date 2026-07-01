@@ -1,4 +1,4 @@
-import { createDecipheriv, createHash } from "node:crypto";
+import { createDecipheriv, createHash, X509Certificate } from "node:crypto";
 import { Buffer } from "node:buffer";
 import { createReadStream, createWriteStream, readFileSync } from "node:fs";
 import fs from "node:fs/promises";
@@ -93,23 +93,112 @@ export function assertRestoreDrillSafety(args, env = process.env) {
   }
 }
 
-function parseSslConfig() {
-  const raw = process.env.DATABASE_SSL?.trim().toLowerCase();
+function normalizeCertificate(value) {
+  return value.replace(/\\n/g, "\n");
+}
 
-  if (!raw || ["0", "false", "no", "disable"].includes(raw)) {
+function validateCertificateBundle(value, source) {
+  const certificateMatches = value.match(/-----BEGIN CERTIFICATE-----[\s\S]+?-----END CERTIFICATE-----/g);
+
+  if (!certificateMatches?.length) {
+    throw new Error(`${source} must contain at least one PEM encoded certificate.`);
+  }
+
+  for (const certificate of certificateMatches) {
+    try {
+      new X509Certificate(certificate);
+    } catch (error) {
+      throw new Error(
+        `${source} contains an invalid PEM certificate: ${
+          error instanceof Error ? error.message : String(error)
+        }`
+      );
+    }
+  }
+
+  return value;
+}
+
+function postgresUrlHostname(value) {
+  try {
+    const parsed = new URL(value);
+    return parsed.hostname || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isLocalPostgresHost(hostname) {
+  return Boolean(hostname && ["127.0.0.1", "localhost", "::1"].includes(hostname));
+}
+
+function readRestoreDrillCaCertificate(env) {
+  const inlineCertificate =
+    env.DATABASE_CA_CERT?.trim() || env.DATABASE_SSL_CA_CERT?.trim();
+
+  if (inlineCertificate) {
+    return validateCertificateBundle(
+      normalizeCertificate(inlineCertificate),
+      env.DATABASE_CA_CERT?.trim() ? "DATABASE_CA_CERT" : "DATABASE_SSL_CA_CERT"
+    );
+  }
+
+  const certificatePath =
+    env.DATABASE_CA_CERT_PATH?.trim() || env.DATABASE_SSL_CA_CERT_PATH?.trim();
+
+  if (!certificatePath) {
+    return undefined;
+  }
+
+  try {
+    return validateCertificateBundle(
+      readFileSync(certificatePath, "utf8"),
+      env.DATABASE_CA_CERT_PATH?.trim() ? "DATABASE_CA_CERT_PATH" : "DATABASE_SSL_CA_CERT_PATH"
+    );
+  } catch (error) {
+    if (error instanceof Error && /CERTIFICATE/.test(error.message)) {
+      throw error;
+    }
+
+    throw new Error(
+      `${env.DATABASE_CA_CERT_PATH?.trim() ? "DATABASE_CA_CERT_PATH" : "DATABASE_SSL_CA_CERT_PATH"} could not be read: ${
+        error instanceof Error ? error.message : String(error)
+      }`
+    );
+  }
+}
+
+export function parseRestoreDrillSslConfig(databaseUrl, env = process.env) {
+  const raw = env.DATABASE_SSL?.trim().toLowerCase();
+  const hostname = postgresUrlHostname(databaseUrl);
+  const isLocalHost = isLocalPostgresHost(hostname);
+  const sslDisabled = !raw || ["0", "false", "no", "disable"].includes(raw);
+
+  if (sslDisabled && !isLocalHost) {
+    throw new Error("Remote PostgreSQL restore drill connections must enable DATABASE_SSL.");
+  }
+
+  if (sslDisabled) {
     return false;
   }
 
-  const config = {
-    rejectUnauthorized: process.env.DATABASE_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== "false"
-  };
-  const inlineCertificate = process.env.DATABASE_SSL_CA_CERT?.trim();
-  const certificatePath = process.env.DATABASE_SSL_CA_CERT_PATH?.trim();
+  if (!isLocalHost && env.DATABASE_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() === "false") {
+    throw new Error(
+      "Remote PostgreSQL restore drill connections cannot set DATABASE_SSL_REJECT_UNAUTHORIZED=false."
+    );
+  }
 
-  if (inlineCertificate) {
-    config.ca = inlineCertificate.replace(/\\n/g, "\n");
-  } else if (certificatePath) {
-    config.ca = readFileSync(certificatePath, "utf8");
+  const config = {
+    rejectUnauthorized: env.DATABASE_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== "false"
+  };
+  const ca = readRestoreDrillCaCertificate(env);
+
+  if (ca) {
+    config.ca = ca;
+  } else if (!isLocalHost) {
+    throw new Error(
+      "Remote PostgreSQL restore drill connections require DATABASE_CA_CERT or DATABASE_SSL_CA_CERT."
+    );
   }
 
   return config;
@@ -618,7 +707,7 @@ async function resolveBackupSource(args) {
 function createPgClient(connectionString) {
   return new Client({
     connectionString,
-    ssl: parseSslConfig()
+    ssl: parseRestoreDrillSslConfig(connectionString)
   });
 }
 

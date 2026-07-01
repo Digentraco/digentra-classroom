@@ -32,6 +32,25 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Hardened runtime PostgreSQL TLS and logical restore drill TLS
+  handling so remote managed PostgreSQL connections fail closed unless
+  `DATABASE_SSL=true`, certificate verification remains enabled, and a trusted
+  `DATABASE_CA_CERT` or `DATABASE_SSL_CA_CERT` bundle is supplied. The runtime
+  database config now rejects remote URLs that omit TLS, set
+  `DATABASE_SSL_REJECT_UNAUTHORIZED=false`, or enable TLS without a trusted CA,
+  while preserving the localhost development exemption. The logical restore drill
+  runner now applies the same invariant to admin/restore connections before
+  creating disposable restore databases, validates PEM bundles with
+  `X509Certificate`, keeps both CA env aliases, and unit-tests the unsafe remote
+  cases plus the local exemption. Completion contracts now pin
+  `parseRestoreDrillSslConfig` and the negative TLS test language so the
+  backup/restore evidence path cannot drift back to advisory-only TLS. Verified
+  before ledger logging: focused runtime/smoke/restore TLS tests passed 37/37,
+  `npm run typecheck` passed, the completion contract behavior test passed 2/2,
+  and `npm run verify:enterprise-database-completion -- --check=logical-restore-drill`
+  completed the full enterprise gate with `ok: true`, 992/992 passed, and 0
+  failed.
+
 - 2026-07-01: Promoted the PostgreSQL mutation/read-model evidence gate for
   the current database-authority slice. Roster import, data-governance lifecycle
   writes, report exports, launch work-order updates, and incident mutations now

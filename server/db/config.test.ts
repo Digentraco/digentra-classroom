@@ -7,25 +7,6 @@ import {
   type DatabaseRuntimeConfigEnv
 } from "./config";
 
-function env(overrides: DatabaseRuntimeConfigEnv = {}): NodeJS.ProcessEnv & DatabaseRuntimeConfigEnv {
-  return {
-    DATABASE_URL: "postgres://digentra_app:secret@db.example:5432/digentra_classroom",
-    DATABASE_BACKUP_URL:
-      "postgres://digentra_backup:secret@db.example:5432/digentra_classroom",
-    DATABASE_MIGRATION_URL:
-      "postgres://digentra_migrator:secret@db.example:5432/digentra_classroom",
-    DATABASE_PRODUCT_DATABASE_NAME: "digentra_classroom",
-    DATABASE_ROLE_DRILL_URL:
-      "postgres://digentra_role_drill:secret@db.example:5432/digentra_classroom",
-    DB_BACKUP_ROLE: "digentra_backup",
-    DB_MIGRATION_ROLE: "digentra_migrator",
-    DB_OWNER_ROLE: "digentra_owner",
-    DB_RESTORE_ROLE: "digentra_restore",
-    DB_RUNTIME_ROLE: "digentra_app",
-    ...overrides
-  } as NodeJS.ProcessEnv & DatabaseRuntimeConfigEnv;
-}
-
 const validTestCaCertificate = [
   "-----BEGIN CERTIFICATE-----",
   "MIIDFzCCAf+gAwIBAgIUB+idC+9JSkegAltofhXf15AqRqEwDQYJKoZIhvcNAQEL",
@@ -48,6 +29,28 @@ const validTestCaCertificate = [
   "-----END CERTIFICATE-----"
 ].join("\n");
 
+function env(overrides: DatabaseRuntimeConfigEnv = {}): NodeJS.ProcessEnv & DatabaseRuntimeConfigEnv {
+  return {
+    DATABASE_URL: "postgres://digentra_app:secret@db.example:5432/digentra_classroom",
+    DATABASE_BACKUP_URL:
+      "postgres://digentra_backup:secret@db.example:5432/digentra_classroom",
+    DATABASE_MIGRATION_URL:
+      "postgres://digentra_migrator:secret@db.example:5432/digentra_classroom",
+    DATABASE_PRODUCT_DATABASE_NAME: "digentra_classroom",
+    DATABASE_ROLE_DRILL_URL:
+      "postgres://digentra_role_drill:secret@db.example:5432/digentra_classroom",
+    DATABASE_SSL: "true",
+    DATABASE_SSL_CA_CERT: validTestCaCertificate,
+    DATABASE_SSL_REJECT_UNAUTHORIZED: "true",
+    DB_BACKUP_ROLE: "digentra_backup",
+    DB_MIGRATION_ROLE: "digentra_migrator",
+    DB_OWNER_ROLE: "digentra_owner",
+    DB_RESTORE_ROLE: "digentra_restore",
+    DB_RUNTIME_ROLE: "digentra_app",
+    ...overrides
+  } as NodeJS.ProcessEnv & DatabaseRuntimeConfigEnv;
+}
+
 describe("database runtime configuration role isolation", () => {
   it("accepts distinct runtime, migration, backup, restore, and owner roles", () => {
     expect(loadDatabaseRuntimeConfig(env()).databaseUrl).toContain("digentra_app");
@@ -68,6 +71,51 @@ describe("database runtime configuration role isolation", () => {
       ca: validTestCaCertificate,
       rejectUnauthorized: true
     });
+  });
+
+  it("fails closed when remote PostgreSQL TLS is not enabled", () => {
+    expect(() =>
+      loadDatabaseRuntimeConfig(
+        env({
+          DATABASE_SSL: undefined
+        })
+      )
+    ).toThrow(/Remote PostgreSQL connections must enable DATABASE_SSL/);
+  });
+
+  it("fails closed when remote PostgreSQL certificate verification is disabled", () => {
+    expect(() =>
+      loadDatabaseRuntimeConfig(
+        env({
+          DATABASE_SSL_REJECT_UNAUTHORIZED: "false"
+        })
+      )
+    ).toThrow(/Remote PostgreSQL connections cannot set DATABASE_SSL_REJECT_UNAUTHORIZED=false/);
+  });
+
+  it("fails closed when remote PostgreSQL has TLS without a trusted CA certificate", () => {
+    expect(() =>
+      loadDatabaseRuntimeConfig(
+        env({
+          DATABASE_CA_CERT: undefined,
+          DATABASE_SSL_CA_CERT: undefined
+        })
+      )
+    ).toThrow(/Remote PostgreSQL connections require DATABASE_CA_CERT or DATABASE_SSL_CA_CERT/);
+  });
+
+  it("keeps local PostgreSQL development exempt from remote TLS CA requirements", () => {
+    const config = loadDatabaseRuntimeConfig(
+      env({
+        DATABASE_CA_CERT: undefined,
+        DATABASE_SSL: undefined,
+        DATABASE_SSL_CA_CERT: undefined,
+        DATABASE_SSL_REJECT_UNAUTHORIZED: undefined,
+        DATABASE_URL: "postgres://digentra_app:secret@127.0.0.1:5432/digentra_classroom"
+      })
+    );
+
+    expect(config.ssl).toBe(false);
   });
 
   it("rejects malformed PostgreSQL CA certificate material", () => {

@@ -134,28 +134,6 @@ function parseSslCaCertificate(
   }
 }
 
-function parseSslConfig(
-  env: DatabaseRuntimeConfigEnv,
-  errors: string[]
-): DatabaseRuntimeConfig["ssl"] {
-  const raw = env.DATABASE_SSL?.trim().toLowerCase();
-
-  if (!raw || ["0", "false", "no", "disable"].includes(raw)) {
-    return false;
-  }
-
-  const config: { ca?: string; rejectUnauthorized: boolean } = {
-    rejectUnauthorized: env.DATABASE_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== "false"
-  };
-  const ca = parseSslCaCertificate(env, errors);
-
-  if (ca) {
-    config.ca = ca;
-  }
-
-  return config;
-}
-
 function postgresUrlUsername(databaseUrl: string): string | undefined {
   try {
     const parsed = new URL(databaseUrl);
@@ -172,6 +150,62 @@ function postgresUrlDatabaseName(databaseUrl: string): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+function postgresUrlHostname(databaseUrl: string): string | undefined {
+  try {
+    const parsed = new URL(databaseUrl);
+    return parsed.hostname || undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+function isLocalPostgresHost(hostname: string | undefined): boolean {
+  return Boolean(hostname && ["127.0.0.1", "localhost", "::1"].includes(hostname));
+}
+
+function parseSslConfig(
+  databaseUrl: string,
+  env: DatabaseRuntimeConfigEnv,
+  errors: string[]
+): DatabaseRuntimeConfig["ssl"] {
+  const raw = env.DATABASE_SSL?.trim().toLowerCase();
+  const hostname = postgresUrlHostname(databaseUrl);
+  const isLocalHost = isLocalPostgresHost(hostname);
+  const sslDisabled = !raw || ["0", "false", "no", "disable"].includes(raw);
+
+  if (sslDisabled && !isLocalHost) {
+    errors.push("Remote PostgreSQL connections must enable DATABASE_SSL.");
+  }
+
+  if (sslDisabled) {
+    return false;
+  }
+
+  if (
+    !isLocalHost &&
+    env.DATABASE_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() === "false"
+  ) {
+    errors.push(
+      "Remote PostgreSQL connections cannot set DATABASE_SSL_REJECT_UNAUTHORIZED=false."
+    );
+  }
+
+  const config: { ca?: string; rejectUnauthorized: boolean } = {
+    rejectUnauthorized: env.DATABASE_SSL_REJECT_UNAUTHORIZED?.trim().toLowerCase() !== "false"
+  };
+  const ca = parseSslCaCertificate(env, errors);
+
+  if (ca) {
+    config.ca = ca;
+  } else if (!isLocalHost) {
+    errors.push(
+      "Remote PostgreSQL connections require DATABASE_CA_CERT or DATABASE_SSL_CA_CERT."
+    );
+  }
+
+  return config;
 }
 
 function isSafePostgresDatabaseName(value: string): boolean {
@@ -354,7 +388,7 @@ export function loadDatabaseRuntimeConfig(
     idleTimeoutMs: parsePositiveIntegerEnv(env, "DB_IDLE_TIMEOUT_MS", 30_000, errors),
     lockTimeoutMs: parsePositiveIntegerEnv(env, "DB_LOCK_TIMEOUT_MS", 5_000, errors),
     maxConnections: parsePositiveIntegerEnv(env, "DB_POOL_MAX", 10, errors),
-    ssl: parseSslConfig(env, errors),
+    ssl: parseSslConfig(databaseUrl || "", env, errors),
     statementTimeoutMs: parsePositiveIntegerEnv(
       env,
       "DB_STATEMENT_TIMEOUT_MS",
