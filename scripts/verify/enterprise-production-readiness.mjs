@@ -371,6 +371,12 @@ const baseChecks = [
     title: "Cloudflare Worker edge preview smoke"
   },
   {
+    command: ["run", "smoke:cloudflare-api-worker-preview"],
+    name: "cloudflare-api-worker-preview-smoke",
+    required: true,
+    title: "Cloudflare API Worker preview smoke"
+  },
+  {
     command: ["run", "verify:cloudflare-api-worker"],
     name: "cloudflare-api-worker",
     required: true,

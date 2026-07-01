@@ -61,8 +61,8 @@ closed instead of falling back to per-isolate memory.
 
 ## Worker Preview Smoke
 
-`npm run smoke:cloudflare-edge-preview` exercises the Worker locally without a
-Cloudflare account. The smoke verifies:
+`npm run smoke:cloudflare-edge-preview` exercises the edge-router Worker
+locally without a Cloudflare account. The smoke verifies:
 
 - `/healthz` is answered at the edge without contacting the origin
 - unknown hosts fail with `host_not_allowed`
@@ -71,9 +71,16 @@ Cloudflare account. The smoke verifies:
 - proxied API requests keep request id, deployment id, release channel, tenant,
   and forwarded host evidence
 
-The smoke writes `work/cloudflare-edge-preview-smoke-report.json`. It is wired
-into `npm run verify:enterprise`, `npm run verify:enterprise:postgres`, and the
-enterprise readiness workflow.
+`npm run smoke:cloudflare-api-worker-preview` exercises the Hono API Worker
+entrypoint directly, without starting the retired Express harness. The smoke
+verifies `/api/enterprise/health` CORS, Worker runtime provenance, host
+allowlisting, raw `DATABASE_URL` binding rejection, Hyperdrive-required
+readiness, and the tenant-data Hyperdrive query-cache fail-closed guard.
+
+The smokes write `work/cloudflare-edge-preview-smoke-report.json` and
+`work/cloudflare-api-worker-preview-smoke-report.json`. They are wired into
+`npm run verify:enterprise`, `npm run verify:enterprise:postgres`, the
+Cloudflare deployment behavior contract, and the enterprise readiness workflow.
 
 ## Protected Rollback And Blue-Green Release
 
@@ -706,6 +713,7 @@ Every Cloudflare promotion must capture:
   `EDGE_RELEASE_CHANNEL`
 - `npm run verify:enterprise` or `npm run verify:enterprise:postgres` output
 - `npm run smoke:cloudflare-edge-preview` output
+- `npm run smoke:cloudflare-api-worker-preview` output
 - `npm run verify:cloudflare-deployment` output
 - `npm run verify:cloudflare-api-worker` output
 - `npm run deploy:cloudflare-api:dry-run` output for the API Worker

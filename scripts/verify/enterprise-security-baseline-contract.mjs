@@ -115,6 +115,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-production-runbooks",
   "npm run verify:enterprise-continuity-ledger",
   "npm run smoke:cloudflare-edge-preview",
+  "npm run smoke:cloudflare-api-worker-preview",
   "npm run verify:cloudflare-deployment",
   "npm run verify:cloudflare-api-worker",
   "npm run verify:cloudflare-hyperdrive-live",
@@ -386,6 +387,10 @@ const packageRequiredScripts = new Map([
   [
     "smoke:cloudflare-edge-preview",
     "node --import tsx scripts/smoke/cloudflare-edge-preview-smoke.ts"
+  ],
+  [
+    "smoke:cloudflare-api-worker-preview",
+    "node --import tsx scripts/smoke/cloudflare-api-worker-preview-smoke.ts"
   ],
   [
     "verify:cloudflare-deployment",
@@ -1449,6 +1454,19 @@ async function main() {
     Boolean(
       readiness?.includes("smoke:cloudflare-edge-preview") &&
         readiness.includes("cloudflare-edge-preview-smoke")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-cloudflare-api-worker-preview-smoke",
+    "Production readiness gate runs the Cloudflare API Worker preview smoke",
+    Boolean(
+      readiness?.includes("smoke:cloudflare-api-worker-preview") &&
+        readiness.includes("cloudflare-api-worker-preview-smoke")
     ),
     {
       path: readinessPath

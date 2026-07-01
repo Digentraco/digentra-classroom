@@ -99,6 +99,9 @@ jobs:
       - name: Run Cloudflare edge preview smoke
         run: npm run smoke:cloudflare-edge-preview
 
+      - name: Run Cloudflare API Worker preview smoke
+        run: npm run smoke:cloudflare-api-worker-preview
+
       - name: Run Cloudflare API Worker contract
         run: npm run verify:cloudflare-api-worker
 

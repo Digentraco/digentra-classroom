@@ -93,9 +93,13 @@ Primary blockers:
 - Worker route parity is strong locally, and Express is now being forced into a
   legacy local harness posture: production start signals fail closed, the Node
   API Dockerfile is a retired sentinel, and the DigitalOcean Node API app spec
-  is archived. Remaining closure is protected Cloudflare/live-edge evidence and
-  deleting the legacy Express harness after local smoke/e2e dependencies are
-  fully Worker-native.
+  is archived. `npm run smoke:cloudflare-api-worker-preview` now exercises the
+  Hono API Worker entrypoint directly without starting `legacy:api:once`,
+  proving Worker health/CORS/provenance, host allowlisting, raw
+  `DATABASE_URL` rejection, Hyperdrive-required readiness, and tenant-data
+  Hyperdrive cache fail-closed behavior. Remaining closure is protected
+  Cloudflare/live-edge evidence and deleting the legacy Express harness after
+  the remaining local smoke/e2e dependencies are fully Worker-native.
 - Worker app-level rate-limit and auth-negative evidence is proven for the
   snapshot read-model route, the first representative read/write route classes
   (`GET /api/enterprise/ai/operations-evidence` and
@@ -360,8 +364,9 @@ Completed in the current pass:
   `work/cloudflare-api-worker-vitest-report.json`.
 - `scripts/verify/cloudflare-deployment-contract.mjs` now runs
   `cloudflare/edge-router.test.ts` and `npm run smoke:cloudflare-edge-preview`
-  before reporting success. The latest verifier run recorded 1/1 edge-router
-  test files with 6/6 tests and 5/5 edge-preview smoke checks in
+  plus `npm run smoke:cloudflare-api-worker-preview` before reporting success.
+  The latest verifier run records edge-router behavior, edge-preview smoke, and
+  API Worker preview smoke checks in
   `work/cloudflare-deployment-behavior-report.json`.
 - `scripts/verify/enterprise-route-auth-coverage.mjs` now keeps the static
   analyzer as protected-route inventory but also runs

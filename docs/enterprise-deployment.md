@@ -863,6 +863,9 @@ Production deployments must satisfy `.env.production.example`:
 - `npm run smoke:cloudflare-edge-preview` exercises the Cloudflare Worker
   locally without a Cloudflare account and writes
   `work/cloudflare-edge-preview-smoke-report.json`.
+- `npm run smoke:cloudflare-api-worker-preview` exercises the Hono API Worker
+  entrypoint directly, without the retired Express harness, and writes
+  `work/cloudflare-api-worker-preview-smoke-report.json`.
 - `npm run verify:mobile-release` checks Expo/EAS mobile release identity,
   public runtime config, signed/PostgreSQL session auth flags, secret boundaries,
   and, when required, the machine-readable mobile store release evidence manifest.
