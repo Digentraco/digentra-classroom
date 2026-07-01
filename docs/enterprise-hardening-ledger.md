@@ -32,7 +32,7 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-01: Added a runtime HTTP route-matrix gate for the full generated
+- 2026-07-01: Commit `078b432` added a runtime HTTP route-matrix gate for the full generated
   Express enterprise API contract and a Worker-native browser E2E gate for the
   first frontend surface running against the Cloudflare API Worker harness. The
   new `npm run smoke:enterprise-route-matrix` starts the legacy Express API only
