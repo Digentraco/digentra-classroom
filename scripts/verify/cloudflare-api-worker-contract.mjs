@@ -2599,6 +2599,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "readAiPolicyDecisionsFromPostgres",
     "readAiProviderCredentialsFromPostgres",
     "readAiOperationsEvidenceFromPostgres",
+    "submitAiGenerationJobToPostgres",
     "readAiGenerationJobsFromPostgres",
     "readAiGenerationJobFromPostgres",
     "readAiMediaAssetsFromPostgres",
