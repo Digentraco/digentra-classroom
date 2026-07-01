@@ -70,6 +70,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `current` | KMS live evidence operator template | Added a non-authoritative KMS live evidence template writer so operators can populate the protected provider-evidence JSON for all 16 planned aliases without copying raw provider key ids, ARNs, URLs, tokens, or secret values into the repository. The template is explicitly rejected by the release gate through `templateOnly: true`; it is an operator aid, not proof. |
 | `94590b6` | KMS live evidence hash ledger | Recorded the KMS keyring live evidence gate hash in the security baseline and production readiness gap report so continuity can resume from the provider-evidence gate without confusing it with the prior KMS planning contract. |
 | `a312d99` | KMS keyring live evidence | Added `digentra-enterprise-kms-keyring-live-evidence-v1` so protected production release must prove the 8 production keys plus 8 staging keys exist in the provider without storing raw provider key ids, ARNs, URLs, tokens, or secret values. The live gate validates keyring SHA-256 binding, provider account hash, per-alias provider key/resource digests, enabled/deletion-protected/rotating keys, recent provider observation, MFA-reviewed platform/security approvals, no shared Digentra/Core keys, and no managed local-development KMS keys. |
 | `85d303e` | Enterprise KMS keyring hash ledger | Recorded the Enterprise KMS keyring contract hash in the security baseline and production readiness gap report so cold-context continuity can distinguish the material keyring contract from its documentation follow-up. |
@@ -1110,6 +1111,12 @@ These commands are the current enterprise release gates:
   staging keys, including `classroom-prod-db-backup`, and forbids shared
   Digentra/Core keys, per-tenant KMS defaults, managed local-development keys,
   and raw secret material in repository or evidence files.
+- `npm run db:kms-keyring-live-evidence:template` to write a secret-free
+  operator template under `work/` before provider-side evidence collection. The
+  template must remain non-authoritative and must be rejected by the release
+  gate until all provider key/resource/account digests, source artifacts,
+  timestamps, and MFA-reviewed approvals are populated from the protected
+  environment.
 - `npm run verify:enterprise-kms-keyring-live-evidence`
 - `npm run verify:enterprise-kms-keyring-live-evidence:env` against the actual
   production KMS keyring live evidence before protected release. KMS keyring

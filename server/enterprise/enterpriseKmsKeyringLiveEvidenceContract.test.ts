@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  buildKmsKeyringLiveEvidenceTemplate,
   buildKmsKeyringLiveEvidenceGate,
   KMS_KEYRING_LIVE_EVIDENCE_SCHEMA
 } from "../../scripts/lib/kmsKeyringLiveEvidence.mjs";
@@ -162,6 +163,35 @@ describe("enterprise KMS keyring live evidence contract", () => {
         "kms-live-keyring-sha256-mismatch",
         "shared-kms-keys-with-other-products-not-denied",
         "local-development-managed-kms-keys-not-denied"
+      ])
+    );
+  });
+
+  it("builds a complete non-authoritative operator template for all planned keys", () => {
+    const keyring = loadKeyringWithDigest();
+    const template = buildKmsKeyringLiveEvidenceTemplate(keyring.data, {
+      generatedAt: "2026-07-01T11:30:00.000Z",
+      keyringSha256: keyring.sha256
+    });
+    const gate = buildKmsKeyringLiveEvidenceGate(template, keyring.data, {
+      expectedKeyringSha256: keyring.sha256,
+      now
+    });
+
+    expect(template).toMatchObject({
+      keyringSha256: keyring.sha256,
+      schema: KMS_KEYRING_LIVE_EVIDENCE_SCHEMA,
+      templateOnly: true
+    });
+    expect(template.keys.map((key: { alias: string }) => key.alias).sort()).toEqual(
+      keyring.data.keys.map((key: { alias: string }) => key.alias).sort()
+    );
+    expect(gate.status).toBe("invalid");
+    expect(gate.issues).toEqual(
+      expect.arrayContaining([
+        "kms-live-evidence-template-cannot-satisfy-release-gate",
+        "invalid-kms-live-key-provider-id-sha256:classroom-prod-db-backup",
+        "invalid-kms-live-key-provider-resource-sha256:classroom-prod-db-backup"
       ])
     );
   });

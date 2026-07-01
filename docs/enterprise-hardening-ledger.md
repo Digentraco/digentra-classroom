@@ -16227,3 +16227,15 @@ context compaction.
   ARNs, URLs, tokens, or secret values. This is still provider-neutral; actual
   live closure needs the real provider inventory evidence secret populated in
   the protected environment.
+
+- 2026-07-01: Added a non-authoritative KMS live evidence operator template.
+  `db:kms-keyring-live-evidence:template` writes
+  `work/enterprise-kms-keyring-live-evidence.template.json` from the checked-in
+  Classroom KMS keyring so the provider inventory can be filled for all 16
+  aliases using only SHA-256 digests, source artifact hashes, timestamps, and
+  MFA-reviewed approvals. The template explicitly carries `templateOnly: true`,
+  and the semantic release gate rejects that marker with
+  `kms-live-evidence-template-cannot-satisfy-release-gate`, so the helper
+  cannot be mistaken for live evidence. Remaining closure is unchanged:
+  provision provider keys and load a real, reviewed
+  `PRODUCTION_KMS_KEYRING_LIVE_EVIDENCE_JSON` in the protected environment.

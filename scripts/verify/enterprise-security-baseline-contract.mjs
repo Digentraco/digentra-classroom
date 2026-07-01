@@ -110,6 +110,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-auth-key-custody",
   "npm run verify:enterprise-auth-key-custody:env",
   "npm run verify:enterprise-kms-keyring",
+  "npm run db:kms-keyring-live-evidence:template",
   "npm run verify:enterprise-kms-keyring-live-evidence",
   "npm run verify:enterprise-kms-keyring-live-evidence:env",
   "KMS keyring live evidence",
@@ -617,6 +618,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-kms-keyring",
     "node scripts/verify/enterprise-kms-keyring-contract.mjs"
+  ],
+  [
+    "db:kms-keyring-live-evidence:template",
+    "node scripts/db/write-kms-keyring-live-evidence-template.mjs"
   ],
   [
     "verify:enterprise-kms-keyring-live-evidence",

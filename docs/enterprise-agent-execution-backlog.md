@@ -7,6 +7,18 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 KMS live evidence operator template
+  - Added `db:kms-keyring-live-evidence:template` to generate
+    `work/enterprise-kms-keyring-live-evidence.template.json` from the checked-in
+    keyring.
+  - The template includes all 16 planned production/staging aliases and only
+    placeholder SHA-256 digest fields, so operators can populate
+    `PRODUCTION_KMS_KEYRING_LIVE_EVIDENCE_JSON` from provider inventory without
+    copying raw provider key ids, ARNs, URLs, tokens, or secret values.
+  - The semantic gate rejects the template through `templateOnly: true`; this
+    is a preparation aid, not live provider proof. Remaining closure is still
+    provider-side key provisioning plus protected live evidence.
+
 - 2026-07-01 KMS keyring live evidence gate
   - Added `digentra-enterprise-kms-keyring-live-evidence-v1` for provider-side
     proof that the 8 production and 8 staging Classroom KMS aliases exist.

@@ -136,6 +136,12 @@ These should be scheduled after the P0/P1 foundations are in place.
   provider-observed keys, validates enabled/deletion-protected/rotating posture,
   requires platform/security MFA approvals, forbids shared Digentra/Core keys,
   and rejects raw provider key ids, ARNs, URLs, tokens, or secret values.
+- Code-closed for KMS live evidence operator preparation:
+  `db:kms-keyring-live-evidence:template` writes a non-authoritative
+  `work/enterprise-kms-keyring-live-evidence.template.json` containing all 16
+  planned aliases and placeholder digest fields. The release gate rejects
+  `templateOnly: true`, so the helper cannot satisfy production release by
+  itself; it only reduces live evidence collection mistakes.
 - Code-closed for formal production runbooks: `docs/enterprise-production-runbooks.json`
   now defines deploy, rollback, managed PostgreSQL restore, incident response,
   secret rotation, AI provider outage, and tenant isolation response runbooks,

@@ -4,6 +4,8 @@ export const KMS_KEYRING_LIVE_EVIDENCE_SCHEMA =
   "digentra-enterprise-kms-keyring-live-evidence-v1";
 export const DEFAULT_KMS_KEYRING_LIVE_EVIDENCE_PATH =
   "work/enterprise-kms-keyring-live-evidence.json";
+export const DEFAULT_KMS_KEYRING_LIVE_EVIDENCE_TEMPLATE_PATH =
+  "work/enterprise-kms-keyring-live-evidence.template.json";
 
 const allowedProviderClasses = new Set([
   "aws_kms",
@@ -191,6 +193,82 @@ export function resolveKmsKeyringLiveEvidencePath(evidencePath, options = {}) {
   return {
     path: absolutePath,
     relativePath
+  };
+}
+
+export function buildKmsKeyringLiveEvidenceTemplate(keyring, options = {}) {
+  const generatedAt = options.generatedAt ?? new Date().toISOString();
+  const keyringSha256 =
+    options.keyringSha256 ?? "sha256:REPLACE_WITH_CHECKED_IN_KEYRING_SHA256";
+
+  return {
+    approvals: [
+      {
+        approvedAt: "REPLACE_WITH_PLATFORM_OWNER_APPROVAL_ISO8601",
+        approverSha256: "sha256:REPLACE_WITH_PLATFORM_OWNER_IDENTITY_HASH",
+        mfaReviewed: true,
+        role: "platform-owner"
+      },
+      {
+        approvedAt: "REPLACE_WITH_SECURITY_OWNER_APPROVAL_ISO8601",
+        approverSha256: "sha256:REPLACE_WITH_SECURITY_OWNER_IDENTITY_HASH",
+        mfaReviewed: true,
+        role: "security-owner"
+      }
+    ],
+    generatedAt,
+    instructions: {
+      hashPolicy: "Hash provider identifiers outside this repository; store only sha256: digests here.",
+      protectedEnvironmentVariable: "Set the completed JSON as PRODUCTION_KMS_KEYRING_LIVE_EVIDENCE_JSON in the protected environment.",
+      rawIdentifierPolicy: "Do not paste provider key ids, ARNs, URLs, tokens, or secret values into this file."
+    },
+    isolation: {
+      localDevelopmentManagedKmsKeys: false,
+      noRawSecretMaterialObserved: true,
+      noSharedKeysWithOtherProducts: true,
+      separateFromProducts: ["digentra", "digentra-core", "digentra-main"],
+      tenantDataKeyModel: "tenant and artifact DEKs are generated separately and wrapped by the purpose-scoped key"
+    },
+    keyringSchema: keyring?.schema ?? "digentra-enterprise-kms-keyring-v1",
+    keyringSha256,
+    keys: asArray(keyring?.keys).map((plannedKey) => ({
+      alias: plannedKey.alias,
+      deletionProtectionEnabled: true,
+      enabled: true,
+      environment: plannedKey.environment,
+      lastRotatedAt: "REPLACE_WITH_LAST_ROTATED_ISO8601",
+      nextRotationDueAt: "REPLACE_WITH_NEXT_ROTATION_DUE_ISO8601",
+      providerClass: plannedKey.providerClass,
+      providerKeyIdSha256: "sha256:REPLACE_WITH_PROVIDER_KEY_ID_HASH",
+      providerObservedAt: "REPLACE_WITH_PROVIDER_OBSERVED_ISO8601",
+      providerResourceSha256: "sha256:REPLACE_WITH_PROVIDER_RESOURCE_HASH",
+      purpose: plannedKey.purpose,
+      rawProviderIdentifierStored: false,
+      rotationEnabled: true,
+      scope: plannedKey.scope
+    })),
+    product: "digentra-classroom",
+    provider: {
+      crossRegionRecoveryReviewed: true,
+      deletionProtectionRequired: true,
+      managementPlaneMfaRequired: true,
+      providerAccountSha256: "sha256:REPLACE_WITH_PROVIDER_ACCOUNT_HASH",
+      providerClass: "external_kms"
+    },
+    schema: KMS_KEYRING_LIVE_EVIDENCE_SCHEMA,
+    source: {
+      capturedBy: "REPLACE_WITH_CAPTURE_AUTOMATION_OR_OPERATOR",
+      changeTicket: "CHG-REPLACE-WITH-APPROVED-TICKET",
+      evidenceArtifacts: [
+        {
+          label: "provider-kms-inventory-redacted",
+          path: "work/provider-kms-inventory-redacted.json",
+          sha256: "sha256:REPLACE_WITH_REDACTED_PROVIDER_INVENTORY_HASH"
+        }
+      ],
+      kind: "kms-api"
+    },
+    templateOnly: true
   };
 }
 
@@ -508,6 +586,10 @@ export function buildKmsKeyringLiveEvidenceGate(evidence, keyring, options = {})
 
   if (evidence?.schema !== KMS_KEYRING_LIVE_EVIDENCE_SCHEMA) {
     issues.push("kms-live-evidence-schema-invalid");
+  }
+
+  if (evidence?.templateOnly === true) {
+    issues.push("kms-live-evidence-template-cannot-satisfy-release-gate");
   }
 
   if (evidence?.product !== "digentra-classroom") {

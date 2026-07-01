@@ -22,6 +22,7 @@ const staticContracts = [
     name: "kms-keyring-live-evidence-package-scripts",
     title: "KMS keyring live evidence commands are exposed",
     tokens: [
+      "\"db:kms-keyring-live-evidence:template\": \"node scripts/db/write-kms-keyring-live-evidence-template.mjs\"",
       "\"db:kms-keyring-live-evidence:write\": \"node scripts/db/write-kms-keyring-live-evidence-from-env.mjs\"",
       "\"verify:enterprise-kms-keyring-live-evidence\": \"node scripts/verify/enterprise-kms-keyring-live-evidence-contract.mjs\"",
       "\"verify:enterprise-kms-keyring-live-evidence:env\": \"node scripts/verify/enterprise-kms-keyring-live-evidence-contract.mjs --current-env\""
@@ -49,6 +50,17 @@ const staticContracts = [
       "enterprise-kms-keyring-live-evidence-env",
       "verify:enterprise-kms-keyring-live-evidence:env",
       "REQUIRE_ENTERPRISE_KMS_KEYRING_LIVE_EVIDENCE"
+    ]
+  },
+  {
+    file: "scripts/db/write-kms-keyring-live-evidence-template.mjs",
+    name: "kms-keyring-live-evidence-template-writer",
+    title: "KMS keyring live evidence template writer is secret-free and non-authoritative",
+    tokens: [
+      "DEFAULT_KMS_KEYRING_LIVE_EVIDENCE_TEMPLATE_PATH",
+      "buildKmsKeyringLiveEvidenceTemplate",
+      "ENTERPRISE_KMS_KEYRING_LIVE_EVIDENCE_TEMPLATE_PATH",
+      "templateOnly: true"
     ]
   },
   {
