@@ -7,6 +7,18 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 PostgreSQL database credential isolation evidence operator template
+  - Added `db:credential-isolation-live-evidence:template` to generate
+    `work/enterprise-database-credential-isolation-evidence.template.json` for
+    the production database credential cutover manifest.
+  - The template includes required aggregate assertion, role binding, role
+    summary, grant/policy, membership, review, environment, and schema fields
+    without raw database URLs, credential values, tokens, connection strings,
+    environment assignments, or emails.
+  - The analyzer rejects `templateOnly: true`, so this is an operator aid and
+    cannot satisfy production database credential cutover until replaced by
+    aggregate live PostgreSQL role/grant/policy evidence.
+
 - 2026-07-01 PostgreSQL session authority evidence operator template
   - Added `db:session-authority-live-evidence:template` to generate
     `work/enterprise-session-authority-live-evidence.template.json` for the

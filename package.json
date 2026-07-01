@@ -32,6 +32,7 @@
     "db:archive-ai-ops-evidence": "tsx scripts/db/archiveAiOperationsEvidence.ts",
     "db:session-authority-live-evidence:template": "node scripts/db/write-session-authority-live-evidence-template.mjs",
     "db:session-authority-live-evidence": "tsx scripts/db/buildSessionAuthorityLiveEvidence.ts",
+    "db:credential-isolation-live-evidence:template": "node scripts/db/write-database-credential-isolation-evidence-template.mjs",
     "db:credential-isolation-live-evidence": "tsx scripts/db/buildDatabaseCredentialIsolationEvidence.ts",
     "db:provider-recovery-evidence:write": "node scripts/db/write-provider-recovery-evidence-from-env.mjs",
     "db:backup-key-custody-evidence:write": "node scripts/db/write-backup-key-custody-evidence-from-env.mjs",

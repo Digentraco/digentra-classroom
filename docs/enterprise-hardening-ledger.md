@@ -5402,6 +5402,20 @@ context compaction.
   passed. Raw completion output is archived in
   `work/context-mode-test-runs/credential-isolation-20260621-231637/output.log`.
 
+- 2026-07-01: Added a non-authoritative PostgreSQL database credential
+  isolation evidence operator template.
+  `db:credential-isolation-live-evidence:template` writes
+  `work/enterprise-database-credential-isolation-evidence.template.json` with
+  required aggregate assertion, role binding, role summary, grant/policy,
+  membership, review, environment, and schema fields but only placeholder query
+  digests and safe replacement text.
+  `analyzeDatabaseCredentialIsolationEvidence` rejects `templateOnly: true`
+  with `database-credential-isolation-template-cannot-satisfy-release-gate`, so
+  the template cannot satisfy production database credential cutover until
+  replaced by aggregate live PostgreSQL role/grant/policy evidence. No raw
+  database URL, credential value, token, connection string, environment
+  assignment, or email was read, printed, set, or modified.
+
 - 2026-06-21: Added a production session-authority live-evidence builder and
   protected CI wiring. Code commit `322cb86` introduces
   `scripts/db/buildSessionAuthorityLiveEvidence.ts`, which resolves the reviewed

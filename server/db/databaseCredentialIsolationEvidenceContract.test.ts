@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   analyzeDatabaseCredentialIsolationEvidence,
+  buildDatabaseCredentialIsolationEvidenceTemplate,
   databaseCredentialIsolationEvidenceSchema
 } from "../../scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs";
 import {
@@ -222,6 +223,35 @@ describe("enterprise database credential isolation live evidence", () => {
 
     expect(analysis.ok).toBe(true);
     expect(analysis.summary.failed).toBe(0);
+  });
+
+  it("builds a secret-free operator template that cannot satisfy live evidence", () => {
+    const template = buildDatabaseCredentialIsolationEvidenceTemplate({
+      capturedAt: "2026-06-21T13:30:00.000Z"
+    });
+    const analysis = analyzeDatabaseCredentialIsolationEvidence(template, { now });
+
+    expect(template).toMatchObject({
+      schema: databaseCredentialIsolationEvidenceSchema,
+      templateOnly: true
+    });
+    expect(analysis.ok).toBe(false);
+    expect(analysis.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          details: expect.objectContaining({
+            issue: "database-credential-isolation-template-cannot-satisfy-release-gate"
+          }),
+          name: "evidence-not-template",
+          status: "failed"
+        })
+      ])
+    );
+    expect(
+      analysis.results.find((result) => result.name === "evidence-secret-hygiene")
+    ).toMatchObject({
+      status: "passed"
+    });
   });
 
   it("rejects backup-role bypass drift and raw connection material", () => {

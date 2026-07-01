@@ -64,6 +64,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-session-authority-live-evidence",
   "npm run verify:enterprise-session-authority-live-evidence:env",
   "npm run verify:enterprise-production-database-parity",
+  "npm run db:credential-isolation-live-evidence:template",
   "npm run verify:enterprise-database-credential-isolation-live-evidence",
   "npm run verify:enterprise-database-credential-isolation-live-evidence:env",
   "npm run verify:enterprise-live-response-redaction",
@@ -385,6 +386,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-production-database-parity",
     "node scripts/verify/enterprise-production-database-parity-contract.mjs"
+  ],
+  [
+    "db:credential-isolation-live-evidence:template",
+    "node scripts/db/write-database-credential-isolation-evidence-template.mjs"
   ],
   [
     "verify:enterprise-database-credential-isolation-live-evidence",

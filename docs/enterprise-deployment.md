@@ -649,6 +649,9 @@ Production deployments must satisfy `.env.production.example`:
   is non-login, the migration role has owner membership, and the backup role has
   SELECT-only table grants plus full-export RLS policy coverage. Raw database
   URLs, passwords, tokens, secrets, and reviewer emails are never written.
+  `npm run db:credential-isolation-live-evidence:template` can generate a
+  secret-free operator template for this manifest, but `templateOnly: true` is
+  rejected by the analyzer and must never be promoted as production evidence.
 - Before production response-redaction sign-off, set
   `REQUIRE_ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE=true` and point
   `ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE_PATH` at a reviewed

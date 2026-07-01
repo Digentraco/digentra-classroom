@@ -70,6 +70,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `current` | PostgreSQL credential isolation evidence template | Added a non-authoritative PostgreSQL database credential isolation evidence template so operators can prepare runtime/migration/backup/restore/restore-admin/role-drill proof without hand-authoring raw database URLs, credential values, tokens, connection strings, environment assignments, or emails. The analyzer rejects `templateOnly: true`, so the template cannot satisfy database credential cutover until replaced by aggregate live PostgreSQL role/grant/policy evidence. |
 | `9529517` | PostgreSQL session authority evidence template | Added a non-authoritative PostgreSQL session authority live evidence template so operators can prepare the production auth cutover manifest without hand-authoring raw session tokens, token hashes, session ids, user emails, cookies, authorization headers, JWTs, or database connection strings. The analyzer rejects `templateOnly: true`, so the template cannot satisfy runtime-auth cutover until replaced by aggregate live PostgreSQL evidence. |
 | `6e1c6b0` | Auth key custody evidence template | Added a non-authoritative auth key custody template writer so operators can populate the protected Clerk/session secret custody manifest without copying raw Clerk keys, provider API keys, JWTs, database URLs, webhook secrets, private keys, or credential values into the repository. The semantic gate rejects `templateOnly: true`, so the template cannot satisfy production auth cutover until it is replaced with real protected evidence. |
 | `ca9ed9e` | Cloudflare approval evidence template | Added a non-authoritative external approval template writer for the signed Cloudflare promotion fallback. The template is candidate-shaped and source-report aware, but carries `templateOnly: true`, is rejected by the approval validator, and cannot satisfy production promotion without a real RS256 signature and final API/edge Worker candidate ids. |
@@ -1137,6 +1138,11 @@ These commands are the current enterprise release gates:
   and security owners, isolated from Digentra/Core, and free of raw provider key
   ids, ARNs, URLs, tokens, or secret values.
 - `npm run verify:enterprise-production-database-parity`
+- `npm run db:credential-isolation-live-evidence:template` to write a secret-free
+  non-authoritative
+  `work/enterprise-database-credential-isolation-evidence.template.json`
+  operator template. The credential isolation analyzer rejects `templateOnly: true`,
+  so this template cannot satisfy production database credential cutover.
 - `npm run verify:enterprise-database-credential-isolation-live-evidence`
 - `npm run verify:enterprise-database-credential-isolation-live-evidence:env`
   against the actual PostgreSQL role-drill credential before production

@@ -14,6 +14,8 @@ const defaultEvidencePath = path.join(
   "work",
   "enterprise-database-credential-isolation-evidence.json"
 );
+export const defaultDatabaseCredentialIsolationEvidenceTemplatePath =
+  "work/enterprise-database-credential-isolation-evidence.template.json";
 const checkCurrentEnv = process.argv.includes("--current-env");
 const maxFutureSkewMinutes = 5;
 const defaultMaxEvidenceAgeHours = 24;
@@ -36,6 +38,10 @@ const requiredAssertions = [
 
 const expectedPackageScripts = new Map([
   [
+    "db:credential-isolation-live-evidence:template",
+    "node scripts/db/write-database-credential-isolation-evidence-template.mjs"
+  ],
+  [
     "db:credential-isolation-live-evidence",
     "tsx scripts/db/buildDatabaseCredentialIsolationEvidence.ts"
   ],
@@ -50,6 +56,15 @@ const expectedPackageScripts = new Map([
 ]);
 
 const requiredStaticTokens = [
+  {
+    path: "scripts/db/write-database-credential-isolation-evidence-template.mjs",
+    tokens: [
+      "buildDatabaseCredentialIsolationEvidenceTemplate",
+      "defaultDatabaseCredentialIsolationEvidenceTemplatePath",
+      "ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE_TEMPLATE_PATH",
+      "templateOnly: true"
+    ]
+  },
   {
     path: ".github/workflows/enterprise-readiness.yml",
     tokens: [
@@ -246,6 +261,66 @@ function digest(value) {
   return `sha256:${createHash("sha256").update(value, "utf8").digest("hex")}`;
 }
 
+export function buildDatabaseCredentialIsolationEvidenceTemplate(options = {}) {
+  const capturedAt = options.capturedAt ?? new Date().toISOString();
+  const querySha256 = `sha256:${"0".repeat(64)}`;
+  const roleFlags = {
+    canBypassRls: false,
+    canCreateDb: false,
+    canCreateRole: false,
+    canLogin: true,
+    inheritsPrivileges: false,
+    isSuperuser: false
+  };
+
+  return {
+    assertions: requiredAssertions.map((name) => ({
+      name,
+      querySha256,
+      status: "passed"
+    })),
+    capturedAt,
+    connectionBindings: {
+      backup: "digentra_backup",
+      migration: "digentra_migrator",
+      restore: "digentra_restore",
+      restoreAdmin: "REPLACE_WITH_RESTORE_ADMIN_ROLE",
+      roleDrill: "REPLACE_WITH_ROLE_DRILL_ROLE",
+      runtime: "digentra_app"
+    },
+    environment: "cloudflare-production",
+    grantSummary: {
+      applicationTableCount: 1,
+      backupSelectPolicyCount: 1,
+      backupWriteGrantViolations: 0,
+      missingBackupSelectPolicyCount: 0,
+      runtimeWriteGrantCount: 1
+    },
+    membershipSummary: {
+      migrationHasOwnerMembership: true
+    },
+    reviewedBy: "REPLACE_WITH_DATABASE_REVIEWER",
+    reviewTicket: "REPLACE_WITH_CHANGE_TICKET",
+    roleSummary: {
+      backup: roleFlags,
+      migration: roleFlags,
+      owner: {
+        ...roleFlags,
+        canLogin: false
+      },
+      restore: roleFlags,
+      runtime: roleFlags
+    },
+    schema: databaseCredentialIsolationEvidenceSchema,
+    templateInstructions: [
+      "Populate this file from aggregate live PostgreSQL role, grant, membership, and policy evidence only.",
+      "Replace placeholder query digests with SHA-256 digests of reviewed aggregate queries or redacted source reports.",
+      "Do not include raw database URLs, credential values, tokens, connection strings, environment assignments, or email addresses."
+    ],
+    templateOnly: true
+  };
+}
+
 function pushResult(results, name, title, passed, details = {}) {
   results.push({
     details,
@@ -360,6 +435,19 @@ export function analyzeDatabaseCredentialIsolationEvidence(evidence, options = {
     "PostgreSQL credential isolation evidence uses the expected schema",
     evidence?.schema === databaseCredentialIsolationEvidenceSchema,
     { expected: databaseCredentialIsolationEvidenceSchema }
+  );
+
+  pushResult(
+    results,
+    "evidence-not-template",
+    "PostgreSQL credential isolation evidence is live proof, not an operator template",
+    evidence?.templateOnly !== true,
+    {
+      issue:
+        evidence?.templateOnly === true
+          ? "database-credential-isolation-template-cannot-satisfy-release-gate"
+          : undefined
+    }
   );
 
   pushResult(
