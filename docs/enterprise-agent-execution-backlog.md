@@ -7,7 +7,7 @@ status and commit the change.
 
 Recent completed slice:
 
-- 2026-07-01 data/report export route idempotency hardening
+- 2026-07-01 data/report export route idempotency hardening (`8ba8135`)
   - Brought Express `POST /api/enterprise/data-governance/exports`,
     `POST /api/enterprise/data-governance/retention-runs`, and
     `POST /api/enterprise/reports/exports` into the PostgreSQL API

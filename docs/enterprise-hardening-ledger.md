@@ -32,9 +32,9 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-01: Added PostgreSQL API idempotency coverage for data governance
-  exports, data retention runs, and report exports. The Express regression
-  routes `POST /api/enterprise/data-governance/exports`,
+- 2026-07-01: Commit `8ba8135` added PostgreSQL API idempotency coverage for
+  data governance exports, data retention runs, and report exports. The Express
+  regression routes `POST /api/enterprise/data-governance/exports`,
   `POST /api/enterprise/data-governance/retention-runs`, and
   `POST /api/enterprise/reports/exports` now require `Idempotency-Key`, bind
   the validated body plus operation/path into a canonical request hash, replay
