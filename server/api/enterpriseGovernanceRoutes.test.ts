@@ -1,4 +1,3 @@
-import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createOrganizationUnit,
@@ -15,6 +14,12 @@ import {
 } from "../enterprise/enterpriseRepository";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import { registerEnterpriseGovernanceRoutes } from "./enterpriseGovernanceRoutes";
+import {
+  type EnterpriseRouteHandler,
+  type EnterpriseRouteRegistrar,
+  type EnterpriseRouteRequest,
+  type EnterpriseRouteResponder
+} from "./enterpriseRouteUtils";
 
 const repositoryMocks = vi.hoisted(() => ({
   acknowledgePolicyViolation: vi.fn(),
@@ -45,17 +50,19 @@ const authMocks = vi.hoisted(() => ({
 vi.mock("../enterprise/enterpriseRepository", () => repositoryMocks);
 vi.mock("../enterprise/authorization", () => authMocks);
 
-type RouteHandler = (request: Request, response: Response) => Promise<void>;
+type RouteHandler = EnterpriseRouteHandler;
 
 function createRegisteredPatchHandler(routePath: string): RouteHandler {
   const handlers = new Map<string, RouteHandler>();
   const app = {
+    delete: vi.fn(),
     get: vi.fn(),
     patch: vi.fn((path: string, routeHandler: RouteHandler) => {
       handlers.set(path, routeHandler);
     }),
-    post: vi.fn()
-  } as unknown as Express;
+    post: vi.fn(),
+    put: vi.fn()
+  } satisfies EnterpriseRouteRegistrar;
 
   registerEnterpriseGovernanceRoutes(app);
 
@@ -71,12 +78,14 @@ function createRegisteredPatchHandler(routePath: string): RouteHandler {
 function createRegisteredPostHandler(routePath: string): RouteHandler {
   const handlers = new Map<string, RouteHandler>();
   const app = {
+    delete: vi.fn(),
     get: vi.fn(),
     patch: vi.fn(),
     post: vi.fn((path: string, routeHandler: RouteHandler) => {
       handlers.set(path, routeHandler);
-    })
-  } as unknown as Express;
+    }),
+    put: vi.fn()
+  } satisfies EnterpriseRouteRegistrar;
 
   registerEnterpriseGovernanceRoutes(app);
 
@@ -89,28 +98,33 @@ function createRegisteredPostHandler(routePath: string): RouteHandler {
   return handler;
 }
 
-function createMockRequest(body: unknown, params: Request["params"] = {}): Request {
+function createMockRequest(
+  body: unknown,
+  params: EnterpriseRouteRequest["params"] = {}
+): EnterpriseRouteRequest {
   return {
     body,
     header(name: string) {
       return name.toLowerCase() === "x-digentra-request-id" ? "req_governance" : undefined;
     },
     params
-  } as unknown as Request;
+  } satisfies EnterpriseRouteRequest;
 }
 
-function createMockResponse(request: Request) {
-  let response: Response;
+function createMockResponse(request: EnterpriseRouteRequest) {
+  let response: EnterpriseRouteResponder;
   const json = vi.fn((_payload: unknown) => response);
+  const setHeader = vi.fn((_name: string, _value: string) => response);
   const status = vi.fn((_statusCode: number) => response);
 
   response = {
     json,
     req: request,
+    setHeader,
     status
-  } as unknown as Response;
+  } satisfies EnterpriseRouteResponder;
 
-  return { json, response, status };
+  return { json, response, setHeader, status };
 }
 
 describe("enterprise governance routes", () => {

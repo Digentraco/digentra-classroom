@@ -1,5 +1,12 @@
-import { Express, Request, Response } from "express";
-import { routeBodyObject, routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
+import {
+  type EnterpriseRouteRegistrar,
+  type EnterpriseRouteRequest,
+  type EnterpriseRouteResponder,
+  routeBodyObject,
+  routeParam,
+  sendRouteError,
+  sendValidationError
+} from "./enterpriseRouteUtils";
 import {
   emptyRouteBodySchema,
   createPolicyViolationWorkOrdersSchema,
@@ -67,8 +74,10 @@ function sanitizeSnapshotResult<T>(result: T): T {
   return sanitizeEnterpriseSnapshotReferences(result);
 }
 
-export function registerEnterpriseGovernanceRoutes(app: Express) {
-  app.post("/api/enterprise/workspace-mode", async (request: Request, response: Response) => {
+type GovernanceAuthIngress = Parameters<typeof getEnterpriseActorWithPermission>[1];
+
+export function registerEnterpriseGovernanceRoutes(app: EnterpriseRouteRegistrar) {
+  app.post("/api/enterprise/workspace-mode", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = workspaceModeSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -78,7 +87,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "workspace.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "workspace.manage"
+      );
   
       response.json({
         success: true,
@@ -91,7 +104,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   });
   
-  app.patch("/api/enterprise/sso", async (request: Request, response: Response) => {
+  app.patch("/api/enterprise/sso", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = updateSsoSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -101,7 +114,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "security.manage"
+      );
   
       response.json({
         success: true,
@@ -114,10 +131,14 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/security/sso-readiness", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/security/sso-readiness", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "enterprise.read");
+      getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "enterprise.read"
+      );
   
       response.json({
         success: true,
@@ -128,7 +149,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/security/sso-hardening", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/security/sso-hardening", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = hardenSsoReadinessSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -138,7 +159,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "security.manage"
+      );
   
       response.json({
         success: true,
@@ -158,7 +183,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/security/sso-claim-mappings", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/security/sso-claim-mappings", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = upsertSsoClaimMappingSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -168,7 +193,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "security.manage"
+      );
   
       response.json({
         success: true,
@@ -188,7 +217,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/security/sso-claims/evaluate", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/security/sso-claims/evaluate", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = evaluateSsoClaimsSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -198,7 +227,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "security.manage"
+      );
   
       const evaluation = await evaluateSsoClaims(
         parsed.data as EvaluateSsoClaimsInput,
@@ -215,7 +248,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   });
   
-  app.patch("/api/enterprise/security-policy", async (request: Request, response: Response) => {
+  app.patch("/api/enterprise/security-policy", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = updateTenantSecuritySchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -225,7 +258,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "security.manage"
+      );
   
       response.json({
         success: true,
@@ -240,7 +277,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   });
   
-  app.patch("/api/enterprise/branding", async (request: Request, response: Response) => {
+  app.patch("/api/enterprise/branding", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = updateSchoolBrandingSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -250,7 +287,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "branding.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "branding.manage"
+      );
   
       response.json({
         success: true,
@@ -265,7 +306,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   });
   
-  app.patch("/api/enterprise/export-policy", async (request: Request, response: Response) => {
+  app.patch("/api/enterprise/export-policy", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = updateTenantExportPolicySchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -275,7 +316,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "branding.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "branding.manage"
+      );
   
       response.json({
         success: true,
@@ -290,7 +335,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   });
   
-  app.patch("/api/enterprise/launch-operations-policy", async (request: Request, response: Response) => {
+  app.patch("/api/enterprise/launch-operations-policy", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = updateLaunchOperationsPolicySchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -300,7 +345,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "implementation.manage"
+      );
   
       response.json({
         success: true,
@@ -315,7 +364,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   });
   
-  app.patch("/api/enterprise/billing/plan", async (request: Request, response: Response) => {
+  app.patch("/api/enterprise/billing/plan", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = updateTenantPlanSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -325,7 +374,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "billing.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "billing.manage"
+      );
   
       response.json({
         success: true,
@@ -338,7 +391,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   });
   
-  app.patch("/api/enterprise/compliance/policies/:id", async (request: Request, response: Response) => {
+  app.patch("/api/enterprise/compliance/policies/:id", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = updateCompliancePolicyRuleSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -348,7 +401,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "security.manage"
+      );
   
       response.json({
         success: true,
@@ -368,7 +425,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
   app.post(
     "/api/enterprise/compliance/violations/:id/acknowledge",
-    async (request: Request, response: Response) => {
+    async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
       const parsedBody = emptyRouteBodySchema.safeParse(routeBodyObject(request.body));
 
       if (!parsedBody.success) {
@@ -378,7 +435,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
 
       try {
         const snapshot = await getEnterpriseSnapshot();
-        const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+        const actor = getEnterpriseActorWithPermission(
+          snapshot,
+          request as unknown as GovernanceAuthIngress,
+          "security.manage"
+        );
   
         response.json({
           success: true,
@@ -394,7 +455,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
   app.post(
     "/api/enterprise/compliance/violations/work-orders",
-    async (request: Request, response: Response) => {
+    async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
       const parsed = createPolicyViolationWorkOrdersSchema.safeParse(request.body ?? {});
   
       if (!parsed.success) {
@@ -404,7 +465,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       try {
         const snapshot = await getEnterpriseSnapshot();
-        const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+        const actor = getEnterpriseActorWithPermission(
+          snapshot,
+          request as unknown as GovernanceAuthIngress,
+          "security.manage"
+        );
   
         response.status(201).json({
           success: true,
@@ -420,7 +485,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   );
   
-  app.post("/api/enterprise/security/policy-readiness-hardening", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/security/policy-readiness-hardening", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = hardenPolicyReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
@@ -430,7 +495,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "security.manage"
+      );
   
       response.json({
         success: true,
@@ -447,7 +516,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
   app.patch(
     "/api/enterprise/compliance/violations/:id/status",
-    async (request: Request, response: Response) => {
+    async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
       const parsed = updatePolicyViolationStatusSchema.safeParse(request.body);
   
       if (!parsed.success) {
@@ -457,7 +526,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
       try {
         const snapshot = await getEnterpriseSnapshot();
-        const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+        const actor = getEnterpriseActorWithPermission(
+          snapshot,
+          request as unknown as GovernanceAuthIngress,
+          "security.manage"
+        );
   
         response.json({
           success: true,
@@ -474,7 +547,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   );
   
-  app.post("/api/enterprise/organization-units", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/organization-units", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = organizationUnitSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -484,7 +557,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "workspace.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "workspace.manage"
+      );
   
       response.status(201).json({
         success: true,
@@ -499,7 +576,7 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
     }
   });
   
-  app.patch("/api/enterprise/organization-units/:id", async (request: Request, response: Response) => {
+  app.patch("/api/enterprise/organization-units/:id", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = organizationUnitSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -509,7 +586,11 @@ export function registerEnterpriseGovernanceRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "workspace.manage");
+      const actor = getEnterpriseActorWithPermission(
+        snapshot,
+        request as unknown as GovernanceAuthIngress,
+        "workspace.manage"
+      );
   
       response.json({
         success: true,

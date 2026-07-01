@@ -7,6 +7,18 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Governance route Express type removal
+  - Removed the direct Express type dependency from
+    `server/api/enterpriseGovernanceRoutes.ts` and its focused route harness by
+    moving them onto the shared framework-neutral route registrar, request, and
+    responder contracts.
+  - Preserved workspace mode, SSO, SSO readiness/hardening, SSO claim mapping
+    and evaluation, security/export/branding/launch/billing policy, compliance
+    violation, organization unit, validation, permission gate, and secret
+    redaction behavior.
+  - `npm run verify:legacy-express-retirement` now reports 5 remaining legacy
+    Express source files, down from 6, with the maximum pinned at 5.
+
 - 2026-07-01 Resource generation route Express type removal
   - Removed the direct Express type dependency from
     `server/api/resourceGenerationRoutes.ts` and its focused route harness by
