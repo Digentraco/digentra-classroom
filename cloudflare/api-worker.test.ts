@@ -53596,6 +53596,83 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects Worker implementation readiness when PostgreSQL marks the session revoked before readiness SQL runs", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [
+        sessionAuthorityRow({
+          proof: sessionProof,
+          revokedAt: "2026-06-25T09:05:00.000Z"
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation-readiness", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      implementationReadinessPreviewEnv(),
+      context()
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("record_type = 'role_permission'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("record_type = 'launch_readiness'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("payload_sha256"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects Worker implementation readiness when spoofed tenant headers conflict with the PostgreSQL session proof", async () => {
+    const sessionProof = createWorkerSessionProof({
+      tenantId: "tenant_northview"
+    });
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation-readiness", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_other",
+          "X-Digentra-User-Id": "user_attacker",
+          "X-Digentra-User-Role": "owner"
+        }
+      }),
+      implementationReadinessPreviewEnv(),
+      context()
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("record_type = 'role_permission'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("record_type = 'launch_readiness'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("payload_sha256"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("reads Worker implementation readiness from the PostgreSQL launch readiness singleton", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof();
