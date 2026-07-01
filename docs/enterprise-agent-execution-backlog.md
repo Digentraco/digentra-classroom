@@ -7,6 +7,28 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker AI media asset lifecycle transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage from 48 to 49 Worker
+    PostgreSQL wrappers by moving AI media asset quarantine/delete lifecycle
+    writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks.
+  - Preserved route-local session proof extraction, PostgreSQL `app.tenant_id`
+    RLS context, `security.manage` authorization, current asset readback,
+    deleted-asset quarantine conflict handling, idempotent delete behavior,
+    lifecycle metadata patching, lifecycle outbox insertion, secret-field
+    assertions, and protected SQL ordering while centralizing only transaction
+    plumbing.
+  - `verify:cloudflare-api-worker` now requires all 49 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies.
+  - Verification: focused AI media asset lifecycle Worker tests passed 7/7,
+    full `cloudflare/api-worker.test.ts` passed 936/936, and
+    `npm run verify:cloudflare-api-worker`, `npm run typecheck`,
+    `npm run lint`, `npm run verify:enterprise-route-auth`, and
+    `git diff --check` passed. No Cloudflare remote resource, Clerk resource,
+    KMS resource, or managed PostgreSQL smoke was touched by this local-safe
+    refactor.
+
 - 2026-07-02 Worker AI job submission transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage from 47 to 48 Worker
     PostgreSQL wrappers by moving AI generation job submission off copied

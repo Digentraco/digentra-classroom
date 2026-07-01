@@ -16891,3 +16891,25 @@ context compaction.
   Order 5 remains open for remaining Worker monolith/module split, broader
   write-transaction helper coverage, serializable helper coverage, and live
   Hyperdrive/session parity evidence.
+- 2026-07-02: Extended local-safe Worker AI media asset lifecycle transaction
+  wrapper coverage for Order 5 monolith reduction. Commit `d9527b7`
+  centralizes AI media asset quarantine/delete lifecycle PostgreSQL transaction
+  lifecycle through `withWorkerPostgresTransaction`, bringing the helper-covered
+  Worker PostgreSQL wrapper count to 49 and reducing local non-helper
+  transaction lifecycle copies from 93 to 92. Route-level session proof
+  extraction, PostgreSQL `app.tenant_id` RLS context, `security.manage`
+  authorization, current asset readback, deleted-asset quarantine conflict
+  handling, idempotent delete behavior, lifecycle metadata patching, lifecycle
+  outbox insertion, secret-field assertions, and protected SQL ordering remain
+  in the route function. The Cloudflare API Worker contract now requires all
+  49 functions to use the helper and rejects reintroduced local transaction
+  lifecycle copies in their bodies. Verification before ledger logging: focused
+  AI media asset lifecycle Worker tests passed 7/7, full
+  `cloudflare/api-worker.test.ts` passed 936/936, `npm run
+  verify:cloudflare-api-worker` passed 9/9, `npm run typecheck`,
+  `npm run lint`, `npm run verify:enterprise-route-auth`, and
+  `git diff --check` passed. No Cloudflare remote resource, Clerk resource, KMS
+  resource, or managed PostgreSQL smoke was touched by this local-safe refactor.
+  Order 5 remains open for remaining Worker monolith/module split, broader
+  write-transaction helper coverage, serializable helper coverage, and live
+  Hyperdrive/session parity evidence.
