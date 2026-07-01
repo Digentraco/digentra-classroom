@@ -32,6 +32,24 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Created and deployed the Cloudflare production remote resources.
+  `digentra-classroom-ai-outbox-dispatch-dlq` and
+  `digentra-classroom-ai-outbox-dispatch` were created with 14-day retention.
+  `digentra-classroom-api-production` was deployed at active version
+  `e6500b62-649a-4bbd-86c0-a0743624dc92`, and
+  `digentra-classroom-edge-production` was deployed at active version
+  `ea721c64-a760-4d1a-aba2-a92ebe36e2ef`. `npm run
+  verify:cloudflare-remote-resources:env` now passes 7/7, `wrangler queues
+  list` shows the dispatch Queue with one producer and one consumer, and
+  `wrangler queues consumer list digentra-classroom-ai-outbox-dispatch` shows
+  the production API Worker consumer using
+  `digentra-classroom-ai-outbox-dispatch-dlq`, batch size 10, max retries 5,
+  max concurrency 2, and retry delay 300 seconds. `npm run
+  verify:cloudflare-deployment` and `npm run
+  verify:cloudflare-protected-deployment` also passed. The live-edge verifier
+  is still not closed because `CLOUDFLARE_LIVE_EDGE_EVIDENCE_PATH` and the
+  route/DNS evidence packet have not been provided in this local run.
+
 - 2026-07-01: Commit `c27d0e05` added a Cloudflare remote resource inventory
   gate. `npm run verify:cloudflare-remote-resources` now proves the static
   package/workflow/config contract for the production API Worker, edge Worker,

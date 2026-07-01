@@ -174,6 +174,20 @@ Do not treat `wrangler deploy --dry-run` output as proof that those remote
 resources exist. Missing Worker or Queue resources require an explicit,
 reviewed infrastructure action before production traffic promotion.
 
+Current production inventory evidence from July 1, 2026:
+
+- API Worker `digentra-classroom-api-production` active version:
+  `e6500b62-649a-4bbd-86c0-a0743624dc92`
+- edge Worker `digentra-classroom-edge-production` active version:
+  `ea721c64-a760-4d1a-aba2-a92ebe36e2ef`
+- AI outbox dispatch Queue id: `c5e737a20afa4b8ba02c16bae2856168`
+- AI outbox dead-letter Queue id: `aed9b9ae064d4a9089cb9c87335c326e`
+- Dispatch Queue consumer: `digentra-classroom-api-production`, DLQ
+  `digentra-classroom-ai-outbox-dispatch-dlq`, batch size `10`, max retries
+  `5`, max concurrency `2`, retry delay `300`
+- `npm run verify:cloudflare-remote-resources:env` passed 7/7 after the
+  resource creation and deploy.
+
 Tenant-scoped data must not use Hyperdrive query caching. Hyperdrive caching is
 disabled for the production API Worker config, and
 `DISABLE_HYPERDRIVE_QUERY_CACHE_FOR_TENANT_DATA=true` is a release contract.

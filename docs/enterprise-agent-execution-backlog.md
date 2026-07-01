@@ -7,6 +7,23 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Cloudflare remote resource creation and deploy
+  - Created the Cloudflare production AI outbox dead-letter Queue
+    `digentra-classroom-ai-outbox-dispatch-dlq` and dispatch Queue
+    `digentra-classroom-ai-outbox-dispatch` with 14-day message retention.
+  - Deployed `digentra-classroom-api-production`; Cloudflare reports active
+    version `e6500b62-649a-4bbd-86c0-a0743624dc92`.
+  - Deployed `digentra-classroom-edge-production`; Cloudflare reports active
+    version `ea721c64-a760-4d1a-aba2-a92ebe36e2ef`.
+  - `npm run verify:cloudflare-remote-resources:env` now passes 7/7. The
+    dispatch Queue shows one producer and one consumer, and
+    `wrangler queues consumer list digentra-classroom-ai-outbox-dispatch`
+    shows the API Worker consumer wired to the DLQ with batch size 10,
+    max retries 5, max concurrency 2, and retry delay 300 seconds.
+  - Remaining Cloudflare launch work is DNS/route/live-edge evidence and the
+    protected production deployment evidence packet, not remote resource
+    existence.
+
 - 2026-07-01 Cloudflare remote resource inventory gate (`c27d0e05`)
   - Added `npm run verify:cloudflare-remote-resources` for static
     Worker/Queue/DLQ/Hyperdrive inventory wiring and
@@ -15,13 +32,8 @@ Recent completed slice:
   - Protected Cloudflare production now requires the API Worker, edge Worker,
     AI outbox dispatch Queue, AI outbox dead-letter Queue, and Hyperdrive to
     exist in the Cloudflare account before promotion can pass.
-  - Current live read-only evidence shows Hyperdrive exists with query cache
-    disabled and `sslmode=require`, while `digentra-classroom-api-production`,
-    `digentra-classroom-edge-production`,
-    `digentra-classroom-ai-outbox-dispatch`, and
-    `digentra-classroom-ai-outbox-dispatch-dlq` are still missing remote
-    resources. Creating them is the next separately approved infrastructure
-    action.
+  - This gate became the proof point used before the separately approved
+    production resource creation and Worker deploy slice.
 
 - 2026-07-01 route utility Express type removal (`40a8d76`)
   - Removed the Express `Request`/`Response` type dependency from
