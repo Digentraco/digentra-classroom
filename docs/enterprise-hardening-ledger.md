@@ -15687,9 +15687,9 @@ context compaction.
   green, then delete the legacy Express harness once all local smoke/e2e
   dependencies are Worker-native.
 
-- 2026-07-01: Added a Cloudflare API Worker preview smoke gate for the retired
-  Express cutover path. `npm run smoke:cloudflare-api-worker-preview` calls the
-  Hono API Worker `fetch()` entrypoint directly without starting
+- 2026-07-01: Added a Cloudflare API Worker preview smoke gate in `b135d00` for
+  the retired Express cutover path. `npm run smoke:cloudflare-api-worker-preview`
+  calls the Hono API Worker `fetch()` entrypoint directly without starting
   `legacy:api:once`, verifies Worker runtime health/CORS/provenance, host
   allowlisting, forbidden raw `DATABASE_URL` binding, Hyperdrive-required
   readiness, and tenant-data Hyperdrive query-cache fail-closed behavior, and
