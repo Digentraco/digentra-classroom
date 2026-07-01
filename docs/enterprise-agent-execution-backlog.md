@@ -7,6 +7,18 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Cloudflare approval evidence writer hardening
+  - Hardened `cloudflare:approval-evidence:write` so external signed approval
+    JSON is validated before it is written to `work/`.
+  - The writer now rejects wrong schemas, wrong approval models, generated
+    templates, oversized payloads, secret-like key names, and secret-like values
+    such as Cloudflare tokens, GitHub tokens, private keys, bearer values, or
+    credential-bearing database URLs before persistence.
+  - This does not supply the real production approval. Protected Cloudflare
+    closure still requires native GitHub reviewer protection or a final
+    RS256-signed, candidate-bound approval manifest plus the protected workflow
+    run and live edge evidence.
+
 - 2026-07-01 Production-only AWS KMS evidence collector
   - Product decision: keep managed KMS to 8 production AWS KMS keys only; do
     not create the extra 8 staging managed keys. Staging remains allowed only

@@ -32,6 +32,22 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Hardened the external signed Cloudflare approval materializer.
+  `cloudflare:approval-evidence:write` now validates
+  `CLOUDFLARE_APPROVAL_EVIDENCE_JSON` before writing
+  `work/cloudflare-production-approval-evidence.json`: the payload must be a
+  `digentra-cloudflare-production-approval-v1` external signed approval, must
+  not be `templateOnly: true`, must stay within the bounded evidence size, and
+  must not contain secret-like keys or values such as Cloudflare API tokens,
+  GitHub tokens, private keys, bearer tokens, credential-bearing PostgreSQL
+  URLs, passwords, session tokens, or webhook secrets. Focused coverage proves
+  a valid signed approval fixture passes the pre-write check while generated
+  templates and secret-bearing payloads fail closed before disk persistence.
+  This local hardening does not supply real production approval evidence; live
+  Cloudflare closure still requires native GitHub required reviewers or a final
+  RS256-signed, candidate-bound approval manifest plus the protected workflow
+  run and live edge evidence.
+
 - 2026-07-01: Added a live GitHub environment protection check to the
   Cloudflare protected deployment verifier. The protected deployment workflow
   now grants read-only deployment metadata access and exposes `GH_TOKEN` so

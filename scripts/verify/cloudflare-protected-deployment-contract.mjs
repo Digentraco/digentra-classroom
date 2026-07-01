@@ -8,6 +8,12 @@ import { pathToFileURL } from "node:url";
 const rootDir = process.cwd();
 const packagePath = path.join(rootDir, "package.json");
 const workflowPath = path.join(rootDir, ".github", "workflows", "enterprise-readiness.yml");
+const approvalEvidenceWriterPath = path.join(
+  rootDir,
+  "scripts",
+  "deploy",
+  "write-cloudflare-approval-evidence.mjs"
+);
 const reportPath = path.join(rootDir, "work", "cloudflare-protected-deployment-report.json");
 const defaultEvidencePath = path.join(
   rootDir,
@@ -1313,12 +1319,24 @@ export async function validateCloudflareProtectedDeploymentFileEvidence(manifest
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
-  const [packageContents, workflow] = await Promise.all([
+  const [packageContents, workflow, approvalEvidenceWriter] = await Promise.all([
     readText(packagePath),
-    readText(workflowPath)
+    readText(workflowPath),
+    readText(approvalEvidenceWriterPath)
   ]);
   const packageJson = packageContents ? JSON.parse(packageContents) : undefined;
   const workflowValidation = validateCloudflareProtectedDeploymentWorkflow(workflow);
+  const approvalEvidenceWriterTokens = [
+    "validateCloudflareApprovalEvidenceForWrite",
+    "cloudflare_approval_writer_template_not_allowed",
+    "cloudflare_approval_writer_secret_material_detected",
+    "secretValuePatterns",
+    "forbiddenKeyPattern",
+    "maxApprovalEvidenceBytes"
+  ];
+  const missingApprovalWriterTokens = approvalEvidenceWriterTokens.filter((token) =>
+    !approvalEvidenceWriter?.includes(token)
+  );
   const evidenceRequired = cloudflareProtectedDeploymentEvidenceRequired(process.env, {
     currentEnv: checkCurrentEnv
   });
@@ -1504,7 +1522,8 @@ async function main() {
     {
       details: {
         actualTemplateCommand: packageJson?.scripts?.["cloudflare:approval-evidence:template"],
-        actualWriteCommand: packageJson?.scripts?.["cloudflare:approval-evidence:write"]
+        actualWriteCommand: packageJson?.scripts?.["cloudflare:approval-evidence:write"],
+        missingApprovalWriterTokens
       },
       name: "package-script-cloudflare-approval-evidence-writers",
       required: true,
@@ -1512,7 +1531,8 @@ async function main() {
         packageJson?.scripts?.["cloudflare:approval-evidence:template"] ===
         "node scripts/deploy/write-cloudflare-approval-evidence-template.mjs" &&
         packageJson?.scripts?.["cloudflare:approval-evidence:write"] ===
-        "node scripts/deploy/write-cloudflare-approval-evidence.mjs"
+        "node scripts/deploy/write-cloudflare-approval-evidence.mjs" &&
+        missingApprovalWriterTokens.length === 0
           ? "passed"
           : "failed",
       title: "package.json exposes Cloudflare approval evidence template and protected materializer commands"

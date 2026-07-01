@@ -16,6 +16,9 @@ import {
   buildCloudflareApprovalCandidateManifest,
   validateCloudflareApprovalCandidate
 } from "../../scripts/verify/cloudflare-approval-evidence-contract.mjs";
+import {
+  validateCloudflareApprovalEvidenceForWrite
+} from "../../scripts/deploy/write-cloudflare-approval-evidence.mjs";
 
 const now = "2026-06-20T12:00:00.000Z";
 
@@ -655,6 +658,58 @@ describe("Cloudflare protected deployment contract", () => {
       ])
     );
     expect(serialized).not.toContain("public-key-material-must-not-be-serialized");
+  });
+
+  it("fails closed before writing Cloudflare approval evidence with templates or secret material", () => {
+    const manifest = validCloudflareDeploymentEvidence();
+    const external = validExternalApprovalEvidence(manifest);
+    const safeValidation = validateCloudflareApprovalEvidenceForWrite(
+      external.approvalEvidence,
+      JSON.stringify(external.approvalEvidence)
+    );
+    const templateValidation = validateCloudflareApprovalEvidenceForWrite(
+      buildCloudflareApprovalEvidenceTemplate(),
+      JSON.stringify(buildCloudflareApprovalEvidenceTemplate())
+    );
+    const unsafeEvidence = {
+      ...external.approvalEvidence,
+      cloudflareApiToken: "CFPAT-12345678901234567890",
+      notes: "bearer abcdefghijklmnopqrstuvwxyz123456"
+    };
+    const unsafeValidation = validateCloudflareApprovalEvidenceForWrite(
+      unsafeEvidence,
+      JSON.stringify(unsafeEvidence)
+    );
+
+    expect(safeValidation).toMatchObject({
+      secretFindings: [],
+      valid: true,
+      violations: []
+    });
+    expect(templateValidation).toMatchObject({
+      valid: false,
+      violations: expect.arrayContaining(["cloudflare_approval_writer_template_not_allowed"])
+    });
+    expect(unsafeValidation).toMatchObject({
+      valid: false,
+      violations: expect.arrayContaining(["cloudflare_approval_writer_secret_material_detected"])
+    });
+    expect(unsafeValidation.secretFindings).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          path: "$.cloudflareApiToken",
+          type: "secret-like-key"
+        }),
+        expect.objectContaining({
+          path: "$.cloudflareApiToken",
+          type: "secret-like-value"
+        }),
+        expect.objectContaining({
+          path: "$.notes",
+          type: "secret-like-value"
+        })
+      ])
+    );
   });
 
   it("rejects unsigned, self-reviewed, or target-drifted external approval fallback evidence", () => {
