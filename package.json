@@ -94,6 +94,7 @@
     "verify:enterprise-database-promotion-evidence": "node scripts/verify/enterprise-database-promotion-evidence-contract.mjs",
     "verify:enterprise-database-promotion-evidence:refresh": "node scripts/verify/refresh-enterprise-database-promotion-evidence.mjs",
     "verify:enterprise-db": "npm run db:verify && npm run verify:enterprise-database-completion",
+    "sso:live-evidence:template": "node --import tsx scripts/deploy/write-enterprise-sso-live-evidence-template.mjs",
     "verify:enterprise-sso-live-evidence": "node --import tsx scripts/verify/enterprise-sso-live-evidence-contract.mjs",
     "verify:enterprise-sso-live-evidence:env": "node --import tsx scripts/verify/enterprise-sso-live-evidence-contract.mjs --current-env",
     "verify:enterprise-session-authority-live-evidence": "node scripts/verify/enterprise-session-authority-live-evidence-contract.mjs",

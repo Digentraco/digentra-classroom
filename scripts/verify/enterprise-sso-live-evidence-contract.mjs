@@ -6,9 +6,17 @@ import { verifyEnterpriseSsoJwt } from "../../server/enterprise/enterpriseSsoJwt
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-sso-live-evidence-report.json");
+export const defaultEnterpriseSsoLiveEvidenceTemplatePath =
+  "work/enterprise-sso-live-evidence.template.json";
+export const enterpriseSsoLiveEvidenceTemplateSchema =
+  "digentra-enterprise-sso-live-evidence-template-v1";
 const checkCurrentEnv = process.argv.includes("--current-env");
 
 const expectedPackageScripts = new Map([
+  [
+    "sso:live-evidence:template",
+    "node --import tsx scripts/deploy/write-enterprise-sso-live-evidence-template.mjs"
+  ],
   [
     "verify:enterprise-sso-live-evidence",
     "node --import tsx scripts/verify/enterprise-sso-live-evidence-contract.mjs"
@@ -20,6 +28,15 @@ const expectedPackageScripts = new Map([
 ]);
 
 const requiredStaticTokens = [
+  {
+    path: "scripts/deploy/write-enterprise-sso-live-evidence-template.mjs",
+    tokens: [
+      "buildEnterpriseSsoLiveEvidenceTemplate",
+      "defaultEnterpriseSsoLiveEvidenceTemplatePath",
+      "ENTERPRISE_SSO_LIVE_EVIDENCE_TEMPLATE_PATH",
+      "templateOnly: true"
+    ]
+  },
   {
     path: "scripts/verify/enterprise-production-readiness.mjs",
     tokens: [
@@ -49,6 +66,7 @@ const requiredStaticTokens = [
   {
     path: "docs/enterprise-deployment.md",
     tokens: [
+      "npm run sso:live-evidence:template",
       "npm run verify:enterprise-sso-live-evidence:env",
       "short-lived live IdP JWT",
       "raw token is never written"
@@ -58,6 +76,7 @@ const requiredStaticTokens = [
     path: "docs/enterprise-security-baseline.md",
     tokens: [
       "Backend SSO live IdP/JWKS evidence",
+      "npm run sso:live-evidence:template",
       "npm run verify:enterprise-sso-live-evidence",
       "npm run verify:enterprise-sso-live-evidence:env"
     ]
@@ -115,6 +134,18 @@ function subjectDigest(subject) {
   return `sha256:${createHash("sha256").update(subject, "utf8").digest("hex")}`;
 }
 
+function hasForbiddenSecretMaterial(value) {
+  const text = JSON.stringify(value ?? "");
+
+  return [
+    /\beyJ[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+\.[a-zA-Z0-9_-]+/u,
+    /-----BEGIN [A-Z ]+PRIVATE KEY-----/u,
+    /\bbearer\s+[a-z0-9._~+/=-]{12,}/iu,
+    /postgres(?:ql)?:\/\/[^\s"']+/iu,
+    /\b(?:DATABASE|DB|CLERK|OPENAI|GEMINI|FAL)_[A-Z0-9_]*=[^\s"']+/u
+  ].some((pattern) => pattern.test(text));
+}
+
 function pushResult(results, name, title, passed, details = {}) {
   results.push({
     details,
@@ -126,6 +157,115 @@ function pushResult(results, name, title, passed, details = {}) {
 
 async function readText(relativePath) {
   return fs.readFile(path.join(rootDir, relativePath), "utf8");
+}
+
+export function buildEnterpriseSsoLiveEvidenceTemplate(options = {}) {
+  const generatedAt = options.generatedAt ?? new Date().toISOString();
+  const placeholderDigest = `sha256:${"0".repeat(64)}`;
+
+  return {
+    environment: "cloudflare-production",
+    expectedSanitizedEvidence: {
+      audiences: ["digentra-classroom-api"],
+      expiresAt: "REPLACE_WITH_SHORT_LIVED_TOKEN_EXPIRY_ISO",
+      issuedAt: "REPLACE_WITH_SHORT_LIVED_TOKEN_ISSUED_AT_ISO",
+      issuer: "REPLACE_WITH_PRODUCTION_CLERK_OR_IDP_ISSUER",
+      keyAuthority: "jwks-json-or-public-key-pem",
+      subjectSha256: placeholderDigest,
+      tenantId: "REPLACE_WITH_SERVER_SIDE_TENANT_EXTERNAL_ID"
+    },
+    forbiddenMaterials: [
+      "raw JWTs",
+      "raw public/private key bodies",
+      "database URLs",
+      "provider API keys",
+      "bearer tokens",
+      "environment assignments",
+      "user emails"
+    ],
+    generatedAt,
+    requiredSecretManagerInputs: {
+      ENTERPRISE_SSO_JWKS_JSON: "STORE_JWKS_JSON_IN_SECRET_MANAGER_OR_USE_PUBLIC_KEY",
+      ENTERPRISE_SSO_JWT_AUDIENCE: "digentra-classroom-api",
+      ENTERPRISE_SSO_JWT_ISSUER: "REPLACE_WITH_PRODUCTION_CLERK_OR_IDP_ISSUER",
+      ENTERPRISE_SSO_LIVE_EVIDENCE_JWT:
+        "STORE_SHORT_LIVED_LIVE_IDP_JWT_IN_SECRET_MANAGER_ONLY",
+      ENTERPRISE_SSO_LIVE_EVIDENCE_TENANT_ID:
+        "REPLACE_WITH_SERVER_SIDE_TENANT_EXTERNAL_ID"
+    },
+    schema: enterpriseSsoLiveEvidenceTemplateSchema,
+    templateInstructions: [
+      "Use this file only as an operator checklist for the protected SSO cutover.",
+      "Load the short-lived live IdP JWT through the protected secret manager, not through this JSON file.",
+      "Run npm run verify:enterprise-sso-live-evidence:env to produce sanitized issuer, audience, expiry, tenant, and subject-hash evidence.",
+      "Do not include raw JWTs, public or private key bodies, database URLs, provider API keys, bearer tokens, environment assignments, or user emails."
+    ],
+    templateOnly: true,
+    validationCommand: "npm run verify:enterprise-sso-live-evidence:env"
+  };
+}
+
+export function analyzeEnterpriseSsoLiveEvidencePayload(evidence) {
+  const results = [];
+  const issuedAtMs = Date.parse(evidence?.issuedAt ?? "");
+  const expiresAtMs = Date.parse(evidence?.expiresAt ?? "");
+  const keyAuthority = evidence?.keyAuthority;
+
+  pushResult(
+    results,
+    "evidence-not-template",
+    "SSO live evidence is produced from a verified short-lived IdP JWT, not an operator template",
+    evidence?.templateOnly !== true,
+    {
+      issue:
+        evidence?.templateOnly === true
+          ? "sso-live-evidence-template-cannot-satisfy-release-gate"
+          : undefined
+    }
+  );
+
+  pushResult(
+    results,
+    "evidence-required-fields",
+    "SSO live evidence carries sanitized issuer, audience, expiry, tenant, and subject hash fields",
+    Array.isArray(evidence?.audiences) &&
+      evidence.audiences.length > 0 &&
+      typeof evidence?.issuer === "string" &&
+      evidence.issuer.startsWith("https://") &&
+      typeof evidence?.tenantId === "string" &&
+      evidence.tenantId.length > 0 &&
+      /^sha256:[a-f0-9]{64}$/u.test(evidence?.subjectSha256 ?? ""),
+    {}
+  );
+
+  pushResult(
+    results,
+    "evidence-key-authority",
+    "SSO live evidence records only the sanitized key authority class",
+    keyAuthority === "jwks-json" || keyAuthority === "public-key-pem",
+    { keyAuthority }
+  );
+
+  pushResult(
+    results,
+    "evidence-token-window",
+    "SSO live evidence carries ordered issued/expires timestamps",
+    Number.isFinite(issuedAtMs) && Number.isFinite(expiresAtMs) && expiresAtMs > issuedAtMs,
+    { expiresAt: evidence?.expiresAt, issuedAt: evidence?.issuedAt }
+  );
+
+  pushResult(
+    results,
+    "evidence-secret-hygiene",
+    "SSO live evidence contains no raw JWTs, private keys, database URLs, bearer tokens, or env assignments",
+    !hasForbiddenSecretMaterial(evidence),
+    {}
+  );
+
+  return {
+    ok: results.every((result) => result.status === "passed"),
+    results
+  };
 }
 
 export async function verifyEnterpriseSsoLiveEvidence(env = process.env) {
@@ -170,7 +310,7 @@ export async function verifyEnterpriseSsoLiveEvidence(env = process.env) {
     throw new Error("Live SSO evidence token lifetime exceeds the allowed evidence window.");
   }
 
-  return {
+  const evidence = {
     audiences: audienceValues(payload),
     expiresAt: new Date(exp * 1000).toISOString(),
     issuedAt: new Date(iat * 1000).toISOString(),
@@ -181,6 +321,13 @@ export async function verifyEnterpriseSsoLiveEvidence(env = process.env) {
     subjectSha256: subjectDigest(subject),
     tenantId
   };
+  const analysis = analyzeEnterpriseSsoLiveEvidencePayload(evidence);
+
+  if (!analysis.ok) {
+    throw new Error("Live SSO evidence failed sanitized payload validation.");
+  }
+
+  return evidence;
 }
 
 export async function analyzeEnterpriseSsoLiveEvidenceStaticContract() {

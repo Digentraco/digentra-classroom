@@ -1,7 +1,9 @@
 import { createSign, generateKeyPairSync } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import {
+  analyzeEnterpriseSsoLiveEvidencePayload,
   analyzeEnterpriseSsoLiveEvidenceStaticContract,
+  buildEnterpriseSsoLiveEvidenceTemplate,
   verifyEnterpriseSsoLiveEvidence
 } from "../../scripts/verify/enterprise-sso-live-evidence-contract.mjs";
 
@@ -92,12 +94,50 @@ describe("enterprise SSO live evidence contract", () => {
     );
   });
 
+  it("builds a secret-free operator template that cannot satisfy live evidence", () => {
+    const template = buildEnterpriseSsoLiveEvidenceTemplate({
+      generatedAt: "2026-07-01T12:00:00.000Z"
+    });
+    const analysis = analyzeEnterpriseSsoLiveEvidencePayload(template);
+    const serialized = JSON.stringify(template);
+
+    expect(template).toMatchObject({
+      schema: "digentra-enterprise-sso-live-evidence-template-v1",
+      templateOnly: true,
+      validationCommand: "npm run verify:enterprise-sso-live-evidence:env"
+    });
+    expect(serialized).not.toContain("eyJ");
+    expect(serialized).not.toContain("-----BEGIN");
+    expect(serialized).not.toContain("postgres://");
+    expect(analysis.ok).toBe(false);
+    expect(analysis.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          details: expect.objectContaining({
+            issue: "sso-live-evidence-template-cannot-satisfy-release-gate"
+          }),
+          name: "evidence-not-template",
+          status: "failed"
+        })
+      ])
+    );
+    expect(
+      analysis.results.find((result) => result.name === "evidence-secret-hygiene")
+    ).toMatchObject({
+      status: "passed"
+    });
+  });
+
   it("keeps the static production SSO live evidence contract wired", async () => {
     const analysis = await analyzeEnterpriseSsoLiveEvidenceStaticContract();
 
     expect(analysis.ok).toBe(true);
     expect(analysis.results).toEqual(
       expect.arrayContaining([
+        expect.objectContaining({
+          name: "package-script-sso:live-evidence:template",
+          status: "passed"
+        }),
         expect.objectContaining({
           name: "package-script-verify:enterprise-sso-live-evidence",
           status: "passed"

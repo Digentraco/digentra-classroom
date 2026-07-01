@@ -622,6 +622,10 @@ Production deployments must satisfy `.env.production.example`:
   live token against the configured issuer/audience/JWKS or PEM authority,
   writes only issuer, audience, expiry, tenant, and subject-hash evidence, and
   the raw token is never written.
+  `npm run sso:live-evidence:template` can generate a secret-free operator
+  template for the required SSO inputs and sanitized evidence shape, but
+  `templateOnly: true` is rejected and the template cannot replace the
+  short-lived live IdP JWT verification.
 - In production, Cloudflare production, or any environment with
   `REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE=true`, `npm run verify:enterprise`
   includes `enterprise-sso-live-evidence-env` and fails closed unless the

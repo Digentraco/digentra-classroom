@@ -16291,3 +16291,16 @@ context compaction.
   evidence. Remaining closure is unchanged: use native GitHub protected
   environment reviewers or sign a final candidate-bound approval manifest and
   run the protected workflow.
+
+- 2026-07-01: Added a non-authoritative SSO live evidence operator template.
+  `sso:live-evidence:template` writes
+  `work/enterprise-sso-live-evidence.template.json` for protected production
+  SSO cutover preparation using required IdP/JWKS, audience, tenant,
+  validation command, and sanitized evidence fields. The helper forbids raw
+  JWTs, public/private key bodies, database URLs, provider API keys, bearer
+  tokens, environment assignments, and user emails in the template artifact.
+  `analyzeEnterpriseSsoLiveEvidencePayload` rejects `templateOnly: true` with
+  `sso-live-evidence-template-cannot-satisfy-release-gate`, so this checklist
+  cannot substitute for `verify:enterprise-sso-live-evidence:env` validating a
+  short-lived live IdP JWT against the production issuer/audience/JWKS or PEM
+  authority.

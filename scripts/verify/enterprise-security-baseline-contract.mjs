@@ -58,6 +58,7 @@ const docRequiredTokens = [
   "npm run smoke:enterprise-route-matrix",
   "npm run smoke:enterprise-route-validation-matrix",
   "npm run verify:enterprise-route-side-effect-policy",
+  "npm run sso:live-evidence:template",
   "npm run verify:enterprise-sso-live-evidence",
   "npm run verify:enterprise-sso-live-evidence:env",
   "npm run db:session-authority-live-evidence:template",
@@ -362,6 +363,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-route-side-effect-policy",
     "node scripts/verify/enterprise-route-side-effect-policy-contract.mjs"
+  ],
+  [
+    "sso:live-evidence:template",
+    "node --import tsx scripts/deploy/write-enterprise-sso-live-evidence-template.mjs"
   ],
   [
     "verify:enterprise-sso-live-evidence",

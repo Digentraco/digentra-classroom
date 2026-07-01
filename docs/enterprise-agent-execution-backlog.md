@@ -7,6 +7,18 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 SSO live evidence operator template
+  - Added `sso:live-evidence:template` to generate
+    `work/enterprise-sso-live-evidence.template.json` for protected production
+    SSO cutover preparation.
+  - The template records required IdP/JWKS, audience, tenant, validation
+    command, and sanitized evidence fields without raw JWTs, key bodies,
+    database URLs, provider API keys, bearer tokens, environment assignments,
+    or user emails.
+  - `analyzeEnterpriseSsoLiveEvidencePayload` rejects `templateOnly: true`, so
+    this is an operator checklist and cannot satisfy production SSO cutover
+    without a verified short-lived live IdP JWT.
+
 - 2026-07-01 PostgreSQL database credential isolation evidence operator template
   - Added `db:credential-isolation-live-evidence:template` to generate
     `work/enterprise-database-credential-isolation-evidence.template.json` for
