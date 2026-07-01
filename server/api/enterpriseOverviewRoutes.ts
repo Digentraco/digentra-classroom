@@ -1,5 +1,12 @@
-import { Express, Request, Response } from "express";
-import { queryParam, routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
+import {
+  type EnterpriseRouteRegistrar,
+  type EnterpriseRouteRequest,
+  type EnterpriseRouteResponder,
+  queryParam,
+  routeParam,
+  sendRouteError,
+  sendValidationError
+} from "./enterpriseRouteUtils";
 import { runIdempotentEnterpriseMutation } from "./enterpriseRouteIdempotency";
 import {
   createLaunchApprovalWorkOrdersSchema,
@@ -67,12 +74,13 @@ import {
 
 const reportExportOperationKey = "enterprise.reports.exports.create";
 const reportExportRoutePath = "/api/enterprise/reports/exports";
+type OverviewAuthIngress = Parameters<typeof getEnterpriseActorWithPermission>[1];
 
-export function registerEnterpriseOverviewRoutes(app: Express) {
-  app.get("/api/enterprise/snapshot", async (request: Request, response: Response) => {
+export function registerEnterpriseOverviewRoutes(app: EnterpriseRouteRegistrar) {
+  app.get("/api/enterprise/snapshot", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "enterprise.read");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "enterprise.read");
   
       response.json({
         success: true,
@@ -83,10 +91,10 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/analytics", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/analytics", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "analytics.read");
+      getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "analytics.read");
   
       response.json({
         success: true,
@@ -97,11 +105,11 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
 
-  app.get("/api/enterprise/resources/generated", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/resources/generated", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
-      const limitParam = queryParam(request.query.limit);
+      getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "resource.generate");
+      const limitParam = queryParam(request.query?.limit);
       const requestedLimit = limitParam ? Number(limitParam) : undefined;
 
       response.json({
@@ -115,10 +123,10 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/risk-register", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/risk-register", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "analytics.read");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "analytics.read");
   
       response.json({
         success: true,
@@ -129,7 +137,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/risk-register/remediation-plan", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/risk-register/remediation-plan", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = createRiskRemediationPlanSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
@@ -139,7 +147,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "implementation.manage");
   
       response.status(201).json({
         success: true,
@@ -156,10 +164,10 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/progress-analytics", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/progress-analytics", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "analytics.read");
+      getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "analytics.read");
   
       response.json({
         success: true,
@@ -170,10 +178,10 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/curriculum/coverage", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/curriculum/coverage", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "analytics.read");
+      getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "analytics.read");
   
       response.json({
         success: true,
@@ -184,7 +192,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/curriculum/standards", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/curriculum/standards", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = curriculumStandardSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -194,7 +202,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "curriculum.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "curriculum.manage");
   
       response.status(201).json({
         success: true,
@@ -211,7 +219,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.patch("/api/enterprise/curriculum/standards/:id", async (request: Request, response: Response) => {
+  app.patch("/api/enterprise/curriculum/standards/:id", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = curriculumStandardSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -221,7 +229,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "curriculum.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "curriculum.manage");
   
       response.json({
         success: true,
@@ -241,10 +249,10 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/implementation-readiness", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/implementation-readiness", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");
+      getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "implementation.manage");
   
       response.json({
         success: true,
@@ -255,10 +263,10 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/implementation/launch-evidence", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/implementation/launch-evidence", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");
+      getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "implementation.manage");
   
       response.json({
         success: true,
@@ -269,10 +277,10 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/district-launch-console", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/district-launch-console", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");
+      getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "implementation.manage");
   
       response.json({
         success: true,
@@ -283,7 +291,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/implementation/launch-readiness-hardening", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/implementation/launch-readiness-hardening", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = hardenLaunchReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
@@ -293,7 +301,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "implementation.manage");
   
       response.json({
         success: true,
@@ -310,7 +318,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/implementation/launch-approval-hardening", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/implementation/launch-approval-hardening", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = hardenLaunchApprovalSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
@@ -320,7 +328,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "implementation.manage");
   
       response.json({
         success: true,
@@ -337,7 +345,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/adoption/readiness-hardening", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/adoption/readiness-hardening", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = hardenAdoptionReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
@@ -347,7 +355,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "implementation.manage");
   
       response.json({
         success: true,
@@ -364,7 +372,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/renewal/readiness-hardening", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/renewal/readiness-hardening", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = hardenRenewalReadinessSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
@@ -374,7 +382,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "implementation.manage");
   
       response.json({
         success: true,
@@ -391,7 +399,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/district-launch-console/actions", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/district-launch-console/actions", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = districtLaunchUnitActionSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -401,7 +409,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "implementation.manage");
   
       response.json({
         success: true,
@@ -418,7 +426,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/implementation/sign-off", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/implementation/sign-off", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = signOffTenantLaunchSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -428,7 +436,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "implementation.manage");
   
       response.json({
         success: true,
@@ -445,7 +453,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/implementation/launch-approval/work-orders", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/implementation/launch-approval/work-orders", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = createLaunchApprovalWorkOrdersSchema.safeParse(request.body ?? {});
   
     if (!parsed.success) {
@@ -455,7 +463,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "implementation.manage");
   
       response.status(201).json({
         success: true,
@@ -472,10 +480,10 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/audit-log", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/audit-log", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "audit.read");
+      getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "audit.read");
   
       response.json({
         success: true,
@@ -486,10 +494,10 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/audit-log/integrity", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/audit-log/integrity", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "audit.read");
+      getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "audit.read");
   
       response.json({
         success: true,
@@ -500,10 +508,10 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/reports/usage", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/reports/usage", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = reportPeriodSchema.safeParse({
-      periodStart: queryParam(request.query.periodStart),
-      periodEnd: queryParam(request.query.periodEnd)
+      periodStart: queryParam(request.query?.periodStart),
+      periodEnd: queryParam(request.query?.periodEnd)
     });
   
     if (!parsed.success) {
@@ -513,7 +521,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "analytics.read");
+      getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "analytics.read");
   
       response.json({
         success: true,
@@ -524,10 +532,10 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/reports/renewal-evidence", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/reports/renewal-evidence", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = reportPeriodSchema.safeParse({
-      periodStart: queryParam(request.query.periodStart),
-      periodEnd: queryParam(request.query.periodEnd)
+      periodStart: queryParam(request.query?.periodStart),
+      periodEnd: queryParam(request.query?.periodEnd)
     });
   
     if (!parsed.success) {
@@ -537,7 +545,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "reports.export");
+      getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "reports.export");
   
       response.json({
         success: true,
@@ -548,10 +556,10 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/reports/trust-evidence", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/reports/trust-evidence", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const snapshot = await getEnterpriseSnapshot();
-      getEnterpriseActorWithPermission(snapshot, request, "reports.export");
+      getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "reports.export");
   
       response.json({
         success: true,
@@ -562,7 +570,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.post("/api/enterprise/reports/exports", async (request: Request, response: Response) => {
+  app.post("/api/enterprise/reports/exports", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     const parsed = createReportExportSchema.safeParse(request.body);
   
     if (!parsed.success) {
@@ -572,7 +580,7 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
   
     try {
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithPermission(snapshot, request, "reports.export");
+      const actor = getEnterpriseActorWithPermission(snapshot, request as unknown as OverviewAuthIngress, "reports.export");
 
       await runIdempotentEnterpriseMutation({
         actor,
@@ -599,11 +607,11 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     }
   });
   
-  app.get("/api/enterprise/students/:studentId/assignments", async (request: Request, response: Response) => {
+  app.get("/api/enterprise/students/:studentId/assignments", async (request: EnterpriseRouteRequest, response: EnterpriseRouteResponder) => {
     try {
       const studentId = routeParam(request.params.studentId);
       const snapshot = await getEnterpriseSnapshot();
-      const actor = getEnterpriseActorWithAnyPermission(snapshot, request, [
+      const actor = getEnterpriseActorWithAnyPermission(snapshot, request as unknown as OverviewAuthIngress, [
         "student.access",
         "assignment.review"
       ]);

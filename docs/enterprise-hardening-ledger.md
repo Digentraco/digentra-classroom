@@ -32,6 +32,17 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Removed the direct Express type dependency from the enterprise
+  overview route module and its focused route harness. `server/api/enterpriseOverviewRoutes.ts`
+  now uses the shared framework-neutral route registrar, request, and responder
+  contracts while preserving enterprise snapshot, analytics, resource history,
+  risk, curriculum, implementation readiness, audit, report export,
+  idempotency, student-assignment object gate, permission gate, and secret
+  redaction behavior. The legacy Express retirement verifier now reports 4
+  remaining legacy source files with the maximum pinned at 4, so the allow-list
+  cannot expand back to the prior 5-file state. Focused overview-route tests,
+  typecheck, route-auth coverage, and legacy-retirement verification passed.
+
 - 2026-07-01: Hardened the external signed Cloudflare approval materializer.
   `cloudflare:approval-evidence:write` now validates
   `CLOUDFLARE_APPROVAL_EVIDENCE_JSON` before writing

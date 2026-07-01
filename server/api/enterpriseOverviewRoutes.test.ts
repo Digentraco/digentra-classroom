@@ -1,4 +1,3 @@
-import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultResourceInput } from "../../src/features/resource-generation/options";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
@@ -18,6 +17,12 @@ import {
 } from "../enterprise/authorization";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
+import type {
+  EnterpriseRouteHandler,
+  EnterpriseRouteRegistrar,
+  EnterpriseRouteRequest,
+  EnterpriseRouteResponder
+} from "./enterpriseRouteUtils";
 import { registerEnterpriseOverviewRoutes } from "./enterpriseOverviewRoutes";
 
 const repositoryMocks = vi.hoisted(() => ({
@@ -93,7 +98,7 @@ vi.mock("../enterprise/enterpriseRuntimeBackend", async (importOriginal) => {
   };
 });
 
-type RouteHandler = (request: Request, response: Response) => Promise<void>;
+type RouteHandler = EnterpriseRouteHandler;
 
 const generatedResource: GeneratedResource = {
   id: "resource_history_001",
@@ -109,12 +114,14 @@ const generatedResource: GeneratedResource = {
 function createRegisteredGetHandler(routePath: string): RouteHandler {
   const handlers = new Map<string, RouteHandler>();
   const app = {
+    delete: vi.fn(),
     get: vi.fn((path: string, routeHandler: RouteHandler) => {
       handlers.set(path, routeHandler);
     }),
     patch: vi.fn(),
-    post: vi.fn()
-  } as unknown as Express;
+    post: vi.fn(),
+    put: vi.fn()
+  } as unknown as EnterpriseRouteRegistrar;
 
   registerEnterpriseOverviewRoutes(app);
 
@@ -130,12 +137,14 @@ function createRegisteredGetHandler(routePath: string): RouteHandler {
 function createRegisteredPostHandler(routePath: string): RouteHandler {
   const handlers = new Map<string, RouteHandler>();
   const app = {
+    delete: vi.fn(),
     get: vi.fn(),
     patch: vi.fn(),
     post: vi.fn((path: string, routeHandler: RouteHandler) => {
       handlers.set(path, routeHandler);
-    })
-  } as unknown as Express;
+    }),
+    put: vi.fn()
+  } as unknown as EnterpriseRouteRegistrar;
 
   registerEnterpriseOverviewRoutes(app);
 
@@ -151,12 +160,14 @@ function createRegisteredPostHandler(routePath: string): RouteHandler {
 function createRegisteredPatchHandler(routePath: string): RouteHandler {
   const handlers = new Map<string, RouteHandler>();
   const app = {
+    delete: vi.fn(),
     get: vi.fn(),
     patch: vi.fn((path: string, routeHandler: RouteHandler) => {
       handlers.set(path, routeHandler);
     }),
-    post: vi.fn()
-  } as unknown as Express;
+    post: vi.fn(),
+    put: vi.fn()
+  } as unknown as EnterpriseRouteRegistrar;
 
   registerEnterpriseOverviewRoutes(app);
 
@@ -169,14 +180,15 @@ function createRegisteredPatchHandler(routePath: string): RouteHandler {
   return handler;
 }
 
-function createMockRequest(query: Request["query"] = {}) {
+function createMockRequest(query: EnterpriseRouteRequest["query"] = {}) {
   return {
     body: undefined,
     header(name: string) {
       return name.toLowerCase() === "x-digentra-request-id" ? "req_resources" : undefined;
     },
+    params: {},
     query
-  } as unknown as Request;
+  } as EnterpriseRouteRequest;
 }
 
 function createMockPostRequest(body: unknown, headers: Record<string, string | undefined> = {}) {
@@ -195,19 +207,19 @@ function createMockPostRequest(body: unknown, headers: Record<string, string | u
     header(name: string) {
       return normalizedHeaders.get(name.toLowerCase());
     }
-  } as unknown as Request;
+  } as EnterpriseRouteRequest;
 }
 
-function createMockPatchRequest(body: unknown, params: Request["params"] = {}) {
+function createMockPatchRequest(body: unknown, params: EnterpriseRouteRequest["params"] = {}) {
   return {
     ...createMockRequest(),
     body,
     params
-  } as unknown as Request;
+  } as EnterpriseRouteRequest;
 }
 
-function createMockResponse(request: Request) {
-  let response: Response;
+function createMockResponse(request: EnterpriseRouteRequest) {
+  let response: EnterpriseRouteResponder;
   const json = vi.fn((_payload: unknown) => response);
   const setHeader = vi.fn((_name: string, _value: string) => response);
   const status = vi.fn((_statusCode: number) => response);
@@ -217,7 +229,7 @@ function createMockResponse(request: Request) {
     req: request,
     setHeader,
     status
-  } as unknown as Response;
+  } as EnterpriseRouteResponder;
 
   return { json, response, setHeader, status };
 }
