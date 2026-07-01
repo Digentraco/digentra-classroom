@@ -16848,3 +16848,24 @@ context compaction.
   PostgreSQL smoke was touched by this local-safe refactor. Order 5 remains open
   for remaining Worker monolith/module split, broader write-transaction helper
   coverage, and live Hyperdrive/session parity evidence.
+- 2026-07-02: Extended local-safe Worker AI outbox write transaction wrapper
+  coverage for Order 5 monolith reduction. Commit `e5248b6` centralizes AI
+  outbox claim, AI outbox dispatch-result, AI outbox retry, and Queue consumer
+  dispatch-result persistence PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction`, bringing the helper-covered Worker
+  PostgreSQL wrapper count to 47 and reducing local non-helper transaction
+  lifecycle copies from 98 to 94. Route-level session proof extraction,
+  PostgreSQL `app.tenant_id` RLS context, `security.manage` authorization for
+  HTTP-triggered operations, Queue consumer tenant binding, claim/retry/dispatch
+  status transitions, retry scheduling payloads, secret-safe provider error
+  handling, and protected SQL ordering remain in the route functions. The
+  Cloudflare API Worker contract now requires all 47 functions to use the helper
+  and rejects reintroduced local transaction lifecycle copies in their bodies.
+  Verification before ledger logging: focused AI outbox Worker tests passed
+  30/30, full `cloudflare/api-worker.test.ts` passed 936/936, `npm run
+  verify:cloudflare-api-worker` passed 9/9, `npm run typecheck`, `npm run lint`,
+  `npm run verify:enterprise-route-auth`, and `git diff --check` passed. No
+  Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched by this local-safe refactor. Order 5 remains open
+  for remaining Worker monolith/module split, broader write-transaction helper
+  coverage, and live Hyperdrive/session parity evidence.
