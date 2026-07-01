@@ -126,6 +126,7 @@ export const observabilityEvidenceBehaviorTestFiles = [
 
 export const databaseCompletionPackageScriptEvidence = Object.freeze({
   webUiReadModelSmoke: "test:e2e:enterprise-ui",
+  enterpriseWorkerRuntimeBrowser: "test:e2e:enterprise-worker-runtime",
   webUiCrossWorkflow: "test:e2e:enterprise-ui-cross-workflow",
   webUiRoleJourney: "test:e2e:enterprise-role-journey",
   webUiSessionTenantOperation: "test:e2e:enterprise-session-tenant-operation",
@@ -9873,6 +9874,33 @@ function postgresReadModelSmokeArtifactPassed(report) {
     });
 }
 
+function workerRuntimeBrowserArtifactPassed(report) {
+  const results = Array.isArray(report?.browser?.results) ? report.browser.results : [];
+
+  return report?.runtime === "cloudflare-api-worker-browser" &&
+    report?.api?.runtime === "worker" &&
+    report?.ok === true &&
+    Number.isInteger(report?.browser?.surfaceCount) &&
+    report.browser.surfaceCount >= 12 &&
+    report.browser.surfaceCount === results.length &&
+    Number.isInteger(report?.browser?.tenantRouteFailClosedCount) &&
+    report.browser.tenantRouteFailClosedCount >= report.browser.surfaceCount &&
+    results.every((result) =>
+      result?.retryButtonVisible === true &&
+      typeof result?.screenshotPath === "string" &&
+      result.screenshotPath.endsWith(".png") &&
+      Number(result?.bodyTextLength) > 0 &&
+      Array.isArray(result?.unexpectedConsole) &&
+      result.unexpectedConsole.length === 0 &&
+      Array.isArray(result?.responses) &&
+      result.responses.some(
+        (response) =>
+          response.path === "/api/enterprise/snapshot" &&
+          response.status === 503
+      )
+    );
+}
+
 async function listMigrationFiles() {
   const migrationDir = path.join(rootDir, "server", "db", "migrations");
   const entries = await fs.readdir(migrationDir, { withFileTypes: true });
@@ -9908,6 +9936,9 @@ async function main() {
   const observabilityEvidenceBehaviorTestRun =
     runVitestBehaviorTests(observabilityEvidenceBehaviorTestFiles);
   const webUiReadModelSmokeRun = runPackageScript(databaseCompletionPackageScriptEvidence.webUiReadModelSmoke);
+  const enterpriseWorkerRuntimeBrowserRun = runPackageScript(
+    databaseCompletionPackageScriptEvidence.enterpriseWorkerRuntimeBrowser
+  );
   const webUiCrossWorkflowRun = runPackageScript(databaseCompletionPackageScriptEvidence.webUiCrossWorkflow);
   const webUiRoleJourneyRun = runPackageScript(databaseCompletionPackageScriptEvidence.webUiRoleJourney);
   const webUiSessionTenantOperationRun =
@@ -10011,6 +10042,9 @@ async function main() {
   );
   const webUiPostgresReadModelSmokeArtifact = await readJson(
     "work/e2e/enterprise-ui-read-model-smoke-postgres-report.json"
+  );
+  const enterpriseWorkerRuntimeBrowserArtifact = await readJson(
+    "work/e2e/enterprise-worker-runtime-browser-report.json"
   );
 
   pushResult(
@@ -10417,6 +10451,38 @@ async function main() {
     {
       ...webUiReadModelSmokeRun,
       requiredScript: "test:e2e:enterprise-ui"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-worker-runtime-browser-e2e",
+    "Database completion contract executes browser E2E against the Cloudflare API Worker runtime",
+    enterpriseWorkerRuntimeBrowserRun.exitCode === 0 &&
+      !enterpriseWorkerRuntimeBrowserRun.signal &&
+      !enterpriseWorkerRuntimeBrowserRun.error,
+    {
+      ...enterpriseWorkerRuntimeBrowserRun,
+      requiredScript: "test:e2e:enterprise-worker-runtime"
+    }
+  );
+  pushResult(
+    results,
+    "database-completion-enterprise-worker-runtime-browser-artifact",
+    "Database completion contract validates Worker runtime browser E2E fail-closed evidence across enterprise surfaces",
+    !enterpriseWorkerRuntimeBrowserArtifact.error &&
+      workerRuntimeBrowserArtifactPassed(enterpriseWorkerRuntimeBrowserArtifact.data),
+    {
+      error: enterpriseWorkerRuntimeBrowserArtifact.error,
+      path: enterpriseWorkerRuntimeBrowserArtifact.absolutePath,
+      report: enterpriseWorkerRuntimeBrowserArtifact.data
+        ? {
+            api: enterpriseWorkerRuntimeBrowserArtifact.data.api,
+            runtime: enterpriseWorkerRuntimeBrowserArtifact.data.runtime,
+            surfaceCount: enterpriseWorkerRuntimeBrowserArtifact.data.browser?.surfaceCount,
+            tenantRouteFailClosedCount:
+              enterpriseWorkerRuntimeBrowserArtifact.data.browser?.tenantRouteFailClosedCount
+          }
+        : undefined
     }
   );
   pushResult(

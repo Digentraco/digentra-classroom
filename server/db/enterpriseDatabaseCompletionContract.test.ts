@@ -232,6 +232,7 @@ describe("enterprise database completion contract", () => {
       enterpriseSecuritySettingsUi: "verify:enterprise-security-settings-ui",
       enterpriseWebSessionCookie: "verify:enterprise-web-session-cookie",
       enterpriseWebhookReplay: "verify:enterprise-webhook-replay",
+      enterpriseWorkerRuntimeBrowser: "test:e2e:enterprise-worker-runtime",
       webUiReadModelSmoke: "test:e2e:enterprise-ui"
     });
     expect(databaseCompletionLocalPostgresPackageScriptEvidence).toEqual({
