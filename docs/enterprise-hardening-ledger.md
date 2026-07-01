@@ -32,8 +32,9 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-01: Added shared route idempotency coverage for invitation creation
-  and IdP directory sync operations. `POST /api/enterprise/invitations`, `POST
+- 2026-07-01: Commit `d31fb83` added shared route idempotency coverage for
+  invitation creation and IdP directory sync operations. `POST
+  /api/enterprise/invitations`, `POST
   /api/enterprise/security/idp-directory-sync`, `POST
   /api/enterprise/security/idp-directory-sync/jobs`, `POST
   /api/enterprise/security/idp-directory-sync/jobs/:jobId/run`, and `POST
