@@ -1,6 +1,6 @@
 # Digentra Enterprise Hardening Ledger
 
-Updated: 2026-07-01
+Updated: 2026-07-02
 
 This file is the durable work ledger for moving Digentra Classroom from pilot/demo
 state toward enterprise production readiness. Keep it current after every material
@@ -16869,3 +16869,25 @@ context compaction.
   PostgreSQL smoke was touched by this local-safe refactor. Order 5 remains open
   for remaining Worker monolith/module split, broader write-transaction helper
   coverage, and live Hyperdrive/session parity evidence.
+- 2026-07-02: Extended local-safe Worker AI job submission transaction wrapper
+  coverage for Order 5 monolith reduction. Commit `9d974ad` centralizes AI
+  generation job submission PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction`, bringing the helper-covered Worker
+  PostgreSQL wrapper count to 48 and reducing local non-helper transaction
+  lifecycle copies from 94 to 93. Route-level session proof extraction,
+  PostgreSQL `app.tenant_id` RLS context, `resource.generate` authorization,
+  idempotency claim/replay, request-hash binding, AI governance/budget
+  evaluation, job insert, budget reservation, provider credential last-used
+  update, outbox insert, readback, idempotency completion, secret-field
+  assertions, and protected SQL ordering remain in the route function. The
+  Cloudflare API Worker contract now requires all 48 functions to use the helper
+  and rejects reintroduced local transaction lifecycle copies in their bodies.
+  Verification before ledger logging: focused AI job submission Worker tests
+  passed 4/4, full `cloudflare/api-worker.test.ts` passed 936/936, `npm run
+  verify:cloudflare-api-worker` passed 9/9, `npm run typecheck`,
+  `npm run lint`, `npm run verify:enterprise-route-auth`, and
+  `git diff --check` passed. No Cloudflare remote resource, Clerk resource, KMS
+  resource, or managed PostgreSQL smoke was touched by this local-safe refactor.
+  Order 5 remains open for remaining Worker monolith/module split, broader
+  write-transaction helper coverage, serializable helper coverage, and live
+  Hyperdrive/session parity evidence.

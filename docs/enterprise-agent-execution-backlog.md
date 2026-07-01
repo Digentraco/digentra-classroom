@@ -7,6 +7,27 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker AI job submission transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage from 47 to 48 Worker
+    PostgreSQL wrappers by moving AI generation job submission off copied
+    `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle blocks.
+  - Preserved route-local session proof extraction, PostgreSQL `app.tenant_id`
+    RLS context, `resource.generate` authorization, idempotency claim/replay,
+    request-hash binding, AI governance/budget evaluation, job insert, budget
+    reservation, provider credential last-used update, outbox insert, readback,
+    idempotency completion, secret-field assertions, and protected SQL ordering
+    while centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 48 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies.
+  - Verification: focused AI job submission Worker tests passed 4/4, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and
+    `npm run verify:cloudflare-api-worker`, `npm run typecheck`,
+    `npm run lint`, `npm run verify:enterprise-route-auth`, and
+    `git diff --check` passed. No Cloudflare remote resource, Clerk resource,
+    KMS resource, or managed PostgreSQL smoke was touched by this local-safe
+    refactor.
+
 - 2026-07-02 Worker AI outbox write transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage from 43 to 47 Worker
     PostgreSQL wrappers by moving AI outbox claim, AI outbox dispatch-result,
