@@ -32,9 +32,10 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-01: Moved synchronous Express `POST /api/generate-resource` into the
-  route side-effect idempotency contract already used by the Worker production
-  path. The route now requires `Idempotency-Key`, binds the validated
+- 2026-07-01: Commit `749f1f4` moved synchronous Express `POST
+  /api/generate-resource` into the route side-effect idempotency contract
+  already used by the Worker production path. The route now requires
+  `Idempotency-Key`, binds the validated
   `ResourceInput` into the canonical request hash, replays completed
   PostgreSQL idempotency responses before AI preflight/model/evaluation work,
   and completes or fails the idempotency record around synchronous generation
