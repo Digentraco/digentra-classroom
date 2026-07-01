@@ -57,6 +57,7 @@ const docRequiredTokens = [
   "npm run smoke:enterprise-route-auth-boundary",
   "npm run smoke:enterprise-route-matrix",
   "npm run smoke:enterprise-route-validation-matrix",
+  "npm run verify:enterprise-route-side-effect-policy",
   "npm run verify:enterprise-sso-live-evidence",
   "npm run verify:enterprise-sso-live-evidence:env",
   "npm run verify:enterprise-session-authority-live-evidence",
@@ -335,6 +336,10 @@ const packageRequiredScripts = new Map([
   [
     "smoke:enterprise-route-validation-matrix",
     "node --import tsx scripts/smoke/enterprise-route-validation-matrix-smoke.mjs"
+  ],
+  [
+    "verify:enterprise-route-side-effect-policy",
+    "node scripts/verify/enterprise-route-side-effect-policy-contract.mjs"
   ],
   [
     "verify:enterprise-sso-live-evidence",
@@ -1407,6 +1412,19 @@ async function main() {
     Boolean(
       readiness?.includes("verify:enterprise-idempotency-keys") &&
         readiness.includes("enterprise-idempotency-keys")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-route-side-effect-policy",
+    "Production readiness gate runs the mutating route side-effect/idempotency/outbox policy contract",
+    Boolean(
+      readiness?.includes("verify:enterprise-route-side-effect-policy") &&
+        readiness.includes("enterprise-route-side-effect-policy")
     ),
     {
       path: readinessPath

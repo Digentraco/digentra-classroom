@@ -74,6 +74,7 @@
     "verify:enterprise-ai-ops-evidence-access": "node scripts/verify/enterprise-ai-ops-evidence-access-contract.mjs",
     "verify:enterprise-provider-credential-rotation": "node scripts/verify/enterprise-provider-credential-rotation-contract.mjs",
     "verify:enterprise-idempotency-keys": "node scripts/verify/enterprise-idempotency-keys-contract.mjs",
+    "verify:enterprise-route-side-effect-policy": "node scripts/verify/enterprise-route-side-effect-policy-contract.mjs",
     "verify:enterprise-database-completion": "node scripts/verify/enterprise-database-completion-contract.mjs",
     "verify:enterprise-database-provider-recovery-evidence": "node scripts/verify/enterprise-database-provider-recovery-evidence-contract.mjs",
     "verify:enterprise-backup-key-custody": "node scripts/verify/enterprise-backup-key-custody-contract.mjs",

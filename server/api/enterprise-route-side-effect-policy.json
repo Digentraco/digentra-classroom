@@ -1,0 +1,211 @@
+{
+  "schemaVersion": 1,
+  "generatedFrom": "src/features/enterprise/enterpriseApiContract.ts",
+  "reviewedAt": "2026-07-01",
+  "strictMode": "ENTERPRISE_ROUTE_SIDE_EFFECT_POLICY_STRICT=true fails when any required_before_production classification remains.",
+  "groups": [
+    {
+      "id": "postgres-api-idempotency-and-ai-outbox-implemented",
+      "idempotency": {
+        "status": "implemented",
+        "mechanism": "postgres_api_idempotency_key"
+      },
+      "outbox": {
+        "status": "implemented",
+        "mechanism": "ai_generation_outbox"
+      },
+      "rationale": "AI job submission already claims, replays, completes, and fails PostgreSQL API idempotency records and queues governed AI work.",
+      "operations": ["postApiEnterpriseAiJobs"]
+    },
+    {
+      "id": "signed-provider-webhook-replay-ledger-implemented",
+      "idempotency": {
+        "status": "implemented",
+        "mechanism": "signed_provider_replay_ledger"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "inbound_webhook_replay_guard"
+      },
+      "rationale": "Inbound signed webhooks are replay-protected by provider event or signed job/timestamp/signature keys before side effects.",
+      "operations": [
+        "postApiEnterpriseAiWebhooksFal",
+        "postApiEnterpriseSecurityIdpDirectorySyncWebhookByJobId"
+      ]
+    },
+    {
+      "id": "domain-idempotency-supported",
+      "idempotency": {
+        "status": "supported",
+        "mechanism": "domain_payload_idempotency_key"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "domain_roster_import_workflow"
+      },
+      "rationale": "Roster imports carry domain idempotency payload hashes used by the roster workflow and UI evidence; route-header hardening remains separately tracked before full production cutover.",
+      "operations": ["postApiEnterpriseRosterImports"]
+    },
+    {
+      "id": "production-disabled-demo-bootstrap",
+      "idempotency": {
+        "status": "not_required",
+        "mechanism": "production_disabled_demo_route"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "demo_only_no_external_delivery"
+      },
+      "rationale": "Demo-session bootstrap is a development/demo route and must stay unavailable in enterprise production readiness.",
+      "operations": ["postApiEnterpriseAuthDemoSession"]
+    },
+    {
+      "id": "signed-session-bootstrap",
+      "idempotency": {
+        "status": "not_required",
+        "mechanism": "signed_session_exchange"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "session_authority_no_external_delivery"
+      },
+      "rationale": "Auth bootstrap exchanges signed identity or invitation proof for PostgreSQL-backed Digentra sessions; session authority and revocation gates own replay/expiry posture.",
+      "operations": [
+        "postApiEnterpriseAuthAcceptInvitation",
+        "postApiEnterpriseAuthSsoSession"
+      ]
+    },
+    {
+      "id": "external-side-effect-hardening-required-before-production",
+      "idempotency": {
+        "status": "required_before_production",
+        "mechanism": "idempotency_key_or_replay_ledger"
+      },
+      "outbox": {
+        "status": "required_before_production",
+        "mechanism": "transactional_outbox_or_provider_replay"
+      },
+      "rationale": "These routes can enqueue, dispatch, generate, export, sync, notify, or mutate external-facing artifacts. Protected production release must implement replay/idempotency and outbox/replay evidence before launch.",
+      "operations": [
+        "postApiEnterpriseAiMediaAssetsByIdQuarantine",
+        "deleteApiEnterpriseAiMediaAssetsById",
+        "postApiEnterpriseAiOutboxEventsByIdRetry",
+        "postApiEnterpriseAiOutboxEventsDispatch",
+        "postApiEnterpriseAssignmentsByIdDelivery",
+        "postApiEnterpriseAssignmentsByIdLmsSync",
+        "postApiEnterpriseDataGovernanceExports",
+        "postApiEnterpriseDataGovernanceRetentionRuns",
+        "postApiEnterpriseInvitations",
+        "postApiEnterpriseLmsSyncRunsByIdRetry",
+        "postApiEnterpriseReportsExports",
+        "postApiEnterpriseRosterSyncJobs",
+        "postApiEnterpriseRosterSyncJobsByIdRun",
+        "postApiEnterpriseSecurityIdpDirectorySync",
+        "postApiEnterpriseSecurityIdpDirectorySyncEventsByEventIdRetry",
+        "postApiEnterpriseSecurityIdpDirectorySyncJobs",
+        "postApiEnterpriseSecurityIdpDirectorySyncJobsByJobIdRun",
+        "postApiGenerateResource"
+      ]
+    },
+    {
+      "id": "deterministic-replace-or-status-update",
+      "idempotency": {
+        "status": "not_required",
+        "mechanism": "deterministic_state_update"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "no_external_side_effect"
+      },
+      "rationale": "PATCH/PUT/DELETE routes set or replace bounded state for a tenant-scoped object. Repeating the same payload should not create a second external side effect.",
+      "operations": [
+        "patchApiEnterpriseAccessControlRolesByRole",
+        "patchApiEnterpriseAccessControlUsersByUserIdRoles",
+        "patchApiEnterpriseAdminNotificationsById",
+        "putApiEnterpriseAiModelConfigs",
+        "putApiEnterpriseAiProviderCredentials",
+        "putApiEnterpriseAssignmentsByIdRubric",
+        "patchApiEnterpriseBillingPlan",
+        "patchApiEnterpriseBranding",
+        "patchApiEnterpriseCompliancePoliciesById",
+        "patchApiEnterpriseComplianceViolationsByIdStatus",
+        "patchApiEnterpriseCurriculumStandardsById",
+        "patchApiEnterpriseCustomerSuccessMilestonesById",
+        "patchApiEnterpriseDataGovernanceSubjectRequestsById",
+        "patchApiEnterpriseExportPolicy",
+        "patchApiEnterpriseImplementationChecklistById",
+        "patchApiEnterpriseIncidentsByIncidentId",
+        "patchApiEnterpriseLaunchOperationsPolicy",
+        "patchApiEnterpriseLaunchWorkOrdersById",
+        "patchApiEnterpriseOrganizationUnitsById",
+        "patchApiEnterpriseRosterImportIssuesById",
+        "patchApiEnterpriseSecurityPolicy",
+        "patchApiEnterpriseSso",
+        "patchApiEnterpriseTemplatesByIdGovernance"
+      ]
+    },
+    {
+      "id": "tenant-internal-audit-state-mutation",
+      "idempotency": {
+        "status": "not_required",
+        "mechanism": "tenant_internal_mutation"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "audit_log_and_domain_state_only"
+      },
+      "rationale": "These POST routes mutate tenant-internal workflow, governance, or classroom state without direct provider dispatch/export/generation at the HTTP boundary. Object authorization and audit gates remain mandatory.",
+      "operations": [
+        "postApiEnterpriseAccessControlReviews",
+        "postApiEnterpriseAccessControlReviewsByIdComplete",
+        "postApiEnterpriseAdoptionReadinessHardening",
+        "postApiEnterpriseAiModelConfigsByIdRollback",
+        "postApiEnterpriseApprovals",
+        "postApiEnterpriseApprovalsByIdStatus",
+        "postApiEnterpriseAssignments",
+        "postApiEnterpriseAssignmentsByIdSubmissions",
+        "postApiEnterpriseClassrooms",
+        "postApiEnterpriseComplianceViolationsByIdAcknowledge",
+        "postApiEnterpriseComplianceViolationsWorkOrders",
+        "postApiEnterpriseCurriculumStandards",
+        "postApiEnterpriseCustomerSuccessHealthReview",
+        "postApiEnterpriseDataGovernanceSubjectRequests",
+        "postApiEnterpriseDistrictLaunchConsoleActions",
+        "postApiEnterpriseImplementationActivate",
+        "postApiEnterpriseImplementationLaunchApprovalHardening",
+        "postApiEnterpriseImplementationLaunchApprovalWorkOrders",
+        "postApiEnterpriseImplementationLaunchReadinessHardening",
+        "postApiEnterpriseImplementationSignOff",
+        "postApiEnterpriseIncidents",
+        "postApiEnterpriseInvitationsByIdRevoke",
+        "postApiEnterpriseLaunchWorkOrdersSlaMonitor",
+        "postApiEnterpriseLaunchWorkOrdersSlaReview",
+        "postApiEnterpriseLmsReadinessHardening",
+        "postApiEnterpriseOrganizationUnits",
+        "postApiEnterpriseRenewalReadinessHardening",
+        "postApiEnterpriseRiskRegisterRemediationPlan",
+        "postApiEnterpriseSecurityAccessReviewHardening",
+        "postApiEnterpriseSecurityAiSafetyHardening",
+        "postApiEnterpriseSecurityDataGovernanceHardening",
+        "postApiEnterpriseSecurityIdpDirectoryHardening",
+        "postApiEnterpriseSecurityPolicyReadinessHardening",
+        "postApiEnterpriseSecuritySsoClaimMappings",
+        "postApiEnterpriseSecuritySsoClaimsEvaluate",
+        "postApiEnterpriseSecuritySsoHardening",
+        "postApiEnterpriseSessionPolicyExceptionsByIdStatus",
+        "postApiEnterpriseSessionsByIdPolicyExceptionApprovals",
+        "postApiEnterpriseSessionsByIdRevoke",
+        "postApiEnterpriseStudents",
+        "postApiEnterpriseSubmissionsByIdReview",
+        "postApiEnterpriseTeacherSeats",
+        "postApiEnterpriseTemplates",
+        "postApiEnterpriseTemplatesByIdAssign",
+        "postApiEnterpriseTemplatesByIdRollback",
+        "postApiEnterpriseTemplatesByIdUse",
+        "postApiEnterpriseTemplatesByIdVersions",
+        "postApiEnterpriseUsersByUserIdDeprovision",
+        "postApiEnterpriseWorkspaceMode"
+      ]
+    }
+  ]
+}

@@ -38,6 +38,12 @@ PostgreSQL as the authoritative system of record.
   the legacy harness exists. It exercises every generated mutating route under a
   signed session with polluted invalid bodies and invalid route params, proving
   route-level validation fails closed before repository/database work.
+- `npm run verify:enterprise-route-side-effect-policy` must stay green in local
+  readiness and must pass with `ENTERPRISE_ROUTE_SIDE_EFFECT_POLICY_STRICT=true`
+  for protected release. The non-strict run verifies that all 97 generated
+  mutating routes have an explicit idempotency/outbox classification; strict
+  mode blocks launch while any external side-effect route remains
+  `required_before_production`.
 - `npm run test:e2e:enterprise-worker-runtime` is the first browser gate that
   starts Expo web against the Cloudflare API Worker HTTP harness instead of
   `legacy:api:once`. It must remain green before treating a frontend route as

@@ -117,6 +117,9 @@ jobs:
       - name: Run enterprise API route validation matrix smoke
         run: npm run smoke:enterprise-route-validation-matrix
 
+      - name: Run enterprise route side-effect policy contract
+        run: npm run verify:enterprise-route-side-effect-policy
+
       - name: Run live PostgreSQL verifier
         env:
           CI_DB_APP_PASSWORD: digentra_app_ci

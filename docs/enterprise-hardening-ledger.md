@@ -32,6 +32,17 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Added `npm run verify:enterprise-route-side-effect-policy` and
+  `server/api/enterprise-route-side-effect-policy.json` so every generated
+  mutating API route is explicitly classified by idempotency/outbox posture.
+  The gate parses the 141-route enterprise API contract, covers all 97 mutating
+  routes, writes `work/enterprise-route-side-effect-policy-report.json`, and
+  requires source evidence for implemented replay controls. Normal readiness
+  records the 18 `required_before_production` external side-effect routes;
+  protected release runs the same gate with
+  `ENTERPRISE_ROUTE_SIDE_EFFECT_POLICY_STRICT=true` and fails until those routes
+  are hardened with real idempotency/outbox or replay-ledger behavior.
+
 - 2026-07-01: Commit `5609a1b` added a mutating-route validation matrix gate and closed seven
   API boundary gaps where action routes accepted arbitrary JSON bodies or could
   reach repository/database code before body validation. The new `npm run

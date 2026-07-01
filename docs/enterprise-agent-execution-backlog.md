@@ -7,6 +7,23 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 mutating route side-effect policy gate
+  - Added `npm run verify:enterprise-route-side-effect-policy` for the P1
+    central API validation/idempotency stream. The verifier parses the generated
+    141-route enterprise API contract, requires every one of the 97 current
+    mutating routes to appear in the checked-in
+    `server/api/enterprise-route-side-effect-policy.json` manifest, and writes
+    `work/enterprise-route-side-effect-policy-report.json`.
+  - The manifest separates implemented replay controls, signed webhook replay
+    ledgers, production-disabled demo bootstrap, signed session bootstrap,
+    deterministic state updates, tenant-internal audited mutations, and routes
+    that still require idempotency/outbox hardening before production.
+  - Current blocker count is 18 `required_before_production` routes. Normal
+    local readiness records the count; protected release sets
+    `ENTERPRISE_ROUTE_SIDE_EFFECT_POLICY_STRICT=true` so those blockers fail the
+    release gate until each route receives real idempotency/outbox or
+    replay-ledger hardening.
+
 - 2026-07-01 mutating route validation matrix gate
   - Added `npm run smoke:enterprise-route-validation-matrix` for the P1 central
     API validation stream. The smoke registers all generated Express mutating
@@ -19,9 +36,9 @@ Recent completed slice:
     compliance violation acknowledge, customer-success health review, invitation
     revoke, roster sync job run, IdP directory event retry, and enterprise
     session revoke.
-  - Remaining P1 central API work is idempotency/outbox classification for every
-    mutating route: each route needs either an idempotency/outbox implementation
-    or an explicit audited exemption.
+  - Remaining P1 central API work moved from unsorted classification to the
+    18-route protected-release blocker list emitted by
+    `npm run verify:enterprise-route-side-effect-policy`.
 
 - 2026-07-01 route-matrix and Worker browser runtime gate
   - Added `npm run smoke:enterprise-route-matrix` as a local legacy Express

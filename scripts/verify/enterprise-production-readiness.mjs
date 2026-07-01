@@ -127,6 +127,12 @@ const baseChecks = [
     title: "Enterprise API mutating route validation matrix smoke"
   },
   {
+    command: ["run", "verify:enterprise-route-side-effect-policy"],
+    name: "enterprise-route-side-effect-policy",
+    required: true,
+    title: "Enterprise API mutating route side-effect, idempotency, and outbox classification"
+  },
+  {
     command: ["run", "verify:enterprise-access-control-ui"],
     name: "enterprise-access-control-ui",
     required: true,
@@ -594,6 +600,12 @@ const protectedReleaseCheckEnvByName = new Map([
     {
       REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE: "true"
     }
+  ],
+  [
+    "enterprise-route-side-effect-policy",
+    {
+      ENTERPRISE_ROUTE_SIDE_EFFECT_POLICY_STRICT: "true"
+    }
   ]
 ]);
 
@@ -695,6 +707,7 @@ const protectedReleaseRequiredCheckNames = [
   "enterprise-database-promotion-evidence",
   "npm-audit",
   "enterprise-signed-artifacts",
+  "enterprise-route-side-effect-policy",
   "enterprise-ai-worker",
   "enterprise-production-config-env",
   "enterprise-sso-live-evidence-env",

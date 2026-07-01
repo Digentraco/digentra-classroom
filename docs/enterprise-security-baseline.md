@@ -1016,6 +1016,7 @@ These commands are the current enterprise release gates:
 - `npm run smoke:enterprise-route-auth-boundary`
 - `npm run smoke:enterprise-route-matrix`
 - `npm run smoke:enterprise-route-validation-matrix`
+- `npm run verify:enterprise-route-side-effect-policy`
 - `npm run test:e2e:enterprise-worker-runtime`
 - `npm run verify:enterprise-access-control-ui`
 - `npm run verify:enterprise-frontend-auth-gating`
@@ -1076,6 +1077,10 @@ These commands are the current enterprise release gates:
   must include observed API, SSO, AI, DB mutation, read-model, outbox, and
   mobile handoff flows with digest-checked artifacts and no raw responses.
 - `npm run verify:enterprise-idempotency-keys`
+- `npm run verify:enterprise-route-side-effect-policy` classifies all generated
+  mutating routes by idempotency/outbox posture. Protected release runs this
+  gate in strict mode and blocks while any route remains
+  `required_before_production`.
 - `npm run verify:enterprise-database-completion`
 - `npm run verify:enterprise-database-provider-recovery-evidence`
 - `npm run verify:enterprise-backup-key-custody`
