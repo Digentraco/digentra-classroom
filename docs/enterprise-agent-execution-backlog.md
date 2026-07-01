@@ -7,6 +7,22 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Cloudflare remote resource inventory gate (`c27d0e05`)
+  - Added `npm run verify:cloudflare-remote-resources` for static
+    Worker/Queue/DLQ/Hyperdrive inventory wiring and
+    `npm run verify:cloudflare-remote-resources:env` for read-only Wrangler
+    current-environment proof.
+  - Protected Cloudflare production now requires the API Worker, edge Worker,
+    AI outbox dispatch Queue, AI outbox dead-letter Queue, and Hyperdrive to
+    exist in the Cloudflare account before promotion can pass.
+  - Current live read-only evidence shows Hyperdrive exists with query cache
+    disabled and `sslmode=require`, while `digentra-classroom-api-production`,
+    `digentra-classroom-edge-production`,
+    `digentra-classroom-ai-outbox-dispatch`, and
+    `digentra-classroom-ai-outbox-dispatch-dlq` are still missing remote
+    resources. Creating them is the next separately approved infrastructure
+    action.
+
 - 2026-07-01 route utility Express type removal (`40a8d76`)
   - Removed the Express `Request`/`Response` type dependency from
     `server/api/enterpriseRouteUtils.ts` by introducing minimal

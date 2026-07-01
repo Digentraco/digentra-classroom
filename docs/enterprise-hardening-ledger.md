@@ -32,6 +32,29 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Commit `c27d0e05` added a Cloudflare remote resource inventory
+  gate. `npm run verify:cloudflare-remote-resources` now proves the static
+  package/workflow/config contract for the production API Worker, edge Worker,
+  AI outbox dispatch Queue, AI outbox dead-letter Queue, and Hyperdrive
+  binding. Protected production also runs
+  `npm run verify:cloudflare-remote-resources:env`, which uses read-only
+  Wrangler commands to prove the actual Cloudflare account contains
+  `digentra-classroom-api-production`, `digentra-classroom-edge-production`,
+  `digentra-classroom-ai-outbox-dispatch`,
+  `digentra-classroom-ai-outbox-dispatch-dlq`, and the production Hyperdrive
+  config before promotion can pass. The current live probe correctly fails for
+  the two Worker scripts and both Queues while passing Hyperdrive with query
+  cache disabled and `sslmode=require`; no Cloudflare Worker, Queue, secret,
+  route, or database resource was created or modified in this slice. Focused
+  verification before commit: `npm run verify:cloudflare-remote-resources`,
+  `npm run verify:cloudflare-remote-resources:env` failed as expected against
+  the missing remote resources, `npm run verify:enterprise-production-config`,
+  `npm run verify:cloudflare-protected-deployment`, `npm run
+  verify:enterprise-security-baseline`, `npm run
+  verify:enterprise-secops-provenance`, focused unit tests for database
+  completion and production runbooks, `npm run typecheck`, `npm run lint`, and
+  `git diff --check`.
+
 - 2026-07-01: Commit `40a8d76` removed the Express type dependency from the
   shared enterprise route validation/error utility. `server/api/enterpriseRouteUtils.ts` now
   exports minimal framework-neutral header-reader and responder contracts
