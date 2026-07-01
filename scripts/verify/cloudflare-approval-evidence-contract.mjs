@@ -23,6 +23,20 @@ const requiredSourceReports = [
   "work/enterprise-signed-artifacts-report.json",
   "work/enterprise-secops-provenance-report.json"
 ];
+const requiredCandidateEnvKeys = [
+  "CLOUDFLARE_API_WORKER_NAME",
+  "CLOUDFLARE_API_WORKER_VERSION_ID",
+  "CLOUDFLARE_CHANGE_TICKET",
+  "CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID",
+  "CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID",
+  "CLOUDFLARE_ROUTE_PATTERN",
+  "CLOUDFLARE_WORKER_NAME",
+  "CLOUDFLARE_WORKER_VERSION_ID",
+  "GITHUB_SHA"
+];
+const requiredExternalApprovalEnvKeys = [
+  "CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY"
+];
 
 function nonEmptyString(value) {
   return typeof value === "string" && value.trim().length > 0;
@@ -30,6 +44,29 @@ function nonEmptyString(value) {
 
 function envValue(env, key) {
   return env[key]?.trim();
+}
+
+function envPresence(env, keys) {
+  return keys.map((key) => ({
+    key,
+    present: nonEmptyString(envValue(env, key))
+  }));
+}
+
+function missingEnvKeys(env, keys) {
+  return envPresence(env, keys)
+    .filter((entry) => !entry.present)
+    .map((entry) => entry.key);
+}
+
+function hasReadViolation(readViolations, prefix) {
+  return readViolations.some((violation) => violation.startsWith(prefix));
+}
+
+function addAction(actions, condition, action) {
+  if (condition) {
+    actions.add(action);
+  }
 }
 
 function isWorkJsonPath(value) {
@@ -182,6 +219,153 @@ export function validateCloudflareApprovalCandidate({
   };
 }
 
+/**
+ * @param {{
+ *   apiWorkerBundle?: { bytes?: number, sha256?: string },
+ *   approvalEvidencePath?: string,
+ *   edgeWorkerBundle?: { bytes?: number, sha256?: string },
+ *   env?: NodeJS.ProcessEnv,
+ *   githubEnvironment?: { valid?: boolean, violations?: string[] },
+ *   readViolations?: string[],
+ *   selectedApprovalModel?: string,
+ *   signedArtifactEvidencePath?: string,
+ *   validation?: { externalApproval?: { valid?: boolean, violations?: string[] } }
+ * }} options
+ */
+export function buildCloudflareApprovalPreflightSummary({
+  apiWorkerBundle,
+  approvalEvidencePath = defaultApprovalEvidencePath,
+  edgeWorkerBundle,
+  env = process.env,
+  githubEnvironment,
+  readViolations = [],
+  selectedApprovalModel,
+  signedArtifactEvidencePath = defaultSignedArtifactEvidencePath,
+  validation
+}) {
+  const externalApprovalRequired =
+    selectedApprovalModel === "external_signed_approval" || githubEnvironment?.valid !== true;
+  const missingCandidateEnvKeys = missingEnvKeys(env, requiredCandidateEnvKeys);
+  const missingExternalApprovalEnvKeys = externalApprovalRequired
+    ? missingEnvKeys(env, requiredExternalApprovalEnvKeys)
+    : [];
+  const signedArtifactReadFailed = hasReadViolation(
+    readViolations,
+    "cloudflare_signed_artifact_evidence_read_failed:"
+  );
+  const externalApprovalReadFailed = hasReadViolation(
+    readViolations,
+    "cloudflare_external_approval_evidence_read_failed:"
+  );
+  const apiWorkerBundleReadFailed = hasReadViolation(
+    readViolations,
+    "cloudflare_api_worker_dry_run_bundle_read_failed:"
+  );
+  const edgeWorkerBundleReadFailed = hasReadViolation(
+    readViolations,
+    "cloudflare_edge_worker_dry_run_bundle_read_failed:"
+  );
+  const nextActions = new Set();
+
+  addAction(
+    nextActions,
+    githubEnvironment?.valid !== true,
+    "Configure native GitHub required reviewers for cloudflare-production, or use the signed external approval fallback."
+  );
+  addAction(
+    nextActions,
+    githubEnvironment?.valid !== true && selectedApprovalModel !== "external_signed_approval",
+    "Set CLOUDFLARE_APPROVAL_MODEL=external_signed_approval when native GitHub environment protection is unavailable."
+  );
+  addAction(
+    nextActions,
+    missingCandidateEnvKeys.length > 0,
+    "Run the protected workflow through both Worker version upload/resolve steps before the approval gate."
+  );
+  addAction(
+    nextActions,
+    missingExternalApprovalEnvKeys.length > 0,
+    "Set CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY from the approved release-signing public key."
+  );
+  addAction(
+    nextActions,
+    externalApprovalRequired && externalApprovalReadFailed,
+    `Materialize signed approval evidence at ${approvalEvidencePath} before running the approval gate.`
+  );
+  addAction(
+    nextActions,
+    signedArtifactReadFailed,
+    `Download or materialize signed artifact evidence at ${signedArtifactEvidencePath}.`
+  );
+  addAction(
+    nextActions,
+    apiWorkerBundleReadFailed,
+    "Run the API Worker Wrangler version dry-run into work/cloudflare-api-worker-dry-run."
+  );
+  addAction(
+    nextActions,
+    edgeWorkerBundleReadFailed,
+    "Run the edge Worker Wrangler version dry-run into work/cloudflare-worker-dry-run."
+  );
+  addAction(
+    nextActions,
+    validation?.externalApproval?.violations?.includes("cloudflare_external_approval_target_mismatch"),
+    "Regenerate approval evidence for the exact resolved API Worker and edge Worker candidate version ids."
+  );
+  addAction(
+    nextActions,
+    validation?.externalApproval?.violations?.includes("cloudflare_external_approval_artifact_digest_mismatch"),
+    "Regenerate approval evidence after the signed-artifact and Worker dry-run bundle digests are final."
+  );
+  addAction(
+    nextActions,
+    validation?.externalApproval?.violations?.includes("cloudflare_external_approval_signature_invalid"),
+    "Re-sign the approval evidence with the approved release-signing private key."
+  );
+
+  return {
+    candidateEnvironment: {
+      missing: missingCandidateEnvKeys,
+      present: requiredCandidateEnvKeys.length - missingCandidateEnvKeys.length,
+      required: requiredCandidateEnvKeys
+    },
+    evidenceInputs: [
+      {
+        name: "signed-artifact-evidence",
+        path: signedArtifactEvidencePath,
+        ready: !signedArtifactReadFailed
+      },
+      {
+        name: "external-approval-evidence",
+        path: approvalEvidencePath,
+        required: externalApprovalRequired,
+        ready: !externalApprovalRequired || !externalApprovalReadFailed
+      },
+      {
+        bytes: apiWorkerBundle?.bytes,
+        name: "api-worker-dry-run-bundle",
+        path: "work/cloudflare-api-worker-dry-run",
+        ready: Boolean(apiWorkerBundle?.sha256)
+      },
+      {
+        bytes: edgeWorkerBundle?.bytes,
+        name: "edge-worker-dry-run-bundle",
+        path: "work/cloudflare-worker-dry-run",
+        ready: Boolean(edgeWorkerBundle?.sha256)
+      }
+    ],
+    externalApprovalEnvironment: {
+      missing: missingExternalApprovalEnvKeys,
+      present: requiredExternalApprovalEnvKeys.length - missingExternalApprovalEnvKeys.length,
+      required: externalApprovalRequired ? requiredExternalApprovalEnvKeys : []
+    },
+    externalApprovalRequired,
+    nextActions: [...nextActions],
+    secretMaterialIncluded: false,
+    selectedApprovalModel
+  };
+}
+
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
@@ -197,7 +381,7 @@ async function main() {
   let approvalEvidence;
   let approvalEvidenceSha256;
   let signedArtifactEvidenceSha256;
-  const readViolations = [];
+  const readViolations = /** @type {string[]} */ ([]);
 
   try {
     signedArtifactEvidenceSha256 = (await readEvidenceJson(signedArtifactEvidencePath)).sha256;
@@ -249,6 +433,17 @@ async function main() {
       ]
     };
   }
+  const preflight = buildCloudflareApprovalPreflightSummary({
+    apiWorkerBundle,
+    approvalEvidencePath,
+    edgeWorkerBundle,
+    env: process.env,
+    githubEnvironment,
+    readViolations,
+    selectedApprovalModel,
+    signedArtifactEvidencePath,
+    validation
+  });
 
   const results = [
     {
@@ -279,6 +474,7 @@ async function main() {
     check: "pre_promotion",
     generatedAt: new Date().toISOString(),
     ok: failedRequired.length === 0,
+    preflight,
     reportPath,
     results,
     selectedApprovalModel,
@@ -295,6 +491,7 @@ async function main() {
     reportPath,
     selectedApprovalModel,
     summary: report.summary,
+    nextActions: preflight.nextActions,
     checks: results.map((result) => ({
       name: result.name,
       status: result.status

@@ -16192,3 +16192,14 @@ context compaction.
   `verify:cloudflare-protected-deployment` passed; live closure still requires
   real native GitHub reviewer protection or real signed approval evidence plus
   a protected workflow run.
+
+- 2026-07-01: Added secret-free Cloudflare approval preflight diagnostics to
+  `verify:cloudflare-approval-evidence:env`. Failed protected promotion now
+  writes a preflight summary that names missing candidate environment keys,
+  required external approval/public-key inputs, signed approval evidence
+  readiness, signed-artifact evidence readiness, API/edge Worker dry-run bundle
+  readiness, and concrete next actions. The report intentionally records only
+  env key names, evidence paths, readiness booleans, and bundle byte counts; it
+  does not serialize secret values, raw approval JSON, token material, or the
+  public key body. Focused protected-deployment coverage now asserts the
+  public-key placeholder is absent from the serialized preflight summary.

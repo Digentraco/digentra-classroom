@@ -7,6 +7,20 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Cloudflare approval preflight diagnostics
+  - Tightened `verify:cloudflare-approval-evidence:env` so failed protected
+    promotion now writes a secret-free preflight summary, not only raw
+    violations.
+  - The summary reports missing candidate env keys, required
+    `external_signed_approval` public-key inputs, signed approval evidence
+    readiness, signed-artifact evidence readiness, API/edge Worker dry-run
+    bundle readiness, and concrete next actions.
+  - No secret values, raw approval JSON, token material, or public-key body are
+    serialized into the report; tests assert the public-key placeholder does
+    not leak.
+  - This does not close the live approval blocker. It makes the next protected
+    workflow failure actionable without weakening the fail-closed gate.
+
 - 2026-07-01 Cloudflare pre-promotion approval gate
   - Added `verify:cloudflare-approval-evidence:env` as a separate protected
     production gate that runs after both API Worker and edge Worker candidate

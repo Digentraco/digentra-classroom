@@ -11,6 +11,7 @@ import {
   validateCloudflareProtectedDeploymentWorkflow
 } from "../../scripts/verify/cloudflare-protected-deployment-contract.mjs";
 import {
+  buildCloudflareApprovalPreflightSummary,
   buildCloudflareApprovalCandidateManifest,
   validateCloudflareApprovalCandidate
 } from "../../scripts/verify/cloudflare-approval-evidence-contract.mjs";
@@ -534,6 +535,69 @@ describe("Cloudflare protected deployment contract", () => {
     expect(validation.externalApproval.violations).toEqual(
       expect.arrayContaining(["cloudflare_external_approval_artifact_digest_mismatch"])
     );
+  });
+
+  it("summarizes missing pre-promotion approval inputs without serializing secret values", () => {
+    const preflight = buildCloudflareApprovalPreflightSummary({
+      approvalEvidencePath: "work/cloudflare-production-approval-evidence.json",
+      env: {
+        CLOUDFLARE_APPROVAL_SIGNING_PUBLIC_KEY: "public-key-material-must-not-be-serialized",
+        CLOUDFLARE_APPROVAL_MODEL: "external_signed_approval",
+        NODE_ENV: "test"
+      } satisfies NodeJS.ProcessEnv,
+      githubEnvironment: {
+        valid: false,
+        violations: ["cloudflare_github_environment_required_reviewers_missing"]
+      },
+      readViolations: [
+        "cloudflare_signed_artifact_evidence_read_failed:missing",
+        "cloudflare_external_approval_evidence_read_failed:missing",
+        "cloudflare_api_worker_dry_run_bundle_read_failed:missing",
+        "cloudflare_edge_worker_dry_run_bundle_read_failed:missing"
+      ],
+      selectedApprovalModel: "external_signed_approval",
+      signedArtifactEvidencePath: "work/enterprise-signed-artifacts-evidence.json",
+      validation: {
+        externalApproval: {
+          valid: false,
+          violations: [
+            "cloudflare_external_approval_artifact_digest_mismatch",
+            "cloudflare_external_approval_signature_invalid",
+            "cloudflare_external_approval_target_mismatch"
+          ]
+        }
+      }
+    });
+    const serialized = JSON.stringify(preflight);
+
+    expect(preflight).toMatchObject({
+      candidateEnvironment: {
+        missing: expect.arrayContaining([
+          "CLOUDFLARE_API_WORKER_VERSION_ID",
+          "CLOUDFLARE_WORKER_VERSION_ID",
+          "GITHUB_SHA"
+        ])
+      },
+      externalApprovalEnvironment: {
+        missing: []
+      },
+      externalApprovalRequired: true,
+      secretMaterialIncluded: false
+    });
+    expect(preflight.nextActions).toEqual(
+      expect.arrayContaining([
+        "Configure native GitHub required reviewers for cloudflare-production, or use the signed external approval fallback.",
+        "Run the protected workflow through both Worker version upload/resolve steps before the approval gate.",
+        "Materialize signed approval evidence at work/cloudflare-production-approval-evidence.json before running the approval gate.",
+        "Download or materialize signed artifact evidence at work/enterprise-signed-artifacts-evidence.json.",
+        "Run the API Worker Wrangler version dry-run into work/cloudflare-api-worker-dry-run.",
+        "Run the edge Worker Wrangler version dry-run into work/cloudflare-worker-dry-run.",
+        "Regenerate approval evidence for the exact resolved API Worker and edge Worker candidate version ids.",
+        "Regenerate approval evidence after the signed-artifact and Worker dry-run bundle digests are final.",
+        "Re-sign the approval evidence with the approved release-signing private key."
+      ])
+    );
+    expect(serialized).not.toContain("public-key-material-must-not-be-serialized");
   });
 
   it("rejects unsigned, self-reviewed, or target-drifted external approval fallback evidence", () => {

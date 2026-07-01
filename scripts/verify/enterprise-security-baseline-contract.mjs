@@ -129,6 +129,7 @@ const docRequiredTokens = [
   "npm run verify:cloudflare-remote-resources",
   "npm run verify:cloudflare-remote-resources:env",
   "npm run deploy:cloudflare-api:dry-run",
+  "npm run verify:cloudflare-approval-evidence:env",
   "npm run verify:cloudflare-protected-deployment",
   "npm run verify:cloudflare-live-edge-evidence",
   "npm run verify:cloudflare-live-edge-evidence:env",
@@ -430,6 +431,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:cloudflare-deployment",
     "node scripts/verify/cloudflare-deployment-contract.mjs"
+  ],
+  [
+    "verify:cloudflare-approval-evidence:env",
+    "node scripts/verify/cloudflare-approval-evidence-contract.mjs"
   ],
   [
     "verify:cloudflare-protected-deployment",
