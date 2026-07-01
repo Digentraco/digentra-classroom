@@ -32,7 +32,8 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-01: Added `npm run verify:enterprise-route-side-effect-policy` and
+- 2026-07-01: Commit `e4e78a9` added `npm run
+  verify:enterprise-route-side-effect-policy` and
   `server/api/enterprise-route-side-effect-policy.json` so every generated
   mutating API route is explicitly classified by idempotency/outbox posture.
   The gate parses the 141-route enterprise API contract, covers all 97 mutating

@@ -7,7 +7,7 @@ status and commit the change.
 
 Recent completed slice:
 
-- 2026-07-01 mutating route side-effect policy gate
+- 2026-07-01 mutating route side-effect policy gate (`e4e78a9`)
   - Added `npm run verify:enterprise-route-side-effect-policy` for the P1
     central API validation/idempotency stream. The verifier parses the generated
     141-route enterprise API contract, requires every one of the 97 current
