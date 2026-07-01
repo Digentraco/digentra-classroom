@@ -2810,6 +2810,8 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "rejects Worker continuity when spoofed tenant headers conflict with the PostgreSQL session proof",
     "rejects Worker support SLA when PostgreSQL marks the session revoked before support SQL runs",
     "rejects Worker support SLA when spoofed tenant headers conflict with the PostgreSQL session proof",
+    "rejects Worker accessibility when PostgreSQL marks the session revoked before accessibility SQL runs",
+    "rejects Worker accessibility when spoofed tenant headers conflict with the PostgreSQL session proof",
     "rejects Worker progress analytics when PostgreSQL marks the session revoked before progress SQL runs",
     "rejects Worker progress analytics when spoofed tenant headers conflict with the PostgreSQL session proof",
     "rejects Worker risk register when PostgreSQL marks the session revoked before risk SQL runs",

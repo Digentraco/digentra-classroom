@@ -23026,6 +23026,81 @@ describe("Cloudflare API Worker", () => {
     expect(createPostgresClient).not.toHaveBeenCalled();
   });
 
+  it("rejects Worker accessibility when PostgreSQL marks the session revoked before accessibility SQL runs", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [
+        sessionAuthorityRow({
+          proof: sessionProof,
+          revokedAt: "2026-06-25T09:05:00.000Z"
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/accessibility", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        }
+      }),
+      accessibilityPreviewEnv(),
+      context()
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("record_type = 'role_permission'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("record_type = 'accessibility_artifact'"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects Worker accessibility when spoofed tenant headers conflict with the PostgreSQL session proof", async () => {
+    const sessionProof = createWorkerSessionProof({
+      tenantId: "tenant_northview"
+    });
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/accessibility", {
+        headers: {
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_other",
+          "X-Digentra-User-Id": "user_attacker",
+          "X-Digentra-User-Role": "owner"
+        }
+      }),
+      accessibilityPreviewEnv(),
+      context()
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("record_type = 'role_permission'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("record_type = 'accessibility_artifact'"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("requires a session proof before analytics reads can hit PostgreSQL", async () => {
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
     const worker = createApiWorkerApp({ createPostgresClient });

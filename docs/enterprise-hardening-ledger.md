@@ -16705,3 +16705,22 @@ context compaction.
   touched by this slice. Order 6 remains open for equivalent revoked/spoofed
   coverage across the remaining Worker route classes plus live
   Clerk/PostgreSQL session authority evidence.
+
+- 2026-07-02: Added local-safe Worker accessibility revoked/spoofed credential
+  behavior coverage for Order 6. `cloudflare/api-worker.test.ts` now proves
+  `GET /api/enterprise/accessibility` rejects a PostgreSQL session authority
+  row carrying `revoked_at` as `enterprise_session_invalid`, rejects spoofed
+  tenant/user/role headers when they conflict with the session proof tenant,
+  rolls both paths back without `COMMIT`, closes the Hyperdrive client, and
+  stops before `role_permission` or `record_type = 'accessibility_artifact'`
+  SQL. The Cloudflare API Worker contract now requires those behavior test
+  names while still executing the Worker vitest suite as promotion evidence.
+  Verification before ledger logging: focused accessibility auth-negative tests
+  passed 2/2, `npm run verify:cloudflare-api-worker` passed 9/9 with Worker
+  behavior tests 942/942, `npm run typecheck`, `npm run lint`,
+  `npm run verify:enterprise-route-auth`, `git diff --check`, and
+  `npm run verify:enterprise-continuity-ledger` passed. No Cloudflare remote
+  resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+  touched by this slice. Order 6 remains open for equivalent revoked/spoofed
+  coverage across the remaining Worker route classes plus live
+  Clerk/PostgreSQL session authority evidence.
