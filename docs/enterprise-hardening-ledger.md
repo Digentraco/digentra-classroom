@@ -32,7 +32,7 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-01: Added a mutating-route validation matrix gate and closed seven
+- 2026-07-01: Commit `5609a1b` added a mutating-route validation matrix gate and closed seven
   API boundary gaps where action routes accepted arbitrary JSON bodies or could
   reach repository/database code before body validation. The new `npm run
   smoke:enterprise-route-validation-matrix` registers every generated Express
