@@ -7,6 +7,30 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker AI safety hardening transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage from 49 to 50 Worker
+    PostgreSQL wrappers by moving AI safety hardening writes off copied
+    `connect -> BEGIN SERIALIZABLE -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks.
+  - Added explicit `beginStatement` support to the shared helper so serializable
+    write paths keep `BEGIN ISOLATION LEVEL SERIALIZABLE` while still sharing
+    rollback, commit, and client-end handling.
+  - Preserved route-local session proof extraction, PostgreSQL `app.tenant_id`
+    RLS context, `security.manage` authorization, flagged evaluation row locks,
+    review-note fail-closed validation, evaluation hardening updates, sealed
+    audit append, evidence hydration, secret-field assertions, and protected SQL
+    ordering while centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 50 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies.
+  - Verification: focused AI safety hardening Worker tests passed 9/9, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and
+    `npm run verify:cloudflare-api-worker`, `npm run typecheck`,
+    `npm run lint`, `npm run verify:enterprise-route-auth`, and
+    `git diff --check` passed. No Cloudflare remote resource, Clerk resource,
+    KMS resource, or managed PostgreSQL smoke was touched by this local-safe
+    refactor. Code commit: `dce8287`.
+
 - 2026-07-02 Worker AI media asset lifecycle transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage from 48 to 49 Worker
     PostgreSQL wrappers by moving AI media asset quarantine/delete lifecycle

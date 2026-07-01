@@ -16913,3 +16913,26 @@ context compaction.
   Order 5 remains open for remaining Worker monolith/module split, broader
   write-transaction helper coverage, serializable helper coverage, and live
   Hyperdrive/session parity evidence.
+- 2026-07-02: Extended local-safe Worker AI safety hardening transaction
+  wrapper coverage for Order 5 monolith reduction. Commit `dce8287`
+  centralizes AI safety hardening PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction`, adds explicit serializable begin-statement
+  support to the shared helper, brings the helper-covered Worker PostgreSQL
+  wrapper count to 50, and reduces local non-helper transaction lifecycle copies
+  from 92 to 91. Route-level session proof extraction, PostgreSQL
+  `app.tenant_id` RLS context, `security.manage` authorization, flagged
+  evaluation row locks, review-note fail-closed validation, evaluation hardening
+  updates, sealed audit append, evidence hydration, secret-field assertions, and
+  protected SQL ordering remain in the route function. The Cloudflare API
+  Worker contract now requires all 50 functions to use the helper and rejects
+  reintroduced local transaction lifecycle copies in their bodies. Verification
+  before ledger logging: focused AI safety hardening Worker tests passed 9/9,
+  full `cloudflare/api-worker.test.ts` passed 936/936, `npm run
+  verify:cloudflare-api-worker` passed 9/9, `npm run typecheck`,
+  `npm run lint`, `npm run verify:enterprise-route-auth`, and
+  `git diff --check` passed. No Cloudflare remote resource, Clerk resource, KMS
+  resource, or managed PostgreSQL smoke was touched by this local-safe refactor.
+  Order 5 remains open for remaining Worker monolith/module split, broader
+  write-transaction helper coverage, IdP directory serializable helper coverage,
+  generate-resource transaction cleanup, and live Hyperdrive/session parity
+  evidence.
