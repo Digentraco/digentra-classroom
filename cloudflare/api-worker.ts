@@ -65304,64 +65304,37 @@ async function readAiProviderCredentialsFromPostgres(input: {
 }): Promise<EnterpriseAiProviderCredentialResponse[]> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const result = await client.query(aiProviderCredentialsReadModelSql, [tenantUuid]);
-    const providerCredentials: EnterpriseAiProviderCredentialResponse[] = [];
-
-    for (const row of result.rows) {
-      providerCredentials.push(
-        await aiProviderCredentialFromRow(row, input.tenantExternalKey)
-      );
-    }
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return providerCredentials;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_provider_credentials_read_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_provider_credentials_read_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_provider_credentials_read_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_provider_credentials_read_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const result = await client.query(aiProviderCredentialsReadModelSql, [tenantUuid]);
+      const providerCredentials: EnterpriseAiProviderCredentialResponse[] = [];
+
+      for (const row of result.rows) {
+        providerCredentials.push(
+          await aiProviderCredentialFromRow(row, input.tenantExternalKey)
+        );
+      }
+
+      return providerCredentials;
+    }
+  });
 }
 
 async function readAiOperationsEvidenceFromPostgres(input: {
@@ -65376,87 +65349,60 @@ async function readAiOperationsEvidenceFromPostgres(input: {
 }) {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const recordTypes = input.filters.category
-      ? [aiOperationsEvidenceRecordTypeByCategory[input.filters.category]]
-      : [...aiOperationsEvidenceRecordTypes];
-    const result = await client.query(aiOperationsEvidenceReadModelSql, [
-      tenantUuid,
-      recordTypes,
-      input.filters.status ?? null,
-      input.filters.releaseGate ?? null,
-      aiOperationsEvidenceLimit(input.filters.limit)
-    ]);
-    const evidence: AiOperationsEvidenceRecord[] = [];
-
-    for (const row of result.rows) {
-      evidence.push(
-        await aiOperationsEvidenceFromRow(
-          aiOperationsEvidenceRowFromQueryRow(row),
-          input.tenantExternalKey
-        )
-      );
-    }
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      evidence,
-      ...(input.filters.exportProfile
-        ? {
-            exportBundle: buildAiOperationsEvidenceExport({
-              evidence,
-              filters: input.filters,
-              profile: input.filters.exportProfile
-            })
-          }
-        : {})
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_operations_evidence_read_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_operations_evidence_read_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_operations_evidence_read_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_operations_evidence_read_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const recordTypes = input.filters.category
+        ? [aiOperationsEvidenceRecordTypeByCategory[input.filters.category]]
+        : [...aiOperationsEvidenceRecordTypes];
+      const result = await client.query(aiOperationsEvidenceReadModelSql, [
+        tenantUuid,
+        recordTypes,
+        input.filters.status ?? null,
+        input.filters.releaseGate ?? null,
+        aiOperationsEvidenceLimit(input.filters.limit)
+      ]);
+      const evidence: AiOperationsEvidenceRecord[] = [];
+
+      for (const row of result.rows) {
+        evidence.push(
+          await aiOperationsEvidenceFromRow(
+            aiOperationsEvidenceRowFromQueryRow(row),
+            input.tenantExternalKey
+          )
+        );
+      }
+
+      return {
+        evidence,
+        ...(input.filters.exportProfile
+          ? {
+              exportBundle: buildAiOperationsEvidenceExport({
+                evidence,
+                filters: input.filters,
+                profile: input.filters.exportProfile
+              })
+            }
+          : {})
+      };
+    }
+  });
 }
 
 async function submitAiGenerationJobToPostgres(input: {
@@ -66226,63 +66172,34 @@ async function readAiGenerationJobsFromPostgres(input: {
 }): Promise<EnterpriseAiJob[]> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "resource.generate",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const result = await client.query(aiGenerationJobsReadModelSql, [
-      tenantUuid,
-      input.limit
-    ]);
-    const jobs = result.rows.map((row) =>
-      aiJobFromRow(row as AiJobRow, input.tenantExternalKey)
-    );
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return jobs;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_jobs_read_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_jobs_read_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_jobs_read_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "resource.generate",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_jobs_read_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+      const result = await client.query(aiGenerationJobsReadModelSql, [
+        tenantUuid,
+        input.limit
+      ]);
+      return result.rows.map((row) =>
+        aiJobFromRow(row as AiJobRow, input.tenantExternalKey)
       );
-    });
-  }
+    }
+  });
 }
 
 async function readAiGenerationJobFromPostgres(input: {
@@ -66297,67 +66214,38 @@ async function readAiGenerationJobFromPostgres(input: {
 }): Promise<EnterpriseAiJob> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "resource.generate",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const result = await client.query(aiGenerationJobReadModelSql, [
-      tenantUuid,
-      input.jobId
-    ]);
-    const row = result.rows[0];
-
-    if (!row) {
-      throw new WorkerAuthorizationError(404, "not_found");
-    }
-
-    const job = aiJobFromRow(row as AiJobRow, input.tenantExternalKey);
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return job;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_job_read_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_job_read_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_job_read_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "resource.generate",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_job_read_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const result = await client.query(aiGenerationJobReadModelSql, [
+        tenantUuid,
+        input.jobId
+      ]);
+      const row = result.rows[0];
+
+      if (!row) {
+        throw new WorkerAuthorizationError(404, "not_found");
+      }
+
+      return aiJobFromRow(row as AiJobRow, input.tenantExternalKey);
+    }
+  });
 }
 
 async function readAiMediaAssetsFromPostgres(input: {
@@ -66372,63 +66260,34 @@ async function readAiMediaAssetsFromPostgres(input: {
 }): Promise<EnterpriseMediaAsset[]> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "resource.generate",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const result = await client.query(aiMediaAssetsReadModelSql, [
-      tenantUuid,
-      input.limit
-    ]);
-    const mediaAssets = result.rows.map((row) =>
-      mediaAssetFromRow(row as MediaAssetRow, input.tenantExternalKey)
-    );
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return mediaAssets;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_media_assets_read_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_media_assets_read_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_media_assets_read_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "resource.generate",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_media_assets_read_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+      const result = await client.query(aiMediaAssetsReadModelSql, [
+        tenantUuid,
+        input.limit
+      ]);
+      return result.rows.map((row) =>
+        mediaAssetFromRow(row as MediaAssetRow, input.tenantExternalKey)
       );
-    });
-  }
+    }
+  });
 }
 
 async function readAiMediaAssetForAccessFromPostgres(input: {
@@ -66443,71 +66302,44 @@ async function readAiMediaAssetForAccessFromPostgres(input: {
 }): Promise<EnterpriseMediaAsset> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "resource.generate",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const result = await client.query(aiMediaAssetReadModelSql, [
-      tenantUuid,
-      input.mediaAssetId
-    ]);
-    const mediaAsset = result.rows[0]
-      ? mediaAssetFromRow(result.rows[0] as MediaAssetRow, input.tenantExternalKey)
-      : undefined;
-
-    if (!mediaAsset) {
-      throw new WorkerAuthorizationError(404, "ai_media_asset_not_found");
-    }
-
-    if (mediaAsset.status !== "available") {
-      throw new WorkerAuthorizationError(409, "ai_media_asset_not_available");
-    }
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return mediaAsset;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_media_asset_access_read_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_media_asset_access_read_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_media_asset_access_read_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "resource.generate",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_media_asset_access_read_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const result = await client.query(aiMediaAssetReadModelSql, [
+        tenantUuid,
+        input.mediaAssetId
+      ]);
+      const mediaAsset = result.rows[0]
+        ? mediaAssetFromRow(result.rows[0] as MediaAssetRow, input.tenantExternalKey)
+        : undefined;
+
+      if (!mediaAsset) {
+        throw new WorkerAuthorizationError(404, "ai_media_asset_not_found");
+      }
+
+      if (mediaAsset.status !== "available") {
+        throw new WorkerAuthorizationError(409, "ai_media_asset_not_available");
+      }
+
+      return mediaAsset;
+    }
+  });
 }
 
 async function mutateAiMediaAssetLifecycleInPostgres(input: {
@@ -66657,64 +66489,35 @@ async function readAiOutboxEventsFromPostgres(input: {
 }): Promise<EnterpriseOutboxEvent[]> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const result = await client.query(aiOutboxEventsReadModelSql, [
-      tenantUuid,
-      input.filters.status ?? null,
-      aiOutboxEventLimit(input.filters.limit)
-    ]);
-    const outboxEvents = result.rows.map((row) =>
-      aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey)
-    );
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return outboxEvents;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_outbox_events_read_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_outbox_events_read_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_outbox_events_read_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_outbox_events_read_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+      const result = await client.query(aiOutboxEventsReadModelSql, [
+        tenantUuid,
+        input.filters.status ?? null,
+        aiOutboxEventLimit(input.filters.limit)
+      ]);
+      return result.rows.map((row) =>
+        aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey)
       );
-    });
-  }
+    }
+  });
 }
 
 async function claimAiOutboxEventsInPostgres(input: {
@@ -67767,68 +67570,39 @@ async function readAiBudgetFromPostgres(input: {
 }) {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
   const period = currentAiBudgetPeriod();
-  let inTransaction = false;
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_budget_read_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_budget_read_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const usageResult = await client.query(aiBudgetUsageSql, [
-      tenantUuid,
-      period.start,
-      period.end
-    ]);
-    const costPolicyResult = await client.query(aiBudgetLimitSql, [tenantUuid]);
-    const budget = buildAiBudgetSummary({
-      costPolicyRows: costPolicyResult.rows,
-      period,
-      usageRows: usageResult.rows
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return budget;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_budget_read_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+      const usageResult = await client.query(aiBudgetUsageSql, [
+        tenantUuid,
+        period.start,
+        period.end
+      ]);
+      const costPolicyResult = await client.query(aiBudgetLimitSql, [tenantUuid]);
+      return buildAiBudgetSummary({
+        costPolicyRows: costPolicyResult.rows,
+        period,
+        usageRows: usageResult.rows
       });
     }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_budget_read_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 async function readAiModelConfigsFromPostgres(input: {
@@ -67844,64 +67618,35 @@ async function readAiModelConfigsFromPostgres(input: {
 }): Promise<EnterpriseAiModelConfig[]> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "enterprise.read",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const result = await client.query(aiModelConfigsReadModelSql, [
-      tenantUuid,
-      input.providerKey ?? null,
-      input.modality ?? null
-    ]);
-    const modelConfigs = result.rows.map((row) =>
-      aiModelConfigFromRow(row as AiModelConfigRow, input.tenantExternalKey)
-    );
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return modelConfigs;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_model_configs_read_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_model_configs_read_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_model_configs_read_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "enterprise.read",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_model_configs_read_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+      const result = await client.query(aiModelConfigsReadModelSql, [
+        tenantUuid,
+        input.providerKey ?? null,
+        input.modality ?? null
+      ]);
+      return result.rows.map((row) =>
+        aiModelConfigFromRow(row as AiModelConfigRow, input.tenantExternalKey)
       );
-    });
-  }
+    }
+  });
 }
 
 async function upsertAiModelConfigInPostgres(input: {
@@ -68315,78 +68060,49 @@ async function readAiProviderObservabilityFromPostgres(input: {
 }): Promise<EnterpriseAiProviderObservabilityReport> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_provider_observability_read_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_provider_observability_read_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const jobsResult = await client.query(aiProviderObservabilityJobsSql, [
-      tenantUuid,
-      input.windowHours
-    ]);
-    const configsResult = await client.query(aiModelConfigsReadModelSql, [
-      tenantUuid,
-      null,
-      null
-    ]);
-    const periodEnd = input.now.toISOString();
-    const periodStart = new Date(input.now.getTime() - input.windowHours * 60 * 60 * 1000).toISOString();
-    const report = buildAiProviderObservabilityReport({
-      jobs: jobsResult.rows.map((row) =>
-        aiJobFromRow(row as AiJobRow, input.tenantExternalKey)
-      ),
-      modelConfigs: configsResult.rows.map((row) =>
-        aiModelConfigFromRow(row as AiModelConfigRow, input.tenantExternalKey)
-      ),
-      periodEnd,
-      periodStart,
-      windowHours: input.windowHours
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return report;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_provider_observability_read_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+      const jobsResult = await client.query(aiProviderObservabilityJobsSql, [
+        tenantUuid,
+        input.windowHours
+      ]);
+      const configsResult = await client.query(aiModelConfigsReadModelSql, [
+        tenantUuid,
+        null,
+        null
+      ]);
+      const periodEnd = input.now.toISOString();
+      const periodStart = new Date(input.now.getTime() - input.windowHours * 60 * 60 * 1000).toISOString();
+      return buildAiProviderObservabilityReport({
+        jobs: jobsResult.rows.map((row) =>
+          aiJobFromRow(row as AiJobRow, input.tenantExternalKey)
+        ),
+        modelConfigs: configsResult.rows.map((row) =>
+          aiModelConfigFromRow(row as AiModelConfigRow, input.tenantExternalKey)
+        ),
+        periodEnd,
+        periodStart,
+        windowHours: input.windowHours
       });
     }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_provider_observability_read_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 function validatedTenantExternalKey(request: Request): string | undefined {
