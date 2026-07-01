@@ -16031,7 +16031,7 @@ context compaction.
   or modified in this slice.
 
 - 2026-07-01: Added a protected Cloudflare API Worker runtime secret sync step
-  to the `cloudflare-production` workflow. The job now refuses an empty
+  in `78d28a23` to the `cloudflare-production` workflow. The job now refuses an empty
   `ENTERPRISE_METRICS_ACCESS_TOKEN`, writes it from the GitHub protected
   environment secret to `digentra-classroom-api-production` with
   `wrangler secret put` over stdin, and only then runs
