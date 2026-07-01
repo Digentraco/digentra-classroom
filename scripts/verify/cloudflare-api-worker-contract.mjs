@@ -2594,6 +2594,14 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "readReviewTaskQueueFromPostgres"
   ];
   const enterpriseOperationalReadTransactionHelperFunctions = [
+    "readAiSafetyEvaluationSummaryFromPostgres",
+    "readAiEvaluationRegressionReportFromPostgres",
+    "readAiPolicyDecisionsFromPostgres",
+    "readCurriculumCoverageFromPostgres",
+    "readRiskRegisterFromPostgres",
+    "readProgressAnalyticsFromPostgres",
+    "readStudentAssignmentsFromPostgres",
+    "readTemplateLineageFromPostgres",
     "readServiceHealthSummaryFromPostgres",
     "readContinuitySummaryFromPostgres",
     "readSupportSlaSummaryFromPostgres",
