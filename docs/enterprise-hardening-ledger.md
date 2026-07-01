@@ -32,14 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Removed the Express type dependency from the shared route
+  idempotency helper and the domain idempotency key parser.
+  `server/api/enterpriseRouteIdempotency.ts` now uses framework-neutral
+  request/response contracts instead of importing `Request`/`Response` from
+  Express, and `server/enterprise/enterpriseApiIdempotency.ts` now accepts a
+  minimal header-reader interface instead of an Express request. `npm run
+  verify:legacy-express-retirement` now reports 12 remaining legacy Express
+  source files with a maximum of 12, down from 13. Focused verification: `npm
+  run verify:legacy-express-retirement`, `npm run test:unit --
+  server/enterprise/enterpriseLegacyExpressRetirementContract.test.ts
+  server/api/enterpriseIdentityAccessRoutes.test.ts
+  server/api/enterpriseLearningOperationsRoutes.test.ts
+  server/api/enterpriseRosterRoutes.test.ts
+  server/api/enterpriseDataGovernanceRoutes.test.ts
+  server/api/enterpriseOverviewRoutes.test.ts` passed 53/53,
+  `ENTERPRISE_ROUTE_SIDE_EFFECT_POLICY_STRICT=true npm run
+  verify:enterprise-route-side-effect-policy` passed with 0 protected-release
+  blockers, and `npm run typecheck` passed before ledger logging.
+
 - 2026-07-01: Commit `3307e6d` added a machine-readable legacy Express
   retirement contract. `npm run verify:legacy-express-retirement` now proves
   `express` remains a
   dev-only dependency, production Node/Express package scripts remain retired,
   Cloudflare Worker scripts remain the production API surface, CI does not run
   legacy production artifacts, and the remaining legacy `server/api` Express
-  source allow-list has not expanded. The gate reports 13 remaining allowed
-  legacy Express source files with a maximum of 13, so any new Express-backed
+  source allow-list has not expanded. The gate reports 12 remaining allowed
+  legacy Express source files with a maximum of 12, so any new Express-backed
   source file or production dependency drift fails. `npm run
   smoke:enterprise-route-matrix` now asserts `api.runtime === "legacy"` before
   exercising the 141-route/282-request regression matrix, preventing that smoke

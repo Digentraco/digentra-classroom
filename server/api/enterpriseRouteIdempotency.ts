@@ -1,13 +1,19 @@
-import type { Request, Response } from "express";
 import type { EnterpriseActor } from "../enterprise/enterpriseActor";
 import {
   claimEnterpriseIdempotencyKey,
   completeEnterpriseIdempotencyKey,
   enterpriseIdempotencyRequestHash,
   failEnterpriseIdempotencyKey,
-  idempotencyKeyFromRequest
+  idempotencyKeyFromRequest,
+  type EnterpriseIdempotencyHeaderRequest
 } from "../enterprise/enterpriseApiIdempotency";
 import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
+
+interface EnterpriseIdempotencyResponse {
+  json(body: unknown): unknown;
+  setHeader(name: string, value: string): unknown;
+  status(statusCode: number): EnterpriseIdempotencyResponse;
+}
 
 async function markEnterpriseRouteIdempotencyFailure(input: {
   error: unknown;
@@ -48,11 +54,11 @@ export async function runIdempotentEnterpriseMutation(input: {
   buildResponseBody: () => Promise<Record<string, unknown>>;
   failureLogMessage: string;
   operationKey: string;
-  request: Request;
+  request: EnterpriseIdempotencyHeaderRequest;
   requestBody: unknown;
   requestMethod?: "POST";
   requestPath: string;
-  response: Response;
+  response: EnterpriseIdempotencyResponse;
   responseStatus: number | ((responseBody: Record<string, unknown>) => number);
 }): Promise<void> {
   const requestMethod = input.requestMethod ?? "POST";

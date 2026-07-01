@@ -7,6 +7,16 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 idempotency helper Express type removal
+  - Removed the Express type dependency from `server/api/enterpriseRouteIdempotency.ts`
+    by introducing framework-neutral request/response contracts for the shared
+    idempotent mutation helper.
+  - Removed the Express request type from the domain idempotency module,
+    `server/enterprise/enterpriseApiIdempotency.ts`, so idempotency-key parsing
+    is no longer tied to Express.
+  - `npm run verify:legacy-express-retirement` now reports 12 remaining legacy
+    Express source files, down from 13, with the maximum pinned at 12.
+
 - 2026-07-01 legacy Express retirement contract (`3307e6d`)
   - Added `npm run verify:legacy-express-retirement` as the measurable Express
     retirement gate. It proves `express` is dev-only, production Node/Express
@@ -14,15 +24,15 @@ Recent completed slice:
     production API surface, CI does not run legacy production artifacts, and the
     remaining legacy Express source allow-list has not expanded.
   - The current deletion target is now explicit in machine-readable evidence:
-    13 allowed `server/api` legacy Express source files remain and the maximum
-    is pinned at 13. Any new Express-backed source file or production dependency
+    12 allowed `server/api` legacy Express source files remain and the maximum
+    is pinned at 12. Any new Express-backed source file or production dependency
     drift fails the gate.
   - `npm run smoke:enterprise-route-matrix` now asserts it is running against
     `api.runtime === "legacy"`, so the 141-route/282-request smoke cannot be
     mistaken for Worker production proof.
   - Production readiness and the security baseline now require the retirement
     gate, keeping Express as a bounded local regression harness until the
-    remaining 13 source files are deleted or migrated.
+    remaining 12 source files are deleted or migrated.
 
 - 2026-07-01 invitation/IdP directory route idempotency hardening
   - Brought `POST /api/enterprise/invitations`,

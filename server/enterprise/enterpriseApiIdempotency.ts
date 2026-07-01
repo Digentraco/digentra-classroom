@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import type { Request } from "express";
 import type { PoolClient } from "pg";
 import { legacyIdToUuid } from "../db/legacyIds";
 import { getPostgresPool, withPostgresTransaction } from "../db/pool";
@@ -58,6 +57,10 @@ export interface EnterpriseIdempotencyFailureInput {
   error: unknown;
   recordId: string;
   tenantExternalKey: string;
+}
+
+export interface EnterpriseIdempotencyHeaderRequest {
+  header(name: string): string | undefined;
 }
 
 const idempotencyKeyPattern = /^[A-Za-z0-9._:-]+$/;
@@ -153,7 +156,7 @@ async function resolveActor(
   return result.rows[0];
 }
 
-export function idempotencyKeyFromRequest(request: Request): string {
+export function idempotencyKeyFromRequest(request: EnterpriseIdempotencyHeaderRequest): string {
   const key = request.header("Idempotency-Key")?.trim();
 
   if (!key) {
