@@ -440,6 +440,14 @@ describe("enterprise protected production release gate", () => {
         status: "passed"
       },
       {
+        name: "legacy-express-retirement",
+        status: "passed"
+      },
+      {
+        name: "enterprise-route-side-effect-policy",
+        status: "passed"
+      },
+      {
         name: "enterprise-ai-worker",
         status: "passed"
       },

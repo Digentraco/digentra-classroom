@@ -221,17 +221,19 @@ async function runIdempotentResourceGeneration(input: {
 
   let idempotencyRecordId: string | undefined;
   let idempotencyTenantExternalKey: string | undefined;
+  const actor = input.actor;
+  const snapshot = input.snapshot;
 
   try {
-    idempotencyTenantExternalKey = input.actor.tenantId;
+    idempotencyTenantExternalKey = actor.tenantId;
     const idempotencyClaim = await claimEnterpriseIdempotencyKey({
-      actorExternalKey: input.actor.id,
+      actorExternalKey: actor.id,
       idempotencyKey,
       operationKey: generateResourceOperationKey,
       requestHash,
       requestMethod: "POST",
       requestPath: generateResourceRoutePath,
-      tenantExternalKey: input.actor.tenantId
+      tenantExternalKey: actor.tenantId
     });
 
     if (idempotencyClaim.status === "replayed") {
@@ -241,13 +243,13 @@ async function runIdempotentResourceGeneration(input: {
     }
 
     idempotencyRecordId = idempotencyClaim.recordId;
-    await enforceAiGenerationPolicyPreflight(input.requestBody, input.actor, input.snapshot);
+    await enforceAiGenerationPolicyPreflight(input.requestBody, actor, snapshot);
     const resource = await generateResourceWithEnterpriseLedger(
       input.requestBody,
       input.options,
-      input.actor
+      actor
     );
-    await recordAiSafetyEvaluation(resource, input.actor, input.snapshot);
+    await recordAiSafetyEvaluation(resource, actor, snapshot);
     const responseBody = {
       success: true,
       resource
@@ -257,7 +259,7 @@ async function runIdempotentResourceGeneration(input: {
       recordId: idempotencyRecordId,
       responseBody,
       responseStatus: 200,
-      tenantExternalKey: input.actor.tenantId
+      tenantExternalKey: actor.tenantId
     });
     input.response.status(200).json(responseBody);
   } catch (error) {

@@ -1,9 +1,22 @@
 import { randomUUID } from "node:crypto";
-import type { Request, Response } from "express";
 import type { ZodError, ZodIssue } from "zod";
 import { redactEnterpriseKnownCredentialText } from "../../src/features/enterprise/enterpriseSecretTextRedaction";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import { AuthorizationError } from "../enterprise/authorization";
+
+export interface EnterpriseRouteHeaderReader {
+  header(name: string): string | undefined;
+}
+
+export interface EnterpriseRouteJsonWriter {
+  json(payload: unknown): unknown;
+}
+
+export interface EnterpriseRouteResponder extends EnterpriseRouteJsonWriter {
+  req?: EnterpriseRouteHeaderReader;
+  setHeader(name: string, value: number | string | readonly string[]): unknown;
+  status(statusCode: number): EnterpriseRouteJsonWriter;
+}
 
 export interface EnterpriseRouteValidationIssue {
   field: string;
@@ -220,7 +233,11 @@ export function routeBodyObject(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-export function requiredHeader(request: Request, name: string, message: string): string {
+export function requiredHeader(
+  request: EnterpriseRouteHeaderReader,
+  name: string,
+  message: string
+): string {
   const value = request.header(name)?.trim();
 
   if (!value) {
@@ -238,7 +255,7 @@ function requiredSignedWebhookHeader(input: {
   message: string;
   name: string;
   pattern: RegExp;
-  request: Request;
+  request: EnterpriseRouteHeaderReader;
   invalidMessage: string;
 }): string {
   const value = requestHeaderValue(input.request, input.name, input.message);
@@ -250,7 +267,11 @@ function requiredSignedWebhookHeader(input: {
   return value;
 }
 
-function requestHeaderValue(request: Request, name: string, message: string): string {
+function requestHeaderValue(
+  request: EnterpriseRouteHeaderReader,
+  name: string,
+  message: string
+): string {
   const value = request.header(name)?.trim();
 
   if (!value) {
@@ -265,7 +286,7 @@ function requestHeaderValue(request: Request, name: string, message: string): st
 }
 
 export function requiredSignedWebhookTimestampHeader(
-  request: Request,
+  request: EnterpriseRouteHeaderReader,
   name: string,
   message: string
 ): string {
@@ -279,7 +300,7 @@ export function requiredSignedWebhookTimestampHeader(
 }
 
 export function requiredSignedWebhookSignatureHeader(
-  request: Request,
+  request: EnterpriseRouteHeaderReader,
   name: string,
   message: string
 ): string {
@@ -304,7 +325,7 @@ function sanitizedRouteRequestId(value: unknown): string | undefined {
   return routeRequestIdPattern.test(trimmed) ? trimmed : undefined;
 }
 
-function requestIdFromResponse(response: Response): string {
+function requestIdFromResponder(response: EnterpriseRouteResponder): string {
   return sanitizedRouteRequestId(response.req?.header("x-digentra-request-id")) ?? `api_${randomUUID()}`;
 }
 
@@ -312,7 +333,7 @@ function codeForStatus(status: number): string {
   return errorCodeByStatus[status] ?? (status >= 500 ? "server_error" : "request_failed");
 }
 
-function setRequestIdHeader(response: Response, requestId: string): void {
+function setRequestIdHeader(response: EnterpriseRouteResponder, requestId: string): void {
   response.setHeader("x-digentra-request-id", requestId);
 }
 
@@ -333,7 +354,7 @@ function validationIssueDetails(error: ZodError): EnterpriseRouteValidationIssue
 function validationMessage(error: ZodError): string {
   return (
     error.issues.map((issue) => redactRouteSensitiveText(issue.message)).join(" ").trim() ||
-    "Request validation failed."
+    "request validation failed."
   );
 }
 
@@ -588,7 +609,7 @@ function redactRouteSensitiveFieldPath(value: string): string {
 }
 
 function safeKnownRouteErrorMessage(message: string): string {
-  return redactRouteSensitiveText(message).trim() || "Request failed.";
+  return redactRouteSensitiveText(message).trim() || "request failed.";
 }
 
 function publicUnexpectedErrorMessage(error: unknown): string {
@@ -626,12 +647,12 @@ function logUnexpectedRouteError(error: unknown, requestId: string): void {
 }
 
 export function sendValidationError(
-  response: Response,
+  response: EnterpriseRouteResponder,
   error: ZodError,
   message = validationMessage(error)
 ): void {
-  const requestId = requestIdFromResponse(response);
-  const safeMessage = redactRouteSensitiveText(message).trim() || "Request validation failed.";
+  const requestId = requestIdFromResponder(response);
+  const safeMessage = redactRouteSensitiveText(message).trim() || "request validation failed.";
   setRequestIdHeader(response, requestId);
 
   response.status(400).json(
@@ -645,8 +666,8 @@ export function sendValidationError(
   );
 }
 
-export function sendRouteError(response: Response, error: unknown): void {
-  const requestId = requestIdFromResponse(response);
+export function sendRouteError(response: EnterpriseRouteResponder, error: unknown): void {
+  const requestId = requestIdFromResponder(response);
   setRequestIdHeader(response, requestId);
 
   if (error instanceof AuthorizationError || error instanceof EnterpriseRepositoryError) {

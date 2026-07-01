@@ -32,6 +32,20 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Removed the Express type dependency from the shared enterprise
+  route validation/error utility. `server/api/enterpriseRouteUtils.ts` now
+  exports minimal framework-neutral header-reader and responder contracts
+  instead of importing Express `Request`/`Response`, and
+  `server/api/enterpriseRouteUtils.test.ts` uses those contracts for route
+  error, validation, request-id, and redaction coverage. The same validation
+  pass updated the protected production release fixture to include the required
+  legacy-retirement and route-side-effect checks, and made
+  `server/api/resourceGenerationRoutes.ts` pass the PostgreSQL read-model
+  snapshot into `recordAiSafetyEvaluation` through explicit `actor`/`snapshot`
+  variables so the database-completion source contract remains aligned with the
+  runtime behavior. `npm run verify:legacy-express-retirement` now reports 11
+  remaining legacy Express source files with a maximum of 11, down from 12.
+
 - 2026-07-01: Commit `e111733` removed the Express type dependency from the
   shared route idempotency helper and the domain idempotency key parser.
   `server/api/enterpriseRouteIdempotency.ts` now uses framework-neutral

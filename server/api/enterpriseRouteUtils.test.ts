@@ -1,4 +1,3 @@
-import type { Request, Response } from "express";
 import { describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { AuthorizationError } from "../enterprise/authorization";
@@ -13,11 +12,13 @@ import {
   routeParam,
   sendRouteError,
   sendValidationError,
-  type EnterpriseRouteErrorPayload
+  type EnterpriseRouteErrorPayload,
+  type EnterpriseRouteHeaderReader,
+  type EnterpriseRouteResponder
 } from "./enterpriseRouteUtils";
 
 function createMockResponse(requestId = "req_route_test") {
-  let response: Response;
+  let response: EnterpriseRouteResponder;
   const headers = new Map<string, string>();
   const status = vi.fn((_statusCode: number) => response);
   const json = vi.fn((_payload: unknown) => response);
@@ -36,7 +37,7 @@ function createMockResponse(requestId = "req_route_test") {
     setHeader,
     status,
     json
-  } as unknown as Response;
+  } as unknown as EnterpriseRouteResponder;
 
   return { response, headers, status, json };
 }
@@ -99,7 +100,7 @@ describe("enterprise route response utilities", () => {
       header(name: string) {
         return name.toLowerCase() === "x-digentra-tenant-id" ? "  tenant_unit  " : undefined;
       }
-    } as Request;
+    } as EnterpriseRouteHeaderReader;
 
     expect(
       requiredHeader(request, "x-digentra-tenant-id", "Tenant header is required.")
@@ -121,7 +122,7 @@ describe("enterprise route response utilities", () => {
         header() {
           return unsafe;
         }
-      } as unknown as Request;
+      } as unknown as EnterpriseRouteHeaderReader;
 
       expect(() =>
         requiredHeader(request, "x-digentra-tenant-id", "Tenant header is required.")
@@ -137,7 +138,7 @@ describe("enterprise route response utilities", () => {
           ["x-digentra-ai-timestamp", "2026-06-17T12:00:00.000Z"]
         ]).get(name.toLowerCase());
       }
-    } as unknown as Request;
+    } as unknown as EnterpriseRouteHeaderReader;
 
     expect(
       requiredSignedWebhookSignatureHeader(
@@ -167,7 +168,7 @@ describe("enterprise route response utilities", () => {
         header(name: string) {
           return name.toLowerCase() === header ? value : undefined;
         }
-      } as unknown as Request;
+      } as unknown as EnterpriseRouteHeaderReader;
 
       const attempt =
         header === "x-digentra-ai-signature"
