@@ -7,6 +7,16 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Template route Express type removal
+  - Removed the direct Express type dependency from
+    `server/api/enterpriseTemplateRoutes.ts` by introducing a narrow
+    framework-neutral route registrar and responder boundary.
+  - Preserved the existing Zod validation, object permission gates,
+    snapshot-sanitization behavior, and template/approval route semantics while
+    keeping the legacy local harness structurally compatible.
+  - `npm run verify:legacy-express-retirement` now reports 10 remaining legacy
+    Express source files, down from 11, with the maximum pinned at 10.
+
 - 2026-07-01 Cloudflare approval evidence writer hardening
   - Hardened `cloudflare:approval-evidence:write` so external signed approval
     JSON is validated before it is written to `work/`.
