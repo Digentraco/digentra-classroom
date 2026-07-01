@@ -1,10 +1,11 @@
 import { Express, Request, Response } from "express";
-import { routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
+import { routeBodyObject, routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
   activateTenantLaunchSchema,
   createApprovalSchema,
   createAssignmentSchema,
   createStudentSubmissionSchema,
+  emptyRouteBodySchema,
   hardenAiSafetyReadinessSchema,
   hardenLmsReadinessSchema,
   reviewStudentSubmissionSchema,
@@ -123,6 +124,13 @@ export function registerEnterpriseLearningOperationsRoutes(app: Express) {
   });
   
   app.post("/api/enterprise/sessions/:id/revoke", async (request: Request, response: Response) => {
+    const parsedBody = emptyRouteBodySchema.safeParse(routeBodyObject(request.body));
+
+    if (!parsedBody.success) {
+      sendValidationError(response, parsedBody.error);
+      return;
+    }
+
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");

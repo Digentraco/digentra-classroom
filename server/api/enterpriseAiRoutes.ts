@@ -4,6 +4,7 @@ import {
   requiredHeader,
   requiredSignedWebhookSignatureHeader,
   requiredSignedWebhookTimestampHeader,
+  routeBodyObject,
   routeParam,
   sendRouteError,
   sendValidationError
@@ -63,6 +64,7 @@ const submitAiJobOperationKey = "enterprise.ai.jobs.submit";
 const submitAiJobRoutePath = "/api/enterprise/ai/jobs";
 
 const strictAiRouteObject = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
+const emptyAiRouteBodySchema = strictAiRouteObject({});
 const strictAiIntegerQueryParam = (input: { max: number; min: number }) =>
   z
     .string()
@@ -846,6 +848,13 @@ export function registerEnterpriseAiRoutes(app: Express) {
   });
 
   app.post("/api/enterprise/ai/outbox-events/:id/retry", async (request: Request, response: Response) => {
+    const parsedBody = emptyAiRouteBodySchema.safeParse(routeBodyObject(request.body));
+
+    if (!parsedBody.success) {
+      sendValidationError(response, parsedBody.error);
+      return;
+    }
+
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");

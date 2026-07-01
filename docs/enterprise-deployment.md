@@ -34,6 +34,10 @@ PostgreSQL as the authoritative system of record.
   smoke:enterprise-route-matrix` must stay green; it exercises the generated
   141-route Express contract over HTTP in anonymous and spoofed-header/no-session
   scenarios so the local legacy surface cannot silently reopen.
+- `npm run smoke:enterprise-route-validation-matrix` must also stay green while
+  the legacy harness exists. It exercises every generated mutating route under a
+  signed session with polluted invalid bodies and invalid route params, proving
+  route-level validation fails closed before repository/database work.
 - `npm run test:e2e:enterprise-worker-runtime` is the first browser gate that
   starts Expo web against the Cloudflare API Worker HTTP harness instead of
   `legacy:api:once`. It must remain green before treating a frontend route as

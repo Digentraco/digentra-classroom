@@ -114,6 +114,9 @@ jobs:
       - name: Run enterprise API route matrix HTTP smoke
         run: npm run smoke:enterprise-route-matrix
 
+      - name: Run enterprise API route validation matrix smoke
+        run: npm run smoke:enterprise-route-validation-matrix
+
       - name: Run live PostgreSQL verifier
         env:
           CI_DB_APP_PASSWORD: digentra_app_ci

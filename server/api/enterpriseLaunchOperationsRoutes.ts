@@ -6,6 +6,7 @@ import {
   sendValidationError
 } from "./enterpriseRouteUtils";
 import {
+  emptyRouteBodySchema,
   createEnterpriseIncidentSchema,
   reviewLaunchWorkOrderSlaSchema,
   runLaunchSlaMonitorSchema,
@@ -214,6 +215,13 @@ export function registerEnterpriseLaunchOperationsRoutes(app: Express) {
   });
   
   app.post("/api/enterprise/customer-success/health-review", async (request: Request, response: Response) => {
+    const parsedBody = emptyRouteBodySchema.safeParse(routeBodyObject(request.body));
+
+    if (!parsedBody.success) {
+      sendValidationError(response, parsedBody.error);
+      return;
+    }
+
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "implementation.manage");

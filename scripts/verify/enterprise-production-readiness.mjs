@@ -121,6 +121,12 @@ const baseChecks = [
     title: "Enterprise API route matrix HTTP fail-closed smoke"
   },
   {
+    command: ["run", "smoke:enterprise-route-validation-matrix"],
+    name: "enterprise-route-validation-matrix-smoke",
+    required: true,
+    title: "Enterprise API mutating route validation matrix smoke"
+  },
+  {
     command: ["run", "verify:enterprise-access-control-ui"],
     name: "enterprise-access-control-ui",
     required: true,

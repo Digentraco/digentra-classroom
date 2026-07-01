@@ -37,6 +37,13 @@ School Console recovery UI plus accessible retry action. This is local
 Worker-harness evidence only; protected live Cloudflare traffic evidence remains
 open.
 
+2026-07-01 API validation note: `npm run smoke:enterprise-route-validation-matrix`
+now proves all generated mutating Express routes reject polluted invalid bodies
+with `400`, and all path-parameter mutating routes reject invalid params with
+`400`, under a signed demo session. This closes the local body/param validation
+matrix; idempotency/outbox classification across all mutating routes remains the
+next P1 API-boundary item.
+
 ## Canonical Agent Execution Queue
 
 This is the report order for implementation. The order follows hard launch

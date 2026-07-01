@@ -32,6 +32,24 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Added a mutating-route validation matrix gate and closed seven
+  API boundary gaps where action routes accepted arbitrary JSON bodies or could
+  reach repository/database code before body validation. The new `npm run
+  smoke:enterprise-route-validation-matrix` registers every generated Express
+  mutating API route in a handler harness under a signed demo session, sends a
+  polluted/unexpected body to all 96 current `POST`/`PATCH`/`PUT` routes, sends
+  invalid route params to the 39 path-parameter mutating routes, and fails unless
+  invalid bodies and params return controlled `400` responses. It also records
+  source-block evidence that body-handling mutating routes use strict
+  `safeParse` validation and path-parameter routes use `routeParam`. The fixed
+  routes are AI outbox retry, compliance violation acknowledge, customer-success
+  health review, invitation revoke, roster sync job run, IdP directory event
+  retry, and enterprise session revoke; each now requires an explicit strict
+  empty body instead of ignoring attacker-controlled fields. Verified before
+  ledger logging: `node --import tsx scripts/smoke/enterprise-route-validation-matrix-smoke.mjs`
+  passed with 96 mutating routes, 96 invalid-body 400 responses, and 39
+  invalid-param 400 responses.
+
 - 2026-07-01: Commit `078b432` added a runtime HTTP route-matrix gate for the full generated
   Express enterprise API contract and a Worker-native browser E2E gate for the
   first frontend surface running against the Cloudflare API Worker harness. The

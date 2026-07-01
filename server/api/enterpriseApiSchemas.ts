@@ -3,6 +3,8 @@ import { generatedResourceSchema } from "../schemas/generatedResourceSchema";
 
 const enterpriseApiObject = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
 
+export const emptyRouteBodySchema = enterpriseApiObject({});
+
 export const approvalStatusSchema = enterpriseApiObject({
   status: z.enum(["pending", "approved", "changes_requested", "rejected"])
 });

@@ -7,6 +7,22 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 mutating route validation matrix gate
+  - Added `npm run smoke:enterprise-route-validation-matrix` for the P1 central
+    API validation stream. The smoke registers all generated Express mutating
+    routes in a handler harness under signed session authority, sends polluted
+    invalid bodies to all 96 current `POST`/`PATCH`/`PUT` routes, sends invalid
+    params to all 39 path-parameter mutating routes, and fails unless the
+    boundary returns controlled `400` responses before repository/database work.
+  - Fixed seven action routes that previously ignored arbitrary JSON bodies or
+    could reach repository/database code before body validation: AI outbox retry,
+    compliance violation acknowledge, customer-success health review, invitation
+    revoke, roster sync job run, IdP directory event retry, and enterprise
+    session revoke.
+  - Remaining P1 central API work is idempotency/outbox classification for every
+    mutating route: each route needs either an idempotency/outbox implementation
+    or an explicit audited exemption.
+
 - 2026-07-01 route-matrix and Worker browser runtime gate
   - Added `npm run smoke:enterprise-route-matrix` as a local legacy Express
     regression gate while Worker cutover remains in progress. It reads the

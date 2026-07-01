@@ -13,6 +13,7 @@ import {
   createAccessReviewSchema,
   createDemoSessionSchema,
   createInvitationSchema,
+  emptyRouteBodySchema,
   createSsoSessionSchema,
   deprovisionEnterpriseUserSchema,
   enterpriseRoleSchema,
@@ -284,6 +285,13 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   });
   
   app.post("/api/enterprise/invitations/:id/revoke", async (request: Request, response: Response) => {
+    const parsedBody = emptyRouteBodySchema.safeParse(routeBodyObject(request.body));
+
+    if (!parsedBody.success) {
+      sendValidationError(response, parsedBody.error);
+      return;
+    }
+
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
@@ -523,6 +531,13 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   });
   
   app.post("/api/enterprise/security/idp-directory-sync/events/:eventId/retry", async (request: Request, response: Response) => {
+    const parsedBody = emptyRouteBodySchema.safeParse(routeBodyObject(request.body));
+
+    if (!parsedBody.success) {
+      sendValidationError(response, parsedBody.error);
+      return;
+    }
+
     const parsed = retryIdentityProviderDirectoryEventSchema.safeParse({
       eventId: routeParam(request.params.eventId)
     });

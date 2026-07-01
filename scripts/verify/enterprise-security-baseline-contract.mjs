@@ -56,6 +56,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-observability-privacy",
   "npm run smoke:enterprise-route-auth-boundary",
   "npm run smoke:enterprise-route-matrix",
+  "npm run smoke:enterprise-route-validation-matrix",
   "npm run verify:enterprise-sso-live-evidence",
   "npm run verify:enterprise-sso-live-evidence:env",
   "npm run verify:enterprise-session-authority-live-evidence",
@@ -330,6 +331,10 @@ const packageRequiredScripts = new Map([
   [
     "smoke:enterprise-route-matrix",
     "node scripts/smoke/enterprise-route-matrix-http-smoke.mjs"
+  ],
+  [
+    "smoke:enterprise-route-validation-matrix",
+    "node --import tsx scripts/smoke/enterprise-route-validation-matrix-smoke.mjs"
   ],
   [
     "verify:enterprise-sso-live-evidence",
@@ -918,6 +923,19 @@ async function main() {
     Boolean(
       readiness?.includes("smoke:enterprise-route-matrix") &&
         readiness.includes("enterprise-route-matrix-http-smoke")
+    ),
+    {
+      path: readinessPath
+    }
+  );
+
+  pushResult(
+    results,
+    "production-readiness-requires-route-validation-matrix-smoke",
+    "Production readiness gate runs the enterprise mutating route validation matrix smoke",
+    Boolean(
+      readiness?.includes("smoke:enterprise-route-validation-matrix") &&
+        readiness.includes("enterprise-route-validation-matrix-smoke")
     ),
     {
       path: readinessPath

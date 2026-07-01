@@ -1,9 +1,10 @@
 import { Express, Request, Response } from "express";
-import { routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
+import { routeBodyObject, routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
   createClassroomSchema,
   createStudentSchema,
   createTeacherSeatSchema,
+  emptyRouteBodySchema,
   runRosterImportSchema,
   runRosterSyncJobSchema,
   updateAdminNotificationSchema,
@@ -157,6 +158,13 @@ export function registerEnterpriseRosterRoutes(app: Express) {
   });
   
   app.post("/api/enterprise/roster/sync-jobs/:id/run", async (request: Request, response: Response) => {
+    const parsedBody = emptyRouteBodySchema.safeParse(routeBodyObject(request.body));
+
+    if (!parsedBody.success) {
+      sendValidationError(response, parsedBody.error);
+      return;
+    }
+
     const parsed = runRosterSyncJobSchema.safeParse({
       jobId: routeParam(request.params.id)
     });
