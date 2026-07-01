@@ -1240,8 +1240,13 @@ Primary launch blockers:
   no longer requires a missing Hyperdrive binding, and
   `verify:cloudflare-deployment` now expects the current 5/5 Worker HTTP
   harness smoke. Remote Cloudflare Worker scripts and the
-  `digentra-classroom-ai-outbox-dispatch` Queue/DLQ are still not created in
-  the Cloudflare account; only the production Hyperdrive config is live.
+  `digentra-classroom-ai-outbox-dispatch` Queue/DLQ were later created in the
+  Cloudflare account, and the resource inventory gate passed against current
+  env. A follow-up local-safe config slice moved production Worker/API/CORS
+  hostnames off `.digentra.example` and added negative verifier behavior checks
+  for reserved/local/staging hostnames. The remaining Order 3 closure is to
+  redeploy that corrected config through the protected path and collect live
+  DNS/route/protected promotion evidence.
 
 ## Next Cursor
 
@@ -1249,16 +1254,15 @@ Order 2 restore/backup implementation evidence is complete, but production
 promotion remains blocked until provider-level PITR/latest-restorable-time
 evidence exists or the recovery policy is explicitly changed. While that
 external provider decision is pending, continue with the next actionable P0:
-Order 3 protected Cloudflare production deployment proof. The next Order 3
-slice is to run the protected Cloudflare evidence path against real
-Cloudflare credentials/vars, collect the protected deployment evidence manifest,
-and close any live manifest violations without introducing secret material. The
-local `.env` currently has no Cloudflare protected deployment variables, so
-`verify:cloudflare-protected-deployment:env` correctly fails closed until the
-real Cloudflare evidence path exists. Do not start Worker monolith splitting,
-UI cleanup, or P2 migration policy until release-critical database
-backup/restore and Cloudflare evidence are no longer blocking the launch path.
-If protected Cloudflare execution is not approved or the required environment
-variables are still absent, use the rank-5 Ramanujan local-safe path and convert
-the remaining UI verifier source fragments to runtime interaction, accessibility,
-redaction, and screenshot evidence.
+Order 3 protected Cloudflare production deployment proof. Remote Worker and
+Queue resources now exist, but the next Order 3 slice is to redeploy the
+corrected production host config through the protected Cloudflare path, collect
+the protected deployment evidence manifest, run live edge evidence against
+`api.classroom.digentra.co`, and close any live manifest violations without
+introducing secret material. Do not start Worker monolith splitting, UI cleanup,
+or P2 migration policy until release-critical database backup/restore and
+Cloudflare evidence are no longer blocking the launch path. If protected
+Cloudflare execution is not approved or the required environment variables are
+still absent, use the rank-5 Ramanujan local-safe path and convert the remaining
+UI verifier source fragments to runtime interaction, accessibility, redaction,
+and screenshot evidence.

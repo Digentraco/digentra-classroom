@@ -177,6 +177,136 @@ function hasOnlyHttpsOrigins(value) {
     });
 }
 
+function splitConfigList(value) {
+  return String(value ?? "")
+    .split(",")
+    .map((item) => item.trim())
+    .filter(Boolean);
+}
+
+function normalizeHostname(value) {
+  return String(value ?? "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\[/u, "")
+    .replace(/\]$/u, "")
+    .replace(/\.$/u, "");
+}
+
+function hostnameFromOrigin(value) {
+  try {
+    return normalizeHostname(new URL(value).hostname);
+  } catch {
+    return "";
+  }
+}
+
+function hostnameFromAllowlistHost(value) {
+  const trimmed = String(value ?? "").trim();
+
+  if (!trimmed || trimmed.includes("/") || trimmed.includes("@")) {
+    return "";
+  }
+
+  const withoutWildcard = trimmed.startsWith("*.") ? trimmed.slice(2) : trimmed;
+  const portSeparator = withoutWildcard.lastIndexOf(":");
+  const hasPort =
+    portSeparator > -1 &&
+    withoutWildcard.indexOf(":") === portSeparator &&
+    /^\d{1,5}$/u.test(withoutWildcard.slice(portSeparator + 1));
+
+  return normalizeHostname(hasPort ? withoutWildcard.slice(0, portSeparator) : withoutWildcard);
+}
+
+function isReservedProductionHostname(hostname) {
+  const normalized = normalizeHostname(hostname);
+
+  return (
+    !normalized ||
+    normalized === "localhost" ||
+    normalized.endsWith(".localhost") ||
+    normalized.endsWith(".example") ||
+    normalized.endsWith(".invalid") ||
+    normalized.endsWith(".test") ||
+    /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(normalized) ||
+    normalized.includes(":") ||
+    /(^|[.-])(dev|demo|local|localhost|preview|sandbox|stage|staging)([.-]|$)/u.test(normalized)
+  );
+}
+
+function productionOriginsHaveNoReservedHosts(value) {
+  const hostnames = splitConfigList(value).map(hostnameFromOrigin);
+
+  return hostnames.length > 0 && hostnames.every((hostname) => !isReservedProductionHostname(hostname));
+}
+
+function productionAllowedHostsHaveNoReservedHosts(value) {
+  const hostnames = splitConfigList(value).map(hostnameFromAllowlistHost);
+
+  return hostnames.length > 0 && hostnames.every((hostname) => !isReservedProductionHostname(hostname));
+}
+
+function checkProductionHostnameGuard() {
+  const validOrigins = [
+    "https://api.classroom.digentra.co",
+    "https://app.classroom.digentra.co,https://admin.classroom.digentra.co"
+  ];
+  const invalidOrigins = [
+    "https://api.digentra.example",
+    "https://app.digentra.test",
+    "https://staging-api.classroom.digentra.co",
+    "http://api.classroom.digentra.co",
+    "https://127.0.0.1"
+  ];
+  const validHosts = [
+    "api.classroom.digentra.co",
+    "app.classroom.digentra.co,admin.classroom.digentra.co"
+  ];
+  const invalidHosts = [
+    "api.digentra.example",
+    "staging-api.classroom.digentra.co",
+    "localhost:8788",
+    "127.0.0.1"
+  ];
+  const rejectedOrigins = invalidOrigins.filter(
+    (origin) => !hasOnlyHttpsOrigins(origin) || !productionOriginsHaveNoReservedHosts(origin)
+  );
+  const rejectedHosts = invalidHosts.filter(
+    (host) => !productionAllowedHostsHaveNoReservedHosts(host)
+  );
+  const acceptedOrigins = validOrigins.filter(
+    (origin) => hasOnlyHttpsOrigins(origin) && productionOriginsHaveNoReservedHosts(origin)
+  );
+  const acceptedHosts = validHosts.filter(
+    (host) => productionAllowedHostsHaveNoReservedHosts(host)
+  );
+
+  if (
+    rejectedOrigins.length !== invalidOrigins.length ||
+    rejectedHosts.length !== invalidHosts.length ||
+    acceptedOrigins.length !== validOrigins.length ||
+    acceptedHosts.length !== validHosts.length
+  ) {
+    return failed("cloudflare-production-hostname-guard", {
+      acceptedHosts,
+      acceptedOrigins,
+      invalidHosts,
+      invalidOrigins,
+      rejectedHosts,
+      rejectedOrigins,
+      validHosts,
+      validOrigins
+    });
+  }
+
+  return passed("cloudflare-production-hostname-guard", {
+    acceptedHosts,
+    acceptedOrigins,
+    rejectedHosts,
+    rejectedOrigins
+  });
+}
+
 function checkWranglerConfig(config, securityPolicy) {
   const vars = collectVars(config);
   const missingProductionVars = [
@@ -215,7 +345,12 @@ function checkWranglerConfig(config, securityPolicy) {
   const productionOriginsOk =
     hasOnlyHttpsOrigins(vars.production.ALLOWED_ORIGINS)
     && hasOnlyHttpsOrigins(vars.production.API_ORIGIN)
-    && hasOnlyHttpsOrigins(vars.production.WEB_ORIGIN);
+    && hasOnlyHttpsOrigins(vars.production.WEB_ORIGIN)
+    && productionOriginsHaveNoReservedHosts(vars.production.ALLOWED_ORIGINS)
+    && productionOriginsHaveNoReservedHosts(vars.production.API_ORIGIN)
+    && productionOriginsHaveNoReservedHosts(vars.production.WEB_ORIGIN);
+  const productionAllowedHostsOk =
+    productionAllowedHostsHaveNoReservedHosts(vars.production.EDGE_ALLOWED_HOSTS);
   const securityPolicyId = String(securityPolicy?.policyId ?? "");
 
   if (
@@ -237,6 +372,7 @@ function checkWranglerConfig(config, securityPolicy) {
     || vars.staging.EDGE_SECURITY_POLICY_ID !== securityPolicyId
     || vars.production.REQUIRE_TENANT_HEADER !== "true"
     || !productionOriginsOk
+    || !productionAllowedHostsOk
   ) {
     return failed("cloudflare-wrangler-config", {
       compatibilityDate,
@@ -245,6 +381,7 @@ function checkWranglerConfig(config, securityPolicy) {
       missingProductionVars,
       missingStagingVars,
       observability: config.observability,
+      productionAllowedHostsOk,
       productionOriginsOk,
       requiredFlags: [...requiredFlags],
       securityPolicyId,
@@ -784,6 +921,7 @@ async function main() {
   const behaviorReport = await runCloudflareDeploymentBehaviorChecks();
   const checks = [
     checkCloudflareSecurityPolicy(cloudflareSecurityPolicy),
+    checkProductionHostnameGuard(),
     checkWranglerConfig(wranglerConfig, cloudflareSecurityPolicy),
     checkEdgeRouterSource(edgeRouterSource),
     checkCloudflarePolicyDoc(cloudflarePolicyDocSource),

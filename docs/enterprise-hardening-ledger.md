@@ -15997,3 +15997,19 @@ context compaction.
   staging `wrangler deploy --dry-run --config wrangler.api.jsonc` completed,
   and `git diff --check` passed. No Cloudflare Worker, Queue, secret, route, or
   Pages resource was created or modified remotely in this local-safe slice.
+
+- 2026-07-01: Hardened Cloudflare production host config after remote resource
+  creation. `wrangler.api.jsonc`, `wrangler.jsonc`, and
+  `.env.production.example` now use `api.classroom.digentra.co`,
+  `app.classroom.digentra.co`, and `admin.classroom.digentra.co` for production
+  API/CORS/Worker allowlist surfaces instead of `.digentra.example`
+  placeholders. The Cloudflare deployment verifier, API Worker verifier, and
+  production config verifier now include negative behavior checks that reject
+  `.example`, `.test`, `.invalid`, localhost, IP literals, and staging/demo/dev
+  style hostnames for production origins and allowlists. Verification before
+  ledger logging: `npm run verify:cloudflare-deployment` passed 8/8,
+  `npm run verify:cloudflare-api-worker` passed 9/9, and
+  `npm run verify:enterprise-production-config` passed 94/94. No Cloudflare
+  Worker, Queue, secret, route, or Pages resource was modified remotely in this
+  local config/gate slice; the corrected config still needs a protected deploy
+  and live edge evidence before P0-04 can close.

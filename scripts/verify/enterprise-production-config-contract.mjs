@@ -499,6 +499,32 @@ function normalizeHostname(value) {
   return value.trim().toLowerCase().replace(/^\[/, "").replace(/\]$/, "").replace(/\.$/, "");
 }
 
+function isReservedProductionHostname(hostname) {
+  const normalized = normalizeHostname(hostname);
+
+  return (
+    !normalized ||
+    isLocalHostname(normalized) ||
+    normalized.endsWith(".localhost") ||
+    normalized.endsWith(".example") ||
+    normalized.endsWith(".invalid") ||
+    normalized.endsWith(".test") ||
+    /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(normalized) ||
+    normalized.includes(":") ||
+    /(^|[.-])(dev|demo|local|localhost|preview|sandbox|stage|staging)([.-]|$)/u.test(normalized)
+  );
+}
+
+function isProductionHttpsUrl(value) {
+  try {
+    const parsed = new URL(value);
+
+    return parsed.protocol === "https:" && !isReservedProductionHostname(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
 function isIpLiteral(value) {
   const normalized = normalizeHostname(value);
 
@@ -1300,9 +1326,11 @@ function validateProductionPolicy(results, env, options) {
   pushResult(
     results,
     `${options.sourceName}-cors-allowlist`,
-    `${options.sourceName} uses explicit HTTPS CORS origins`,
+    `${options.sourceName} uses explicit production HTTPS CORS origins`,
     splitList(env.CORS_ALLOWED_ORIGINS ?? "").length > 0 &&
-      splitList(env.CORS_ALLOWED_ORIGINS ?? "").every((origin) => origin !== "*" && isHttpsUrl(origin)),
+      splitList(env.CORS_ALLOWED_ORIGINS ?? "").every(
+        (origin) => origin !== "*" && isProductionHttpsUrl(origin)
+      ),
     {
       key: "CORS_ALLOWED_ORIGINS"
     }
@@ -1310,8 +1338,8 @@ function validateProductionPolicy(results, env, options) {
   pushResult(
     results,
     `${options.sourceName}-frontend-api-origin`,
-    `${options.sourceName} points web and mobile clients at HTTPS API origin`,
-    isHttpsUrl(env.EXPO_PUBLIC_API_BASE_URL ?? ""),
+    `${options.sourceName} points web and mobile clients at production HTTPS API origin`,
+    isProductionHttpsUrl(env.EXPO_PUBLIC_API_BASE_URL ?? ""),
     {
       key: "EXPO_PUBLIC_API_BASE_URL"
     }
@@ -2224,6 +2252,37 @@ async function validateProductionCurrentEnvWorkflowGuard(results) {
   );
 }
 
+function validateProductionHostnameGuard(results) {
+  const validOrigins = [
+    "https://api.classroom.digentra.co",
+    "https://app.classroom.digentra.co",
+    "https://admin.classroom.digentra.co"
+  ];
+  const invalidOrigins = [
+    "https://api.digentra.example",
+    "https://app.digentra.test",
+    "https://staging.classroom.digentra.co",
+    "http://api.classroom.digentra.co",
+    "https://127.0.0.1"
+  ];
+  const acceptedOrigins = validOrigins.filter((origin) => isProductionHttpsUrl(origin));
+  const rejectedOrigins = invalidOrigins.filter((origin) => !isProductionHttpsUrl(origin));
+
+  pushResult(
+    results,
+    "production-config-hostname-guard",
+    "Production config rejects reserved, local, staging, and placeholder hostnames for frontend/API origins",
+    acceptedOrigins.length === validOrigins.length &&
+      rejectedOrigins.length === invalidOrigins.length,
+    {
+      acceptedOrigins,
+      invalidOrigins,
+      rejectedOrigins,
+      validOrigins
+    }
+  );
+}
+
 async function main() {
   const results = [];
   const behaviorTestRun = runVitestBehaviorTests(productionConfigBehaviorTestFiles);
@@ -2250,6 +2309,7 @@ async function main() {
   await validateLocalDotenvLoaderGuard(results);
   await validateFrontendRuntimeTransportGuard(results);
   await validateProductionCurrentEnvWorkflowGuard(results);
+  validateProductionHostnameGuard(results);
 
   if (checkCurrentEnv) {
     validateProductionPolicy(results, process.env, {

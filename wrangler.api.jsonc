@@ -499,8 +499,8 @@
 		"production": {
 			"name": "digentra-classroom-api-production",
 			"vars": {
-				"ALLOWED_ORIGINS": "https://app.digentra.example,https://admin.digentra.example",
-				"API_WORKER_ALLOWED_HOSTS": "api.digentra.example",
+				"ALLOWED_ORIGINS": "https://app.classroom.digentra.co,https://admin.classroom.digentra.co",
+				"API_WORKER_ALLOWED_HOSTS": "api.classroom.digentra.co",
 				"API_WORKER_DEPLOYMENT_ID": "production-ci-${GITHUB_SHA}",
 				"API_WORKER_FRAME_ANCESTORS": "'none'",
 				"API_WORKER_HSTS_MAX_AGE": "63072000",

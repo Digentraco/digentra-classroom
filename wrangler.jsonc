@@ -47,9 +47,9 @@
       "name": "digentra-classroom-edge-production",
       "vars": {
         "APP_ENV": "production",
-        "ALLOWED_ORIGINS": "https://app.digentra.example,https://admin.digentra.example",
-        "API_ORIGIN": "https://api.digentra.example",
-        "EDGE_ALLOWED_HOSTS": "app.digentra.example,admin.digentra.example",
+        "ALLOWED_ORIGINS": "https://app.classroom.digentra.co,https://admin.classroom.digentra.co",
+        "API_ORIGIN": "https://api.classroom.digentra.co",
+        "EDGE_ALLOWED_HOSTS": "app.classroom.digentra.co,admin.classroom.digentra.co",
         "EDGE_DEPLOYMENT_ID": "production-ci-${GITHUB_SHA}",
         "EDGE_FRAME_ANCESTORS": "'none'",
         "EDGE_HSTS_MAX_AGE": "63072000",
@@ -59,7 +59,7 @@
 	        "ENABLE_WORKER_STUDENT_CREATE_WRITE_MODEL": "false",
 	        "ENABLE_WORKER_TEACHER_SEAT_CREATE_WRITE_MODEL": "false",
 	        "REQUIRE_TENANT_HEADER": "true",
-        "WEB_ORIGIN": "https://app-origin.digentra.example"
+        "WEB_ORIGIN": "https://app.classroom.digentra.co"
       }
     }
   }

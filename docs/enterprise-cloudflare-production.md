@@ -168,6 +168,25 @@ Cloudflare resources already exist:
 - edge Worker: `digentra-classroom-edge-production`
 - AI outbox dispatch Queue: `digentra-classroom-ai-outbox-dispatch`
 - AI outbox dead-letter Queue: `digentra-classroom-ai-outbox-dispatch-dlq`
+
+## Production Host Contract
+
+Production Worker config must use Digentra Classroom production hostnames, not
+reserved documentation or staging hostnames. `wrangler.api.jsonc`,
+`wrangler.jsonc`, and `.env.production.example` bind the production API and web
+surfaces to:
+
+- API: `https://api.classroom.digentra.co`
+- web app: `https://app.classroom.digentra.co`
+- admin app: `https://admin.classroom.digentra.co`
+
+The Cloudflare and production-config verifiers include negative behavior checks
+that reject `.example`, `.test`, `.invalid`, localhost, IP literals, and
+`dev/demo/preview/sandbox/stage/staging` hostnames for production API, CORS, and
+Worker allowlist surfaces. Staging may keep its own placeholder config until a
+separate staging zone is provisioned, but production traffic promotion must use
+the `classroom.digentra.co` hostnames above and must still capture live DNS,
+route, TLS, WAF, Worker version, and runtime evidence before launch.
 - Hyperdrive: `digentra-classroom-postgres-production`
 
 Do not treat `wrangler deploy --dry-run` output as proof that those remote
