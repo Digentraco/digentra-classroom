@@ -60,6 +60,7 @@ const docRequiredTokens = [
   "npm run verify:enterprise-route-side-effect-policy",
   "npm run verify:enterprise-sso-live-evidence",
   "npm run verify:enterprise-sso-live-evidence:env",
+  "npm run db:session-authority-live-evidence:template",
   "npm run verify:enterprise-session-authority-live-evidence",
   "npm run verify:enterprise-session-authority-live-evidence:env",
   "npm run verify:enterprise-production-database-parity",
@@ -368,6 +369,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-sso-live-evidence:env",
     "node --import tsx scripts/verify/enterprise-sso-live-evidence-contract.mjs --current-env"
+  ],
+  [
+    "db:session-authority-live-evidence:template",
+    "node scripts/db/write-session-authority-live-evidence-template.mjs"
   ],
   [
     "verify:enterprise-session-authority-live-evidence",

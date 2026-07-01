@@ -7,6 +7,18 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 PostgreSQL session authority evidence operator template
+  - Added `db:session-authority-live-evidence:template` to generate
+    `work/enterprise-session-authority-live-evidence.template.json` for the
+    production runtime-auth cutover manifest.
+  - The template includes all required aggregate assertion, metric, authority,
+    review, tenant, API origin, and schema fields without raw session tokens,
+    token hashes, session ids, user emails, cookies, authorization headers,
+    JWTs, or database connection strings.
+  - The analyzer rejects `templateOnly: true`, so this is an operator aid and
+    cannot satisfy production runtime-auth cutover until replaced by aggregate
+    live PostgreSQL evidence.
+
 - 2026-07-01 Auth key custody evidence operator template
   - Added `db:auth-key-custody-evidence:template` to generate
     `work/enterprise-auth-key-custody-evidence.template.json` for the protected

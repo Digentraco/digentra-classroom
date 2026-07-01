@@ -635,6 +635,9 @@ Production deployments must satisfy `.env.production.example`:
   must prove `enterprise_sessions` token-hash authority, external-key authority,
   same-tenant user joins, deleted-user fail-closed behavior, forced RLS, and zero
   drift counts; raw session tokens, token hashes, user emails, or session ids are never written.
+  `npm run db:session-authority-live-evidence:template` can generate a
+  secret-free operator template for this manifest, but `templateOnly: true` is
+  rejected by the analyzer and must never be promoted as production evidence.
 - Before production database credential cutover, set
   `REQUIRE_ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE=true` and point
   `ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE_PATH` at a reviewed

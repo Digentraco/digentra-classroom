@@ -124,6 +124,12 @@ These should be scheduled after the P0/P1 foundations are in place.
   validator rejects `templateOnly: true`; it is not production proof. Remaining
   closure is loading the
   real protected evidence manifest and executing the production workflow.
+- Code-closed for PostgreSQL session authority operator preparation:
+  `db:session-authority-live-evidence:template` now writes a non-authoritative
+  `work/enterprise-session-authority-live-evidence.template.json` for the
+  runtime-auth cutover manifest. The analyzer rejects `templateOnly: true`, so
+  the helper cannot satisfy production runtime-auth cutover; remaining closure
+  is still aggregate live PostgreSQL evidence from the protected environment.
 - Code-closed for the Classroom Enterprise KMS keyring contract: production
   requires 8 managed purpose keys and staging requires 8 managed purpose keys.
   Local development must not use managed KMS, Digentra/Core shared keys are

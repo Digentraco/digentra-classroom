@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   analyzeEnterpriseSessionAuthorityLiveEvidence,
   analyzeEnterpriseSessionAuthorityLiveEvidenceStaticContract,
+  buildEnterpriseSessionAuthorityLiveEvidenceTemplate,
   sessionAuthorityEvidenceSchema
 } from "../../scripts/verify/enterprise-session-authority-live-evidence-contract.mjs";
 
@@ -62,9 +63,38 @@ describe("enterprise session authority live evidence contract", () => {
     expect(analysis.ok).toBe(true);
     expect(analysis.summary).toMatchObject({
       failed: 0,
-      total: 11
+      total: 12
     });
     expect(analysis.evidenceDigest).toMatch(/^sha256:[a-f0-9]{64}$/u);
+  });
+
+  it("builds a secret-free operator template that cannot satisfy live evidence", () => {
+    const template = buildEnterpriseSessionAuthorityLiveEvidenceTemplate({
+      capturedAt: "2026-06-21T02:30:00.000Z"
+    });
+    const analysis = analyzeEnterpriseSessionAuthorityLiveEvidence(template, { now });
+
+    expect(template).toMatchObject({
+      schema: sessionAuthorityEvidenceSchema,
+      templateOnly: true
+    });
+    expect(analysis.ok).toBe(false);
+    expect(analysis.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          details: expect.objectContaining({
+            issue: "session-authority-template-cannot-satisfy-release-gate"
+          }),
+          name: "evidence-not-template",
+          status: "failed"
+        })
+      ])
+    );
+    expect(
+      analysis.results.find((result) => result.name === "evidence-secret-hygiene")
+    ).toMatchObject({
+      status: "passed"
+    });
   });
 
   it("rejects token drift, missing required assertions, and raw session authority material", () => {

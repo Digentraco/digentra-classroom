@@ -70,6 +70,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `current` | PostgreSQL session authority evidence template | Added a non-authoritative PostgreSQL session authority live evidence template so operators can prepare the production auth cutover manifest without hand-authoring raw session tokens, token hashes, session ids, user emails, cookies, authorization headers, JWTs, or database connection strings. The analyzer rejects `templateOnly: true`, so the template cannot satisfy runtime-auth cutover until replaced by aggregate live PostgreSQL evidence. |
 | `6e1c6b0` | Auth key custody evidence template | Added a non-authoritative auth key custody template writer so operators can populate the protected Clerk/session secret custody manifest without copying raw Clerk keys, provider API keys, JWTs, database URLs, webhook secrets, private keys, or credential values into the repository. The semantic gate rejects `templateOnly: true`, so the template cannot satisfy production auth cutover until it is replaced with real protected evidence. |
 | `ca9ed9e` | Cloudflare approval evidence template | Added a non-authoritative external approval template writer for the signed Cloudflare promotion fallback. The template is candidate-shaped and source-report aware, but carries `templateOnly: true`, is rejected by the approval validator, and cannot satisfy production promotion without a real RS256 signature and final API/edge Worker candidate ids. |
 | `7526ec5` | KMS live evidence operator template | Added a non-authoritative KMS live evidence template writer so operators can populate the protected provider-evidence JSON for all 16 planned aliases without copying raw provider key ids, ARNs, URLs, tokens, or secret values into the repository. The template is explicitly rejected by the release gate through `templateOnly: true`; it is an operator aid, not proof. |
@@ -1095,6 +1096,10 @@ These commands are the current enterprise release gates:
 - `npm run verify:enterprise-sso-live-evidence`
 - `npm run verify:enterprise-sso-live-evidence:env` against the actual loaded
   production IdP/JWKS environment before SSO cutover
+- `npm run db:session-authority-live-evidence:template` to write a secret-free
+  non-authoritative `work/enterprise-session-authority-live-evidence.template.json`
+  operator template. The session authority analyzer rejects `templateOnly: true`,
+  so this template cannot satisfy production runtime-auth cutover.
 - `npm run verify:enterprise-session-authority-live-evidence`
 - `npm run verify:enterprise-session-authority-live-evidence:env` against the
   actual PostgreSQL session authority manifest before production auth cutover

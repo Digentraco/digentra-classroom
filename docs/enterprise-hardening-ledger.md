@@ -6895,6 +6895,19 @@ context compaction.
   verify:enterprise-security-baseline` passed; and `git diff --check` returned
   no whitespace errors. Code commit: `f61d636`.
 
+- 2026-07-01: Added a non-authoritative PostgreSQL session authority evidence
+  operator template. `db:session-authority-live-evidence:template` writes
+  `work/enterprise-session-authority-live-evidence.template.json` with all
+  required aggregate assertion, metric, authority, review, tenant, API origin,
+  and schema fields but only placeholder query digests and safe replacement
+  text. `analyzeEnterpriseSessionAuthorityLiveEvidence` rejects
+  `templateOnly: true` with
+  `session-authority-template-cannot-satisfy-release-gate`, so the template
+  cannot satisfy production runtime-auth cutover until replaced by aggregate
+  live PostgreSQL evidence. No raw session token, token hash, session id, user
+  email, cookie, authorization header, JWT, or database connection string was
+  read, printed, set, or modified.
+
 - 2026-06-21: Added PostgreSQL session authority live evidence for C2. New
   package scripts `verify:enterprise-session-authority-live-evidence` and
   `verify:enterprise-session-authority-live-evidence:env` validate static wiring

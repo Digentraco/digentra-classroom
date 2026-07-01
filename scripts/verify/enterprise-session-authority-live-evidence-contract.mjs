@@ -6,6 +6,8 @@ import { fileURLToPath } from "node:url";
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-session-authority-live-evidence-report.json");
 const defaultEvidencePath = path.join(rootDir, "work", "enterprise-session-authority-live-evidence.json");
+export const defaultSessionAuthorityEvidenceTemplatePath =
+  "work/enterprise-session-authority-live-evidence.template.json";
 const checkCurrentEnv = process.argv.includes("--current-env");
 const maxFutureSkewMinutes = 5;
 const defaultMaxEvidenceAgeHours = 24;
@@ -24,6 +26,10 @@ const requiredAssertions = [
 
 const expectedPackageScripts = new Map([
   [
+    "db:session-authority-live-evidence:template",
+    "node scripts/db/write-session-authority-live-evidence-template.mjs"
+  ],
+  [
     "db:session-authority-live-evidence",
     "tsx scripts/db/buildSessionAuthorityLiveEvidence.ts"
   ],
@@ -38,6 +44,15 @@ const expectedPackageScripts = new Map([
 ]);
 
 const requiredStaticTokens = [
+  {
+    path: "scripts/db/write-session-authority-live-evidence-template.mjs",
+    tokens: [
+      "buildEnterpriseSessionAuthorityLiveEvidenceTemplate",
+      "defaultSessionAuthorityEvidenceTemplatePath",
+      "ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE_TEMPLATE_PATH",
+      "templateOnly: true"
+    ]
+  },
   {
     path: ".github/workflows/enterprise-readiness.yml",
     tokens: [
@@ -244,6 +259,51 @@ function digest(value) {
   return `sha256:${createHash("sha256").update(value, "utf8").digest("hex")}`;
 }
 
+export function buildEnterpriseSessionAuthorityLiveEvidenceTemplate(options = {}) {
+  const capturedAt = options.capturedAt ?? new Date().toISOString();
+  const querySha256 = `sha256:${"0".repeat(64)}`;
+
+  return {
+    apiBaseUrl: "https://api.classroom.digentra.co",
+    assertions: requiredAssertions.map((name) => ({
+      name,
+      querySha256,
+      status: "passed"
+    })),
+    capturedAt,
+    environment: "cloudflare-production",
+    metrics: {
+      activeSessions: 0,
+      activeSessionsMissingTokenHash: 0,
+      crossTenantAuthorityDrift: 0,
+      deletedUserAuthorityDrift: 0,
+      metadataSessionIdFallbackRows: 0,
+      revokedSessions: 0,
+      sessionsMissingExternalKey: 0,
+      sessionsMissingTokenHash: 0,
+      totalSessions: 0
+    },
+    reviewedBy: "REPLACE_WITH_SECURITY_REVIEWER",
+    reviewTicket: "REPLACE_WITH_CHANGE_TICKET",
+    schema: sessionAuthorityEvidenceSchema,
+    sessionAuthority: {
+      databaseBackend: "postgres",
+      postgresReadModelAuthority: true,
+      rlsForced: true,
+      runtimeAuthorizationUsesTokenHash: true,
+      sourceTable: "enterprise_sessions",
+      tokenHashAuthority: true
+    },
+    templateInstructions: [
+      "Populate this file from aggregate live PostgreSQL evidence only.",
+      "Replace placeholder query digests with SHA-256 digests of the reviewed aggregate queries or redacted source reports.",
+      "Do not include raw session tokens, token hashes, session ids, user emails, cookies, authorization headers, JWTs, or database connection strings."
+    ],
+    templateOnly: true,
+    tenantId: "REPLACE_WITH_TENANT_EXTERNAL_KEY"
+  };
+}
+
 function pushResult(results, name, title, passed, details = {}) {
   results.push({
     details,
@@ -304,6 +364,19 @@ export function analyzeEnterpriseSessionAuthorityLiveEvidence(evidence, options 
     "PostgreSQL session authority evidence uses the expected schema",
     evidence?.schema === sessionAuthorityEvidenceSchema,
     { expected: sessionAuthorityEvidenceSchema }
+  );
+
+  pushResult(
+    results,
+    "evidence-not-template",
+    "PostgreSQL session authority evidence is live proof, not an operator template",
+    evidence?.templateOnly !== true,
+    {
+      issue:
+        evidence?.templateOnly === true
+          ? "session-authority-template-cannot-satisfy-release-gate"
+          : undefined
+    }
   );
 
   pushResult(

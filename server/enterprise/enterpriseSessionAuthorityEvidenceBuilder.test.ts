@@ -118,6 +118,9 @@ describe("enterprise session authority evidence builder", () => {
     ]);
     const packageJson = JSON.parse(packageJsonText);
 
+    expect(packageJson.scripts["db:session-authority-live-evidence:template"]).toBe(
+      "node scripts/db/write-session-authority-live-evidence-template.mjs"
+    );
     expect(packageJson.scripts["db:session-authority-live-evidence"]).toBe(
       "tsx scripts/db/buildSessionAuthorityLiveEvidence.ts"
     );
