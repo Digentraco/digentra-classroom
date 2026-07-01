@@ -70,6 +70,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `current` | Cloudflare approval evidence template | Added a non-authoritative external approval template writer for the signed Cloudflare promotion fallback. The template is candidate-shaped and source-report aware, but carries `templateOnly: true`, is rejected by the approval validator, and cannot satisfy production promotion without a real RS256 signature and final API/edge Worker candidate ids. |
 | `7526ec5` | KMS live evidence operator template | Added a non-authoritative KMS live evidence template writer so operators can populate the protected provider-evidence JSON for all 16 planned aliases without copying raw provider key ids, ARNs, URLs, tokens, or secret values into the repository. The template is explicitly rejected by the release gate through `templateOnly: true`; it is an operator aid, not proof. |
 | `94590b6` | KMS live evidence hash ledger | Recorded the KMS keyring live evidence gate hash in the security baseline and production readiness gap report so continuity can resume from the provider-evidence gate without confusing it with the prior KMS planning contract. |
 | `a312d99` | KMS keyring live evidence | Added `digentra-enterprise-kms-keyring-live-evidence-v1` so protected production release must prove the 8 production keys plus 8 staging keys exist in the provider without storing raw provider key ids, ARNs, URLs, tokens, or secret values. The live gate validates keyring SHA-256 binding, provider account hash, per-alias provider key/resource digests, enabled/deletion-protected/rotating keys, recent provider observation, MFA-reviewed platform/security approvals, no shared Digentra/Core keys, and no managed local-development KMS keys. |
@@ -1178,6 +1179,11 @@ These commands are the current enterprise release gates:
 - `npm run verify:cloudflare-api-worker`
 - `npm run verify:cloudflare-hyperdrive-live`
 - `npm run deploy:cloudflare-api:dry-run`
+- `npm run cloudflare:approval-evidence:template` to prepare a secret-free,
+  non-authoritative external approval template after Worker candidate ids and
+  dry-run bundle digests are known. The template must remain rejected by
+  `verify:cloudflare-approval-evidence:env` until it is filled, reviewed, and
+  RS256-signed for the exact candidate.
 - `npm run verify:cloudflare-approval-evidence:env`
 - `npm run verify:cloudflare-protected-deployment`
 - `npm run verify:cloudflare-live-edge-evidence`

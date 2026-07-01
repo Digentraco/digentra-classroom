@@ -241,6 +241,13 @@ matching route pattern, matching signed-artifact bundle digests, required source
 reports, bounded timestamps, and no secret-like keys or values. A manifest-only
 approval or unsigned JSON file is not sufficient.
 
+Use `npm run cloudflare:approval-evidence:template` only to prepare the
+candidate-shaped approval file before signing. The generated
+`work/cloudflare-production-approval-evidence.template.json` is explicitly
+non-authoritative (`templateOnly: true`) and is rejected by
+`verify:cloudflare-approval-evidence:env` until it is filled with the final
+candidate ids/digests and RS256-signed outside the repository.
+
 The signed fallback is now a pre-promotion control, not a post-deployment
 attestation. The protected workflow uploads and resolves both the API Worker and
 edge Worker candidate version ids first, then runs

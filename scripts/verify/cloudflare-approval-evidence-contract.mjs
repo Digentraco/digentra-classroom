@@ -11,6 +11,8 @@ import {
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "cloudflare-approval-evidence-report.json");
 const defaultApprovalEvidencePath = "work/cloudflare-production-approval-evidence.json";
+export const DEFAULT_CLOUDFLARE_APPROVAL_EVIDENCE_TEMPLATE_PATH =
+  "work/cloudflare-production-approval-evidence.template.json";
 const defaultSignedArtifactEvidencePath = "work/enterprise-signed-artifacts-evidence.json";
 const requiredSourceReports = [
   "work/enterprise-production-readiness-report.json",
@@ -85,6 +87,10 @@ function isWorkJsonPath(value) {
 
 function sha256OfString(value) {
   return `sha256:${createHash("sha256").update(value).digest("hex")}`;
+}
+
+function placeholderSha256(label) {
+  return `sha256:REPLACE_WITH_${label}_SHA256`;
 }
 
 async function listFiles(dirPath) {
@@ -172,6 +178,80 @@ export function buildCloudflareApprovalCandidateManifest({
       bundleSha256: edgeWorkerBundleSha256,
       versionId: envValue(env, "CLOUDFLARE_WORKER_VERSION_ID")
     }
+  };
+}
+
+export function buildCloudflareApprovalEvidenceTemplate({
+  apiWorkerBundleSha256 = placeholderSha256("API_WORKER_BUNDLE"),
+  edgeWorkerBundleSha256 = placeholderSha256("EDGE_WORKER_BUNDLE"),
+  env = process.env,
+  expiresAt = "REPLACE_WITH_EXPIRY_ISO8601_WITHIN_7_DAYS",
+  generatedAt = new Date().toISOString(),
+  signedArtifactEvidenceSha256 = placeholderSha256("SIGNED_ARTIFACT_EVIDENCE")
+} = {}) {
+  const candidate = buildCloudflareApprovalCandidateManifest({
+    apiWorkerBundleSha256,
+    edgeWorkerBundleSha256,
+    env
+  });
+
+  return {
+    approvalId: "cloudflare_approval_template_replace",
+    approvalModel: "external_signed_approval",
+    approvedBy: "REPLACE_WITH_APPROVAL_COORDINATOR_ID",
+    approvers: [
+      {
+        approvedAt: "REPLACE_WITH_SECURITY_APPROVAL_ISO8601",
+        identity: "REPLACE_WITH_SECURITY_APPROVER_ID",
+        mfaVerified: true,
+        role: "security"
+      },
+      {
+        approvedAt: "REPLACE_WITH_PLATFORM_APPROVAL_ISO8601",
+        identity: "REPLACE_WITH_PLATFORM_APPROVER_ID",
+        mfaVerified: true,
+        role: "platform"
+      }
+    ],
+    artifactDigests: {
+      cloudflareApiWorkerBundleSha256: candidate.apiWorkerVersion.bundleSha256,
+      cloudflareWorkerBundleSha256: candidate.workerVersion.bundleSha256,
+      signedArtifactEvidenceSha256
+    },
+    changeTicket: candidate.approvals.changeTicket || "CHG-REPLACE-WITH-APPROVED-TICKET",
+    expiresAt,
+    generatedAt,
+    gitCommitSha: candidate.gitCommitSha || "REPLACE_WITH_GITHUB_SHA",
+    instructions: {
+      protectedEnvironmentVariable: "Set the completed signed JSON as CLOUDFLARE_PRODUCTION_APPROVAL_EVIDENCE_JSON.",
+      signingPolicy: "Sign the canonical payload with the approved release-signing private key outside this repository.",
+      targetPolicy: "Regenerate this evidence after API and edge Worker candidate version ids and bundle digests are final."
+    },
+    preventSelfReview: true,
+    productionTargets: {
+      apiWorkerName: candidate.environment.apiWorkerName || "REPLACE_WITH_API_WORKER_NAME",
+      apiWorkerVersionId: candidate.apiWorkerVersion.versionId || "REPLACE_WITH_API_WORKER_VERSION_ID",
+      githubEnvironment: "cloudflare-production",
+      previousApiWorkerVersionId:
+        candidate.rollback.apiPreviousVersionId || "REPLACE_WITH_PREVIOUS_API_WORKER_VERSION_ID",
+      previousWorkerVersionId:
+        candidate.rollback.previousVersionId || "REPLACE_WITH_PREVIOUS_EDGE_WORKER_VERSION_ID",
+      routePattern: candidate.environment.routePattern || "REPLACE_WITH_PRODUCTION_ROUTE_PATTERN",
+      workerName: candidate.environment.workerName || "REPLACE_WITH_EDGE_WORKER_NAME",
+      workerVersionId: candidate.workerVersion.versionId || "REPLACE_WITH_EDGE_WORKER_VERSION_ID"
+    },
+    requestedBy: "REPLACE_WITH_RELEASE_REQUESTER_ID",
+    reviewerCount: 2,
+    schema: "digentra-cloudflare-production-approval-v1",
+    signature: {
+      algorithm: "RS256",
+      payloadSha256: placeholderSha256("CANONICAL_APPROVAL_PAYLOAD"),
+      publicKeySha256: placeholderSha256("APPROVAL_PUBLIC_KEY"),
+      signatureBase64: "REPLACE_WITH_RS256_SIGNATURE_BASE64",
+      signedAt: "REPLACE_WITH_SIGNATURE_ISO8601"
+    },
+    sourceReports: candidate.sourceReports,
+    templateOnly: true
   };
 }
 

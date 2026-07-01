@@ -588,6 +588,9 @@ export function validateExternalCloudflareApprovalEvidence(
   if (approvalEvidence?.approvalModel !== "external_signed_approval") {
     violations.push("cloudflare_external_approval_model_invalid");
   }
+  if (approvalEvidence?.templateOnly === true) {
+    violations.push("cloudflare_external_approval_template_cannot_satisfy_release_gate");
+  }
   if (!/^cloudflare_approval_[a-z0-9_:-]+$/u.test(String(approvalEvidence?.approvalId ?? ""))) {
     violations.push("cloudflare_external_approval_id_invalid");
   }
@@ -1497,6 +1500,22 @@ async function main() {
           ? "passed"
           : "failed",
       title: "package.json exposes static and current-env protected Cloudflare deployment evidence verifiers"
+    },
+    {
+      details: {
+        actualTemplateCommand: packageJson?.scripts?.["cloudflare:approval-evidence:template"],
+        actualWriteCommand: packageJson?.scripts?.["cloudflare:approval-evidence:write"]
+      },
+      name: "package-script-cloudflare-approval-evidence-writers",
+      required: true,
+      status:
+        packageJson?.scripts?.["cloudflare:approval-evidence:template"] ===
+        "node scripts/deploy/write-cloudflare-approval-evidence-template.mjs" &&
+        packageJson?.scripts?.["cloudflare:approval-evidence:write"] ===
+        "node scripts/deploy/write-cloudflare-approval-evidence.mjs"
+          ? "passed"
+          : "failed",
+      title: "package.json exposes Cloudflare approval evidence template and protected materializer commands"
     },
     {
       details: {

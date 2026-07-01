@@ -11,6 +11,7 @@ import {
   validateCloudflareProtectedDeploymentWorkflow
 } from "../../scripts/verify/cloudflare-protected-deployment-contract.mjs";
 import {
+  buildCloudflareApprovalEvidenceTemplate,
   buildCloudflareApprovalPreflightSummary,
   buildCloudflareApprovalCandidateManifest,
   validateCloudflareApprovalCandidate
@@ -494,6 +495,62 @@ describe("Cloudflare protected deployment contract", () => {
       },
       valid: true
     });
+  });
+
+  it("builds a non-authoritative external approval template that cannot satisfy promotion", () => {
+    const env = {
+      CLOUDFLARE_API_WORKER_NAME: "digentra-classroom-api",
+      CLOUDFLARE_API_WORKER_VERSION_ID: "00000000-0000-4000-8000-000000000012",
+      CLOUDFLARE_CHANGE_TICKET: "CHG-3042",
+      CLOUDFLARE_PREVIOUS_API_WORKER_VERSION_ID: "00000000-0000-4000-8000-000000000011",
+      CLOUDFLARE_PREVIOUS_WORKER_VERSION_ID: "00000000-0000-4000-8000-000000000001",
+      CLOUDFLARE_ROUTE_PATTERN: "https://api.digentra.example/*",
+      CLOUDFLARE_WORKER_NAME: "digentra-classroom-edge",
+      CLOUDFLARE_WORKER_VERSION_ID: "00000000-0000-4000-8000-000000000002",
+      GITHUB_SHA: "1".repeat(40),
+      NODE_ENV: "test"
+    } satisfies NodeJS.ProcessEnv;
+    const apiWorkerBundleSha256 = sha256("c");
+    const edgeWorkerBundleSha256 = sha256("b");
+    const template = buildCloudflareApprovalEvidenceTemplate({
+      apiWorkerBundleSha256,
+      edgeWorkerBundleSha256,
+      env,
+      generatedAt: now,
+      signedArtifactEvidenceSha256: digest("signed-artifacts")
+    });
+    const validation = validateCloudflareApprovalCandidate({
+      approvalEvidence: template,
+      approvalEvidenceSha256: digest(JSON.stringify(template)),
+      apiWorkerBundleSha256,
+      edgeWorkerBundleSha256,
+      env,
+      githubEnvironment: {
+        valid: false,
+        violations: ["cloudflare_github_environment_required_reviewers_missing"]
+      },
+      now,
+      publicKeyPem: "not-a-real-public-key",
+      signedArtifactEvidenceSha256: digest("signed-artifacts")
+    });
+
+    expect(template).toMatchObject({
+      approvalModel: "external_signed_approval",
+      changeTicket: "CHG-3042",
+      gitCommitSha: "1".repeat(40),
+      templateOnly: true
+    });
+    expect(template.productionTargets).toMatchObject({
+      apiWorkerVersionId: "00000000-0000-4000-8000-000000000012",
+      workerVersionId: "00000000-0000-4000-8000-000000000002"
+    });
+    expect(validation.valid).toBe(false);
+    expect(validation.externalApproval.violations).toEqual(
+      expect.arrayContaining([
+        "cloudflare_external_approval_signature_invalid",
+        "cloudflare_external_approval_template_cannot_satisfy_release_gate"
+      ])
+    );
   });
 
   it("rejects a signed pre-promotion approval when the resolved Worker candidate drifts", () => {

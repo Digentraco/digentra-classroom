@@ -7,6 +7,17 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Cloudflare external approval evidence template
+  - Added `cloudflare:approval-evidence:template` to generate
+    `work/cloudflare-production-approval-evidence.template.json` for the
+    `external_signed_approval` fallback.
+  - The template mirrors the resolved API Worker and edge Worker candidate
+    ids, rollback ids, route pattern, change ticket, git SHA, source reports,
+    and bundle digest slots expected by `verify:cloudflare-approval-evidence:env`.
+  - The approval validator rejects `templateOnly: true`, so the template cannot
+    satisfy protected promotion until it is filled, reviewed, and RS256-signed
+    for the final candidate.
+
 - 2026-07-01 KMS live evidence operator template
   - Added `db:kms-keyring-live-evidence:template` to generate
     `work/enterprise-kms-keyring-live-evidence.template.json` from the checked-in

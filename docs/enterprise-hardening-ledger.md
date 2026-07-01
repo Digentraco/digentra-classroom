@@ -16239,3 +16239,17 @@ context compaction.
   cannot be mistaken for live evidence. Remaining closure is unchanged:
   provision provider keys and load a real, reviewed
   `PRODUCTION_KMS_KEYRING_LIVE_EVIDENCE_JSON` in the protected environment.
+
+- 2026-07-01: Added a non-authoritative Cloudflare external approval evidence
+  template. `cloudflare:approval-evidence:template` writes
+  `work/cloudflare-production-approval-evidence.template.json` for the
+  `external_signed_approval` fallback using the same candidate manifest shape
+  that `verify:cloudflare-approval-evidence:env` validates: API Worker and edge
+  Worker candidate ids, rollback ids, route pattern, change ticket, git SHA,
+  source reports, and signed-artifact/bundle digest slots. The external
+  approval validator now rejects `templateOnly: true` with
+  `cloudflare_external_approval_template_cannot_satisfy_release_gate`, so the
+  template cannot substitute for real MFA-reviewed, RS256-signed approval
+  evidence. Remaining closure is unchanged: use native GitHub protected
+  environment reviewers or sign a final candidate-bound approval manifest and
+  run the protected workflow.
