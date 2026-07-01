@@ -7,6 +7,19 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Cloudflare API Worker secret sync workflow gate
+  - Added a protected `cloudflare-production` workflow step that takes
+    `ENTERPRISE_METRICS_ACCESS_TOKEN` from GitHub environment secrets, refuses
+    an empty value, writes it to `digentra-classroom-api-production` with
+    `wrangler secret put` over stdin, and runs before
+    `npm run verify:cloudflare-remote-resources:env`.
+  - Tightened both the Cloudflare protected deployment contract and the remote
+    resource contract so secret sync must exist and run before the remote
+    Worker/Queue/Hyperdrive/secret inventory gate.
+  - No Cloudflare secret value was read, printed, set, or modified in the local
+    slice. The next live closure remains an approved protected workflow run
+    with the GitHub `ENTERPRISE_METRICS_ACCESS_TOKEN` environment secret set.
+
 - 2026-07-01 Cloudflare Worker secret inventory gate (`3ad27ec`)
   - Extended `npm run verify:cloudflare-remote-resources` and
     `npm run verify:cloudflare-remote-resources:env` so the protected
@@ -1275,10 +1288,11 @@ evidence exists or the recovery policy is explicitly changed. While that
 external provider decision is pending, continue with the next actionable P0:
 Order 3 protected Cloudflare production deployment proof. Remote Worker and
 Queue resources now exist, but the API Worker remote secret inventory is still
-missing `ENTERPRISE_METRICS_ACCESS_TOKEN`. The next Order 3 slice is to set that
-secret through the approved Cloudflare credential path, redeploy the corrected
-production host config through the protected Cloudflare path, collect the
-protected deployment evidence manifest, run live edge evidence against
+missing `ENTERPRISE_METRICS_ACCESS_TOKEN`. The protected deployment workflow now
+contains the approved secret-sync step, so the next Order 3 slice is to set the
+GitHub `cloudflare-production` environment secret value, run the protected
+Cloudflare workflow, redeploy the corrected production host config through that
+path, collect the protected deployment evidence manifest, run live edge evidence against
 `api.classroom.digentra.co`, and close any live manifest violations without
 introducing raw secret material into evidence. Do not start Worker monolith
 splitting, UI cleanup, or P2 migration policy until release-critical database

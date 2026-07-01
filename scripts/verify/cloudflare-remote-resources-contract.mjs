@@ -61,6 +61,8 @@ const expectedScripts = new Map([
 
 const requiredWorkflowTokens = [
   "REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE: \"true\"",
+  "Sync Cloudflare API Worker runtime secrets",
+  "printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production",
   "npm run verify:cloudflare-remote-resources:env",
   "work/cloudflare-remote-resources-report.json"
 ];
@@ -306,6 +308,16 @@ function checkPackageScripts(packageJson) {
 
 function checkWorkflowWiring(workflowSource) {
   const missingTokens = requiredWorkflowTokens.filter((token) => !workflowSource.includes(token));
+  const secretSyncIndex = workflowSource.indexOf("Sync Cloudflare API Worker runtime secrets");
+  const remoteResourceGateIndex = workflowSource.indexOf("npm run verify:cloudflare-remote-resources:env");
+
+  if (
+    secretSyncIndex === -1 ||
+    remoteResourceGateIndex === -1 ||
+    secretSyncIndex > remoteResourceGateIndex
+  ) {
+    missingTokens.push("cloudflare_worker_secret_sync_before_remote_resource_gate");
+  }
 
   return missingTokens.length
     ? failed("cloudflare-remote-resources-workflow-wiring", { missingTokens })

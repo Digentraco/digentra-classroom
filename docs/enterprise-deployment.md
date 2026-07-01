@@ -551,7 +551,11 @@ Production deployments must satisfy `.env.production.example`:
 - `ENTERPRISE_METRICS_ACCESS_TOKEN` supplied by the deployment secret manager
   with at least 32 characters; production `/metrics` rejects requests before
   database readiness work unless this token is supplied as a bearer token or
-  `x-digentra-metrics-token`
+  `x-digentra-metrics-token`. For Cloudflare Workers, this value must be stored
+  in the protected GitHub `cloudflare-production` environment secret and synced
+  into `digentra-classroom-api-production` by the protected workflow with
+  `wrangler secret put`; never put it in `wrangler.api.jsonc`, evidence files,
+  logs, or public Expo config.
 - `ALLOW_DEMO_GENERATION=false`
 - `ALLOW_ROLE_OVERRIDE=false`
 - `REQUIRE_TENANT_HEADER=true`
@@ -836,9 +840,13 @@ Production deployments must satisfy `.env.production.example`:
   remote Cloudflare resource inventory evidence. The protected production
   workflow runs `npm run verify:cloudflare-remote-resources:env`, which uses
   read-only Wrangler calls to prove the production API Worker, edge Worker,
-  AI outbox dispatch Queue, dead-letter Queue, and Hyperdrive config exist
-  before promotion. Missing Worker/Queue resources are launch blockers, not
-  warnings; creating them is a separately approved infrastructure action.
+  AI outbox dispatch Queue, dead-letter Queue, Hyperdrive config, and expected
+  Worker secret names exist before promotion. The protected workflow syncs
+  `ENTERPRISE_METRICS_ACCESS_TOKEN` into the API Worker before this gate runs;
+  raw database URLs, migration URLs, backup keys, global provider API keys, and
+  persistent session-token secrets remain forbidden Worker bindings. Missing
+  Worker/Queue/secret resources are launch blockers, not warnings; creating
+  or changing them is a separately approved infrastructure action.
 - `npm run verify:enterprise-integration-allowlist` checks the shared outbound
   integration URL validator, AI job webhook submission, AI outbox webhook
   delivery, safe route error behavior, production env contract, and this

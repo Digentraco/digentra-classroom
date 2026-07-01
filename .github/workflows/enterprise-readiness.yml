@@ -888,6 +888,16 @@ jobs:
       - name: Verify Cloudflare Hyperdrive production config
         run: npm run verify:cloudflare-hyperdrive-live
 
+      - name: Sync Cloudflare API Worker runtime secrets
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${ENTERPRISE_METRICS_ACCESS_TOKEN:-}" ]]; then
+            echo "ENTERPRISE_METRICS_ACCESS_TOKEN is required for Cloudflare API Worker metrics protection." >&2
+            exit 1
+          fi
+          printf '%s' "$ENTERPRISE_METRICS_ACCESS_TOKEN" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production
+
       - name: Verify Cloudflare remote Worker and Queue resources
         run: npm run verify:cloudflare-remote-resources:env
 

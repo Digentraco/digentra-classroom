@@ -16029,3 +16029,17 @@ context compaction.
   no API Worker or edge Worker secrets and the API Worker is missing
   `ENTERPRISE_METRICS_ACCESS_TOKEN`. No Cloudflare secret value was read, set,
   or modified in this slice.
+
+- 2026-07-01: Added a protected Cloudflare API Worker runtime secret sync step
+  to the `cloudflare-production` workflow. The job now refuses an empty
+  `ENTERPRISE_METRICS_ACCESS_TOKEN`, writes it from the GitHub protected
+  environment secret to `digentra-classroom-api-production` with
+  `wrangler secret put` over stdin, and only then runs
+  `npm run verify:cloudflare-remote-resources:env` so the remote Worker secret
+  inventory is live-proven before traffic promotion. The Cloudflare protected
+  deployment contract and remote resource contract now both require the sync
+  command and enforce that it appears before the remote inventory gate. Focused
+  protected-deployment/current-env workflow tests passed 13/13. Static
+  `npm run verify:cloudflare-protected-deployment` and
+  `npm run verify:cloudflare-remote-resources` passed. No Cloudflare secret
+  value was read, printed, set, or modified in this local workflow slice.

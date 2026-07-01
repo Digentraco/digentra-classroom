@@ -406,11 +406,22 @@ jobs:
       CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json
       CLOUDFLARE_ROUTE_HOST: \${{ vars.CLOUDFLARE_ROUTE_HOST }}
       CLOUDFLARE_ZONE_ID: \${{ vars.CLOUDFLARE_ZONE_ID }}
+      ENTERPRISE_METRICS_ACCESS_TOKEN: \${{ secrets.ENTERPRISE_METRICS_ACCESS_TOKEN }}
       REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: "true"
+      REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE: "true"
     steps:
       - run: npm run verify:cloudflare-deployment
       - run: npm run verify:cloudflare-api-worker
       - run: npm run verify:cloudflare-hyperdrive-live
+      - name: Sync Cloudflare API Worker runtime secrets
+        run: printf '%s' "$ENTERPRISE_METRICS_ACCESS_TOKEN" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production
+      - run: npm run verify:cloudflare-remote-resources:env
+      - name: Download signed artifact evidence manifest
+        uses: actions/download-artifact@v4
+        with:
+          name: enterprise-signed-artifact-reports
+          path: work
+      - run: npm run verify:enterprise-signed-artifacts
       - run: npm run verify:enterprise-production-config:env
       - run: npm run verify:enterprise:production-release
       - run: npx wrangler@latest versions upload cloudflare/edge-router.ts --env production --name "$CLOUDFLARE_WORKER_NAME" --dry-run --outdir work/cloudflare-worker-dry-run
@@ -437,6 +448,7 @@ jobs:
             work/cloudflare-protected-deployment-evidence.json
             work/cloudflare-live-edge-evidence-report.json
             work/cloudflare-live-edge-evidence.json
+            work/cloudflare-remote-resources-report.json
             work/cloudflare-worker-dry-run
             work/cloudflare-worker-version-capture.json
             work/cloudflare-worker-versions-before.json
@@ -448,6 +460,32 @@ jobs:
       valid: true
     });
     expect(validateCloudflareProtectedDeploymentWorkflow("jobs: {}")).toMatchObject({
+      valid: false
+    });
+
+    const missingSecretSync = validWorkflow.replace(
+      "      - name: Sync Cloudflare API Worker runtime secrets\n        run: printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production\n",
+      ""
+    );
+
+    expect(validateCloudflareProtectedDeploymentWorkflow(missingSecretSync)).toMatchObject({
+      missing: expect.arrayContaining([
+        "Sync Cloudflare API Worker runtime secrets",
+        "cloudflare_worker_secret_sync_before_remote_resource_gate"
+      ]),
+      valid: false
+    });
+
+    const lateSecretSync = validWorkflow
+      .replace(
+        "      - name: Sync Cloudflare API Worker runtime secrets\n        run: printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production\n      - run: npm run verify:cloudflare-remote-resources:env",
+        "      - run: npm run verify:cloudflare-remote-resources:env\n      - name: Sync Cloudflare API Worker runtime secrets\n        run: printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production"
+      );
+
+    expect(validateCloudflareProtectedDeploymentWorkflow(lateSecretSync)).toMatchObject({
+      missing: expect.arrayContaining([
+        "cloudflare_worker_secret_sync_before_remote_resource_gate"
+      ]),
       valid: false
     });
   });

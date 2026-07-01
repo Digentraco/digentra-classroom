@@ -182,6 +182,16 @@ and persistent session-token secrets remain forbidden Worker bindings because
 production API data access must go through `HYPERDRIVE.connectionString` and
 tenant/provider credentials must stay in their governed stores.
 
+The protected `cloudflare-production` GitHub environment is the approved
+credential bridge for the required API Worker runtime secret. During a protected
+production deployment, the workflow validates that
+`ENTERPRISE_METRICS_ACCESS_TOKEN` is present in GitHub environment secrets,
+syncs it into `digentra-classroom-api-production` with `wrangler secret put`,
+and then runs `npm run verify:cloudflare-remote-resources:env` so the remote
+Worker secret inventory is proven before traffic promotion. The sync command
+uses stdin and `WRANGLER_LOG=none`; secret values must never be printed,
+uploaded in evidence, or copied into `wrangler.api.jsonc`.
+
 ## Production Host Contract
 
 Production Worker config must use Digentra Classroom production hostnames, not
@@ -221,7 +231,8 @@ Current production inventory evidence from July 1, 2026:
   After the Worker secret inventory gate was added, the current live check fails
   closed until `ENTERPRISE_METRICS_ACCESS_TOKEN` is set on
   `digentra-classroom-api-production`. This is an intentional launch blocker,
-  not a code failure.
+  not a code failure. The protected deployment workflow now contains the secret
+  sync step that will set this during an approved production run.
 
 Tenant-scoped data must not use Hyperdrive query caching. Hyperdrive caching is
 disabled for the production API Worker config, and

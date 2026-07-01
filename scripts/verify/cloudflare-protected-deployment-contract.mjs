@@ -25,11 +25,14 @@ const requiredWorkflowTokens = [
   "CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE_PATH: work/cloudflare-protected-deployment-evidence.json",
   "CLOUDFLARE_ROUTE_HOST: ${{ vars.CLOUDFLARE_ROUTE_HOST }}",
   "CLOUDFLARE_ZONE_ID: ${{ vars.CLOUDFLARE_ZONE_ID }}",
+  "ENTERPRISE_METRICS_ACCESS_TOKEN: ${{ secrets.ENTERPRISE_METRICS_ACCESS_TOKEN }}",
   "REQUIRE_CLOUDFLARE_PROTECTED_DEPLOYMENT_EVIDENCE: \"true\"",
   "REQUIRE_CLOUDFLARE_REMOTE_RESOURCE_EVIDENCE: \"true\"",
   "npm run verify:cloudflare-deployment",
   "npm run verify:cloudflare-api-worker",
   "npm run verify:cloudflare-hyperdrive-live",
+  "Sync Cloudflare API Worker runtime secrets",
+  "printf '%s' \"$ENTERPRISE_METRICS_ACCESS_TOKEN\" | WRANGLER_LOG=none npx wrangler@latest secret put ENTERPRISE_METRICS_ACCESS_TOKEN --config wrangler.api.jsonc --env production",
   "npm run verify:cloudflare-remote-resources:env",
   "npm run verify:enterprise-production-config:env",
   "npm run verify:enterprise:production-release",
@@ -396,6 +399,16 @@ export function cloudflareProtectedDeploymentEvidenceRequired(env = process.env,
 
 export function validateCloudflareProtectedDeploymentWorkflow(workflow) {
   const missing = requiredWorkflowTokens.filter((token) => !workflow?.includes(token));
+  const secretSyncIndex = workflow?.indexOf("Sync Cloudflare API Worker runtime secrets") ?? -1;
+  const remoteResourceGateIndex = workflow?.indexOf("npm run verify:cloudflare-remote-resources:env") ?? -1;
+
+  if (
+    secretSyncIndex === -1 ||
+    remoteResourceGateIndex === -1 ||
+    secretSyncIndex > remoteResourceGateIndex
+  ) {
+    missing.push("cloudflare_worker_secret_sync_before_remote_resource_gate");
+  }
 
   return {
     missing,
