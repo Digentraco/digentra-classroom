@@ -66532,65 +66532,37 @@ async function claimAiOutboxEventsInPostgres(input: {
 }): Promise<EnterpriseOutboxEvent[]> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const result = await client.query(aiOutboxEventsClaimSql, [
-      tenantUuid,
-      input.claim.limit,
-      input.claim.staleProcessingSeconds,
-      input.tenantExternalKey
-    ]);
-    const outboxEvents = result.rows.map((row) =>
-      aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey)
-    );
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return outboxEvents;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_outbox_claim_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_outbox_claim_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_outbox_claim_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_outbox_claim_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+      const result = await client.query(aiOutboxEventsClaimSql, [
+        tenantUuid,
+        input.claim.limit,
+        input.claim.staleProcessingSeconds,
+        input.tenantExternalKey
+      ]);
+      return result.rows.map((row) =>
+        aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey)
       );
-    });
-  }
+    }
+  });
 }
 
 async function recordAiOutboxDispatchResultInPostgres(input: {
@@ -66606,76 +66578,49 @@ async function recordAiOutboxDispatchResultInPostgres(input: {
 }): Promise<EnterpriseOutboxEvent> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const queryResult = input.result.outcome === "sent"
-      ? await client.query(aiOutboxDispatchSuccessSql, [
-          tenantUuid,
-          input.eventId,
-          input.tenantExternalKey
-        ])
-      : await client.query(aiOutboxDispatchFailureSql, [
-          tenantUuid,
-          input.eventId,
-          input.result.outcome,
-          input.result.retryAfterSeconds,
-          input.result.errorMessage,
-          input.tenantExternalKey
-        ]);
-    const row = queryResult.rows[0];
-
-    if (!row) {
-      throw new WorkerAuthorizationError(404, "ai_outbox_event_not_claimable");
-    }
-
-    const outboxEvent = aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return outboxEvent;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_outbox_dispatch_result_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_outbox_dispatch_result_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_outbox_dispatch_result_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_outbox_dispatch_result_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const queryResult = input.result.outcome === "sent"
+        ? await client.query(aiOutboxDispatchSuccessSql, [
+            tenantUuid,
+            input.eventId,
+            input.tenantExternalKey
+          ])
+        : await client.query(aiOutboxDispatchFailureSql, [
+            tenantUuid,
+            input.eventId,
+            input.result.outcome,
+            input.result.retryAfterSeconds,
+            input.result.errorMessage,
+            input.tenantExternalKey
+          ]);
+      const row = queryResult.rows[0];
+
+      if (!row) {
+        throw new WorkerAuthorizationError(404, "ai_outbox_event_not_claimable");
+      }
+
+      return aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
+    }
+  });
 }
 
 async function retryAiOutboxEventInPostgres(input: {
@@ -66690,67 +66635,40 @@ async function retryAiOutboxEventInPostgres(input: {
 }): Promise<EnterpriseOutboxEvent> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const result = await client.query(aiOutboxRetrySql, [
-      tenantUuid,
-      input.eventId,
-      input.tenantExternalKey
-    ]);
-    const row = result.rows[0];
-
-    if (!row) {
-      throw new WorkerAuthorizationError(404, "ai_outbox_event_not_retryable");
-    }
-
-    const outboxEvent = aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return outboxEvent;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_outbox_retry_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_outbox_retry_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_outbox_retry_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_outbox_retry_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const result = await client.query(aiOutboxRetrySql, [
+        tenantUuid,
+        input.eventId,
+        input.tenantExternalKey
+      ]);
+      const row = result.rows[0];
+
+      if (!row) {
+        throw new WorkerAuthorizationError(404, "ai_outbox_event_not_retryable");
+      }
+
+      return aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
+    }
+  });
 }
 
 async function recordAiOutboxDispatchResultFromQueueInPostgres(input: {
@@ -66761,65 +66679,38 @@ async function recordAiOutboxDispatchResultFromQueueInPostgres(input: {
   tenantExternalKey: string;
 }): Promise<EnterpriseOutboxEvent> {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_outbox_dispatch_queue_consumer_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_outbox_dispatch_queue_consumer_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
 
-    const queryResult = input.result.outcome === "sent"
-      ? await client.query(aiOutboxDispatchSuccessSql, [
-          tenantUuid,
-          input.eventId,
-          input.tenantExternalKey
-        ])
-      : await client.query(aiOutboxDispatchFailureSql, [
-          tenantUuid,
-          input.eventId,
-          input.result.outcome,
-          input.result.retryAfterSeconds,
-          input.result.errorMessage,
-          input.tenantExternalKey
-        ]);
-    const row = queryResult.rows[0];
+      const queryResult = input.result.outcome === "sent"
+        ? await client.query(aiOutboxDispatchSuccessSql, [
+            tenantUuid,
+            input.eventId,
+            input.tenantExternalKey
+          ])
+        : await client.query(aiOutboxDispatchFailureSql, [
+            tenantUuid,
+            input.eventId,
+            input.result.outcome,
+            input.result.retryAfterSeconds,
+            input.result.errorMessage,
+            input.tenantExternalKey
+          ]);
+      const row = queryResult.rows[0];
 
-    if (!row) {
-      throw new WorkerAuthorizationError(404, "ai_outbox_event_not_claimable");
+      if (!row) {
+        throw new WorkerAuthorizationError(404, "ai_outbox_event_not_claimable");
+      }
+
+      return aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
     }
-
-    const outboxEvent = aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return outboxEvent;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_outbox_dispatch_queue_consumer_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
-    }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_outbox_dispatch_queue_consumer_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 async function readAnalyticsFromPostgres(input: {
