@@ -7,7 +7,7 @@ status and commit the change.
 
 Recent completed slice:
 
-- 2026-07-01 assignment/LMS route idempotency hardening
+- 2026-07-01 assignment/LMS route idempotency hardening (`722b4b6`)
   - Brought `POST /api/enterprise/assignments/:id/delivery`,
     `POST /api/enterprise/assignments/:id/lms-sync`, and
     `POST /api/enterprise/lms-sync-runs/:id/retry` into the shared PostgreSQL

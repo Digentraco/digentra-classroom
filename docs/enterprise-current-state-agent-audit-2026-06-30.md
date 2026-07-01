@@ -55,9 +55,9 @@ blocker count from 14 to 13. The data/report export slice then moved data
 exports, data retention runs, and report exports to the same PostgreSQL
 idempotency contract, reducing the blocker count from 13 to 10. The roster sync
 slice moved roster sync job upserts and manual runs to the shared route
-idempotency helper, reducing the blocker count from 10 to 8. The assignment/LMS
-slice moved assignment delivery, assignment LMS sync, and LMS retry routes to
-the same helper, reducing the blocker count from 8 to 5.
+idempotency helper, reducing the blocker count from 10 to 8. Commit `722b4b6`
+moved assignment delivery, assignment LMS sync, and LMS retry routes to the same
+helper, reducing the blocker count from 8 to 5.
 
 ## Canonical Agent Execution Queue
 

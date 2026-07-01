@@ -32,8 +32,8 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-01: Added shared route idempotency coverage for assignment delivery,
-  assignment LMS sync, and LMS sync retry routes. `POST
+- 2026-07-01: Commit `722b4b6` added shared route idempotency coverage for
+  assignment delivery, assignment LMS sync, and LMS sync retry routes. `POST
   /api/enterprise/assignments/:id/delivery`, `POST
   /api/enterprise/assignments/:id/lms-sync`, and `POST
   /api/enterprise/lms-sync-runs/:id/retry` now require `Idempotency-Key`, bind
