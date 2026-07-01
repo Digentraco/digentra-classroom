@@ -65,6 +65,35 @@
       "operations": ["postApiGenerateResource"]
     },
     {
+      "id": "data-governance-export-retention-idempotency-implemented",
+      "idempotency": {
+        "status": "implemented",
+        "mechanism": "postgres_data_governance_idempotency_helper"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "synchronous_data_governance_policy_and_audit_ledger"
+      },
+      "rationale": "Data governance exports and retention runs require Idempotency-Key, bind the validated request body into a PostgreSQL idempotency request hash, replay completed responses before export/retention side effects, and complete or fail the record around the synchronous data governance audit ledger.",
+      "operations": [
+        "postApiEnterpriseDataGovernanceExports",
+        "postApiEnterpriseDataGovernanceRetentionRuns"
+      ]
+    },
+    {
+      "id": "report-export-idempotency-implemented",
+      "idempotency": {
+        "status": "implemented",
+        "mechanism": "postgres_report_export_idempotency_helper"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "synchronous_report_export_policy_and_audit_ledger"
+      },
+      "rationale": "Report exports require Idempotency-Key, bind the validated request body into a PostgreSQL idempotency request hash, replay completed responses before creating another export artifact, and complete or fail the record around the synchronous report export audit ledger.",
+      "operations": ["postApiEnterpriseReportsExports"]
+    },
+    {
       "id": "domain-idempotency-supported",
       "idempotency": {
         "status": "supported",
@@ -120,11 +149,8 @@
       "operations": [
         "postApiEnterpriseAssignmentsByIdDelivery",
         "postApiEnterpriseAssignmentsByIdLmsSync",
-        "postApiEnterpriseDataGovernanceExports",
-        "postApiEnterpriseDataGovernanceRetentionRuns",
         "postApiEnterpriseInvitations",
         "postApiEnterpriseLmsSyncRunsByIdRetry",
-        "postApiEnterpriseReportsExports",
         "postApiEnterpriseRosterSyncJobs",
         "postApiEnterpriseRosterSyncJobsByIdRun",
         "postApiEnterpriseSecurityIdpDirectorySync",

@@ -1,7 +1,11 @@
 import { API_BASE_URL } from "@/config/appConfig";
 import { EnterpriseApiError } from "./enterpriseApiErrors";
 import { parseEnterpriseResponse } from "./enterpriseApiResponse";
-import { enterpriseFetch, enterpriseHeaders } from "./enterpriseApiRuntime";
+import {
+  enterpriseFetch,
+  enterpriseHeaders,
+  enterpriseIdempotencyKey
+} from "./enterpriseApiRuntime";
 import type {
   DispatchEnterpriseAiOutboxInput,
   DispatchEnterpriseAiOutboxResult,
@@ -155,12 +159,6 @@ function buildQueryString(params: Record<string, string | number | undefined>): 
   });
 
   return query.toString();
-}
-
-function enterpriseIdempotencyKey(scope: string): string {
-  const randomId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2, 14);
-
-  return `${scope}:${Date.now()}:${randomId}`;
 }
 
 export async function listEnterpriseAiJobs(input: {

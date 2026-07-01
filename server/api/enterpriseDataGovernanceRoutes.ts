@@ -1,6 +1,13 @@
 import { Express, Request, Response } from "express";
 import { routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
+  claimEnterpriseIdempotencyKey,
+  completeEnterpriseIdempotencyKey,
+  enterpriseIdempotencyRequestHash,
+  failEnterpriseIdempotencyKey,
+  idempotencyKeyFromRequest
+} from "../enterprise/enterpriseApiIdempotency";
+import {
   createDataExportSchema,
   createDataSubjectRequestSchema,
   hardenDataGovernanceReadinessSchema,
@@ -27,9 +34,113 @@ import {
   RunDataRetentionInput,
   UpdateDataSubjectRequestInput
 } from "../../src/features/enterprise/types";
+import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
+import type { EnterpriseActor } from "../enterprise/enterpriseActor";
 
 function sanitizeSnapshotResult<T>(result: T): T {
   return sanitizeEnterpriseSnapshotReferences(result);
+}
+
+const dataExportOperationKey = "enterprise.data-governance.exports.create";
+const dataExportRoutePath = "/api/enterprise/data-governance/exports";
+const dataRetentionOperationKey = "enterprise.data-governance.retention-runs.create";
+const dataRetentionRoutePath = "/api/enterprise/data-governance/retention-runs";
+
+async function markIdempotencyFailure(input: {
+  error: unknown;
+  recordId: string | undefined;
+  tenantExternalKey: string | undefined;
+}): Promise<void> {
+  if (!input.recordId || !input.tenantExternalKey) {
+    return;
+  }
+
+  try {
+    await failEnterpriseIdempotencyKey({
+      error: input.error,
+      recordId: input.recordId,
+      tenantExternalKey: input.tenantExternalKey
+    });
+  } catch (failureError) {
+    if (process.env.NODE_ENV === "test" || process.env.VITEST) {
+      return;
+    }
+
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: "error",
+        message: "Enterprise data governance idempotency failure marker failed",
+        error: failureError instanceof Error
+          ? { message: failureError.message, stack: failureError.stack }
+          : { message: String(failureError) }
+      })
+    );
+  }
+}
+
+async function runIdempotentDataGovernanceMutation(input: {
+  actor: EnterpriseActor;
+  buildResponseBody: () => Promise<Record<string, unknown>>;
+  operationKey: string;
+  request: Request;
+  requestBody: unknown;
+  requestPath: string;
+  response: Response;
+  responseStatus: number;
+}): Promise<void> {
+  const idempotencyKey = idempotencyKeyFromRequest(input.request);
+  const requestHash = enterpriseIdempotencyRequestHash({
+    body: input.requestBody,
+    operationKey: input.operationKey,
+    requestMethod: "POST",
+    requestPath: input.requestPath
+  });
+
+  if (!shouldUsePostgresEnterpriseState()) {
+    input.response.status(input.responseStatus).json(await input.buildResponseBody());
+    return;
+  }
+
+  let idempotencyRecordId: string | undefined;
+  let idempotencyTenantExternalKey: string | undefined;
+
+  try {
+    idempotencyTenantExternalKey = input.actor.tenantId;
+    const claim = await claimEnterpriseIdempotencyKey({
+      actorExternalKey: input.actor.id,
+      idempotencyKey,
+      operationKey: input.operationKey,
+      requestHash,
+      requestMethod: "POST",
+      requestPath: input.requestPath,
+      tenantExternalKey: input.actor.tenantId
+    });
+
+    if (claim.status === "replayed") {
+      input.response.setHeader("x-digentra-idempotency-replayed", "true");
+      input.response.status(claim.responseStatus).json(claim.responseBody);
+      return;
+    }
+
+    idempotencyRecordId = claim.recordId;
+    const responseBody = await input.buildResponseBody();
+
+    await completeEnterpriseIdempotencyKey({
+      recordId: idempotencyRecordId,
+      responseBody,
+      responseStatus: input.responseStatus,
+      tenantExternalKey: input.actor.tenantId
+    });
+    input.response.status(input.responseStatus).json(responseBody);
+  } catch (error) {
+    await markIdempotencyFailure({
+      error,
+      recordId: idempotencyRecordId,
+      tenantExternalKey: idempotencyTenantExternalKey
+    });
+    throw error;
+  }
 }
 
 export function registerEnterpriseDataGovernanceRoutes(app: Express) {
@@ -44,16 +155,25 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "data.manage");
-  
-      response.status(201).json({
-        success: true,
-        snapshot: sanitizeEnterpriseSnapshotSecrets(
-          await createDataExportRequest(
-            parsed.data as CreateDataExportRequestInput,
-            actor,
-            snapshot
+
+      await runIdempotentDataGovernanceMutation({
+        actor,
+        buildResponseBody: async () => ({
+          success: true,
+          snapshot: sanitizeEnterpriseSnapshotSecrets(
+            await createDataExportRequest(
+              parsed.data as CreateDataExportRequestInput,
+              actor,
+              snapshot
+            )
           )
-        )
+        }),
+        operationKey: dataExportOperationKey,
+        request,
+        requestBody: parsed.data,
+        requestPath: dataExportRoutePath,
+        response,
+        responseStatus: 201
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -71,16 +191,25 @@ export function registerEnterpriseDataGovernanceRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "data.manage");
-  
-      response.status(201).json({
-        success: true,
-        snapshot: sanitizeEnterpriseSnapshotSecrets(
-          await runDataRetention(
-            parsed.data as RunDataRetentionInput,
-            actor,
-            snapshot
+
+      await runIdempotentDataGovernanceMutation({
+        actor,
+        buildResponseBody: async () => ({
+          success: true,
+          snapshot: sanitizeEnterpriseSnapshotSecrets(
+            await runDataRetention(
+              parsed.data as RunDataRetentionInput,
+              actor,
+              snapshot
+            )
           )
-        )
+        }),
+        operationKey: dataRetentionOperationKey,
+        request,
+        requestBody: parsed.data,
+        requestPath: dataRetentionRoutePath,
+        response,
+        responseStatus: 201
       });
     } catch (error) {
       sendRouteError(response, error);

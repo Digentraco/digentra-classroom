@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Added PostgreSQL API idempotency coverage for data governance
+  exports, data retention runs, and report exports. The Express regression
+  routes `POST /api/enterprise/data-governance/exports`,
+  `POST /api/enterprise/data-governance/retention-runs`, and
+  `POST /api/enterprise/reports/exports` now require `Idempotency-Key`, bind
+  the validated body plus operation/path into a canonical request hash, replay
+  completed PostgreSQL idempotency records before duplicate artifact creation,
+  and complete or fail the record around the synchronous data/report governance
+  ledger. Web/mobile client helpers now send generated idempotency keys for
+  report exports, data exports, and retention runs, and the route side-effect
+  verifier requires source evidence for the new data/report idempotency
+  helpers. Focused verification: `npm run test:unit --
+  server/api/enterpriseDataGovernanceRoutes.test.ts
+  server/api/enterpriseOverviewRoutes.test.ts
+  src/features/enterprise/enterpriseApiOperations.test.ts
+  src/features/enterprise/enterpriseApiSecurityGovernance.test.ts
+  src/features/enterprise/enterpriseApiAiJobs.test.ts` passed 30/30, and
+  `npm run verify:enterprise-route-side-effect-policy` passed with 97 mutating
+  routes, 12 policy groups, and 10 `required_before_production` routes
+  remaining. Strict mode remains a deliberate launch blocker until those 10
+  routes are hardened.
+
 - 2026-07-01: Commit `749f1f4` moved synchronous Express `POST
   /api/generate-resource` into the route side-effect idempotency contract
   already used by the Worker production path. The route now requires

@@ -428,6 +428,13 @@ export function enterpriseHeaders(
   return headers;
 }
 
+export function enterpriseIdempotencyKey(scope: string): string {
+  const safeScope = scope.replace(/[^A-Za-z0-9._:-]/g, "-").slice(0, 60) || "enterprise";
+  const randomId = globalThis.crypto?.randomUUID?.() ?? Math.random().toString(36).slice(2, 14);
+
+  return `${safeScope}:${Date.now()}:${randomId}`;
+}
+
 export function configureEnterpriseSessionBootstrap(bootstrap: EnterpriseSessionBootstrap) {
   enterpriseSessionBootstrap = bootstrap;
 }

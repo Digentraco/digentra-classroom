@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { reviewEnterpriseTenantHealth } from "./enterpriseApiOperations";
+import {
+  createEnterpriseDataExport,
+  createEnterpriseReportExport,
+  reviewEnterpriseTenantHealth
+} from "./enterpriseApiOperations";
 import { resetLocalEnterpriseState } from "./enterpriseApiLocalState";
 import { enterpriseSnapshot } from "./mockEnterpriseData";
 
@@ -7,7 +11,8 @@ const mocks = vi.hoisted(() => ({
   enterpriseFetch: vi.fn(),
   enterpriseHeaders: vi.fn(() => ({
     "x-digentra-test": "enterprise"
-  }))
+  })),
+  enterpriseIdempotencyKey: vi.fn((scope: string) => `${scope}:unit`)
 }));
 
 vi.mock("@/config/appConfig", () => ({
@@ -17,7 +22,8 @@ vi.mock("@/config/appConfig", () => ({
 
 vi.mock("./enterpriseApiRuntime", () => ({
   enterpriseFetch: mocks.enterpriseFetch,
-  enterpriseHeaders: mocks.enterpriseHeaders
+  enterpriseHeaders: mocks.enterpriseHeaders,
+  enterpriseIdempotencyKey: mocks.enterpriseIdempotencyKey
 }));
 
 describe("enterprise operations API mutations", () => {
@@ -77,5 +83,65 @@ describe("enterprise operations API mutations", () => {
       reviewedByName: "Northview Admin",
       status: "at_risk"
     });
+  });
+
+  it("sends Idempotency-Key for report exports", async () => {
+    mocks.enterpriseFetch.mockResolvedValueOnce(
+      Response.json({
+        snapshot: enterpriseSnapshot,
+        success: true
+      })
+    );
+
+    await createEnterpriseReportExport({
+      format: "json",
+      reportType: "usage_summary"
+    });
+
+    expect(mocks.enterpriseFetch).toHaveBeenCalledWith(
+      "https://api.digentra.example/api/enterprise/reports/exports",
+      expect.objectContaining({
+        body: JSON.stringify({
+          format: "json",
+          reportType: "usage_summary"
+        }),
+        headers: {
+          "Idempotency-Key": "report-export:unit",
+          "x-digentra-test": "enterprise"
+        },
+        method: "POST"
+      })
+    );
+  });
+
+  it("sends Idempotency-Key for data exports", async () => {
+    mocks.enterpriseFetch.mockResolvedValueOnce(
+      Response.json({
+        snapshot: enterpriseSnapshot,
+        success: true
+      })
+    );
+
+    await createEnterpriseDataExport({
+      format: "csv",
+      scope: "students",
+      studentId: "student_unit"
+    });
+
+    expect(mocks.enterpriseFetch).toHaveBeenCalledWith(
+      "https://api.digentra.example/api/enterprise/data-governance/exports",
+      expect.objectContaining({
+        body: JSON.stringify({
+          format: "csv",
+          scope: "students",
+          studentId: "student_unit"
+        }),
+        headers: {
+          "Idempotency-Key": "data-export:unit",
+          "x-digentra-test": "enterprise"
+        },
+        method: "POST"
+      })
+    );
   });
 });

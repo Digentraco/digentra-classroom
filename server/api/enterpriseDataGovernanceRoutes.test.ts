@@ -1,6 +1,12 @@
 import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  claimEnterpriseIdempotencyKey,
+  completeEnterpriseIdempotencyKey,
+  enterpriseIdempotencyRequestHash,
+  failEnterpriseIdempotencyKey
+} from "../enterprise/enterpriseApiIdempotency";
+import {
   createDataExportRequest,
   createDataSubjectRequest,
   getEnterpriseSnapshot,
@@ -9,6 +15,8 @@ import {
   updateDataSubjectRequestStatus
 } from "../enterprise/enterpriseRepository";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
+import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
+import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
 import { registerEnterpriseDataGovernanceRoutes } from "./enterpriseDataGovernanceRoutes";
 
 const repositoryMocks = vi.hoisted(() => ({
@@ -20,12 +28,49 @@ const repositoryMocks = vi.hoisted(() => ({
   updateDataSubjectRequestStatus: vi.fn()
 }));
 
-const authMocks = vi.hoisted(() => ({
-  getEnterpriseActorWithPermission: vi.fn()
+const authMocks = vi.hoisted(() => {
+  class MockAuthorizationError extends Error {
+    constructor(
+      public readonly status: number,
+      message: string
+    ) {
+      super(message);
+      this.name = "AuthorizationError";
+    }
+  }
+
+  return {
+    AuthorizationError: MockAuthorizationError,
+    getEnterpriseActorWithPermission: vi.fn()
+  };
+});
+
+const enterpriseIdempotencyMocks = vi.hoisted(() => ({
+  claimEnterpriseIdempotencyKey: vi.fn(),
+  completeEnterpriseIdempotencyKey: vi.fn(),
+  failEnterpriseIdempotencyKey: vi.fn()
 }));
 
 vi.mock("../enterprise/enterpriseRepository", () => repositoryMocks);
 vi.mock("../enterprise/authorization", () => authMocks);
+vi.mock("../enterprise/enterpriseApiIdempotency", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../enterprise/enterpriseApiIdempotency")>();
+
+  return {
+    ...actual,
+    claimEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.claimEnterpriseIdempotencyKey,
+    completeEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.completeEnterpriseIdempotencyKey,
+    failEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.failEnterpriseIdempotencyKey
+  };
+});
+vi.mock("../enterprise/enterpriseRuntimeBackend", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../enterprise/enterpriseRuntimeBackend")>();
+
+  return {
+    ...actual,
+    shouldUsePostgresEnterpriseState: vi.fn(() => false)
+  };
+});
 
 type RouteHandler = (request: Request, response: Response) => Promise<void>;
 
@@ -71,11 +116,24 @@ function createRegisteredPatchHandler(routePath: string): RouteHandler {
   return handler;
 }
 
-function createMockRequest(body: unknown = {}, params: Request["params"] = {}) {
+function createMockRequest(
+  body: unknown = {},
+  params: Request["params"] = {},
+  headers: Record<string, string | undefined> = {}
+) {
+  const normalizedHeaders = new Map(
+    Object.entries({
+      "x-digentra-request-id": "req_data_governance",
+      ...headers
+    })
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string")
+      .map(([key, value]) => [key.toLowerCase(), value])
+  );
+
   return {
     body,
     header(name: string) {
-      return name.toLowerCase() === "x-digentra-request-id" ? "req_data_governance" : undefined;
+      return normalizedHeaders.get(name.toLowerCase());
     },
     params
   } as unknown as Request;
@@ -84,15 +142,17 @@ function createMockRequest(body: unknown = {}, params: Request["params"] = {}) {
 function createMockResponse(request: Request) {
   let response: Response;
   const json = vi.fn((_payload: unknown) => response);
+  const setHeader = vi.fn();
   const status = vi.fn((_statusCode: number) => response);
 
   response = {
     json,
     req: request,
+    setHeader,
     status
   } as unknown as Response;
 
-  return { json, response, status };
+  return { json, response, setHeader, status };
 }
 
 describe("enterprise data governance routes", () => {
@@ -112,6 +172,13 @@ describe("enterprise data governance routes", () => {
     vi.clearAllMocks();
     vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
     vi.mocked(getEnterpriseActorWithPermission).mockReturnValue(actor as never);
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(false);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      recordId: "idem_data_governance_1",
+      status: "started"
+    } as never);
+    vi.mocked(completeEnterpriseIdempotencyKey).mockResolvedValue(undefined as never);
+    vi.mocked(failEnterpriseIdempotencyKey).mockResolvedValue(undefined as never);
   });
 
   function secretBearingSnapshot() {
@@ -150,6 +217,8 @@ describe("enterprise data governance routes", () => {
       format: "json",
       scope: "students",
       studentId: "student_unit"
+    }, {}, {
+      "Idempotency-Key": "data-export:unit:001"
     });
     const { response: exportResponse, status } = createMockResponse(exportRequest);
 
@@ -160,6 +229,8 @@ describe("enterprise data governance routes", () => {
     );
     const retentionRequest = createMockRequest({
       mode: "apply"
+    }, {}, {
+      "Idempotency-Key": "data-retention:unit:001"
     });
     await retentionHandler(retentionRequest, createMockResponse(retentionRequest).response);
 
@@ -228,6 +299,135 @@ describe("enterprise data governance routes", () => {
       actor,
       snapshot
     );
+  });
+
+  it("requires an idempotency key before data export side effects", async () => {
+    const handler = createRegisteredPostHandler(
+      "/api/enterprise/data-governance/exports"
+    );
+    const request = createMockRequest({
+      format: "json",
+      scope: "students",
+      studentId: "student_unit"
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: false,
+      error: "Idempotency-Key header is required for this mutation."
+    });
+    expect(claimEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(createDataExportRequest).not.toHaveBeenCalled();
+  });
+
+  it("replays completed PostgreSQL data retention runs without running retention again", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      responseBody: {
+        success: true,
+        snapshot: {
+          retentionRuns: [{ id: "retention_replayed" }]
+        }
+      },
+      responseStatus: 201,
+      status: "replayed"
+    } as never);
+    const handler = createRegisteredPostHandler(
+      "/api/enterprise/data-governance/retention-runs"
+    );
+    const request = createMockRequest({
+      mode: "dry_run"
+    }, {}, {
+      "Idempotency-Key": "data-retention:unit:replay"
+    });
+    const { json, response, setHeader, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(201);
+    expect(setHeader).toHaveBeenCalledWith("x-digentra-idempotency-replayed", "true");
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: true,
+      snapshot: {
+        retentionRuns: [{ id: "retention_replayed" }]
+      }
+    });
+    expect(runDataRetention).not.toHaveBeenCalled();
+    expect(completeEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+  });
+
+  it("claims and completes PostgreSQL idempotency for data exports", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(createDataExportRequest).mockResolvedValue(snapshot as never);
+    const handler = createRegisteredPostHandler(
+      "/api/enterprise/data-governance/exports"
+    );
+    const requestBody = {
+      format: "json",
+      scope: "students",
+      studentId: "student_unit"
+    };
+    const request = createMockRequest(requestBody, {}, {
+      "Idempotency-Key": "data-export:unit:complete"
+    });
+    const { response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(claimEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorExternalKey: "user_001",
+        idempotencyKey: "data-export:unit:complete",
+        operationKey: "enterprise.data-governance.exports.create",
+        requestHash: enterpriseIdempotencyRequestHash({
+          body: requestBody,
+          operationKey: "enterprise.data-governance.exports.create",
+          requestMethod: "POST",
+          requestPath: "/api/enterprise/data-governance/exports"
+        }),
+        requestMethod: "POST",
+        requestPath: "/api/enterprise/data-governance/exports",
+        tenantExternalKey: "tenant_northview"
+      })
+    );
+    expect(completeEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recordId: "idem_data_governance_1",
+        responseStatus: 201,
+        tenantExternalKey: "tenant_northview"
+      })
+    );
+    expect(failEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(201);
+  });
+
+  it("marks PostgreSQL idempotency failed when retention persistence fails", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(runDataRetention).mockRejectedValue(
+      new EnterpriseRepositoryError(503, "Retention ledger is unavailable.")
+    );
+    const handler = createRegisteredPostHandler(
+      "/api/enterprise/data-governance/retention-runs"
+    );
+    const request = createMockRequest({
+      mode: "apply"
+    }, {}, {
+      "Idempotency-Key": "data-retention:unit:failure"
+    });
+    const { response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(503);
+    expect(failEnterpriseIdempotencyKey).toHaveBeenCalledWith({
+      error: expect.any(EnterpriseRepositoryError),
+      recordId: "idem_data_governance_1",
+      tenantExternalKey: "tenant_northview"
+    });
+    expect(completeEnterpriseIdempotencyKey).not.toHaveBeenCalled();
   });
 
   it("redacts IdP webhook secret material from data-governance hardening results", async () => {

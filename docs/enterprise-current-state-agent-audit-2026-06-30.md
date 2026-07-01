@@ -51,7 +51,9 @@ the blocker count from 18 to 14. The follow-up generate-resource slice moved
 `POST /api/generate-resource` to implemented with `Idempotency-Key`, canonical
 request-hash binding, completed-response replay before AI policy/model/evaluation
 work, and completion/failure marking around synchronous generation, reducing the
-blocker count from 14 to 13.
+blocker count from 14 to 13. The data/report export slice then moved data
+exports, data retention runs, and report exports to the same PostgreSQL
+idempotency contract, reducing the blocker count from 13 to 10.
 
 ## Canonical Agent Execution Queue
 

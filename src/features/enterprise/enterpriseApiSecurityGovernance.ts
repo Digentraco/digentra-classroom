@@ -11,7 +11,8 @@ import { runLocalRolePermissionsUpdate } from "./enterpriseLocalRolePermissions"
 import { EnterpriseApiError } from "./enterpriseApiErrors";
 import {
   enterpriseFetch,
-  enterpriseHeaders
+  enterpriseHeaders,
+  enterpriseIdempotencyKey
 } from "./enterpriseApiRuntime";
 import {
   commitLocalEnterpriseState,
@@ -356,7 +357,10 @@ export async function runEnterpriseDataRetention(
 
   const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/data-governance/retention-runs`, {
     method: "POST",
-    headers: enterpriseHeaders(true),
+    headers: {
+      ...enterpriseHeaders(true),
+      "Idempotency-Key": enterpriseIdempotencyKey("data-retention")
+    },
     body: JSON.stringify(input)
   });
 

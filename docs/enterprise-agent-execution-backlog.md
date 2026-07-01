@@ -7,6 +7,23 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 data/report export route idempotency hardening
+  - Brought Express `POST /api/enterprise/data-governance/exports`,
+    `POST /api/enterprise/data-governance/retention-runs`, and
+    `POST /api/enterprise/reports/exports` into the PostgreSQL API
+    idempotency contract. These routes now require `Idempotency-Key`, bind the
+    validated request body plus operation/path into a canonical request hash,
+    replay completed responses before creating duplicate export/retention
+    artifacts, and complete or fail the idempotency record around the
+    synchronous data/report governance ledger.
+  - Updated the web/mobile enterprise client helpers so report exports, data
+    exports, and retention runs send generated idempotency keys, and extended
+    focused route tests for missing-key denial, completed replay, successful
+    completion, request-hash binding, and failure marking.
+  - `npm run verify:enterprise-route-side-effect-policy` now reports 10
+    `required_before_production` routes instead of 13. Strict mode still fails
+    by design until the remaining 10 side-effect routes are hardened.
+
 - 2026-07-01 generate-resource route idempotency hardening
   - Brought legacy Express `POST /api/generate-resource` into parity with the
     Worker production path: the route now requires `Idempotency-Key`, binds the
@@ -44,8 +61,9 @@ Recent completed slice:
     ledgers, production-disabled demo bootstrap, signed session bootstrap,
     deterministic state updates, tenant-internal audited mutations, and routes
     that still require idempotency/outbox hardening before production.
-  - Current blocker count is 13 `required_before_production` routes after the
-    AI media/outbox and generate-resource idempotency slices. Normal
+  - Current blocker count is 10 `required_before_production` routes after the
+    AI media/outbox, generate-resource, and data/report export idempotency
+    slices. Normal
     local readiness records the count; protected release sets
     `ENTERPRISE_ROUTE_SIDE_EFFECT_POLICY_STRICT=true` so those blockers fail the
     release gate until each route receives real idempotency/outbox or
@@ -64,7 +82,7 @@ Recent completed slice:
     revoke, roster sync job run, IdP directory event retry, and enterprise
     session revoke.
   - Remaining P1 central API work moved from unsorted classification to the
-    13-route protected-release blocker list emitted by
+    10-route protected-release blocker list emitted by
     `npm run verify:enterprise-route-side-effect-policy`.
 
 - 2026-07-01 route-matrix and Worker browser runtime gate

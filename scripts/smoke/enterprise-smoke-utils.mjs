@@ -267,6 +267,12 @@ export function stopEnterpriseApi(serverProcess, { graceMs = 1500 } = {}) {
 export async function request(baseUrl, pathName, options = {}) {
   const timeoutMs = Number(options.timeoutMs ?? process.env.ENTERPRISE_SMOKE_REQUEST_TIMEOUT_MS ?? 20_000);
   const method = options.method ?? "GET";
+  const idempotentPostPaths = new Set([
+    "/api/generate-resource",
+    "/api/enterprise/data-governance/exports",
+    "/api/enterprise/data-governance/retention-runs",
+    "/api/enterprise/reports/exports"
+  ]);
   const headers = {
     "content-type": "application/json",
     "x-digentra-user-id": "user_001",
@@ -278,10 +284,10 @@ export async function request(baseUrl, pathName, options = {}) {
 
   if (
     method.toUpperCase() === "POST" &&
-    pathName === "/api/generate-resource" &&
+    idempotentPostPaths.has(pathName) &&
     !headerNames.has("idempotency-key")
   ) {
-    headers["Idempotency-Key"] = `${options.requestPrefix ?? "enterprise-smoke"}:generate-resource:${Date.now()}`;
+    headers["Idempotency-Key"] = `${options.requestPrefix ?? "enterprise-smoke"}:mutation:${Date.now()}`;
   }
 
   try {

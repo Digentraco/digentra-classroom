@@ -10,7 +10,8 @@ const mocks = vi.hoisted(() => ({
   enterpriseFetch: vi.fn(),
   enterpriseHeaders: vi.fn(() => ({
     "x-digentra-test": "enterprise"
-  }))
+  })),
+  enterpriseIdempotencyKey: vi.fn((scope: string) => `${scope}:unit`)
 }));
 
 vi.mock("@/config/appConfig", () => ({
@@ -19,7 +20,8 @@ vi.mock("@/config/appConfig", () => ({
 
 vi.mock("./enterpriseApiRuntime", () => ({
   enterpriseFetch: mocks.enterpriseFetch,
-  enterpriseHeaders: mocks.enterpriseHeaders
+  enterpriseHeaders: mocks.enterpriseHeaders,
+  enterpriseIdempotencyKey: mocks.enterpriseIdempotencyKey
 }));
 
 const credentialResponse = {

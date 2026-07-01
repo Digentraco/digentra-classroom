@@ -1109,7 +1109,8 @@ Production deployments must satisfy `.env.production.example`:
   `NOBYPASSRLS`, forces RLS on tenant-scoped tables, and grants full
   logical-export visibility through the explicit
   `digentra_backup_full_logical_backup_select` RLS policy.
-- AI job submission and synchronous `/api/generate-resource` calls require an
+- AI job submission, synchronous `/api/generate-resource` calls, data export
+  requests, data retention runs, and report export requests require an
   `Idempotency-Key` header. PostgreSQL stores only tenant, operation, key,
   request hash, response body, and processing lock state in
   `enterprise_api_idempotency_keys`; duplicate completed requests replay the

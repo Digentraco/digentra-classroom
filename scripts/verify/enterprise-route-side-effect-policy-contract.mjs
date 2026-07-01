@@ -82,6 +82,14 @@ function routeTokensForImplementedMechanism(mechanism) {
     return ["runIdempotentResourceGeneration"];
   }
 
+  if (mechanism === "postgres_data_governance_idempotency_helper") {
+    return ["runIdempotentDataGovernanceMutation"];
+  }
+
+  if (mechanism === "postgres_report_export_idempotency_helper") {
+    return ["runIdempotentReportExport"];
+  }
+
   if (mechanism === "signed_provider_replay_ledger") {
     return ["requiredSignedWebhookSignatureHeader"];
   }
@@ -277,6 +285,38 @@ async function main() {
       title: "Resource generation helper performs PostgreSQL idempotency claim, replay, completion, and failure marking",
       tokens: [
         "async function runIdempotentResourceGeneration",
+        "idempotencyKeyFromRequest",
+        "enterpriseIdempotencyRequestHash",
+        "claimEnterpriseIdempotencyKey",
+        "completeEnterpriseIdempotencyKey",
+        "markIdempotencyFailure",
+        "shouldUsePostgresEnterpriseState",
+        "x-digentra-idempotency-replayed"
+      ]
+    },
+    {
+      mechanism: "postgres_data_governance_idempotency_helper",
+      name: "data-governance-idempotency-helper-source-evidence",
+      path: "server/api/enterpriseDataGovernanceRoutes.ts",
+      title: "Data governance export and retention helper performs PostgreSQL idempotency claim, replay, completion, and failure marking",
+      tokens: [
+        "async function runIdempotentDataGovernanceMutation",
+        "idempotencyKeyFromRequest",
+        "enterpriseIdempotencyRequestHash",
+        "claimEnterpriseIdempotencyKey",
+        "completeEnterpriseIdempotencyKey",
+        "markIdempotencyFailure",
+        "shouldUsePostgresEnterpriseState",
+        "x-digentra-idempotency-replayed"
+      ]
+    },
+    {
+      mechanism: "postgres_report_export_idempotency_helper",
+      name: "report-export-idempotency-helper-source-evidence",
+      path: "server/api/enterpriseOverviewRoutes.ts",
+      title: "Report export helper performs PostgreSQL idempotency claim, replay, completion, and failure marking",
+      tokens: [
+        "async function runIdempotentReportExport",
         "idempotencyKeyFromRequest",
         "enterpriseIdempotencyRequestHash",
         "claimEnterpriseIdempotencyKey",

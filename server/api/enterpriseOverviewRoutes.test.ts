@@ -3,6 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultResourceInput } from "../../src/features/resource-generation/options";
 import type { GeneratedResource } from "../../src/features/resource-generation/types";
 import {
+  claimEnterpriseIdempotencyKey,
+  completeEnterpriseIdempotencyKey,
+  enterpriseIdempotencyRequestHash,
+  failEnterpriseIdempotencyKey
+} from "../enterprise/enterpriseApiIdempotency";
+import {
   getEnterpriseSnapshot,
   getGeneratedResourceHistory
 } from "../enterprise/enterpriseRepository";
@@ -10,6 +16,8 @@ import {
   AuthorizationError,
   getEnterpriseActorWithPermission
 } from "../enterprise/authorization";
+import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
+import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
 import { registerEnterpriseOverviewRoutes } from "./enterpriseOverviewRoutes";
 
 const repositoryMocks = vi.hoisted(() => ({
@@ -58,8 +66,32 @@ const authMocks = vi.hoisted(() => {
   };
 });
 
+const enterpriseIdempotencyMocks = vi.hoisted(() => ({
+  claimEnterpriseIdempotencyKey: vi.fn(),
+  completeEnterpriseIdempotencyKey: vi.fn(),
+  failEnterpriseIdempotencyKey: vi.fn()
+}));
+
 vi.mock("../enterprise/enterpriseRepository", () => repositoryMocks);
 vi.mock("../enterprise/authorization", () => authMocks);
+vi.mock("../enterprise/enterpriseApiIdempotency", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../enterprise/enterpriseApiIdempotency")>();
+
+  return {
+    ...actual,
+    claimEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.claimEnterpriseIdempotencyKey,
+    completeEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.completeEnterpriseIdempotencyKey,
+    failEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.failEnterpriseIdempotencyKey
+  };
+});
+vi.mock("../enterprise/enterpriseRuntimeBackend", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../enterprise/enterpriseRuntimeBackend")>();
+
+  return {
+    ...actual,
+    shouldUsePostgresEnterpriseState: vi.fn(() => false)
+  };
+});
 
 type RouteHandler = (request: Request, response: Response) => Promise<void>;
 
@@ -147,10 +179,22 @@ function createMockRequest(query: Request["query"] = {}) {
   } as unknown as Request;
 }
 
-function createMockPostRequest(body: unknown) {
+function createMockPostRequest(body: unknown, headers: Record<string, string | undefined> = {}) {
+  const normalizedHeaders = new Map(
+    Object.entries({
+      "x-digentra-request-id": "req_resources",
+      ...headers
+    })
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string")
+      .map(([key, value]) => [key.toLowerCase(), value])
+  );
+
   return {
     ...createMockRequest(),
-    body
+    body,
+    header(name: string) {
+      return normalizedHeaders.get(name.toLowerCase());
+    }
   } as unknown as Request;
 }
 
@@ -165,7 +209,7 @@ function createMockPatchRequest(body: unknown, params: Request["params"] = {}) {
 function createMockResponse(request: Request) {
   let response: Response;
   const json = vi.fn((_payload: unknown) => response);
-  const setHeader = vi.fn();
+  const setHeader = vi.fn((_name: string, _value: string) => response);
   const status = vi.fn((_statusCode: number) => response);
 
   response = {
@@ -175,7 +219,7 @@ function createMockResponse(request: Request) {
     status
   } as unknown as Response;
 
-  return { json, response, status };
+  return { json, response, setHeader, status };
 }
 
 describe("enterprise overview resource routes", () => {
@@ -218,6 +262,13 @@ describe("enterprise overview resource routes", () => {
       tenantId: "tenant_northview"
     });
     vi.mocked(getGeneratedResourceHistory).mockResolvedValue([generatedResource] as never);
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(false);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      recordId: "idem_report_export_1",
+      status: "started"
+    } as never);
+    vi.mocked(completeEnterpriseIdempotencyKey).mockResolvedValue(undefined as never);
+    vi.mocked(failEnterpriseIdempotencyKey).mockResolvedValue(undefined as never);
   });
 
   it("requires resource.generate before returning generated resource history", async () => {
@@ -280,6 +331,8 @@ describe("enterprise overview resource routes", () => {
     const request = createMockPostRequest({
       format: "json",
       reportType: "usage_summary"
+    }, {
+      "Idempotency-Key": "report-export:unit:001"
     });
     const { json, response, status } = createMockResponse(request);
 
@@ -316,6 +369,8 @@ describe("enterprise overview resource routes", () => {
     const request = createMockPostRequest({
       format: "json",
       reportType: "usage_summary"
+    }, {
+      "Idempotency-Key": "report-export:unit:002"
     });
     const { json, response } = createMockResponse(request);
 
@@ -333,6 +388,138 @@ describe("enterprise overview resource routes", () => {
     expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretHash");
     expect(payload.snapshot.idpDirectorySyncJobs[0]).not.toHaveProperty("webhookSecretPreview");
     expect(JSON.stringify(payload)).not.toContain("raw-overview-webhook-secret");
+  });
+
+  it("requires an idempotency key before creating report exports", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/reports/exports");
+    const request = createMockPostRequest({
+      format: "json",
+      reportType: "usage_summary"
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: false,
+      error: "Idempotency-Key header is required for this mutation."
+    });
+    expect(claimEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(repositoryMocks.createEnterpriseReportExport).not.toHaveBeenCalled();
+  });
+
+  it("replays completed PostgreSQL report exports without creating another export", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      responseBody: {
+        success: true,
+        snapshot: {
+          reportExports: [{ id: "report_replayed" }]
+        }
+      },
+      responseStatus: 201,
+      status: "replayed"
+    } as never);
+    const handler = createRegisteredPostHandler("/api/enterprise/reports/exports");
+    const request = createMockPostRequest({
+      format: "json",
+      reportType: "usage_summary"
+    }, {
+      "Idempotency-Key": "report-export:unit:replay"
+    });
+    const { json, response, setHeader, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(201);
+    expect(setHeader).toHaveBeenCalledWith("x-digentra-idempotency-replayed", "true");
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: true,
+      snapshot: {
+        reportExports: [{ id: "report_replayed" }]
+      }
+    });
+    expect(repositoryMocks.createEnterpriseReportExport).not.toHaveBeenCalled();
+    expect(completeEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+  });
+
+  it("claims and completes PostgreSQL idempotency for report exports", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    const snapshot = {
+      reportExports: [{ id: "report_existing" }],
+      tenant: { id: "tenant_northview" }
+    };
+    const exportedSnapshot = {
+      ...snapshot,
+      reportExports: [{ id: "report_new" }, ...snapshot.reportExports]
+    };
+    const requestBody = {
+      format: "json",
+      reportType: "usage_summary"
+    };
+    vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
+    vi.mocked(repositoryMocks.createEnterpriseReportExport).mockResolvedValue(
+      exportedSnapshot as never
+    );
+    const handler = createRegisteredPostHandler("/api/enterprise/reports/exports");
+    const request = createMockPostRequest(requestBody, {
+      "Idempotency-Key": "report-export:unit:complete"
+    });
+    const { response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(claimEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorExternalKey: "user_001",
+        idempotencyKey: "report-export:unit:complete",
+        operationKey: "enterprise.reports.exports.create",
+        requestHash: enterpriseIdempotencyRequestHash({
+          body: requestBody,
+          operationKey: "enterprise.reports.exports.create",
+          requestMethod: "POST",
+          requestPath: "/api/enterprise/reports/exports"
+        }),
+        requestMethod: "POST",
+        requestPath: "/api/enterprise/reports/exports",
+        tenantExternalKey: "tenant_northview"
+      })
+    );
+    expect(completeEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recordId: "idem_report_export_1",
+        responseStatus: 201,
+        tenantExternalKey: "tenant_northview"
+      })
+    );
+    expect(failEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(201);
+  });
+
+  it("marks PostgreSQL idempotency failed when report export creation fails", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(repositoryMocks.createEnterpriseReportExport).mockRejectedValue(
+      new EnterpriseRepositoryError(503, "Report export ledger is unavailable.")
+    );
+    const handler = createRegisteredPostHandler("/api/enterprise/reports/exports");
+    const request = createMockPostRequest({
+      format: "json",
+      reportType: "usage_summary"
+    }, {
+      "Idempotency-Key": "report-export:unit:failure"
+    });
+    const { response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(503);
+    expect(failEnterpriseIdempotencyKey).toHaveBeenCalledWith({
+      error: expect.any(EnterpriseRepositoryError),
+      recordId: "idem_report_export_1",
+      tenantExternalKey: "tenant_northview"
+    });
+    expect(completeEnterpriseIdempotencyKey).not.toHaveBeenCalled();
   });
 
   it("passes the authoritative route snapshot into curriculum standard creation", async () => {

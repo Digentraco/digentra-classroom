@@ -1,6 +1,13 @@
 import { Express, Request, Response } from "express";
 import { queryParam, routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
+  claimEnterpriseIdempotencyKey,
+  completeEnterpriseIdempotencyKey,
+  enterpriseIdempotencyRequestHash,
+  failEnterpriseIdempotencyKey,
+  idempotencyKeyFromRequest
+} from "../enterprise/enterpriseApiIdempotency";
+import {
   createLaunchApprovalWorkOrdersSchema,
   createReportExportSchema,
   createRiskRemediationPlanSchema,
@@ -63,6 +70,106 @@ import {
   SignOffTenantLaunchInput,
   UpdateCurriculumStandardInput
 } from "../../src/features/enterprise/types";
+import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
+import type { EnterpriseActor } from "../enterprise/enterpriseActor";
+
+const reportExportOperationKey = "enterprise.reports.exports.create";
+const reportExportRoutePath = "/api/enterprise/reports/exports";
+
+async function markIdempotencyFailure(input: {
+  error: unknown;
+  recordId: string | undefined;
+  tenantExternalKey: string | undefined;
+}): Promise<void> {
+  if (!input.recordId || !input.tenantExternalKey) {
+    return;
+  }
+
+  try {
+    await failEnterpriseIdempotencyKey({
+      error: input.error,
+      recordId: input.recordId,
+      tenantExternalKey: input.tenantExternalKey
+    });
+  } catch (failureError) {
+    if (process.env.NODE_ENV === "test" || process.env.VITEST) {
+      return;
+    }
+
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: "error",
+        message: "Enterprise report export idempotency failure marker failed",
+        error: failureError instanceof Error
+          ? { message: failureError.message, stack: failureError.stack }
+          : { message: String(failureError) }
+      })
+    );
+  }
+}
+
+async function runIdempotentReportExport(input: {
+  actor: EnterpriseActor;
+  buildResponseBody: () => Promise<Record<string, unknown>>;
+  request: Request;
+  requestBody: unknown;
+  response: Response;
+  responseStatus: number;
+}): Promise<void> {
+  const idempotencyKey = idempotencyKeyFromRequest(input.request);
+  const requestHash = enterpriseIdempotencyRequestHash({
+    body: input.requestBody,
+    operationKey: reportExportOperationKey,
+    requestMethod: "POST",
+    requestPath: reportExportRoutePath
+  });
+
+  if (!shouldUsePostgresEnterpriseState()) {
+    input.response.status(input.responseStatus).json(await input.buildResponseBody());
+    return;
+  }
+
+  let idempotencyRecordId: string | undefined;
+  let idempotencyTenantExternalKey: string | undefined;
+
+  try {
+    idempotencyTenantExternalKey = input.actor.tenantId;
+    const claim = await claimEnterpriseIdempotencyKey({
+      actorExternalKey: input.actor.id,
+      idempotencyKey,
+      operationKey: reportExportOperationKey,
+      requestHash,
+      requestMethod: "POST",
+      requestPath: reportExportRoutePath,
+      tenantExternalKey: input.actor.tenantId
+    });
+
+    if (claim.status === "replayed") {
+      input.response.setHeader("x-digentra-idempotency-replayed", "true");
+      input.response.status(claim.responseStatus).json(claim.responseBody);
+      return;
+    }
+
+    idempotencyRecordId = claim.recordId;
+    const responseBody = await input.buildResponseBody();
+
+    await completeEnterpriseIdempotencyKey({
+      recordId: idempotencyRecordId,
+      responseBody,
+      responseStatus: input.responseStatus,
+      tenantExternalKey: input.actor.tenantId
+    });
+    input.response.status(input.responseStatus).json(responseBody);
+  } catch (error) {
+    await markIdempotencyFailure({
+      error,
+      recordId: idempotencyRecordId,
+      tenantExternalKey: idempotencyTenantExternalKey
+    });
+    throw error;
+  }
+}
 
 export function registerEnterpriseOverviewRoutes(app: Express) {
   app.get("/api/enterprise/snapshot", async (request: Request, response: Response) => {
@@ -569,16 +676,23 @@ export function registerEnterpriseOverviewRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "reports.export");
-  
-      response.status(201).json({
-        success: true,
-        snapshot: sanitizeEnterpriseSnapshotSecrets(
-          await createEnterpriseReportExport(
-            parsed.data as CreateEnterpriseReportExportInput,
-            actor,
-            snapshot
+
+      await runIdempotentReportExport({
+        actor,
+        buildResponseBody: async () => ({
+          success: true,
+          snapshot: sanitizeEnterpriseSnapshotSecrets(
+            await createEnterpriseReportExport(
+              parsed.data as CreateEnterpriseReportExportInput,
+              actor,
+              snapshot
+            )
           )
-        )
+        }),
+        request,
+        requestBody: parsed.data,
+        response,
+        responseStatus: 201
       });
     } catch (error) {
       sendRouteError(response, error);

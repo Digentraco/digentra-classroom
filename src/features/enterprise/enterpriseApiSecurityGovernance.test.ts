@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   acknowledgeEnterprisePolicyViolation,
+  runEnterpriseDataRetention,
   updateEnterprisePolicyViolationStatus
 } from "./enterpriseApiSecurityGovernance";
 import { resetLocalEnterpriseState } from "./enterpriseApiLocalState";
@@ -10,7 +11,8 @@ const mocks = vi.hoisted(() => ({
   enterpriseFetch: vi.fn(),
   enterpriseHeaders: vi.fn(() => ({
     "x-digentra-test": "enterprise"
-  }))
+  })),
+  enterpriseIdempotencyKey: vi.fn((scope: string) => `${scope}:unit`)
 }));
 
 vi.mock("@/config/appConfig", () => ({
@@ -20,7 +22,8 @@ vi.mock("@/config/appConfig", () => ({
 
 vi.mock("./enterpriseApiRuntime", () => ({
   enterpriseFetch: mocks.enterpriseFetch,
-  enterpriseHeaders: mocks.enterpriseHeaders
+  enterpriseHeaders: mocks.enterpriseHeaders,
+  enterpriseIdempotencyKey: mocks.enterpriseIdempotencyKey
 }));
 
 describe("enterprise security governance API mutations", () => {
@@ -165,5 +168,32 @@ describe("enterprise security governance API mutations", () => {
       resolutionNote: "Evidence reviewed.",
       status: "resolved"
     });
+  });
+
+  it("sends Idempotency-Key for data retention runs", async () => {
+    mocks.enterpriseFetch.mockResolvedValueOnce(
+      Response.json({
+        snapshot: enterpriseSnapshot,
+        success: true
+      })
+    );
+
+    await runEnterpriseDataRetention({
+      mode: "dry_run"
+    });
+
+    expect(mocks.enterpriseFetch).toHaveBeenCalledWith(
+      "https://api.digentra.example/api/enterprise/data-governance/retention-runs",
+      expect.objectContaining({
+        body: JSON.stringify({
+          mode: "dry_run"
+        }),
+        headers: {
+          "Idempotency-Key": "data-retention:unit",
+          "x-digentra-test": "enterprise"
+        },
+        method: "POST"
+      })
+    );
   });
 });

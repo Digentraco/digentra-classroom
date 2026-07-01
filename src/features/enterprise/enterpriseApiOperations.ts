@@ -15,7 +15,8 @@ import { runLocalEnterpriseIncidentCreation } from "./enterpriseLocalIncidentCre
 import { runLocalDataExportCreation } from "./enterpriseLocalDataExportCreation";
 import {
   enterpriseFetch,
-  enterpriseHeaders
+  enterpriseHeaders,
+  enterpriseIdempotencyKey
 } from "./enterpriseApiRuntime";
 import {
   commitLocalEnterpriseState,
@@ -239,7 +240,10 @@ export async function createEnterpriseReportExport(
 
   const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/reports/exports`, {
     method: "POST",
-    headers: enterpriseHeaders(true),
+    headers: {
+      ...enterpriseHeaders(true),
+      "Idempotency-Key": enterpriseIdempotencyKey("report-export")
+    },
     body: JSON.stringify(input)
   });
 
@@ -263,7 +267,10 @@ export async function createEnterpriseDataExport(
 
   const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/data-governance/exports`, {
     method: "POST",
-    headers: enterpriseHeaders(true),
+    headers: {
+      ...enterpriseHeaders(true),
+      "Idempotency-Key": enterpriseIdempotencyKey("data-export")
+    },
     body: JSON.stringify(input)
   });
 
