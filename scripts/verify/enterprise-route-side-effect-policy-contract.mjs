@@ -83,11 +83,15 @@ function routeTokensForImplementedMechanism(mechanism) {
   }
 
   if (mechanism === "postgres_data_governance_idempotency_helper") {
-    return ["runIdempotentDataGovernanceMutation"];
+    return ["runIdempotentEnterpriseMutation"];
   }
 
   if (mechanism === "postgres_report_export_idempotency_helper") {
-    return ["runIdempotentReportExport"];
+    return ["runIdempotentEnterpriseMutation"];
+  }
+
+  if (mechanism === "postgres_roster_sync_idempotency_helper") {
+    return ["runIdempotentEnterpriseMutation"];
   }
 
   if (mechanism === "signed_provider_replay_ledger") {
@@ -297,15 +301,15 @@ async function main() {
     {
       mechanism: "postgres_data_governance_idempotency_helper",
       name: "data-governance-idempotency-helper-source-evidence",
-      path: "server/api/enterpriseDataGovernanceRoutes.ts",
+      path: "server/api/enterpriseRouteIdempotency.ts",
       title: "Data governance export and retention helper performs PostgreSQL idempotency claim, replay, completion, and failure marking",
       tokens: [
-        "async function runIdempotentDataGovernanceMutation",
+        "async function runIdempotentEnterpriseMutation",
         "idempotencyKeyFromRequest",
         "enterpriseIdempotencyRequestHash",
         "claimEnterpriseIdempotencyKey",
         "completeEnterpriseIdempotencyKey",
-        "markIdempotencyFailure",
+        "markEnterpriseRouteIdempotencyFailure",
         "shouldUsePostgresEnterpriseState",
         "x-digentra-idempotency-replayed"
       ]
@@ -313,15 +317,31 @@ async function main() {
     {
       mechanism: "postgres_report_export_idempotency_helper",
       name: "report-export-idempotency-helper-source-evidence",
-      path: "server/api/enterpriseOverviewRoutes.ts",
+      path: "server/api/enterpriseRouteIdempotency.ts",
       title: "Report export helper performs PostgreSQL idempotency claim, replay, completion, and failure marking",
       tokens: [
-        "async function runIdempotentReportExport",
+        "async function runIdempotentEnterpriseMutation",
         "idempotencyKeyFromRequest",
         "enterpriseIdempotencyRequestHash",
         "claimEnterpriseIdempotencyKey",
         "completeEnterpriseIdempotencyKey",
-        "markIdempotencyFailure",
+        "markEnterpriseRouteIdempotencyFailure",
+        "shouldUsePostgresEnterpriseState",
+        "x-digentra-idempotency-replayed"
+      ]
+    },
+    {
+      mechanism: "postgres_roster_sync_idempotency_helper",
+      name: "roster-sync-idempotency-helper-source-evidence",
+      path: "server/api/enterpriseRouteIdempotency.ts",
+      title: "Roster sync helper performs PostgreSQL idempotency claim, replay, completion, and failure marking",
+      tokens: [
+        "async function runIdempotentEnterpriseMutation",
+        "idempotencyKeyFromRequest",
+        "enterpriseIdempotencyRequestHash",
+        "claimEnterpriseIdempotencyKey",
+        "completeEnterpriseIdempotencyKey",
+        "markEnterpriseRouteIdempotencyFailure",
         "shouldUsePostgresEnterpriseState",
         "x-digentra-idempotency-replayed"
       ]

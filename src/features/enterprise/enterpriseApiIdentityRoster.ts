@@ -5,7 +5,8 @@ import {
 } from "./enterpriseApiLocalState";
 import {
   enterpriseFetch,
-  enterpriseHeaders
+  enterpriseHeaders,
+  enterpriseIdempotencyKey
 } from "./enterpriseApiRuntime";
 import {
   parseEnterpriseJsonPayload,
@@ -224,7 +225,10 @@ export async function upsertEnterpriseRosterSyncJob(
 
   const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/roster/sync-jobs`, {
     method: "POST",
-    headers: enterpriseHeaders(true),
+    headers: {
+      ...enterpriseHeaders(true),
+      "Idempotency-Key": enterpriseIdempotencyKey("roster-sync-job")
+    },
     body: JSON.stringify(input)
   });
 
@@ -252,7 +256,10 @@ export async function runEnterpriseRosterSyncJob(
 
   const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/roster/sync-jobs/${input.jobId}/run`, {
     method: "POST",
-    headers: enterpriseHeaders(true)
+    headers: {
+      ...enterpriseHeaders(true),
+      "Idempotency-Key": enterpriseIdempotencyKey("roster-sync-job-run")
+    }
   });
   const payload = await parseEnterpriseJsonPayload(response);
 

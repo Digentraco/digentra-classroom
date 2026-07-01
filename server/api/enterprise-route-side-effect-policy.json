@@ -94,6 +94,22 @@
       "operations": ["postApiEnterpriseReportsExports"]
     },
     {
+      "id": "roster-sync-idempotency-implemented",
+      "idempotency": {
+        "status": "implemented",
+        "mechanism": "postgres_roster_sync_idempotency_helper"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "synchronous_roster_sync_policy_and_audit_ledger"
+      },
+      "rationale": "Roster sync job upserts and manual runs require Idempotency-Key, bind the validated body or route job id into a PostgreSQL idempotency request hash, replay completed responses before duplicate roster sync artifacts, and complete or fail the record around the synchronous roster audit ledger.",
+      "operations": [
+        "postApiEnterpriseRosterSyncJobs",
+        "postApiEnterpriseRosterSyncJobsByIdRun"
+      ]
+    },
+    {
       "id": "domain-idempotency-supported",
       "idempotency": {
         "status": "supported",
@@ -151,8 +167,6 @@
         "postApiEnterpriseAssignmentsByIdLmsSync",
         "postApiEnterpriseInvitations",
         "postApiEnterpriseLmsSyncRunsByIdRetry",
-        "postApiEnterpriseRosterSyncJobs",
-        "postApiEnterpriseRosterSyncJobsByIdRun",
         "postApiEnterpriseSecurityIdpDirectorySync",
         "postApiEnterpriseSecurityIdpDirectorySyncEventsByEventIdRetry",
         "postApiEnterpriseSecurityIdpDirectorySyncJobs",

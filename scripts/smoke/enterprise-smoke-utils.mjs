@@ -271,8 +271,12 @@ export async function request(baseUrl, pathName, options = {}) {
     "/api/generate-resource",
     "/api/enterprise/data-governance/exports",
     "/api/enterprise/data-governance/retention-runs",
-    "/api/enterprise/reports/exports"
+    "/api/enterprise/reports/exports",
+    "/api/enterprise/roster/sync-jobs"
   ]);
+  const idempotentPostPathPatterns = [
+    /^\/api\/enterprise\/roster\/sync-jobs\/[^/]+\/run$/
+  ];
   const headers = {
     "content-type": "application/json",
     "x-digentra-user-id": "user_001",
@@ -284,7 +288,8 @@ export async function request(baseUrl, pathName, options = {}) {
 
   if (
     method.toUpperCase() === "POST" &&
-    idempotentPostPaths.has(pathName) &&
+    (idempotentPostPaths.has(pathName) ||
+      idempotentPostPathPatterns.some((pattern) => pattern.test(pathName))) &&
     !headerNames.has("idempotency-key")
   ) {
     headers["Idempotency-Key"] = `${options.requestPrefix ?? "enterprise-smoke"}:mutation:${Date.now()}`;

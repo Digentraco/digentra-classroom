@@ -32,6 +32,29 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Added shared Express route idempotency helper coverage for roster
+  sync job upserts and manual runs. The new `runIdempotentEnterpriseMutation`
+  helper centralizes `Idempotency-Key` extraction, canonical request-hash
+  binding, PostgreSQL idempotency claim/replay/completion/failure marking, and
+  local file-backend behavior so future side-effect routes do not copy per-file
+  helper logic. `POST /api/enterprise/roster/sync-jobs` and
+  `POST /api/enterprise/roster/sync-jobs/:id/run` now require idempotency keys,
+  replay completed responses before duplicate roster sync artifacts, and fail
+  the idempotency record when the roster sync ledger write fails. Web/mobile
+  roster API helpers and the shared smoke helper now send generated idempotency
+  keys for roster sync job upserts and runs. Focused verification: `npm run
+  test:unit -- server/api/enterpriseRosterRoutes.test.ts
+  server/api/enterpriseDataGovernanceRoutes.test.ts
+  server/api/enterpriseOverviewRoutes.test.ts
+  src/features/enterprise/enterpriseApiIdentityRoster.test.ts
+  src/features/enterprise/enterpriseApiOperations.test.ts
+  src/features/enterprise/enterpriseApiSecurityGovernance.test.ts
+  src/features/enterprise/enterpriseApiAiJobs.test.ts` passed 39/39, and
+  `npm run verify:enterprise-route-side-effect-policy` passed with 97 mutating
+  routes, 13 policy groups, and 8 `required_before_production` routes
+  remaining. Strict mode remains a deliberate launch blocker until those 8
+  routes are hardened.
+
 - 2026-07-01: Commit `8ba8135` added PostgreSQL API idempotency coverage for
   data governance exports, data retention runs, and report exports. The Express
   regression routes `POST /api/enterprise/data-governance/exports`,

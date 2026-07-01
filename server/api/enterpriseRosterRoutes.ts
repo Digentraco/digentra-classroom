@@ -1,4 +1,5 @@
 import { Express, Request, Response } from "express";
+import { runIdempotentEnterpriseMutation } from "./enterpriseRouteIdempotency";
 import { routeBodyObject, routeParam, sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
 import {
   createClassroomSchema,
@@ -34,6 +35,11 @@ import {
   UpdateRosterImportIssueInput,
   UpsertRosterSyncJobInput
 } from "../../src/features/enterprise/types";
+
+const rosterSyncJobOperationKey = "enterprise.roster.sync-jobs.upsert";
+const rosterSyncJobRoutePath = "/api/enterprise/roster/sync-jobs";
+const rosterSyncJobRunOperationKey = "enterprise.roster.sync-jobs.run";
+const rosterSyncJobRunRoutePath = "/api/enterprise/roster/sync-jobs/:id/run";
 
 export function registerEnterpriseRosterRoutes(app: Express) {
   app.post("/api/enterprise/teacher-seats", async (request: Request, response: Response) => {
@@ -146,11 +152,21 @@ export function registerEnterpriseRosterRoutes(app: Express) {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "roster.manage");
   
-      response.status(parsed.data.id ? 200 : 201).json({
-        success: true,
-        snapshot: sanitizeEnterpriseSnapshotSecrets(
-          await upsertRosterSyncJob(parsed.data as UpsertRosterSyncJobInput, actor, snapshot)
-        )
+      await runIdempotentEnterpriseMutation({
+        actor,
+        buildResponseBody: async () => ({
+          success: true,
+          snapshot: sanitizeEnterpriseSnapshotSecrets(
+            await upsertRosterSyncJob(parsed.data as UpsertRosterSyncJobInput, actor, snapshot)
+          )
+        }),
+        failureLogMessage: "Enterprise roster sync job idempotency failure marker failed",
+        operationKey: rosterSyncJobOperationKey,
+        request,
+        requestBody: parsed.data,
+        requestPath: rosterSyncJobRoutePath,
+        response,
+        responseStatus: parsed.data.id ? 200 : 201
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -177,13 +193,26 @@ export function registerEnterpriseRosterRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "roster.manage");
-      const result = await runRosterSyncJob(parsed.data as RunRosterSyncJobInput, actor, snapshot);
   
-      response.json({
-        success: true,
-        snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
-        syncRun: result.syncRun,
-        importRun: result.importRun
+      await runIdempotentEnterpriseMutation({
+        actor,
+        buildResponseBody: async () => {
+          const result = await runRosterSyncJob(parsed.data as RunRosterSyncJobInput, actor, snapshot);
+
+          return {
+            success: true,
+            snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
+            syncRun: result.syncRun,
+            importRun: result.importRun
+          };
+        },
+        failureLogMessage: "Enterprise roster sync job idempotency failure marker failed",
+        operationKey: rosterSyncJobRunOperationKey,
+        request,
+        requestBody: parsed.data,
+        requestPath: rosterSyncJobRunRoutePath,
+        response,
+        responseStatus: 200
       });
     } catch (error) {
       sendRouteError(response, error);
