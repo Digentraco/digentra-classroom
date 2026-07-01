@@ -7,6 +7,19 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Live response redaction evidence operator template
+  - Added `response:redaction-evidence:template` to generate
+    `work/enterprise-live-response-redaction-evidence.template.json` for
+    protected response-redaction sign-off preparation.
+  - The template covers all required high-risk endpoint families and stores
+    only digest placeholders, redaction assertions, reviewer metadata, and safe
+    replacement text without raw response bodies, raw headers, cookies,
+    authorization values, session tokens, provider keys, database URLs, or user
+    emails.
+  - The analyzer rejects `templateOnly: true`, so this is an operator checklist
+    and cannot satisfy production response-redaction sign-off without reviewed
+    live runtime samples.
+
 - 2026-07-01 SSO live evidence operator template
   - Added `sso:live-evidence:template` to generate
     `work/enterprise-sso-live-evidence.template.json` for protected production

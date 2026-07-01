@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   analyzeEnterpriseLiveResponseRedactionEvidence,
   analyzeEnterpriseLiveResponseRedactionStaticContract,
+  buildEnterpriseLiveResponseRedactionEvidenceTemplate,
   verifyEnterpriseLiveResponseRedactionEvidence
 } from "../../scripts/verify/enterprise-live-response-redaction-contract.mjs";
 
@@ -182,12 +183,52 @@ describe("enterprise live response redaction evidence contract", () => {
     );
   });
 
+  it("builds a secret-free operator template that cannot satisfy live response evidence", () => {
+    const template = buildEnterpriseLiveResponseRedactionEvidenceTemplate({
+      capturedAt: "2026-07-01T12:00:00.000Z"
+    });
+    const analysis = analyzeEnterpriseLiveResponseRedactionEvidence(template, {
+      now: "2026-07-01T12:00:00.000Z"
+    });
+    const serialized = JSON.stringify(template);
+
+    expect(template).toMatchObject({
+      schema: "digentra-live-response-redaction-evidence-v1",
+      templateOnly: true
+    });
+    expect(template.endpoints).toHaveLength(10);
+    expect(serialized).not.toContain("responseBody");
+    expect(serialized).not.toContain("responseHeaders");
+    expect(serialized).not.toContain("postgres://");
+    expect(analysis.ok).toBe(false);
+    expect(analysis.results).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          details: expect.objectContaining({
+            issue: "live-response-redaction-template-cannot-satisfy-release-gate"
+          }),
+          name: "evidence-not-template",
+          status: "failed"
+        })
+      ])
+    );
+    expect(
+      analysis.results.find((result) => result.name === "evidence-secret-free")
+    ).toMatchObject({
+      status: "passed"
+    });
+  });
+
   it("keeps the static live response redaction production contract wired", async () => {
     const analysis = await analyzeEnterpriseLiveResponseRedactionStaticContract();
 
     expect(analysis.ok).toBe(true);
     expect(analysis.results).toEqual(
       expect.arrayContaining([
+        expect.objectContaining({
+          name: "package-script-response:redaction-evidence:template",
+          status: "passed"
+        }),
         expect.objectContaining({
           name: "package-script-verify:enterprise-live-response-redaction",
           status: "passed"

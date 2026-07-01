@@ -665,6 +665,9 @@ Production deployments must satisfy `.env.production.example`:
   cover route diagnostics, API errors, validation errors, SSO, identity access,
   governance, data governance, learning, AI provider credentials, and shared
   web/mobile client exceptions with digest-only samples; raw response bodies or headers are never written.
+  `npm run response:redaction-evidence:template` can generate a secret-free
+  operator checklist for the manifest, but `templateOnly: true` is rejected and
+  cannot replace reviewed live runtime response/header digest evidence.
 - Before production web/mobile runtime sign-off, set
   `REQUIRE_ENTERPRISE_RUNTIME_E2E_EVIDENCE=true` and point
   `ENTERPRISE_RUNTIME_E2E_EVIDENCE_PATH` at a reviewed

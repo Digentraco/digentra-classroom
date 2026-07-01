@@ -16304,3 +16304,16 @@ context compaction.
   cannot substitute for `verify:enterprise-sso-live-evidence:env` validating a
   short-lived live IdP JWT against the production issuer/audience/JWKS or PEM
   authority.
+
+- 2026-07-01: Added a non-authoritative live response redaction evidence
+  operator template. `response:redaction-evidence:template` writes
+  `work/enterprise-live-response-redaction-evidence.template.json` with all
+  high-risk response families, required redaction assertions, digest
+  placeholders, reviewer metadata, and safe replacement text. The helper
+  forbids raw response bodies, raw headers, cookies, authorization values,
+  session tokens, provider keys, database URLs, and user emails in the
+  template artifact. `analyzeEnterpriseLiveResponseRedactionEvidence` rejects
+  `templateOnly: true` with
+  `live-response-redaction-template-cannot-satisfy-release-gate`, so this
+  checklist cannot substitute for `verify:enterprise-live-response-redaction:env`
+  validating reviewed live runtime response/header digest evidence.

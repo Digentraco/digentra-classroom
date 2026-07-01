@@ -68,6 +68,7 @@ const docRequiredTokens = [
   "npm run db:credential-isolation-live-evidence:template",
   "npm run verify:enterprise-database-credential-isolation-live-evidence",
   "npm run verify:enterprise-database-credential-isolation-live-evidence:env",
+  "npm run response:redaction-evidence:template",
   "npm run verify:enterprise-live-response-redaction",
   "npm run verify:enterprise-live-response-redaction:env",
   "npm run verify:enterprise-observability-evidence",
@@ -403,6 +404,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-database-credential-isolation-live-evidence:env",
     "node scripts/verify/enterprise-database-credential-isolation-evidence-contract.mjs --current-env"
+  ],
+  [
+    "response:redaction-evidence:template",
+    "node scripts/deploy/write-enterprise-live-response-redaction-evidence-template.mjs"
   ],
   [
     "verify:enterprise-live-response-redaction",

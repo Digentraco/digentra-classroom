@@ -70,6 +70,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `current` | Live response redaction evidence template | Added a non-authoritative response-redaction evidence operator template so production sign-off can prepare all high-risk response-family digest slots without copying raw response bodies, raw headers, cookies, authorization values, session tokens, provider keys, database URLs, or user emails into repo artifacts. The analyzer rejects `templateOnly: true`, so the template cannot satisfy response-redaction sign-off without reviewed live runtime samples. |
 | `9377527` | SSO live evidence template | Added a non-authoritative SSO live evidence operator template so production cutover inputs can be prepared without copying raw JWTs, public/private key bodies, database URLs, provider API keys, bearer tokens, environment assignments, or user emails into repo artifacts. The live evidence analyzer rejects `templateOnly: true`, so the template cannot satisfy SSO cutover without a verified short-lived live IdP JWT. |
 | `bc77d37` | PostgreSQL credential isolation evidence template | Added a non-authoritative PostgreSQL database credential isolation evidence template so operators can prepare runtime/migration/backup/restore/restore-admin/role-drill proof without hand-authoring raw database URLs, credential values, tokens, connection strings, environment assignments, or emails. The analyzer rejects `templateOnly: true`, so the template cannot satisfy database credential cutover until replaced by aggregate live PostgreSQL role/grant/policy evidence. |
 | `9529517` | PostgreSQL session authority evidence template | Added a non-authoritative PostgreSQL session authority live evidence template so operators can prepare the production auth cutover manifest without hand-authoring raw session tokens, token hashes, session ids, user emails, cookies, authorization headers, JWTs, or database connection strings. The analyzer rejects `templateOnly: true`, so the template cannot satisfy runtime-auth cutover until replaced by aggregate live PostgreSQL evidence. |
@@ -1154,6 +1155,11 @@ These commands are the current enterprise release gates:
   database credential cutover. PostgreSQL database credential isolation live evidence must prove runtime, migration, backup, restore, and role-drill
   credentials are distinct, backup has SELECT-only grants plus full-export RLS
   policy coverage, and no raw database URLs or secrets enter the evidence file.
+- `npm run response:redaction-evidence:template` to write a secret-free
+  non-authoritative `work/enterprise-live-response-redaction-evidence.template.json`
+  operator checklist. The live response redaction analyzer rejects
+  `templateOnly: true`, so this template cannot satisfy production
+  response-redaction sign-off.
 - `npm run verify:enterprise-live-response-redaction`
 - `npm run verify:enterprise-live-response-redaction:env` against the actual
   production response review evidence before response-redaction sign-off

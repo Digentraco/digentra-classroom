@@ -6,8 +6,11 @@ import { fileURLToPath } from "node:url";
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-live-response-redaction-report.json");
 const defaultEvidencePath = path.join(rootDir, "work", "enterprise-live-response-redaction-evidence.json");
+export const defaultEnterpriseLiveResponseRedactionEvidenceTemplatePath =
+  "work/enterprise-live-response-redaction-evidence.template.json";
 const checkCurrentEnv = process.argv.includes("--current-env");
-const evidenceSchema = "digentra-live-response-redaction-evidence-v1";
+export const enterpriseLiveResponseRedactionEvidenceSchema =
+  "digentra-live-response-redaction-evidence-v1";
 const maxFutureSkewMinutes = 5;
 const defaultMaxEvidenceAgeHours = 48;
 
@@ -33,6 +36,10 @@ const requiredEndpointAssertions = [
 
 const expectedPackageScripts = new Map([
   [
+    "response:redaction-evidence:template",
+    "node scripts/deploy/write-enterprise-live-response-redaction-evidence-template.mjs"
+  ],
+  [
     "verify:enterprise-live-response-redaction",
     "node scripts/verify/enterprise-live-response-redaction-contract.mjs"
   ],
@@ -43,6 +50,15 @@ const expectedPackageScripts = new Map([
 ]);
 
 const requiredStaticTokens = [
+  {
+    path: "scripts/deploy/write-enterprise-live-response-redaction-evidence-template.mjs",
+    tokens: [
+      "buildEnterpriseLiveResponseRedactionEvidenceTemplate",
+      "defaultEnterpriseLiveResponseRedactionEvidenceTemplatePath",
+      "ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE_TEMPLATE_PATH",
+      "templateOnly: true"
+    ]
+  },
   {
     path: "scripts/verify/enterprise-production-readiness.mjs",
     tokens: [
@@ -71,6 +87,7 @@ const requiredStaticTokens = [
   {
     path: "docs/enterprise-deployment.md",
     tokens: [
+      "npm run response:redaction-evidence:template",
       "npm run verify:enterprise-live-response-redaction:env",
       "digentra-live-response-redaction-evidence-v1",
       "raw response bodies or headers are never written"
@@ -80,6 +97,7 @@ const requiredStaticTokens = [
     path: "docs/enterprise-security-baseline.md",
     tokens: [
       "Backend live response redaction evidence",
+      "npm run response:redaction-evidence:template",
       "npm run verify:enterprise-live-response-redaction",
       "npm run verify:enterprise-live-response-redaction:env"
     ]
@@ -259,6 +277,42 @@ function endpointAssertions(endpoint) {
     : [];
 }
 
+export function buildEnterpriseLiveResponseRedactionEvidenceTemplate(options = {}) {
+  const capturedAt = options.capturedAt ?? new Date().toISOString();
+  const placeholderDigest = `sha256:${"0".repeat(64)}`;
+
+  return {
+    baseUrl: "https://api.classroom.digentra.co",
+    capturedAt,
+    endpoints: requiredEndpointCategories.map((category, index) => ({
+      assertions: [...requiredEndpointAssertions],
+      category,
+      containsRawSecretCanaries: false,
+      headerSha256: placeholderDigest,
+      method: index % 2 === 0 ? "GET" : "POST",
+      name: `${category}-redaction-sample`,
+      path: `/api/enterprise/${category.replaceAll("_", "-")}`,
+      rawResponseStored: false,
+      responseSha256: placeholderDigest,
+      status: index % 3 === 0 ? 403 : 200
+    })),
+    environment: "cloudflare-production",
+    preventSelfReview: true,
+    reviewTicket: "CHG-000",
+    reviewedAt: capturedAt,
+    reviewedBy: "REPLACE_WITH_SECURITY_AND_PLATFORM_REVIEWERS",
+    reviewerCount: 2,
+    schema: enterpriseLiveResponseRedactionEvidenceSchema,
+    templateInstructions: [
+      "Use this file only as a checklist for the protected response-redaction sign-off.",
+      "Replace placeholder digests with SHA-256 digests of reviewed sanitized response/header samples.",
+      "Do not include raw response bodies, raw headers, cookies, authorization values, session tokens, provider keys, database URLs, or user emails.",
+      "Run npm run verify:enterprise-live-response-redaction:env against the reviewed evidence artifact before production sign-off."
+    ],
+    templateOnly: true
+  };
+}
+
 export function analyzeEnterpriseLiveResponseRedactionEvidence(
   evidence,
   options = {}
@@ -274,8 +328,21 @@ export function analyzeEnterpriseLiveResponseRedactionEvidence(
     results,
     "evidence-schema",
     "Live response redaction evidence uses the expected schema",
-    evidence?.schema === evidenceSchema,
-    { expected: evidenceSchema }
+    evidence?.schema === enterpriseLiveResponseRedactionEvidenceSchema,
+    { expected: enterpriseLiveResponseRedactionEvidenceSchema }
+  );
+
+  pushResult(
+    results,
+    "evidence-not-template",
+    "Live response redaction evidence is produced from reviewed runtime samples, not an operator template",
+    evidence?.templateOnly !== true,
+    {
+      issue:
+        evidence?.templateOnly === true
+          ? "live-response-redaction-template-cannot-satisfy-release-gate"
+          : undefined
+    }
   );
 
   pushResult(
