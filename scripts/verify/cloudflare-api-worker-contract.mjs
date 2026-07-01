@@ -2593,6 +2593,15 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "readEnterpriseIncidentQueueFromPostgres",
     "readReviewTaskQueueFromPostgres"
   ];
+  const enterpriseOperationalReadTransactionHelperFunctions = [
+    "readServiceHealthSummaryFromPostgres",
+    "readContinuitySummaryFromPostgres",
+    "readSupportSlaSummaryFromPostgres",
+    "readAccessibilitySummaryFromPostgres",
+    "readLegalPrivacySummaryFromPostgres",
+    "readAuditLogFromPostgres",
+    "readAuditLogIntegrityFromPostgres"
+  ];
   const enterpriseCurriculumWriteRateLimitedFunctions = [
     "createCurriculumStandardInPostgres",
     "updateCurriculumStandardInPostgres"
@@ -2717,6 +2726,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "function requiredWorkerSessionProof(request: Request): string",
     "async function authorizeWorkerSessionForRoute(input:",
     "async function authorizeWorkerSessionForAnyRoute(input:",
+    "async function withWorkerPostgresTransaction<T>(input:",
     "readAiOperationsEvidenceFromPostgres",
     "submitAiGenerationJobToPostgres",
     "claimAiOutboxEventsInPostgres",
@@ -2916,6 +2926,24 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       !functionSource.includes("authorizeWorkerSessionForAnyRoute({")
     );
   });
+  const missingTransactionHelperFunctions = enterpriseOperationalReadTransactionHelperFunctions.filter(
+    (functionName) => {
+      const functionSource = topLevelFunctionSource(apiWorkerSource, functionName);
+
+      return !functionSource.includes("withWorkerPostgresTransaction({");
+    }
+  );
+  const unsafeTransactionLifecycleFunctions = enterpriseOperationalReadTransactionHelperFunctions.filter(
+    (functionName) => {
+      const functionSource = topLevelFunctionSource(apiWorkerSource, functionName);
+
+      return (
+        functionSource.includes('client.query("BEGIN")') ||
+        functionSource.includes('client.query("ROLLBACK")') ||
+        functionSource.includes("client.end()")
+      );
+    }
+  );
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
   );
@@ -2925,13 +2953,17 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
 
   if (
     missingRateLimitedFunctions.length ||
+    missingTransactionHelperFunctions.length ||
+    unsafeTransactionLifecycleFunctions.length ||
     missingWorkerFragments.length ||
     missingTestFragments.length
   ) {
     return failed("cloudflare-api-worker-rate-limit-route-boundary", {
       missingRateLimitedFunctions,
+      missingTransactionHelperFunctions,
       missingTestFragments,
-      missingWorkerFragments
+      missingWorkerFragments,
+      unsafeTransactionLifecycleFunctions
     });
   }
 
@@ -2986,6 +3018,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
       "Enterprise tenant plan, organization unit, branding, workspace, export, and launch operations settings write helpers",
       "Enterprise AI safety and IdP directory readiness hardening write helpers"
     ],
+    transactionHelperFunctions: enterpriseOperationalReadTransactionHelperFunctions,
     tests: path.relative(rootDir, apiWorkerTestPath)
   });
 }

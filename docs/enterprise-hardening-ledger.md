@@ -16724,3 +16724,22 @@ context compaction.
   touched by this slice. Order 6 remains open for equivalent revoked/spoofed
   coverage across the remaining Worker route classes plus live
   Clerk/PostgreSQL session authority evidence.
+
+- 2026-07-02: Refactored the first local-safe Worker operational-read
+  transaction wrapper group for Order 5 monolith reduction. `cloudflare/api-worker.ts`
+  now centralizes service-health, continuity, support-SLA, accessibility,
+  legal/privacy, audit-log, and audit-log-integrity PostgreSQL transaction
+  lifecycle through `withWorkerPostgresTransaction` instead of seven copied
+  `connect -> BEGIN -> COMMIT/ROLLBACK -> end` blocks. Route-level session
+  proof extraction, PostgreSQL `app.tenant_id` RLS context, permission
+  authorization, and protected SQL ordering stay in the route functions. The
+  Cloudflare API Worker contract now requires these seven functions to use the
+  helper and rejects reintroduced local transaction lifecycle copies in their
+  bodies. Verification before ledger logging: focused Worker route tests passed
+  5/5, `npm run verify:cloudflare-api-worker` passed 9/9 with Worker behavior
+  tests 942/942, `npm run typecheck`, `npm run lint`,
+  `npm run verify:enterprise-route-auth`, `git diff --check`, and
+  `npm run verify:enterprise-continuity-ledger` passed. No Cloudflare remote
+  resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+  touched by this slice. Order 5 remains open for the remaining Worker
+  monolith/module split and live Hyperdrive/session parity evidence.
