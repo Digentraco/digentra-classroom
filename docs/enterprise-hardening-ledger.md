@@ -185,7 +185,7 @@ context compaction.
   completion and production runbooks, `npm run typecheck`, `npm run lint`, and
   `git diff --check`.
 
-- 2026-07-01: Pending commit removed the direct Express type dependency from
+- 2026-07-01: Commit `bec856d` removed the direct Express type dependency from
   `server/api/enterpriseTemplateRoutes.ts`. The route module now accepts a
   narrow framework-neutral registrar and `EnterpriseRouteResponder` instead of
   importing Express route types directly, while preserving the same Zod
