@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Added shared route idempotency coverage for invitation creation
+  and IdP directory sync operations. `POST /api/enterprise/invitations`, `POST
+  /api/enterprise/security/idp-directory-sync`, `POST
+  /api/enterprise/security/idp-directory-sync/jobs`, `POST
+  /api/enterprise/security/idp-directory-sync/jobs/:jobId/run`, and `POST
+  /api/enterprise/security/idp-directory-sync/events/:eventId/retry` now
+  require `Idempotency-Key`, bind validated request bodies plus route `jobId` or
+  `eventId` into canonical request hashes, replay completed PostgreSQL
+  idempotency records before duplicate invitation or IdP directory sync
+  artifacts, and complete or fail records around the synchronous identity/IdP
+  audit ledger. Web/mobile auth and identity roster API helpers plus the shared
+  smoke helper now send generated idempotency keys for these routes. Focused
+  verification: `npm run test:unit --
+  server/api/enterpriseIdentityAccessRoutes.test.ts
+  src/features/enterprise/enterpriseApiIdentityRoster.test.ts
+  src/features/enterprise/enterpriseApiAuth.test.ts` passed 23/23,
+  `npm run verify:enterprise-route-side-effect-policy` and
+  `ENTERPRISE_ROUTE_SIDE_EFFECT_POLICY_STRICT=true npm run
+  verify:enterprise-route-side-effect-policy` both passed with 97 mutating
+  routes, 14 policy groups, and 0 `required_before_production` routes
+  remaining. `npm run smoke:enterprise-route-validation-matrix`,
+  `npm run smoke:enterprise-route-matrix`, `npm run typecheck`, `npm run lint`,
+  and `git diff --check` also passed before ledger logging.
+
 - 2026-07-01: Commit `722b4b6` added shared route idempotency coverage for
   assignment delivery, assignment LMS sync, and LMS sync retry routes. `POST
   /api/enterprise/assignments/:id/delivery`, `POST

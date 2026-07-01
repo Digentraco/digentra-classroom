@@ -7,6 +7,25 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 invitation/IdP directory route idempotency hardening
+  - Brought `POST /api/enterprise/invitations`,
+    `POST /api/enterprise/security/idp-directory-sync`,
+    `POST /api/enterprise/security/idp-directory-sync/jobs`,
+    `POST /api/enterprise/security/idp-directory-sync/jobs/:jobId/run`, and
+    `POST /api/enterprise/security/idp-directory-sync/events/:eventId/retry`
+    into the shared PostgreSQL route idempotency helper.
+  - These routes now require `Idempotency-Key`, bind validated request bodies
+    plus route `jobId` or `eventId` into canonical request hashes, replay
+    completed responses before duplicate invitation or IdP directory sync
+    artifacts, and complete or fail idempotency records around the synchronous
+    identity/IdP audit ledger.
+  - Updated the web/mobile auth and identity roster API clients plus the shared
+    smoke helper so invitation creation and IdP directory sync/job/retry calls
+    send generated idempotency keys.
+  - `npm run verify:enterprise-route-side-effect-policy` now reports 0
+    `required_before_production` routes instead of 5, and strict protected
+    mode passes locally.
+
 - 2026-07-01 assignment/LMS route idempotency hardening (`722b4b6`)
   - Brought `POST /api/enterprise/assignments/:id/delivery`,
     `POST /api/enterprise/assignments/:id/lms-sync`, and
@@ -20,9 +39,10 @@ Recent completed slice:
   - Updated the web/mobile learning API client and smoke helper so assignment
     delivery, assignment LMS sync, and LMS retry calls send generated
     idempotency keys.
-  - `npm run verify:enterprise-route-side-effect-policy` now reports 5
-    `required_before_production` routes instead of 8. Strict mode still fails
-    by design until invitations and IdP directory sync routes are hardened.
+  - `npm run verify:enterprise-route-side-effect-policy` reported 5
+    `required_before_production` routes instead of 8 before the follow-up
+    invitation/IdP directory hardening slice closed the remaining local
+    protected-release side-effect blockers.
 
 - 2026-07-01 roster sync route idempotency hardening (`86eb2e6`)
   - Added a shared Express route idempotency helper and moved data/report export
@@ -95,13 +115,12 @@ Recent completed slice:
     ledgers, production-disabled demo bootstrap, signed session bootstrap,
     deterministic state updates, tenant-internal audited mutations, and routes
     that still require idempotency/outbox hardening before production.
-  - Current blocker count is 5 `required_before_production` routes after the
-    AI media/outbox, generate-resource, data/report export, roster sync, and
-    assignment/LMS idempotency slices. Normal
-    local readiness records the count; protected release sets
-    `ENTERPRISE_ROUTE_SIDE_EFFECT_POLICY_STRICT=true` so those blockers fail the
-    release gate until each route receives real idempotency/outbox or
-    replay-ledger hardening.
+  - Current blocker count is 0 `required_before_production` routes after the
+    AI media/outbox, generate-resource, data/report export, roster sync,
+    assignment/LMS, and invitation/IdP directory idempotency slices. Protected
+    release still sets `ENTERPRISE_ROUTE_SIDE_EFFECT_POLICY_STRICT=true`, and
+    that strict local gate now passes because every classified external
+    side-effect route has an implemented idempotency/replay posture.
 
 - 2026-07-01 mutating route validation matrix gate
   - Added `npm run smoke:enterprise-route-validation-matrix` for the P1 central
@@ -116,8 +135,9 @@ Recent completed slice:
     revoke, roster sync job run, IdP directory event retry, and enterprise
     session revoke.
   - Remaining P1 central API work moved from unsorted classification to the
-    5-route protected-release blocker list emitted by
-    `npm run verify:enterprise-route-side-effect-policy`.
+    route side-effect policy manifest. The local side-effect blocker list is
+    now empty; remaining API closure is protected runtime E2E/live edge proof
+    that production traffic uses the same fail-closed behavior.
 
 - 2026-07-01 route-matrix and Worker browser runtime gate
   - Added `npm run smoke:enterprise-route-matrix` as a local legacy Express

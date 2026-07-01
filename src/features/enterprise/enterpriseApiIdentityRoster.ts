@@ -67,7 +67,10 @@ export async function runEnterpriseIdentityProviderDirectorySync(
 
   const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/security/idp-directory-sync`, {
     method: "POST",
-    headers: enterpriseHeaders(true),
+    headers: {
+      ...enterpriseHeaders(true),
+      "Idempotency-Key": enterpriseIdempotencyKey("idp-directory-sync")
+    },
     body: JSON.stringify(input)
   });
   const payload = await parseEnterpriseJsonPayload(response);
@@ -96,7 +99,10 @@ export async function upsertEnterpriseIdentityProviderDirectorySyncJob(
 
   const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/security/idp-directory-sync/jobs`, {
     method: "POST",
-    headers: enterpriseHeaders(true),
+    headers: {
+      ...enterpriseHeaders(true),
+      "Idempotency-Key": enterpriseIdempotencyKey("idp-directory-sync-job")
+    },
     body: JSON.stringify(input)
   });
 
@@ -127,7 +133,10 @@ export async function runEnterpriseIdentityProviderDirectorySyncJob(
     `${API_BASE_URL}/api/enterprise/security/idp-directory-sync/jobs/${encodeURIComponent(input.jobId)}/run`,
     {
       method: "POST",
-      headers: enterpriseHeaders(true),
+      headers: {
+        ...enterpriseHeaders(true),
+        "Idempotency-Key": enterpriseIdempotencyKey("idp-directory-sync-job-run")
+      },
       body: JSON.stringify(buildRunIdentityProviderDirectorySyncJobRequestBody(input))
     }
   );
@@ -164,7 +173,10 @@ export async function retryEnterpriseIdentityProviderDirectoryEvent(
     `${API_BASE_URL}/api/enterprise/security/idp-directory-sync/events/${encodeURIComponent(input.eventId)}/retry`,
     {
       method: "POST",
-      headers: enterpriseHeaders(true)
+      headers: {
+        ...enterpriseHeaders(true),
+        "Idempotency-Key": enterpriseIdempotencyKey("idp-directory-event-retry")
+      }
     }
   );
   const payload = await parseEnterpriseJsonPayload(response);

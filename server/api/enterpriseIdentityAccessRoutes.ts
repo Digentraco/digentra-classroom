@@ -1,4 +1,5 @@
 import { Express, Request, Response } from "express";
+import { runIdempotentEnterpriseMutation } from "./enterpriseRouteIdempotency";
 import {
   requiredSignedWebhookSignatureHeader,
   requiredSignedWebhookTimestampHeader,
@@ -77,6 +78,18 @@ import {
   UpdateUserRolesInput,
   UpsertIdentityProviderDirectorySyncJobInput
 } from "../../src/features/enterprise/types";
+
+const invitationCreateOperationKey = "enterprise.invitations.create";
+const invitationCreateRoutePath = "/api/enterprise/invitations";
+const idpDirectorySyncOperationKey = "enterprise.idp-directory.sync";
+const idpDirectorySyncRoutePath = "/api/enterprise/security/idp-directory-sync";
+const idpDirectorySyncJobOperationKey = "enterprise.idp-directory.sync-jobs.upsert";
+const idpDirectorySyncJobRoutePath = "/api/enterprise/security/idp-directory-sync/jobs";
+const idpDirectorySyncJobRunOperationKey = "enterprise.idp-directory.sync-jobs.run";
+const idpDirectorySyncJobRunRoutePath = "/api/enterprise/security/idp-directory-sync/jobs/:jobId/run";
+const idpDirectoryEventRetryOperationKey = "enterprise.idp-directory.events.retry";
+const idpDirectoryEventRetryRoutePath =
+  "/api/enterprise/security/idp-directory-sync/events/:eventId/retry";
 
 export function registerEnterpriseIdentityAccessRoutes(app: Express) {
   app.patch("/api/enterprise/access-control/roles/:role", async (request: Request, response: Response) => {
@@ -270,14 +283,24 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
-  
-      response.status(201).json({
-        success: true,
-        snapshot: sanitizeEnterpriseSnapshotSecrets(await createEnterpriseInvitation(
-          parsed.data as CreateEnterpriseInvitationInput,
-          actor,
-          snapshot
-        ))
+
+      await runIdempotentEnterpriseMutation({
+        actor,
+        buildResponseBody: async () => ({
+          success: true,
+          snapshot: sanitizeEnterpriseSnapshotSecrets(await createEnterpriseInvitation(
+            parsed.data as CreateEnterpriseInvitationInput,
+            actor,
+            snapshot
+          ))
+        }),
+        failureLogMessage: "Enterprise invitation idempotency failure marker failed",
+        operationKey: invitationCreateOperationKey,
+        request,
+        requestBody: parsed.data,
+        requestPath: invitationCreateRoutePath,
+        response,
+        responseStatus: 201
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -457,16 +480,32 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
-      const result = await runIdentityProviderDirectorySync(
-        parsed.data as RunIdentityProviderDirectorySyncInput,
+
+      await runIdempotentEnterpriseMutation({
         actor,
-        snapshot
-      );
-  
-      response.status(parsed.data.mode === "apply" && result.syncRun.status === "completed" ? 201 : 200).json({
-        success: true,
-        snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
-        syncRun: result.syncRun
+        buildResponseBody: async () => {
+          const result = await runIdentityProviderDirectorySync(
+            parsed.data as RunIdentityProviderDirectorySyncInput,
+            actor,
+            snapshot
+          );
+
+          return {
+            success: true,
+            snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
+            syncRun: result.syncRun
+          };
+        },
+        failureLogMessage: "Enterprise IdP directory sync idempotency failure marker failed",
+        operationKey: idpDirectorySyncOperationKey,
+        request,
+        requestBody: parsed.data,
+        requestPath: idpDirectorySyncRoutePath,
+        response,
+        responseStatus: (responseBody) => {
+          const syncRun = responseBody.syncRun as { status?: string } | undefined;
+          return parsed.data.mode === "apply" && syncRun?.status === "completed" ? 201 : 200;
+        }
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -484,14 +523,24 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
-  
-      response.status(201).json({
-        success: true,
-        snapshot: sanitizeEnterpriseSnapshotSecrets(await upsertIdentityProviderDirectorySyncJob(
-          parsed.data as UpsertIdentityProviderDirectorySyncJobInput,
-          actor,
-          snapshot
-        ))
+
+      await runIdempotentEnterpriseMutation({
+        actor,
+        buildResponseBody: async () => ({
+          success: true,
+          snapshot: sanitizeEnterpriseSnapshotSecrets(await upsertIdentityProviderDirectorySyncJob(
+            parsed.data as UpsertIdentityProviderDirectorySyncJobInput,
+            actor,
+            snapshot
+          ))
+        }),
+        failureLogMessage: "Enterprise IdP directory sync job idempotency failure marker failed",
+        operationKey: idpDirectorySyncJobOperationKey,
+        request,
+        requestBody: parsed.data,
+        requestPath: idpDirectorySyncJobRoutePath,
+        response,
+        responseStatus: parsed.data.id ? 200 : 201
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -512,18 +561,34 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
 
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
-      const result = await runIdentityProviderDirectorySyncJob(
-        parsed.data as RunIdentityProviderDirectorySyncJobInput,
+
+      await runIdempotentEnterpriseMutation({
         actor,
-        snapshot
-      );
-  
-      response.status(result.syncRun.status === "completed" ? 201 : 200).json({
-        success: true,
-        snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
-        syncRun: result.syncRun,
-        job: sanitizeIdentityProviderDirectorySyncJob(result.job),
-        event: result.event
+        buildResponseBody: async () => {
+          const result = await runIdentityProviderDirectorySyncJob(
+            parsed.data as RunIdentityProviderDirectorySyncJobInput,
+            actor,
+            snapshot
+          );
+
+          return {
+            success: true,
+            snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
+            syncRun: result.syncRun,
+            job: sanitizeIdentityProviderDirectorySyncJob(result.job),
+            event: result.event
+          };
+        },
+        failureLogMessage: "Enterprise IdP directory sync job idempotency failure marker failed",
+        operationKey: idpDirectorySyncJobRunOperationKey,
+        request,
+        requestBody: parsed.data,
+        requestPath: idpDirectorySyncJobRunRoutePath,
+        response,
+        responseStatus: (responseBody) => {
+          const syncRun = responseBody.syncRun as { status?: string } | undefined;
+          return syncRun?.status === "completed" ? 201 : 200;
+        }
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -550,18 +615,34 @@ export function registerEnterpriseIdentityAccessRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
-      const result = await retryIdentityProviderDirectoryEvent(
-        parsed.data as RetryIdentityProviderDirectoryEventInput,
+
+      await runIdempotentEnterpriseMutation({
         actor,
-        snapshot
-      );
-  
-      response.status(result.event.status === "completed" ? 200 : 202).json({
-        success: true,
-        snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
-        syncRun: result.syncRun,
-        job: result.job ? sanitizeIdentityProviderDirectorySyncJob(result.job) : result.job,
-        event: result.event
+        buildResponseBody: async () => {
+          const result = await retryIdentityProviderDirectoryEvent(
+            parsed.data as RetryIdentityProviderDirectoryEventInput,
+            actor,
+            snapshot
+          );
+
+          return {
+            success: true,
+            snapshot: sanitizeEnterpriseSnapshotSecrets(result.snapshot),
+            syncRun: result.syncRun,
+            job: result.job ? sanitizeIdentityProviderDirectorySyncJob(result.job) : result.job,
+            event: result.event
+          };
+        },
+        failureLogMessage: "Enterprise IdP directory event retry idempotency failure marker failed",
+        operationKey: idpDirectoryEventRetryOperationKey,
+        request,
+        requestBody: parsed.data,
+        requestPath: idpDirectoryEventRetryRoutePath,
+        response,
+        responseStatus: (responseBody) => {
+          const event = responseBody.event as { status?: string } | undefined;
+          return event?.status === "completed" ? 200 : 202;
+        }
       });
     } catch (error) {
       sendRouteError(response, error);

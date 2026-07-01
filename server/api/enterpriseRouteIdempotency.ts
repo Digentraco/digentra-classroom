@@ -53,7 +53,7 @@ export async function runIdempotentEnterpriseMutation(input: {
   requestMethod?: "POST";
   requestPath: string;
   response: Response;
-  responseStatus: number;
+  responseStatus: number | ((responseBody: Record<string, unknown>) => number);
 }): Promise<void> {
   const requestMethod = input.requestMethod ?? "POST";
   const idempotencyKey = idempotencyKeyFromRequest(input.request);
@@ -65,7 +65,13 @@ export async function runIdempotentEnterpriseMutation(input: {
   });
 
   if (!shouldUsePostgresEnterpriseState()) {
-    input.response.status(input.responseStatus).json(await input.buildResponseBody());
+    const responseBody = await input.buildResponseBody();
+    const responseStatus =
+      typeof input.responseStatus === "function"
+        ? input.responseStatus(responseBody)
+        : input.responseStatus;
+
+    input.response.status(responseStatus).json(responseBody);
     return;
   }
 
@@ -92,14 +98,18 @@ export async function runIdempotentEnterpriseMutation(input: {
 
     idempotencyRecordId = claim.recordId;
     const responseBody = await input.buildResponseBody();
+    const responseStatus =
+      typeof input.responseStatus === "function"
+        ? input.responseStatus(responseBody)
+        : input.responseStatus;
 
     await completeEnterpriseIdempotencyKey({
       recordId: idempotencyRecordId,
       responseBody,
-      responseStatus: input.responseStatus,
+      responseStatus,
       tenantExternalKey: input.actor.tenantId
     });
-    input.response.status(input.responseStatus).json(responseBody);
+    input.response.status(responseStatus).json(responseBody);
   } catch (error) {
     await markEnterpriseRouteIdempotencyFailure({
       error,

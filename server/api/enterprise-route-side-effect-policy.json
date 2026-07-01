@@ -127,6 +127,25 @@
       ]
     },
     {
+      "id": "identity-invitation-idp-idempotency-implemented",
+      "idempotency": {
+        "status": "implemented",
+        "mechanism": "postgres_identity_invitation_idp_idempotency_helper"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "synchronous_identity_invitation_idp_audit_ledger"
+      },
+      "rationale": "Enterprise invitation creation, IdP directory direct sync, sync job upsert, sync job run, and event retry routes require Idempotency-Key, bind validated request bodies plus route job/event ids into PostgreSQL idempotency request hashes, replay completed responses before duplicate invitations or directory sync artifacts, and complete or fail records around the synchronous identity/IdP audit ledger.",
+      "operations": [
+        "postApiEnterpriseInvitations",
+        "postApiEnterpriseSecurityIdpDirectorySync",
+        "postApiEnterpriseSecurityIdpDirectorySyncEventsByEventIdRetry",
+        "postApiEnterpriseSecurityIdpDirectorySyncJobs",
+        "postApiEnterpriseSecurityIdpDirectorySyncJobsByJobIdRun"
+      ]
+    },
+    {
       "id": "domain-idempotency-supported",
       "idempotency": {
         "status": "supported",
@@ -166,25 +185,6 @@
       "operations": [
         "postApiEnterpriseAuthAcceptInvitation",
         "postApiEnterpriseAuthSsoSession"
-      ]
-    },
-    {
-      "id": "external-side-effect-hardening-required-before-production",
-      "idempotency": {
-        "status": "required_before_production",
-        "mechanism": "idempotency_key_or_replay_ledger"
-      },
-      "outbox": {
-        "status": "required_before_production",
-        "mechanism": "transactional_outbox_or_provider_replay"
-      },
-      "rationale": "These routes can enqueue, dispatch, generate, export, sync, notify, or mutate external-facing artifacts. Protected production release must implement replay/idempotency and outbox/replay evidence before launch.",
-      "operations": [
-        "postApiEnterpriseInvitations",
-        "postApiEnterpriseSecurityIdpDirectorySync",
-        "postApiEnterpriseSecurityIdpDirectorySyncEventsByEventIdRetry",
-        "postApiEnterpriseSecurityIdpDirectorySyncJobs",
-        "postApiEnterpriseSecurityIdpDirectorySyncJobsByJobIdRun"
       ]
     },
     {

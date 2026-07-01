@@ -2,7 +2,16 @@ import { createSign, generateKeyPairSync } from "crypto";
 import type { Express, Request, Response } from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  claimEnterpriseIdempotencyKey,
+  completeEnterpriseIdempotencyKey,
+  enterpriseIdempotencyRequestHash,
+  failEnterpriseIdempotencyKey
+} from "../enterprise/enterpriseApiIdempotency";
+import {
+  createEnterpriseInvitation,
   getEnterpriseSnapshot,
+  retryIdentityProviderDirectoryEvent,
+  runIdentityProviderDirectorySync,
   runIdentityProviderDirectorySyncJob,
   runIdentityProviderDirectoryWebhook,
   updateRolePermissions,
@@ -10,6 +19,7 @@ import {
   upsertIdentityProviderDirectorySyncJob
 } from "../enterprise/enterpriseRepository";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
+import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
 import { enterpriseSessionTokenCookieName } from "../enterprise/enterpriseSessionCookies";
 import { registerEnterpriseIdentityAccessRoutes } from "./enterpriseIdentityAccessRoutes";
 
@@ -49,6 +59,12 @@ const authMocks = vi.hoisted(() => ({
   getEnterpriseRequestContext: vi.fn()
 }));
 
+const enterpriseIdempotencyMocks = vi.hoisted(() => ({
+  claimEnterpriseIdempotencyKey: vi.fn(),
+  completeEnterpriseIdempotencyKey: vi.fn(),
+  failEnterpriseIdempotencyKey: vi.fn()
+}));
+
 const originalSsoJwtEnv = {
   ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS: process.env.ENTERPRISE_SSO_JWT_ALLOWED_ALGORITHMS,
   ENTERPRISE_SSO_JWT_AUDIENCE: process.env.ENTERPRISE_SSO_JWT_AUDIENCE,
@@ -67,6 +83,24 @@ const ssoJwtPublicKeyPem = ssoJwtKeyPair.publicKey
 
 vi.mock("../enterprise/enterpriseRepository", () => repositoryMocks);
 vi.mock("../enterprise/authorization", () => authMocks);
+vi.mock("../enterprise/enterpriseApiIdempotency", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../enterprise/enterpriseApiIdempotency")>();
+
+  return {
+    ...actual,
+    claimEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.claimEnterpriseIdempotencyKey,
+    completeEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.completeEnterpriseIdempotencyKey,
+    failEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.failEnterpriseIdempotencyKey
+  };
+});
+vi.mock("../enterprise/enterpriseRuntimeBackend", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../enterprise/enterpriseRuntimeBackend")>();
+
+  return {
+    ...actual,
+    shouldUsePostgresEnterpriseState: vi.fn(() => false)
+  };
+});
 
 type RouteHandler = (request: Request, response: Response) => Promise<void>;
 
@@ -249,6 +283,13 @@ describe("enterprise identity access routes", () => {
     vi.clearAllMocks();
     vi.mocked(getEnterpriseSnapshot).mockResolvedValue(snapshot as never);
     vi.mocked(getEnterpriseActorWithPermission).mockReturnValue(actor as never);
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(false);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      recordId: "idem_identity_route",
+      status: "started"
+    } as never);
+    vi.mocked(completeEnterpriseIdempotencyKey).mockResolvedValue(undefined as never);
+    vi.mocked(failEnterpriseIdempotencyKey).mockResolvedValue(undefined as never);
     vi.mocked(authMocks.getEnterpriseRequestContext).mockReturnValue({
       requestId: "req_identity",
       tenantId: "tenant_northview"
@@ -549,7 +590,7 @@ describe("enterprise identity access routes", () => {
       ],
       webhookEnabled: true,
       webhookSecret: "super-secret-value"
-    });
+    }, {}, { "Idempotency-Key": "idp-sync-job:unit" });
     const { response, status } = createMockResponse(request);
 
     await handlers.post("/api/enterprise/security/idp-directory-sync/jobs")(
@@ -731,7 +772,7 @@ describe("enterprise identity access routes", () => {
       ],
       webhookEnabled: true,
       webhookSecret: "super-secret-value"
-    });
+    }, {}, { "Idempotency-Key": "idp-sync-job:redaction" });
     const { json, response, status } = createMockResponse(request);
 
     await handlers.post("/api/enterprise/security/idp-directory-sync/jobs")(
@@ -753,5 +794,145 @@ describe("enterprise identity access routes", () => {
     expect(JSON.stringify(payload)).not.toContain("raw-route-webhook-secret");
     expect(JSON.stringify(payload)).not.toContain("sha256:raw-route-webhook-secret");
     expect(JSON.stringify(payload)).not.toContain("raw-...cret");
+  });
+
+  it("requires an idempotency key before creating invitations", async () => {
+    const handlers = registeredHandlers();
+    const request = createMockRequest({
+      email: "teacher@school.example",
+      roles: ["teacher"]
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/invitations")(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: false,
+      error: "Idempotency-Key header is required for this mutation."
+    });
+    expect(claimEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(createEnterpriseInvitation).not.toHaveBeenCalled();
+  });
+
+  it("claims and completes PostgreSQL idempotency for direct IdP directory sync", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(runIdentityProviderDirectorySync).mockResolvedValue({
+      snapshot,
+      syncRun: {
+        id: "idp_sync_run_unit",
+        status: "completed"
+      }
+    } as never);
+    const handlers = registeredHandlers();
+    const requestBody = {
+      providerName: "Google Workspace",
+      mode: "apply",
+      users: [
+        {
+          email: "teacher@school.example",
+          status: "active"
+        }
+      ]
+    };
+    const request = createMockRequest(requestBody, {}, {
+      "Idempotency-Key": "idp-directory-sync:unit:complete"
+    });
+    const { response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/security/idp-directory-sync")(request, response);
+
+    expect(claimEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorExternalKey: "user_001",
+        idempotencyKey: "idp-directory-sync:unit:complete",
+        operationKey: "enterprise.idp-directory.sync",
+        requestHash: enterpriseIdempotencyRequestHash({
+          body: requestBody,
+          operationKey: "enterprise.idp-directory.sync",
+          requestMethod: "POST",
+          requestPath: "/api/enterprise/security/idp-directory-sync"
+        }),
+        requestMethod: "POST",
+        requestPath: "/api/enterprise/security/idp-directory-sync",
+        tenantExternalKey: "tenant_northview"
+      })
+    );
+    expect(completeEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recordId: "idem_identity_route",
+        responseStatus: 201,
+        tenantExternalKey: "tenant_northview"
+      })
+    );
+    expect(failEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(201);
+  });
+
+  it("replays completed PostgreSQL IdP event retries without retrying again", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      responseBody: {
+        success: true,
+        event: {
+          id: "idp_event_replayed",
+          status: "retrying"
+        }
+      },
+      responseStatus: 202,
+      status: "replayed"
+    } as never);
+    const handlers = registeredHandlers();
+    const request = createMockRequest({}, { eventId: "idp_event_unit" }, {
+      "Idempotency-Key": "idp-event-retry:unit:replay"
+    });
+    const { json, response, setHeader, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/security/idp-directory-sync/events/:eventId/retry")(
+      request,
+      response
+    );
+
+    expect(status).toHaveBeenCalledWith(202);
+    expect(setHeader).toHaveBeenCalledWith("x-digentra-idempotency-replayed", "true");
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: true,
+      event: {
+        id: "idp_event_replayed",
+        status: "retrying"
+      }
+    });
+    expect(retryIdentityProviderDirectoryEvent).not.toHaveBeenCalled();
+    expect(completeEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+  });
+
+  it("marks PostgreSQL idempotency failed when IdP sync job run persistence fails", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    const persistenceError = new Error("IdP sync job ledger unavailable.");
+    vi.mocked(runIdentityProviderDirectorySyncJob).mockRejectedValue(persistenceError);
+    const handlers = registeredHandlers();
+    const request = createMockRequest(
+      {
+        trigger: "manual"
+      },
+      { jobId: "idp_job_unit" },
+      {
+        "Idempotency-Key": "idp-sync-job-run:unit:failure"
+      }
+    );
+    const { response, status } = createMockResponse(request);
+
+    await handlers.post("/api/enterprise/security/idp-directory-sync/jobs/:jobId/run")(
+      request,
+      response
+    );
+
+    expect(status).toHaveBeenCalledWith(500);
+    expect(failEnterpriseIdempotencyKey).toHaveBeenCalledWith({
+      error: persistenceError,
+      recordId: "idem_identity_route",
+      tenantExternalKey: "tenant_northview"
+    });
+    expect(completeEnterpriseIdempotencyKey).not.toHaveBeenCalled();
   });
 });

@@ -98,6 +98,10 @@ function routeTokensForImplementedMechanism(mechanism) {
     return ["runIdempotentEnterpriseMutation"];
   }
 
+  if (mechanism === "postgres_identity_invitation_idp_idempotency_helper") {
+    return ["runIdempotentEnterpriseMutation"];
+  }
+
   if (mechanism === "signed_provider_replay_ledger") {
     return ["requiredSignedWebhookSignatureHeader"];
   }
@@ -355,6 +359,22 @@ async function main() {
       name: "assignment-lms-idempotency-helper-source-evidence",
       path: "server/api/enterpriseRouteIdempotency.ts",
       title: "Assignment delivery and LMS helper performs PostgreSQL idempotency claim, replay, completion, and failure marking",
+      tokens: [
+        "async function runIdempotentEnterpriseMutation",
+        "idempotencyKeyFromRequest",
+        "enterpriseIdempotencyRequestHash",
+        "claimEnterpriseIdempotencyKey",
+        "completeEnterpriseIdempotencyKey",
+        "markEnterpriseRouteIdempotencyFailure",
+        "shouldUsePostgresEnterpriseState",
+        "x-digentra-idempotency-replayed"
+      ]
+    },
+    {
+      mechanism: "postgres_identity_invitation_idp_idempotency_helper",
+      name: "identity-invitation-idp-idempotency-helper-source-evidence",
+      path: "server/api/enterpriseRouteIdempotency.ts",
+      title: "Identity invitation and IdP helper performs PostgreSQL idempotency claim, replay, completion, and failure marking",
       tokens: [
         "async function runIdempotentEnterpriseMutation",
         "idempotencyKeyFromRequest",

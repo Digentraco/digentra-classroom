@@ -9,6 +9,7 @@ import {
   configureEnterpriseSessionBootstrap,
   enterpriseFetch,
   enterpriseHeaders,
+  enterpriseIdempotencyKey,
   persistRuntimeEnterpriseSessionId,
   persistRuntimeEnterpriseSessionToken
 } from "./enterpriseApiRuntime";
@@ -252,7 +253,10 @@ export async function createEnterpriseInvitation(
 
   const response = await enterpriseFetch(`${API_BASE_URL}/api/enterprise/invitations`, {
     method: "POST",
-    headers: enterpriseHeaders(true),
+    headers: {
+      ...enterpriseHeaders(true),
+      "Idempotency-Key": enterpriseIdempotencyKey("invitation-create")
+    },
     body: JSON.stringify(input)
   });
 

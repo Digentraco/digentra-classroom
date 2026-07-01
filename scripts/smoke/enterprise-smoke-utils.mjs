@@ -271,13 +271,18 @@ export async function request(baseUrl, pathName, options = {}) {
     "/api/generate-resource",
     "/api/enterprise/data-governance/exports",
     "/api/enterprise/data-governance/retention-runs",
+    "/api/enterprise/invitations",
     "/api/enterprise/reports/exports",
+    "/api/enterprise/security/idp-directory-sync",
+    "/api/enterprise/security/idp-directory-sync/jobs",
     "/api/enterprise/roster/sync-jobs"
   ]);
   const idempotentPostPathPatterns = [
     /^\/api\/enterprise\/assignments\/[^/]+\/delivery$/,
     /^\/api\/enterprise\/assignments\/[^/]+\/lms-sync$/,
     /^\/api\/enterprise\/lms-sync-runs\/[^/]+\/retry$/,
+    /^\/api\/enterprise\/security\/idp-directory-sync\/events\/[^/]+\/retry$/,
+    /^\/api\/enterprise\/security\/idp-directory-sync\/jobs\/[^/]+\/run$/,
     /^\/api\/enterprise\/roster\/sync-jobs\/[^/]+\/run$/
   ];
   const headers = {
