@@ -7,6 +7,27 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker AI admin write transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage from 40 to 43 Worker
+    PostgreSQL wrappers by moving AI model config upsert, AI model config policy
+    rollback, and AI provider credential upsert off copied
+    `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle blocks.
+  - Preserved route-local session proof extraction, PostgreSQL `app.tenant_id`
+    RLS context, `security.manage` authorization, provider default upsert,
+    model-config readback, policy rollback metadata, credential rotation
+    validation, previous-credential disabling, redacted credential DTO handling,
+    and protected SQL ordering while centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 43 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies.
+  - Verification: focused AI admin Worker tests passed 25/25, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and
+    `npm run verify:cloudflare-api-worker`, `npm run typecheck`,
+    `npm run lint`, `npm run verify:enterprise-route-auth`, and
+    `git diff --check` passed. No Cloudflare remote resource, Clerk resource,
+    KMS resource, or managed PostgreSQL smoke was touched by this local-safe
+    refactor.
+
 - 2026-07-02 Worker non-AI read-model transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage from 33 to 40 Worker
     read-model wrappers by moving analytics, implementation readiness, launch
@@ -1830,7 +1851,7 @@ current item. The order is based on launch risk and dependency shape.
 | 2 | P0 | Arendt | Database backup/restore and production release evidence | Blocked on provider PITR evidence | Encrypted backup, restore drill, checksum parity, tenant sample integrity, app smoke, and RTO/RPO evidence are fresh and promotion-critical gates pass. | `npm run db:backup:encrypted`, `npm run db:restore-drill -- --require-encrypted-backup`, `npm run db:archive-ops-evidence`, `npm run verify:enterprise:production-release` |
 | 3 | P0 | Sagan | Protected Cloudflare production deployment proof | In progress | Protected deploy evidence uses real Cloudflare Worker version/status/route data; synthetic production version ids are forbidden. | `npm run verify:cloudflare-protected-deployment`, `npm run verify:cloudflare-live-edge-evidence:env` |
 | 4 | P0 | Sagan | Live edge, staging Hyperdrive, Queue/DLQ resources | Not started | DNS/TLS/WAF/HSTS/active Worker version/rollback evidence is live; staging Hyperdrive exists; Queue and DLQ resources are created and bound in staging/prod. | `npm run verify:cloudflare-hyperdrive-live`, Worker queue live smoke, `wrangler check` |
-| 5 | P0 | Fermat | Worker cutover matrix and Express production retirement | In progress | Route migration matrix is current; read/write routes are enabled domain-by-domain in Worker; Node Express is local/dev-only or explicitly non-production; API Worker preview smoke and HTTP harness smoke run without `legacy:api:once`; Worker browser runtime evidence now covers 12 enterprise surfaces fail-closed; 40 Worker read-model transaction wrappers are centralized behind `withWorkerPostgresTransaction`; delete the legacy harness only after live Hyperdrive/session evidence permits successful tenant-data Worker parity. | `npm run verify:cloudflare-api-worker`, `npm run smoke:cloudflare-edge-preview`, `npm run smoke:cloudflare-api-worker-preview`, `npm run smoke:cloudflare-api-worker-http-harness`, `npm run test:e2e:enterprise-worker-runtime`, live Worker route E2E |
+| 5 | P0 | Fermat | Worker cutover matrix and Express production retirement | In progress | Route migration matrix is current; read/write routes are enabled domain-by-domain in Worker; Node Express is local/dev-only or explicitly non-production; API Worker preview smoke and HTTP harness smoke run without `legacy:api:once`; Worker browser runtime evidence now covers 12 enterprise surfaces fail-closed; 43 Worker PostgreSQL transaction wrappers are centralized behind `withWorkerPostgresTransaction`; delete the legacy harness only after live Hyperdrive/session evidence permits successful tenant-data Worker parity. | `npm run verify:cloudflare-api-worker`, `npm run smoke:cloudflare-edge-preview`, `npm run smoke:cloudflare-api-worker-preview`, `npm run smoke:cloudflare-api-worker-http-harness`, `npm run test:e2e:enterprise-worker-runtime`, live Worker route E2E |
 | 6 | P0 | Fermat | Worker app-level rate limit and auth negative evidence | In progress | `/api/enterprise/snapshot` now proves DB-backed cross-tenant and expired-session denial before hydration, PostgreSQL tenant+actor+route quota `429`, and fail-closed quota-store rollback. `/api/generate-resource`, `/api/enterprise/analytics`, `/api/enterprise/progress-analytics`, `/api/enterprise/continuity`, `/api/enterprise/support-sla`, `/api/enterprise/accessibility`, `/api/enterprise/implementation-readiness`, `/api/enterprise/implementation/launch-evidence`, `/api/enterprise/risk-register`, and `/api/enterprise/service-health` now also prove revoked PostgreSQL sessions and spoofed tenant/user/role headers fail before domain SQL, AI/model calls, or persistence side effects. Remaining closure is rolling equivalent proof across the remaining Worker route classes, `verify:enterprise-route-auth`, and live session authority evidence. | Worker 429/auth-negative tests, `npm run verify:cloudflare-api-worker`, `npm run verify:enterprise-route-auth`, `npm run smoke:enterprise-route-auth-boundary`, session authority live evidence |
 | 7 | P0 | Planck | Frontend production auth gate and snapshot authority | In progress | Production UI does not render protected tenant data before verified API/session hydration; local/mock snapshot fallback cannot become verified in production. Static/current-env proof now covers route classification, store authority promotion, Clerk public env, production SSO/API origins, seed-id denial, and runtime E2E manifest coverage for pre-SSO blocked UI plus post-session tenant UI. Remaining closure is producing those deployed browser/mobile runtime artifacts against real Clerk/session authority. | `npm run verify:enterprise-frontend-auth-gating`, `npm run verify:enterprise-frontend-auth-gating:env`, deployed production auth-gate E2E, `npm run verify:enterprise-runtime-e2e-evidence:env` |
 | 8 | P0 | Ramanujan | Runtime security headers, route auth, observability/privacy, and Cloudflare verifier behavior gates | Done | HTTP security headers, route authorization, observability/privacy, and Cloudflare Worker/deployment contracts execute real runtime tests instead of passing on source-token presence. HTTP security header, route-auth boundary, observability privacy, Cloudflare API Worker, and Cloudflare deployment local runtime proofs are behavior-backed. Protected/live-edge evidence remains a separate Sagan blocker. | `npm run verify:enterprise-http-security-headers`, `npm run verify:enterprise-route-auth`, `npm run verify:enterprise-observability-privacy`, `npm run verify:cloudflare-api-worker`, `npm run verify:cloudflare-deployment` |

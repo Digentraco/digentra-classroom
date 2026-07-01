@@ -16827,3 +16827,24 @@ context compaction.
   managed PostgreSQL smoke was touched by this local-safe refactor. Order 5
   remains open for remaining Worker monolith/module split, write-transaction
   helper strategy, and live Hyperdrive/session parity evidence.
+- 2026-07-02: Extended local-safe Worker AI admin write transaction wrapper
+  coverage for Order 5 monolith reduction. Commit `1e7175a` centralizes AI model
+  config upsert, AI model config policy rollback, and AI provider credential
+  upsert PostgreSQL transaction lifecycle through `withWorkerPostgresTransaction`,
+  bringing the helper-covered Worker PostgreSQL wrapper count to 43 and reducing
+  local non-helper transaction lifecycle copies from 101 to 98. Route-level
+  session proof extraction, PostgreSQL `app.tenant_id` RLS context,
+  `security.manage` authorization, provider default upsert, model-config
+  readback, policy rollback metadata, credential rotation validation,
+  previous-credential disabling, redacted credential DTO handling, and protected
+  SQL ordering remain in the route functions. The Cloudflare API Worker contract
+  now requires all 43 functions to use the helper and rejects reintroduced local
+  transaction lifecycle copies in their bodies. Verification before ledger
+  logging: focused AI admin Worker tests passed 25/25, full
+  `cloudflare/api-worker.test.ts` passed 936/936, `npm run
+  verify:cloudflare-api-worker` passed 9/9, `npm run typecheck`, `npm run lint`,
+  `npm run verify:enterprise-route-auth`, and `git diff --check` passed. No
+  Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched by this local-safe refactor. Order 5 remains open
+  for remaining Worker monolith/module split, broader write-transaction helper
+  coverage, and live Hyperdrive/session parity evidence.
