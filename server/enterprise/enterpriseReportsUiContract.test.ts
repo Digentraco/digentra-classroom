@@ -27,10 +27,10 @@ function validReportsUiReport() {
             "Create Audit Activity report export as JSON"
           ],
           proofAssertions: [
-            "Report export was created.",
-            "Renewal evidence packet export was created.",
             "Recent Report Exports",
+            "Audit Activity",
             "Renewal Evidence Packet",
+            "JSON -",
             "Export Report"
           ],
           visibleActions: [
@@ -109,7 +109,7 @@ describe("enterprise Reports UI contract", () => {
     const report = validReportsUiReport();
     report.results[0].interactionEvidence.proofAssertions =
       report.results[0].interactionEvidence.proofAssertions.filter(
-        (assertion) => assertion !== "Renewal evidence packet export was created."
+        (assertion) => assertion !== "JSON -"
       );
 
     expect(

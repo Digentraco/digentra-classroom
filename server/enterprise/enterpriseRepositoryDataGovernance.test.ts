@@ -43,13 +43,15 @@ describe("enterprise repository data governance PostgreSQL authority", () => {
     vi.restoreAllMocks();
   });
 
-  it("routes production data-governance mutations through PostgreSQL persistence hooks without mirror fallback", async () => {
-    vi.stubEnv("APP_ENV", "production");
+  it("routes PostgreSQL-backed data-governance lifecycle mutations through delta persistence without mirror fallback", async () => {
     vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
 
     const snapshot = baseSnapshot();
     const mirrorEnterpriseOperationalStateToPostgres = vi.fn(
       async (_snapshot: EnterpriseSnapshot, _auditLog: AuditLogEntry[]) => undefined
+    );
+    const persistEnterpriseOperationalCollectionDeltaToPostgres = vi.fn(
+      async ({ snapshot }: { snapshot: EnterpriseSnapshot }) => snapshot
     );
     const maybeMirrorEnterpriseOperationalSnapshotToPostgres = vi.fn(async () => {
       throw new Error("Production data-governance mutations must not use snapshot mirror fallback.");
@@ -66,7 +68,8 @@ describe("enterprise repository data governance PostgreSQL authority", () => {
         ...original,
         maybeMirrorEnterpriseOperationalResultToPostgres,
         maybeMirrorEnterpriseOperationalSnapshotToPostgres,
-        mirrorEnterpriseOperationalStateToPostgres
+        mirrorEnterpriseOperationalStateToPostgres,
+        persistEnterpriseOperationalCollectionDeltaToPostgres
       };
     });
     vi.doMock("./enterpriseDataExportWorkflow", () => ({
@@ -129,27 +132,40 @@ describe("enterprise repository data governance PostgreSQL authority", () => {
       snapshot
     );
 
-    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(4);
-    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenNthCalledWith(
+    expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenCalledTimes(4);
+    expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenNthCalledWith(
       1,
-      snapshot,
-      [expect.objectContaining({ action: "data.export.requested" })]
+      expect.objectContaining({
+        auditLog: [expect.objectContaining({ action: "data.export.requested" })],
+        previousSnapshot: snapshot,
+        snapshot
+      })
     );
-    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenNthCalledWith(
+    expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenNthCalledWith(
       2,
-      snapshot,
-      [expect.objectContaining({ action: "data.retention.run" })]
+      expect.objectContaining({
+        auditLog: [expect.objectContaining({ action: "data.retention.run" })],
+        previousSnapshot: snapshot,
+        snapshot
+      })
     );
-    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenNthCalledWith(
+    expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenNthCalledWith(
       3,
-      snapshot,
-      [expect.objectContaining({ action: "data.subject_request.created" })]
+      expect.objectContaining({
+        auditLog: [expect.objectContaining({ action: "data.subject_request.created" })],
+        previousSnapshot: snapshot,
+        snapshot
+      })
     );
-    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenNthCalledWith(
+    expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenNthCalledWith(
       4,
-      snapshot,
-      [expect.objectContaining({ action: "data.subject_request.updated" })]
+      expect.objectContaining({
+        auditLog: [expect.objectContaining({ action: "data.subject_request.updated" })],
+        previousSnapshot: snapshot,
+        snapshot
+      })
     );
+    expect(mirrorEnterpriseOperationalStateToPostgres).not.toHaveBeenCalled();
     expect(maybeMirrorEnterpriseOperationalSnapshotToPostgres).not.toHaveBeenCalled();
     expect(maybeMirrorEnterpriseOperationalResultToPostgres).not.toHaveBeenCalled();
   });

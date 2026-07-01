@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { EnterpriseSnapshot } from "../../src/features/enterprise/types";
+import type { AuditLogEntry, EnterpriseSnapshot } from "../../src/features/enterprise/types";
 import { enterpriseSnapshot } from "../../src/features/enterprise/mockEnterpriseData";
 import {
   assertOperationalRecordsUpsertInput,
@@ -11,14 +11,21 @@ import {
   mirrorEnterpriseOperationalStateToPostgres,
   operationalRecordPayloadDigest,
   operationalRecordPayloadIntegrityVersion,
+  persistEnterpriseRosterImportDeltaToPostgres,
   syncEnterpriseOperationalRecordsSnapshotToPostgres,
   type OperationalRecordRow
 } from "./enterprisePostgresOperationalRecords";
 
 const mirrorGovernanceStateToPostgres = vi.hoisted(() => vi.fn(async () => undefined));
+const persistRosterIdentityDeltaToPostgres = vi.hoisted(() => vi.fn(async () => undefined));
+const syncAuditLog = vi.hoisted(() => vi.fn(async () => undefined));
 
 vi.mock("./enterprisePostgresGovernanceWrites", () => ({
   mirrorEnterpriseGovernanceStateToPostgres: mirrorGovernanceStateToPostgres
+}));
+vi.mock("./enterprisePostgresIdentityWrites", () => ({
+  persistEnterpriseRosterIdentityDeltaToPostgres: persistRosterIdentityDeltaToPostgres,
+  syncAuditLog
 }));
 
 function sealedOperationalRecord(row: Omit<OperationalRecordRow, "payload_integrity_version" | "payload_sha256">): OperationalRecordRow {
@@ -57,6 +64,8 @@ function sqlIncludes(query: { sql: string }, fragment: string): boolean {
 
 beforeEach(() => {
   mirrorGovernanceStateToPostgres.mockClear();
+  persistRosterIdentityDeltaToPostgres.mockClear();
+  syncAuditLog.mockClear();
 });
 
 describe("enterprise operational PostgreSQL records", () => {
@@ -74,6 +83,141 @@ describe("enterprise operational PostgreSQL records", () => {
     expect(queries.some((query) =>
       sqlIncludes(query, "SELECT set_config('app.tenant_id', $1, true)")
     )).toBe(true);
+  });
+
+  it("persists roster import deltas without a full operational soft-delete sweep", async () => {
+    const previousSnapshot = cloneSnapshot();
+    const snapshot = cloneSnapshot();
+    const { client, queries } = createCapturingOperationalClient();
+    const auditLog: AuditLogEntry[] = [{
+      action: "roster.import.applied",
+      actorId: "user_001",
+      actorName: "Avery Coleman",
+      actorRoles: ["owner"],
+      createdAt: "2026-06-18T00:00:00.000Z",
+      entityId: "roster_import_delta",
+      entityType: "roster_import",
+      id: "audit_roster_import_delta",
+      metadata: {},
+      tenantId: snapshot.tenant.id
+    }];
+
+    snapshot.rosterImportRuns = [
+      {
+        id: "roster_import_delta",
+        appliedAt: "2026-06-18T00:00:00.000Z",
+        createdAt: "2026-06-18T00:00:00.000Z",
+        mode: "apply",
+        payloadHash: "a".repeat(64),
+        requestedById: "user_001",
+        requestedByName: "Avery Coleman",
+        source: "sis",
+        status: "applied",
+        summary: {
+          classroomsSkipped: 0,
+          classroomsToCreate: 1,
+          conflicts: 0,
+          errors: 0,
+          studentsSkipped: 0,
+          studentsToCreate: 1,
+          teachersSkipped: 0,
+          teachersToCreate: 1,
+          warnings: 0
+        },
+        issues: [],
+        tenantId: snapshot.tenant.id
+      },
+      ...previousSnapshot.rosterImportRuns
+    ];
+    snapshot.rosterImportIssueQueue = [
+      {
+        id: "roster_issue_delta",
+        createdAt: "2026-06-18T00:00:00.000Z",
+        importRunId: "roster_import_delta",
+        issue: {
+          level: "warning",
+          message: "Review roster warning",
+          rowIndex: 0,
+          rowType: "teacher"
+        },
+        status: "open",
+        tenantId: snapshot.tenant.id
+      },
+      ...previousSnapshot.rosterImportIssueQueue
+    ];
+    snapshot.adminNotifications = [
+      {
+        id: "notification_delta",
+        category: "roster_import",
+        createdAt: "2026-06-18T00:00:00.000Z",
+        entityId: "roster_import_delta",
+        entityType: "roster_import",
+        message: "Roster import completed.",
+        severity: "info",
+        status: "unread",
+        title: "Roster import completed",
+        tenantId: snapshot.tenant.id
+      },
+      ...previousSnapshot.adminNotifications
+    ];
+
+    await persistEnterpriseRosterImportDeltaToPostgres({
+      auditLog,
+      client,
+      previousSnapshot,
+      snapshot
+    });
+
+    const operationalUpserts = queries.filter((query) =>
+      sqlIncludes(query, "INSERT INTO enterprise_operational_records")
+    );
+    const softDeleteSweeps = queries.filter((query) =>
+      sqlIncludes(query, "UPDATE enterprise_operational_records SET deleted_at")
+    );
+
+    expect(persistRosterIdentityDeltaToPostgres).toHaveBeenCalledWith({
+      client,
+      previousSnapshot,
+      snapshot
+    });
+    expect(operationalUpserts.map((query) => query.values.slice(2, 4))).toEqual([
+      ["notification_delta", "admin_notification"],
+      ["roster_issue_delta", "roster_import_issue"],
+      ["roster_import_delta", "roster_import_run"]
+    ]);
+    expect(softDeleteSweeps).toHaveLength(0);
+    expect(syncAuditLog).toHaveBeenCalledOnce();
+    expect(syncAuditLog).toHaveBeenCalledWith(expect.anything(), expect.any(String), auditLog);
+  });
+
+  it("persists roster import replay audit when no operational record changed", async () => {
+    const snapshot = cloneSnapshot();
+    const { client, queries } = createCapturingOperationalClient();
+    const auditLog: AuditLogEntry[] = [{
+      action: "roster.import.idempotent_replay",
+      actorId: "user_001",
+      actorName: "Avery Coleman",
+      actorRoles: ["owner"],
+      createdAt: "2026-06-18T00:00:00.000Z",
+      entityId: "roster_import_existing",
+      entityType: "roster_import",
+      id: "audit_roster_import_replay",
+      metadata: {},
+      tenantId: snapshot.tenant.id
+    }];
+
+    await persistEnterpriseRosterImportDeltaToPostgres({
+      auditLog,
+      client,
+      previousSnapshot: snapshot,
+      snapshot
+    });
+
+    expect(queries.some((query) =>
+      sqlIncludes(query, "INSERT INTO enterprise_operational_records")
+    )).toBe(false);
+    expect(persistRosterIdentityDeltaToPostgres).toHaveBeenCalledOnce();
+    expect(syncAuditLog).toHaveBeenCalledWith(expect.anything(), expect.any(String), auditLog);
   });
 
   it("counts operational collection and singleton records", () => {

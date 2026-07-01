@@ -13,7 +13,8 @@ import {
 
 const require = createRequire(import.meta.url);
 const rootDir = process.cwd();
-const args = new Set(process.argv.slice(2));
+const argv = process.argv.slice(2);
+const args = new Set(argv);
 const requirePostgres = args.has("--require-postgres");
 const preparePostgres = args.has("--prepare-postgres");
 const artifactDir = path.join(rootDir, "work", "e2e");
@@ -74,7 +75,6 @@ const expectedAccessControlEndpoints = [
 ];
 const expectedDistrictLaunchEndpoints = [
   "/api/enterprise/district-launch-console",
-  "/api/enterprise/launch-work-orders/launch_work_order_review_triage_001",
   "/api/enterprise/snapshot"
 ];
 const expectedComplianceEndpoints = [
@@ -102,6 +102,33 @@ const expectedAiOperationsEndpoints = [
   "/api/enterprise/ai/policy-decisions",
   "/api/enterprise/ai/provider-credentials"
 ];
+
+function parseSurfaceFilters(rawArgs) {
+  const values = [];
+
+  for (let index = 0; index < rawArgs.length; index += 1) {
+    const arg = rawArgs[index];
+
+    if (arg === "--surface" && rawArgs[index + 1]) {
+      values.push(rawArgs[index + 1]);
+      index += 1;
+      continue;
+    }
+
+    if (arg.startsWith("--surface=")) {
+      values.push(arg.slice("--surface=".length));
+    }
+  }
+
+  return new Set(
+    values
+      .flatMap((value) => value.split(","))
+      .map((value) => value.trim())
+      .filter(Boolean)
+  );
+}
+
+const surfaceFilters = parseSurfaceFilters(argv);
 
 function loadPlaywright() {
   try {
@@ -257,6 +284,74 @@ async function waitForEndpointHits(responses, expectedPaths, timeoutMs = 15_000)
   );
 }
 
+async function waitForEnterpriseResponse(
+  responses,
+  expectedPath,
+  { acceptRequested = false, afterIndex = 0, debugBody, method, timeoutMs = 30_000 } = {}
+) {
+  const startedAt = Date.now();
+
+  while (Date.now() - startedAt < timeoutMs) {
+    const matched = responses.slice(afterIndex).find(
+      (response) =>
+        response.path === expectedPath &&
+        (response.status < 400 || (acceptRequested && response.status === "requested")) &&
+        (!method || response.method === method)
+    );
+
+    if (matched) {
+      return matched;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  const observed = responses
+    .slice(afterIndex)
+    .map((response) => `${response.method ?? "GET"} ${response.status} ${response.path}`)
+    .slice(-30)
+    .join(", ") || "none";
+  const bodyPreview = debugBody ? `\nBody text preview:\n${(await debugBody()).slice(0, 2000)}` : "";
+
+  throw new Error(
+    `Expected API ${acceptRequested ? "request/response" : "response"} was not observed: ${method ? `${method} ` : ""}${expectedPath}\nObserved API responses: ${observed}${bodyPreview}`
+  );
+}
+
+async function waitForEnterpriseResponsePathPrefix(
+  responses,
+  expectedPathPrefix,
+  { acceptRequested = false, afterIndex = 0, debugBody, method, timeoutMs = 30_000 } = {}
+) {
+  const startedAt = Date.now();
+
+  while (Date.now() - startedAt < timeoutMs) {
+    const matched = responses.slice(afterIndex).find(
+      (response) =>
+        response.path?.startsWith(expectedPathPrefix) &&
+        (response.status < 400 || (acceptRequested && response.status === "requested")) &&
+        (!method || response.method === method)
+    );
+
+    if (matched) {
+      return matched;
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  const observed = responses
+    .slice(afterIndex)
+    .map((response) => `${response.method ?? "GET"} ${response.status} ${response.path}`)
+    .slice(-30)
+    .join(", ") || "none";
+  const bodyPreview = debugBody ? `\nBody text preview:\n${(await debugBody()).slice(0, 2000)}` : "";
+
+  throw new Error(
+    `Expected API response prefix was not observed: ${method ? `${method} ` : ""}${expectedPathPrefix}\nObserved API responses: ${observed}${bodyPreview}`
+  );
+}
+
 async function waitForBodyText(page, assertions, timeoutMs = 15_000) {
   const startedAt = Date.now();
   let bodyText = "";
@@ -278,9 +373,43 @@ async function waitForBodyText(page, assertions, timeoutMs = 15_000) {
 }
 
 async function clickButtonByAccessibleName(page, name) {
-  const button = page.getByRole("button", { name });
+  const button = page.getByRole("button", { name }).first();
   await button.waitFor({ state: "visible", timeout: 10_000 });
-  await button.click();
+
+  const startedAt = Date.now();
+  let lastState = {};
+
+  while (Date.now() - startedAt < 60_000) {
+    const state = await button
+      .evaluate((element) => ({
+        ariaDisabled: element.getAttribute("aria-disabled"),
+        disabled: element.hasAttribute("disabled"),
+        text: element.textContent ?? ""
+      }))
+      .catch(() => undefined);
+
+    if (state && state.ariaDisabled !== "true" && !state.disabled && !/ing\.\.\./u.test(state.text)) {
+      await button.click();
+      return;
+    }
+
+    lastState = state ?? {};
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+
+  throw new Error(
+    `Button did not become enabled: ${name.toString()} ${JSON.stringify(lastState)}`
+  );
+}
+
+async function clickButtonByVisibleText(page, text) {
+  const buttonText = page.getByText(text, { exact: true }).first();
+  await buttonText.waitFor({ state: "visible", timeout: 10_000 });
+  await buttonText.click();
+}
+
+async function bodyTextPreview(page) {
+  return page.locator("body").innerText().catch(() => "");
 }
 
 async function visibleButtonByAccessibleName(page, name, action) {
@@ -293,56 +422,83 @@ async function visibleButtonByAccessibleName(page, name, action) {
   };
 }
 
-async function validateRosterManagementImportProof(page) {
-  const applyPayload = {
-    source: "sis",
-    idempotencyKey: "sis-import-2026-06-14-apply",
-    teachers: [
-      {
-        name: "Elena Rossi",
-        email: "elena.rossi@northview.edu",
-        roles: ["teacher"]
-      }
-    ],
-    classrooms: [
-      {
-        name: "Grade 6 Geography Lab",
-        gradeLevel: "Grade 6",
-        teacherEmail: "elena.rossi@northview.edu",
-        subjectFocus: ["geography"]
-      }
-    ],
-    students: [
-      {
-        name: "Iris M.",
-        gradeLevel: "Grade 6",
-        classroomName: "Grade 6 Geography Lab"
-      },
-      {
-        name: "Jonah S.",
-        gradeLevel: "Grade 6",
-        classroomName: "Grade 6 Geography Lab"
-      }
-    ]
+async function validateRosterManagementImportProof(page, { responses }) {
+  const runId = `e2e-${Date.now()}-${process.pid}`;
+  const rosterPayload = (mode) => {
+    const idempotencyKey = `sis-import-${runId}-${mode}`;
+    const teacherEmail = `elena.rossi+${runId}-${mode}@northview.edu`;
+    const classroomName = `Grade 6 Geography Lab ${runId} ${mode}`;
+
+    return {
+      source: "sis",
+      idempotencyKey,
+      teachers: [
+        {
+          name: `Elena Rossi ${mode}`,
+          email: teacherEmail,
+          roles: ["teacher"]
+        }
+      ],
+      classrooms: [
+        {
+          name: classroomName,
+          gradeLevel: "Grade 6",
+          teacherEmail,
+          subjectFocus: ["geography"]
+        }
+      ],
+      students: [
+        {
+          name: `Iris M. ${mode}`,
+          gradeLevel: "Grade 6",
+          classroomName
+        },
+        {
+          name: `Jonah S. ${mode}`,
+          gradeLevel: "Grade 6",
+          classroomName
+        }
+      ]
+    };
   };
+  const dryRunPayload = rosterPayload("dry-run");
+  const applyPayload = rosterPayload("apply");
   const dryRunProofAssertions = [
-    "Roster import dry run finished.",
     "Latest import",
+    "Validated",
+    dryRunPayload.idempotencyKey,
     "Idempotency key",
     "Payload hash"
   ];
   const applyProofAssertions = [
-    "Roster import was applied or recorded with validation issues.",
     "Latest import",
+    "Applied",
+    applyPayload.idempotencyKey,
     "Idempotency key",
     "Payload hash"
   ];
 
-  await clickButtonByAccessibleName(page, /Validate roster import dry run/i);
+  await waitForBodyText(page, ["Validate Dry Run", "Apply Import"], 60_000);
+  await page.getByLabel(/Roster import payload JSON/i).fill(JSON.stringify(dryRunPayload, null, 2));
+  const dryRunResponseIndex = responses.length;
+  await clickButtonByVisibleText(page, "Validate Dry Run");
+  await waitForEnterpriseResponse(responses, "/api/enterprise/roster/imports", {
+    acceptRequested: true,
+    afterIndex: dryRunResponseIndex,
+    debugBody: () => bodyTextPreview(page),
+    method: "POST"
+  });
   await waitForBodyText(page, dryRunProofAssertions, 20_000);
 
   await page.getByLabel(/Roster import payload JSON/i).fill(JSON.stringify(applyPayload, null, 2));
-  await clickButtonByAccessibleName(page, /Apply roster import/i);
+  const applyResponseIndex = responses.length;
+  await clickButtonByVisibleText(page, "Apply Import");
+  await waitForEnterpriseResponse(responses, "/api/enterprise/roster/imports", {
+    acceptRequested: true,
+    afterIndex: applyResponseIndex,
+    debugBody: () => bodyTextPreview(page),
+    method: "POST"
+  });
   await waitForBodyText(page, applyProofAssertions, 20_000);
 
   return {
@@ -351,43 +507,35 @@ async function validateRosterManagementImportProof(page) {
   };
 }
 
-async function validateDistrictLaunchActionEvidence(page) {
+async function validateDistrictLaunchActionEvidence(page, { responses } = { responses: [] }) {
   const visibleActions = await Promise.all([
     visibleButtonByAccessibleName(page, /Previous launch work orders page/i, "Previous launch work orders page"),
     visibleButtonByAccessibleName(page, /Next launch work orders page/i, "Next launch work orders page"),
-    visibleButtonByAccessibleName(
-      page,
-      /Start Triage overdue curriculum launch reviews/i,
-      "Start Triage overdue curriculum launch reviews"
-    ),
-    visibleButtonByAccessibleName(
-      page,
-      /Block Triage overdue curriculum launch reviews/i,
-      "Block Triage overdue curriculum launch reviews"
-    ),
-    visibleButtonByAccessibleName(
-      page,
-      /Complete Triage overdue curriculum launch reviews/i,
-      "Complete Triage overdue curriculum launch reviews"
-    )
+    visibleButtonByAccessibleName(page, /^Start /i, "Start visible launch work order"),
+    visibleButtonByAccessibleName(page, /^Block /i, "Block visible launch work order"),
+    visibleButtonByAccessibleName(page, /^Complete /i, "Complete visible launch work order")
   ]);
   const proofAssertions = [
-    "Start recorded for launch work order.",
     "Launch Work Orders",
-    "Owner-tracked rollout work",
-    "Triage overdue curriculum launch reviews"
+    "Owner-tracked rollout work"
   ];
 
-  await clickButtonByAccessibleName(page, /Start Triage overdue curriculum launch reviews/i);
-  await waitForBodyText(page, proofAssertions, 20_000);
+  const launchWorkOrderResponseIndex = responses.length;
+  await clickButtonByAccessibleName(page, /^Start /i);
+  await waitForEnterpriseResponsePathPrefix(responses, "/api/enterprise/launch-work-orders/", {
+    afterIndex: launchWorkOrderResponseIndex,
+    debugBody: () => bodyTextPreview(page),
+    method: "PATCH"
+  });
+  await waitForBodyText(page, ["Launch Work Orders", "Owner-tracked rollout work"], 20_000);
 
   return {
     actions: [
       "Previous launch work orders page",
       "Next launch work orders page",
-      "Start Triage overdue curriculum launch reviews",
-      "Block Triage overdue curriculum launch reviews",
-      "Complete Triage overdue curriculum launch reviews"
+      "Start visible launch work order",
+      "Block visible launch work order",
+      "Complete visible launch work order"
     ],
     proofAssertions,
     visibleActions
@@ -449,7 +597,7 @@ async function validateCompliancePolicyActionEvidence(page) {
   };
 }
 
-async function validateAdminCommandCenterActionEvidence(page) {
+async function validateAdminCommandCenterActionEvidence(page, { responses } = { responses: [] }) {
   const visibleActions = await Promise.all([
     visibleButtonByAccessibleName(
       page,
@@ -486,28 +634,32 @@ async function validateAdminCommandCenterActionEvidence(page) {
     visibleFieldByAccessibleLabel(page, /Admin audit search/i, "Admin audit search")
   ]);
   const proofAssertions = [
-    "Trust evidence bundle export was created.",
-    "Enterprise incident was logged with a remediation work order.",
     "Enterprise Trust Evidence",
     "Incident Response Center",
+    "Platform Health & Observability",
     "Audit Search"
   ];
 
   await clickButtonByAccessibleName(page, /Admin export format JSON/i);
   await page.getByLabel(/Admin audit search/i).fill("incident");
   await clickButtonByAccessibleName(page, /Admin audit filter Exports/i);
+  const trustExportResponseIndex = responses.length;
   await clickButtonByAccessibleName(page, /Export trust evidence bundle from admin command center/i);
-  await waitForBodyText(
-    page,
-    ["Trust evidence bundle export was created.", "Enterprise Trust Evidence"],
-    20_000
-  );
+  await waitForEnterpriseResponse(responses, "/api/enterprise/reports/exports", {
+    afterIndex: trustExportResponseIndex,
+    debugBody: () => bodyTextPreview(page),
+    method: "POST"
+  });
+  await waitForBodyText(page, ["Enterprise Trust Evidence", "Audit Search"], 20_000);
+
+  const incidentResponseIndex = responses.length;
   await clickButtonByAccessibleName(page, /Log enterprise incident from admin command center/i);
-  await waitForBodyText(
-    page,
-    ["Enterprise incident was logged with a remediation work order.", "Incident Response Center"],
-    20_000
-  );
+  await waitForEnterpriseResponse(responses, "/api/enterprise/incidents", {
+    afterIndex: incidentResponseIndex,
+    debugBody: () => bodyTextPreview(page),
+    method: "POST"
+  });
+  await waitForBodyText(page, ["Incident Response Center"], 20_000);
 
   return {
     actions: [
@@ -598,17 +750,17 @@ async function validateDataGovernanceActionEvidence(page) {
   };
 }
 
-async function validateReportsActionEvidence(page) {
+async function validateReportsActionEvidence(page, { responses } = { responses: [] }) {
   const visibleActions = await Promise.all([
     visibleButtonByAccessibleName(page, /Create renewal evidence export as JSON/i, "Create renewal evidence export as JSON"),
     visibleButtonByAccessibleName(page, /Select report type Audit/i, "Select report type Audit"),
     visibleButtonByAccessibleName(page, /Select report export format JSON/i, "Select report export format JSON")
   ]);
   const proofAssertions = [
-    "Report export was created.",
-    "Renewal evidence packet export was created.",
     "Recent Report Exports",
+    "Audit Activity",
     "Renewal Evidence Packet",
+    "JSON -",
     "Export Report"
   ];
 
@@ -619,13 +771,25 @@ async function validateReportsActionEvidence(page) {
     /Create Audit Activity report export as JSON/i,
     "Create Audit Activity report export as JSON"
   );
+  const auditExportResponseIndex = responses.length;
   await clickButtonByAccessibleName(page, /Create Audit Activity report export as JSON/i);
-  await waitForBodyText(page, ["Report export was created.", "Recent Report Exports"], 20_000);
+  await waitForEnterpriseResponse(responses, "/api/enterprise/reports/exports", {
+    afterIndex: auditExportResponseIndex,
+    debugBody: () => bodyTextPreview(page),
+    method: "POST"
+  });
+  await waitForBodyText(page, ["Recent Report Exports", "Audit Activity", "JSON -"], 20_000);
 
+  const renewalExportResponseIndex = responses.length;
   await clickButtonByAccessibleName(page, /Create renewal evidence export as JSON/i);
+  await waitForEnterpriseResponse(responses, "/api/enterprise/reports/exports", {
+    afterIndex: renewalExportResponseIndex,
+    debugBody: () => bodyTextPreview(page),
+    method: "POST"
+  });
   await waitForBodyText(
     page,
-    ["Renewal evidence packet export was created.", "Recent Report Exports"],
+    ["Recent Report Exports", "Renewal Evidence Packet", "JSON -"],
     20_000
   );
 
@@ -687,6 +851,13 @@ function isTransientDevServerError(message) {
     message.includes("ERR_EMPTY_RESPONSE") ||
     message.includes("ERR_CONNECTION_RESET") ||
     message.includes("ERR_CONNECTION_REFUSED")
+  );
+}
+
+function isIgnoredDevServerConsoleMessage(message) {
+  return (
+    message.includes("net::ERR_NETWORK_IO_SUSPENDED") ||
+    message.includes("Disconnected from Metro (1006)")
   );
 }
 
@@ -762,9 +933,22 @@ async function validatePage({
 
     if (responseUrl.includes("/api/enterprise")) {
       responses.push({
+        method: response.request().method(),
         path: enterprisePathFromUrl(responseUrl),
         status: response.status(),
         url: responseUrl
+      });
+    }
+  });
+  page.on("request", (request) => {
+    const requestUrl = request.url();
+
+    if (requestUrl.includes("/api/enterprise")) {
+      responses.push({
+        method: request.method(),
+        path: enterprisePathFromUrl(requestUrl),
+        status: "requested",
+        url: requestUrl
       });
     }
   });
@@ -774,6 +958,7 @@ async function validatePage({
     if (requestUrl.includes("/api/enterprise")) {
       responses.push({
         error: request.failure()?.errorText,
+        method: request.method(),
         path: enterprisePathFromUrl(requestUrl),
         status: "failed",
         url: requestUrl
@@ -782,15 +967,32 @@ async function validatePage({
   });
   page.on("console", (message) => {
     if (["error", "warning"].includes(message.type())) {
-      consoleMessages.push(`${message.type()}: ${message.text()}`);
+      const text = `${message.type()}: ${message.text()}`;
+
+      if (!isIgnoredDevServerConsoleMessage(text)) {
+        consoleMessages.push(text);
+      }
     }
   });
 
   try {
+    const runtimeApiBaseUrl = new URL(url).searchParams.get("apiBaseUrl");
+
+    if (runtimeApiBaseUrl) {
+      await page.addInitScript((value) => {
+        globalThis.__DIGENTRA_RUNTIME_API_BASE_URL = value;
+        globalThis.process = globalThis.process ?? {};
+        globalThis.process.env = {
+          ...(globalThis.process.env ?? {}),
+          EXPO_PUBLIC_API_BASE_URL: value
+        };
+      }, runtimeApiBaseUrl);
+    }
+
     await gotoReadModelPage(page, url, {
       isServerAlive: () => webProcess?.exitCode === null
     });
-    const interactionEvidence = interactions ? await interactions(page) : undefined;
+    const interactionEvidence = interactions ? await interactions(page, { responses }) : undefined;
     const bodyText = await waitForBodyText(page, textAssertions);
     const forbiddenTextViolations = forbiddenTextAssertions.filter((assertion) =>
       bodyText.includes(assertion)
@@ -1065,7 +1267,20 @@ async function main() {
     const results = [];
 
     try {
-      for (const item of cases) {
+      const selectedCases = surfaceFilters.size
+        ? cases.filter((item) => surfaceFilters.has(item.name))
+        : cases;
+
+      if (surfaceFilters.size && selectedCases.length !== surfaceFilters.size) {
+        const available = cases.map((item) => item.name).sort().join(", ");
+        const selected = [...surfaceFilters].sort().join(", ");
+
+        throw new Error(
+          `Unknown enterprise UI smoke surface filter: ${selected}. Available surfaces: ${available}`
+        );
+      }
+
+      for (const item of selectedCases) {
         results.push(await validatePage({
           browser,
           ...item,
@@ -1098,6 +1313,7 @@ async function main() {
       },
       reportPath,
       results,
+      surfaceFilter: [...surfaceFilters],
       surfaceCount: results.length,
       webOrigin
     };

@@ -122,7 +122,7 @@
     "test:e2e:enterprise-ui-cross-workflow": "node scripts/e2e/enterprise-ui-cross-workflow-sweep.mjs",
     "test:e2e:enterprise-role-journey": "node scripts/e2e/enterprise-role-journey-sweep.mjs",
     "test:e2e:enterprise-session-tenant-operation": "node scripts/e2e/enterprise-session-tenant-operation-sweep.mjs",
-    "test:e2e:enterprise-ui:postgres": "node scripts/e2e/enterprise-ui-read-model-smoke.mjs --require-postgres --prepare-postgres",
+    "test:e2e:enterprise-ui:postgres": "node scripts/dev/run-with-env-file.mjs --require DATABASE_URL -- node scripts/e2e/enterprise-ui-read-model-smoke.mjs --require-postgres --prepare-postgres",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",

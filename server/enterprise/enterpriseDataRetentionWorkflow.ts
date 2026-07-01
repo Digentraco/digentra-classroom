@@ -9,10 +9,7 @@ import type {
 } from "../../src/features/enterprise/types";
 import { validateRunDataRetentionInput } from "./enterpriseDataGovernanceValidation";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
-import {
-  isEnterpriseProductionRuntime,
-  shouldUsePostgresEnterpriseState
-} from "./enterpriseRuntimeBackend";
+import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -210,7 +207,7 @@ function defaultRetentionRunId(): string {
 }
 
 function shouldUsePostgresAuthoritativeDataRetentionPersistence(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function assertDataRetentionPersistenceAuthority(input: {

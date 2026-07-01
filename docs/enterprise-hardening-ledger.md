@@ -1,6 +1,6 @@
 # Digentra Enterprise Hardening Ledger
 
-Updated: 2026-06-30
+Updated: 2026-07-01
 
 This file is the durable work ledger for moving Digentra Classroom from pilot/demo
 state toward enterprise production readiness. Keep it current after every material
@@ -31,6 +31,34 @@ context compaction.
 - Current production status: not approved beyond pilot until C1-C4 are closed.
 
 ## Latest Material Update
+
+- 2026-07-01: Promoted the PostgreSQL mutation/read-model evidence gate for
+  the current database-authority slice. Roster import, data-governance lifecycle
+  writes, report exports, launch work-order updates, and incident mutations now
+  route through PostgreSQL-backed authority whenever
+  `ENTERPRISE_STATE_BACKEND=postgres`, with tests preventing JSON result/snapshot
+  mirror fallback on the converted paths. The enterprise UI read-model smoke now
+  accepts `--surface=<surface-name>` so domain verifiers can run focused browser
+  proof instead of depending on unrelated pages, and the Reports UI verifier now
+  proves only `desktop-enterprise-reports`. The PostgreSQL UI smoke filters only
+  known Expo/Metro dev-server disconnect noise while continuing to fail on real
+  browser console errors, API response issues, missing endpoint hydration, missing
+  screenshots, or missing proof text. Completion source contracts now pin the
+  surface filter evidence and the roster delta-authority expectations. Verification
+  before ledger logging: focused database-completion/reports tests passed 13/13;
+  focused database-completion/roster tests passed 9/9; `npm run typecheck`
+  passed; `npm run verify:enterprise-reports-ui` passed 6/6; standalone
+  `npm run test:e2e:enterprise-ui:postgres` passed with backend `postgres`, 13
+  surfaces, 51 expected endpoints, and 174 observed responses; full `npm run
+  verify:enterprise-database-completion` passed with `ok: true`, including the
+  PostgreSQL UI read-model smoke artifact, Cloudflare API Worker contract,
+  route/object auth, webhook replay, idempotency, distributed rate limit,
+  HTTP security headers, observability, AI provider/worker/eval/evidence gates,
+  signed artifact behavior, runtime HTTPS enforcement, Cloudflare live-edge
+  route-binding behavior, and PostgreSQL cross-tenant read-model behavior. Express
+  is intentionally not deleted yet: it is already retired from production, but
+  remains as a legacy local regression harness until the remaining local
+  smoke/e2e entrypoints are Worker-native and no tests depend on `legacy:api:once`.
 
 - 2026-06-30: Logged the Worker risk remediation route quota coverage docs
   update in `8c0a99e`. The execution backlog, current-state audit, hardening

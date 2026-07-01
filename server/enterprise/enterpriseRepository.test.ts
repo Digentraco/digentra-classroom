@@ -1456,8 +1456,7 @@ describe("enterprise repository hardening", () => {
     expect(maybeMirrorEnterpriseOperationalSnapshotToPostgres).not.toHaveBeenCalled();
   });
 
-  it("routes production report exports through PostgreSQL authority without mirror fallback", async () => {
-    vi.stubEnv("APP_ENV", "production");
+  it("routes PostgreSQL-backed report exports through delta authority without mirror fallback", async () => {
     vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
 
     vi.resetModules();
@@ -1468,6 +1467,9 @@ describe("enterprise repository hardening", () => {
       records: 1,
       singletons: 0
     }));
+    const persistEnterpriseOperationalCollectionDeltaToPostgres = vi.fn(
+      async ({ snapshot }: { snapshot: EnterpriseSnapshot }) => snapshot
+    );
     const maybeMirrorEnterpriseOperationalSnapshotToPostgres = vi.fn(async () => {
       throw new Error("Production report exports must not use mirror fallback.");
     });
@@ -1530,7 +1532,8 @@ describe("enterprise repository hardening", () => {
       return {
         ...original,
         mirrorEnterpriseOperationalStateToPostgres,
-        maybeMirrorEnterpriseOperationalSnapshotToPostgres
+        maybeMirrorEnterpriseOperationalSnapshotToPostgres,
+        persistEnterpriseOperationalCollectionDeltaToPostgres
       };
     });
 
@@ -1548,7 +1551,13 @@ describe("enterprise repository hardening", () => {
     ).resolves.toBe(baseSnapshot);
 
     expect(runEnterpriseReportExportWorkflow).toHaveBeenCalledTimes(1);
-    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(1);
+    expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenCalledWith({
+      auditLog: [expect.objectContaining({ action: "report.export.completed" })],
+      collections: [{ field: "reportExports", recordType: "report_export" }],
+      previousSnapshot: baseSnapshot,
+      snapshot: baseSnapshot
+    });
+    expect(mirrorEnterpriseOperationalStateToPostgres).not.toHaveBeenCalled();
     expect(maybeMirrorEnterpriseOperationalSnapshotToPostgres).not.toHaveBeenCalled();
   });
 

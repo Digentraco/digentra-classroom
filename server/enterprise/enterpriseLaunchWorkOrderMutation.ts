@@ -20,7 +20,6 @@ import {
 } from "./enterpriseLaunchWorkOrderScope";
 import { validateUpdateLaunchWorkOrderInput } from "./enterpriseLaunchWorkOrderValidation";
 import {
-  isEnterpriseProductionRuntime,
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
 import { validateTenantAdminActor } from "./enterpriseTenantAdminValidation";
@@ -92,7 +91,7 @@ export interface LaunchWorkOrderUpdateWorkflowDependencies<
 }
 
 function shouldUsePostgresAuthoritativeLaunchWorkOrderUpdatePersistence(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function assertLaunchWorkOrderUpdatePersistenceAuthority(input: {

@@ -26,10 +26,7 @@ import {
 import { recordCountForReport } from "./enterpriseUsageReports";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import { validateCreateEnterpriseReportExportInput } from "./enterpriseReportValidation";
-import {
-  isEnterpriseProductionRuntime,
-  shouldUsePostgresEnterpriseState
-} from "./enterpriseRuntimeBackend";
+import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface EnterpriseReportExportActor {
@@ -297,7 +294,7 @@ export function reportExportRequestedAuditMetadata(
 }
 
 function shouldUsePostgresAuthoritativeReportExport(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function assertEnterpriseReportExportAuthority(input: {

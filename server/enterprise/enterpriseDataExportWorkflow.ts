@@ -8,10 +8,7 @@ import type {
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
 import { validateCreateDataExportRequestInput } from "./enterpriseDataGovernanceValidation";
-import {
-  isEnterpriseProductionRuntime,
-  shouldUsePostgresEnterpriseState
-} from "./enterpriseRuntimeBackend";
+import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface DataExportWorkflowActor {
@@ -106,7 +103,7 @@ export function dataExportRequestedAuditMetadata(
 }
 
 function shouldUsePostgresAuthoritativeDataExportPersistence(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function assertDataExportPersistenceAuthority(input: {

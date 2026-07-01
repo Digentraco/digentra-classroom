@@ -107,6 +107,18 @@ export function validateEnterpriseUiSmokeBehaviorEvidence(
     violations.push(violationName(evidence, "expected_endpoint_missing"));
   }
 
+  const expectedEndpointPrefixes = evidence.expectedEndpointPrefixes ?? [];
+  const missingEndpointPrefixes = expectedEndpointPrefixes.filter(
+    (expectedPathPrefix) =>
+      !result.responses?.some(
+        (response) =>
+          response.path?.startsWith(expectedPathPrefix) && Number(response.status) < 400
+      )
+  );
+  if (missingEndpointPrefixes.length > 0) {
+    violations.push(violationName(evidence, "expected_endpoint_prefix_missing"));
+  }
+
   const missingTextAssertions = evidence.textAssertions.filter(
     (assertion) => !result.textAssertions?.includes(assertion)
   );

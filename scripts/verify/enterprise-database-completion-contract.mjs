@@ -1,7 +1,9 @@
+import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
+import { buildEnvFileRuntimeEnv, loadEnvFile } from "../dev/run-with-env-file.mjs";
 import { buildReleaseProvenance } from "../lib/releaseProvenance.mjs";
 
 const rootDir = process.cwd();
@@ -507,6 +509,8 @@ export const sourceContracts = [
           "databaseUrlConfigured: Boolean(process.env.DATABASE_URL?.trim())",
           "prepared: preparePostgres",
           "required: requirePostgres",
+          "const surfaceFilters = parseSurfaceFilters(argv)",
+          "surfaceFilter: [...surfaceFilters]",
           "surfaceCount: results.length",
           "await fs.writeFile(reportPath"
         ]
@@ -3839,14 +3843,15 @@ export const sourceContracts = [
       {
         name: "roster-repository-postgres-authoritative-writer-tests",
         tokens: [
-          "routes production roster writes through PostgreSQL authority without mirror fallback",
+          "routes PostgreSQL-backed roster writes through PostgreSQL authority without mirror fallback",
           "Production roster result writes must not use mirror fallback.",
           "Production roster snapshot writes must not use mirror fallback.",
+          "persistEnterpriseRosterImportDeltaToPostgres",
           "persistRosterImportToPostgres",
           "persistRosterSyncJobUpsertToPostgres",
           "persistRosterSyncJobRunToPostgres",
           "persistRosterImportIssueStatusUpdateToPostgres",
-          "expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(4)",
+          "expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(3)",
           "expect(maybeMirrorEnterpriseOperationalResultToPostgres).not.toHaveBeenCalled()",
           "expect(maybeMirrorEnterpriseOperationalSnapshotToPostgres).not.toHaveBeenCalled()"
         ]
@@ -7456,13 +7461,16 @@ export const sourceContracts = [
       {
         name: "report-export-repository-postgres-authoritative-writer-tests",
         tokens: [
-          "routes production report exports through PostgreSQL authority without mirror fallback",
+          "routes PostgreSQL-backed report exports through delta authority without mirror fallback",
           "Production report exports must not use mirror fallback.",
           "runEnterpriseReportExportWorkflow",
           "persistEnterpriseReportExportToPostgres",
+          "persistEnterpriseOperationalCollectionDeltaToPostgres",
           "expect(input.baseAuditLog).toEqual([])",
           "expect(runEnterpriseReportExportWorkflow).toHaveBeenCalledTimes(1)",
-          "expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(1)",
+          "expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenCalledWith({",
+          "collections: [{ field: \"reportExports\", recordType: \"report_export\" }]",
+          "expect(mirrorEnterpriseOperationalStateToPostgres).not.toHaveBeenCalled()",
           "expect(maybeMirrorEnterpriseOperationalSnapshotToPostgres).not.toHaveBeenCalled()"
         ]
       }
@@ -8829,10 +8837,13 @@ export const sourceContracts = [
         name: "data-governance-readiness-repository-postgres-authoritative-writer",
         tokens: [
           "mirrorEnterpriseOperationalStateToPostgres",
-          "isEnterpriseProductionRuntime",
           "shouldUsePostgresEnterpriseState",
           "function shouldUsePostgresAuthoritativeDataGovernanceWrites",
+          "return shouldUsePostgresEnterpriseState();",
+          "const dataGovernanceLifecycleCollections",
           "async function persistDataGovernanceOperationalMutationToPostgres",
+          "function persistDataGovernanceLifecycleMutationToPostgres",
+          "persistEnterpriseOperationalCollectionDeltaToPostgres",
           "persistDataExportRequestToPostgres:",
           "persistDataRetentionRunToPostgres:",
           "persistDataSubjectRequestMutationToPostgres:",
@@ -8930,10 +8941,11 @@ export const sourceContracts = [
       {
         name: "data-governance-repository-postgres-authority-tests",
         tokens: [
-          "routes production data-governance mutations through PostgreSQL persistence hooks without mirror fallback",
+          "routes PostgreSQL-backed data-governance lifecycle mutations through delta persistence without mirror fallback",
           "Production data-governance mutations must not use snapshot mirror fallback.",
           "Production data-governance mutations must not use result mirror fallback.",
-          "expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(4)",
+          "expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenCalledTimes(4)",
+          "expect(mirrorEnterpriseOperationalStateToPostgres).not.toHaveBeenCalled()",
           "expect(maybeMirrorEnterpriseOperationalSnapshotToPostgres).not.toHaveBeenCalled()",
           "expect(maybeMirrorEnterpriseOperationalResultToPostgres).not.toHaveBeenCalled()"
         ]
@@ -9487,12 +9499,69 @@ export function databaseCompletionChildTimeoutMs(env = process.env) {
   return Number.isInteger(parsed) && parsed >= 30_000 ? parsed : 20 * 60 * 1000;
 }
 
+export function formatDatabaseCompletionProgress({
+  durationMs,
+  exitCode,
+  label,
+  phase,
+  signal,
+  timedOut,
+  timeoutMs
+}) {
+  const details = [];
+
+  if (Number.isInteger(durationMs)) {
+    details.push(`durationMs=${durationMs}`);
+  }
+
+  if (Number.isInteger(timeoutMs)) {
+    details.push(`timeoutMs=${timeoutMs}`);
+  }
+
+  if (Number.isInteger(exitCode)) {
+    details.push(`exitCode=${exitCode}`);
+  }
+
+  if (signal) {
+    details.push(`signal=${signal}`);
+  }
+
+  if (timedOut) {
+    details.push("timedOut=true");
+  }
+
+  return [
+    "[enterprise-database-completion]",
+    phase,
+    label,
+    ...details
+  ].join(" ");
+}
+
+function databaseCompletionProgressEnabled(env = process.env) {
+  return env.ENTERPRISE_DATABASE_COMPLETION_PROGRESS !== "false" && !process.env.VITEST;
+}
+
 export function spawnSyncWithCompletionTimeout(command, args, options) {
-  const { timeoutMsForTest, ...spawnOptions } = options;
+  const { progressLabel, progressLogger, timeoutMsForTest, ...spawnOptions } = options;
   const timeoutMs =
     process.env.VITEST && Number.isInteger(timeoutMsForTest) && timeoutMsForTest > 0
       ? timeoutMsForTest
       : databaseCompletionChildTimeoutMs(options.env);
+  const shouldLogProgress =
+    Boolean(progressLabel) &&
+    (Boolean(progressLogger) || databaseCompletionProgressEnabled(spawnOptions.env));
+  const logProgress = progressLogger ?? ((line) => console.error(line));
+  const startedAt = Date.now();
+
+  if (shouldLogProgress) {
+    logProgress(formatDatabaseCompletionProgress({
+      label: progressLabel,
+      phase: "start",
+      timeoutMs
+    }));
+  }
+
   const result = spawnSync(command, args, {
     ...spawnOptions,
     killSignal: "SIGTERM",
@@ -9505,6 +9574,19 @@ export function spawnSyncWithCompletionTimeout(command, args, options) {
       typeof result.error?.message === "string" &&
       result.error.message.toLowerCase().includes("timed out")
     );
+  const durationMs = Date.now() - startedAt;
+
+  if (shouldLogProgress) {
+    logProgress(formatDatabaseCompletionProgress({
+      durationMs,
+      exitCode: result.status,
+      label: progressLabel,
+      phase: timedOut ? "timeout" : result.status === 0 && !result.signal && !result.error ? "pass" : "fail",
+      signal: result.signal,
+      timedOut,
+      timeoutMs
+    }));
+  }
 
   return {
     result,
@@ -9513,13 +9595,42 @@ export function spawnSyncWithCompletionTimeout(command, args, options) {
   };
 }
 
+function databaseCompletionEnvFilePath(runtimeEnv = process.env) {
+  return runtimeEnv.ENTERPRISE_DATABASE_COMPLETION_ENV_FILE?.trim() || ".env";
+}
+
+function loadOptionalDatabaseCompletionFileEnv(runtimeEnv = process.env) {
+  const envFile = databaseCompletionEnvFilePath(runtimeEnv);
+
+  if (!envFile) {
+    return {};
+  }
+
+  if (!existsSync(path.resolve(rootDir, envFile))) {
+    return {};
+  }
+
+  return loadEnvFile(envFile);
+}
+
+export function databaseCompletionChildEnv(overrides = {}, runtimeEnv = process.env) {
+  const { env } = buildEnvFileRuntimeEnv({
+    fileEnv: loadOptionalDatabaseCompletionFileEnv(runtimeEnv),
+    runtimeEnv: {
+      ...runtimeEnv,
+      ...overrides
+    }
+  });
+
+  return env;
+}
+
 function fileBackedBehaviorEnv() {
-  return {
-    ...process.env,
+  return databaseCompletionChildEnv({
     CI: "true",
     ENTERPRISE_STATE_BACKEND: "file",
     REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH: "false"
-  };
+  });
 }
 
 function runVitestBehaviorTests(testFiles) {
@@ -9537,7 +9648,8 @@ function runVitestBehaviorTests(testFiles) {
     cwd: rootDir,
     encoding: "utf8",
     env: fileBackedBehaviorEnv(),
-    maxBuffer: 1024 * 1024 * 10
+    maxBuffer: 1024 * 1024 * 10,
+    progressLabel: `vitest:${testFiles[0]}${testFiles.length > 1 ? `+${testFiles.length - 1}` : ""}`
   });
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
 
@@ -9570,11 +9682,11 @@ function runVitestNamedBehaviorTest(testFile, testName) {
   const { result, timedOut, timeoutMs } = spawnSyncWithCompletionTimeout(command, args, {
     cwd: rootDir,
     encoding: "utf8",
-    env: {
-      ...process.env,
+    env: databaseCompletionChildEnv({
       CI: "true"
-    },
-    maxBuffer: 1024 * 1024 * 10
+    }),
+    maxBuffer: 1024 * 1024 * 10,
+    progressLabel: `vitest:${testFile}:${testName}`
   });
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
 
@@ -9600,7 +9712,8 @@ function runPackageScript(scriptName) {
     cwd: rootDir,
     encoding: "utf8",
     env: fileBackedBehaviorEnv(),
-    maxBuffer: 1024 * 1024 * 20
+    maxBuffer: 1024 * 1024 * 20,
+    progressLabel: `npm:${scriptName}`
   });
   const output = [result.stdout, result.stderr].filter(Boolean).join("\n");
 
@@ -9618,7 +9731,11 @@ function runPackageScript(scriptName) {
 }
 
 function runPackageScriptWithLocalPostgresEnv(scriptName) {
-  const databaseUrl = process.env.DATABASE_URL?.trim();
+  const childEnv = databaseCompletionChildEnv({
+    CI: "true",
+    ENTERPRISE_STATE_BACKEND: "postgres"
+  });
+  const databaseUrl = childEnv.DATABASE_URL?.trim();
   const isLocalDatabase = (() => {
     if (!databaseUrl) {
       return false;
@@ -9642,12 +9759,9 @@ function runPackageScriptWithLocalPostgresEnv(scriptName) {
   const { result, timedOut, timeoutMs } = spawnSyncWithCompletionTimeout(command, args, {
     cwd: rootDir,
     encoding: "utf8",
-    env: {
-      ...process.env,
-      CI: "true",
-      ENTERPRISE_STATE_BACKEND: "postgres"
-    },
-    maxBuffer: 1024 * 1024 * 20
+    env: childEnv,
+    maxBuffer: 1024 * 1024 * 20,
+    progressLabel: `npm:${scriptName}:postgres`
   });
   const output = redactProcessOutput([result.stdout, result.stderr].filter(Boolean).join("\n"));
 

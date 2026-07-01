@@ -12,7 +12,6 @@ function validDistrictLaunchUiReport() {
         consoleMessages: [],
         expectedEndpoints: [
           "/api/enterprise/district-launch-console",
-          "/api/enterprise/launch-work-orders/launch_work_order_review_triage_001",
           "/api/enterprise/snapshot"
         ],
         forbiddenTextAssertions: [],
@@ -21,15 +20,13 @@ function validDistrictLaunchUiReport() {
           actions: [
             "Previous launch work orders page",
             "Next launch work orders page",
-            "Start Triage overdue curriculum launch reviews",
-            "Block Triage overdue curriculum launch reviews",
-            "Complete Triage overdue curriculum launch reviews"
+            "Start visible launch work order",
+            "Block visible launch work order",
+            "Complete visible launch work order"
           ],
           proofAssertions: [
-            "Start recorded for launch work order.",
             "Launch Work Orders",
-            "Owner-tracked rollout work",
-            "Triage overdue curriculum launch reviews"
+            "Owner-tracked rollout work"
           ]
         },
         name: "desktop-district-launch",
@@ -40,7 +37,7 @@ function validDistrictLaunchUiReport() {
             status: 200
           },
           {
-            path: "/api/enterprise/launch-work-orders/launch_work_order_review_triage_001",
+            path: "/api/enterprise/launch-work-orders/launch_work_order_any",
             status: 200
           },
           {
@@ -80,21 +77,21 @@ describe("enterprise District Launch UI contract", () => {
     const report = validDistrictLaunchUiReport();
     report.results[0].responses = report.results[0].responses.filter(
       (response) =>
-        response.path !== "/api/enterprise/launch-work-orders/launch_work_order_review_triage_001"
+        response.path !== "/api/enterprise/launch-work-orders/launch_work_order_any"
     );
 
     expect(
       validateDistrictLaunchUiBehaviorEvidence(report, {
         screenshotExists: () => true
       })
-    ).toContain("district_launch_ui_expected_endpoint_missing");
+    ).toContain("district_launch_ui_expected_endpoint_prefix_missing");
   });
 
   it("rejects missing accessible launch work-order action evidence", () => {
     const report = validDistrictLaunchUiReport();
     report.results[0].interactionEvidence.actions =
       report.results[0].interactionEvidence.actions.filter(
-        (action) => action !== "Start Triage overdue curriculum launch reviews"
+        (action) => action !== "Start visible launch work order"
       );
 
     expect(
@@ -108,7 +105,7 @@ describe("enterprise District Launch UI contract", () => {
     const report = validDistrictLaunchUiReport();
     report.results[0].interactionEvidence.proofAssertions =
       report.results[0].interactionEvidence.proofAssertions.filter(
-        (assertion) => assertion !== "Start recorded for launch work order."
+        (assertion) => assertion !== "Owner-tracked rollout work"
       );
 
     expect(

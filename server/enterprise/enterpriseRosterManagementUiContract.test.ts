@@ -28,9 +28,9 @@ function validRosterManagementUiReport() {
         interactionEvidence: {
           actions: ["Validate roster import dry run", "Apply roster import"],
           proofAssertions: [
-            "Roster import dry run finished.",
-            "Roster import was applied or recorded with validation issues.",
             "Latest import",
+            "Validated",
+            "Applied",
             "Idempotency key",
             "Payload hash"
           ]

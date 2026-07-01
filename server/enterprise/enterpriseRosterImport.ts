@@ -26,10 +26,7 @@ import type {
   UpsertRosterSyncJobInput
 } from "../../src/features/enterprise/types";
 import { EnterpriseRepositoryError } from "./enterpriseErrors";
-import {
-  isEnterpriseProductionRuntime,
-  shouldUsePostgresEnterpriseState
-} from "./enterpriseRuntimeBackend";
+import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 const rosterImportRoleBoundarySchema = z.enum([
@@ -833,7 +830,7 @@ export function applyRosterImportApplicationStatePatch(input: {
 }
 
 function shouldUsePostgresAuthoritativeRosterPersistence(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function assertRosterPersistenceAuthority(input: {

@@ -296,8 +296,28 @@ describe("app config", () => {
     expect(config.API_BASE_URL).toBe("http://127.0.0.1:55432");
   });
 
+  it("prefers the injected runtime API override for local web preview E2E", async () => {
+    vi.stubGlobal("window", {
+      __DIGENTRA_RUNTIME_API_BASE_URL: "http://127.0.0.1:61777",
+      location: {
+        hostname: "127.0.0.1",
+        search: "?apiBaseUrl=http%3A%2F%2F127.0.0.1%3A55432"
+      }
+    });
+
+    const config = await loadAppConfig({
+      EXPO_PUBLIC_API_BASE_URL: "http://localhost:8787",
+      EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "",
+      EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "",
+      NODE_ENV: "development"
+    });
+
+    expect(config.API_BASE_URL).toBe("http://127.0.0.1:61777");
+  });
+
   it("does not allow runtime API overrides to replace strict production API config", async () => {
     vi.stubGlobal("window", {
+      __DIGENTRA_RUNTIME_API_BASE_URL: "http://127.0.0.1:55432",
       location: {
         hostname: "127.0.0.1",
         search: "?apiBaseUrl=http%3A%2F%2F127.0.0.1%3A55432"

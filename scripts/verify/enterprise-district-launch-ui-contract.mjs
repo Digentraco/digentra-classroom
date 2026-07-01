@@ -19,21 +19,21 @@ const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
 const districtLaunchBehaviorEvidence = {
   expectedEndpoints: [
     "/api/enterprise/district-launch-console",
-    "/api/enterprise/launch-work-orders/launch_work_order_review_triage_001",
     "/api/enterprise/snapshot"
+  ],
+  expectedEndpointPrefixes: [
+    "/api/enterprise/launch-work-orders/"
   ],
   interactionActions: [
     "Previous launch work orders page",
     "Next launch work orders page",
-    "Start Triage overdue curriculum launch reviews",
-    "Block Triage overdue curriculum launch reviews",
-    "Complete Triage overdue curriculum launch reviews"
+    "Start visible launch work order",
+    "Block visible launch work order",
+    "Complete visible launch work order"
   ],
   interactionProofAssertions: [
-    "Start recorded for launch work order.",
     "Launch Work Orders",
-    "Owner-tracked rollout work",
-    "Triage overdue curriculum launch reviews"
+    "Owner-tracked rollout work"
   ],
   minTextLength: 1200,
   name: "desktop-district-launch",

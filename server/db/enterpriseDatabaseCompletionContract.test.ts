@@ -1,7 +1,11 @@
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import {
   apiBoundaryBehaviorTestFiles,
   databaseCompletionBehaviorTestFiles,
+  databaseCompletionChildEnv,
   databaseCompletionChildTimeoutMs,
   databaseCompletionLocalPostgresPackageScriptEvidence,
   databaseCompletionNamedBehaviorEvidence,
@@ -18,6 +22,7 @@ import {
   runtimeE2eEvidenceBehaviorTestFiles,
   secopsEvidenceBehaviorTestFiles,
   sourceContracts,
+  formatDatabaseCompletionProgress,
   spawnSyncWithCompletionTimeout
 } from "../../scripts/verify/enterprise-database-completion-contract.mjs";
 
@@ -59,6 +64,94 @@ describe("enterprise database completion contract", () => {
     expect(timeoutMs).toBe(50);
     expect(timedOut).toBe(true);
     expect(result.signal).toBe("SIGTERM");
+  });
+
+  it("loads safe env-file values for database completion child processes", () => {
+    const tempDir = mkdtempSync(path.join(tmpdir(), "digentra-db-completion-env-"));
+    const envFile = path.join(tempDir, ".env.completion-test");
+
+    try {
+      writeFileSync(
+        envFile,
+        [
+          "DATABASE_URL=postgres://file-user:file-pass@localhost:5432/filedb",
+          "ENTERPRISE_STATE_BACKEND=file",
+          "PATH=/tmp/evil-path",
+          "npm_config_registry=https://evil.example.test"
+        ].join("\n")
+      );
+
+      const env = databaseCompletionChildEnv(
+        {
+          CI: "true",
+          ENTERPRISE_STATE_BACKEND: "postgres"
+        },
+        {
+          ENTERPRISE_DATABASE_COMPLETION_ENV_FILE: envFile,
+          NODE_ENV: "test",
+          PATH: "/usr/bin"
+        }
+      );
+
+      expect(env.DATABASE_URL).toBe("postgres://file-user:file-pass@localhost:5432/filedb");
+      expect(env.ENTERPRISE_STATE_BACKEND).toBe("postgres");
+      expect(env.CI).toBe("true");
+      expect(env.PATH).toBe("/usr/bin");
+      expect(env.npm_config_registry).toBeUndefined();
+    } finally {
+      rmSync(tempDir, { force: true, recursive: true });
+    }
+  });
+
+  it("requires env-file loading for standalone PostgreSQL UI smoke scripts", () => {
+    const packageJson = JSON.parse(readFileSync("package.json", "utf8"));
+    const script = packageJson.scripts["test:e2e:enterprise-ui:postgres"];
+
+    expect(script).toContain("scripts/dev/run-with-env-file.mjs");
+    expect(script).toContain("--require DATABASE_URL");
+    expect(script).toContain("scripts/e2e/enterprise-ui-read-model-smoke.mjs");
+    expect(script).toContain("--require-postgres");
+    expect(script).toContain("--prepare-postgres");
+  });
+
+  it("emits bounded progress lines for database completion child processes", () => {
+    expect(
+      formatDatabaseCompletionProgress({
+        durationMs: 25,
+        exitCode: 0,
+        label: "npm:verify:enterprise-api-lifecycle",
+        phase: "pass",
+        signal: undefined,
+        timedOut: false,
+        timeoutMs: 30_000
+      })
+    ).toBe(
+      "[enterprise-database-completion] pass npm:verify:enterprise-api-lifecycle durationMs=25 timeoutMs=30000 exitCode=0"
+    );
+
+    const progressLines: string[] = [];
+    const { result, timedOut } = spawnSyncWithCompletionTimeout(
+      process.execPath,
+      ["-e", "process.exit(0)"],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          ENTERPRISE_DATABASE_COMPLETION_PROGRESS: "true"
+        },
+        progressLabel: "fixture-child",
+        progressLogger: (line: string) => progressLines.push(line),
+        timeoutMsForTest: 1_000
+      }
+    );
+
+    expect(result.status).toBe(0);
+    expect(timedOut).toBe(false);
+    expect(progressLines[0]).toBe(
+      "[enterprise-database-completion] start fixture-child timeoutMs=1000"
+    );
+    expect(progressLines.at(-1)).toContain("[enterprise-database-completion] pass fixture-child");
+    expect(progressLines.at(-1)).toContain("exitCode=0");
   });
 
   it("binds critical completion evidence to executable behavior-test groups", () => {

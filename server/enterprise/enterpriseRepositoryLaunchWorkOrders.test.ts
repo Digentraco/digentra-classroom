@@ -457,6 +457,9 @@ describe("enterprise repository launch work-order PostgreSQL authority", () => {
         singletons: 0
       })
     );
+    const persistEnterpriseOperationalCollectionDeltaToPostgres = vi.fn(
+      async (input: { snapshot: EnterpriseSnapshot }) => input.snapshot
+    );
     const maybeMirrorEnterpriseOperationalResultToPostgres = vi.fn(async () => {
       throw new Error(
         "Production launch work-order child updates must not use operational result mirror fallback."
@@ -519,7 +522,8 @@ describe("enterprise repository launch work-order PostgreSQL authority", () => {
         ...original,
         maybeMirrorEnterpriseOperationalResultToPostgres,
         maybeMirrorEnterpriseOperationalSnapshotToPostgres,
-        mirrorEnterpriseOperationalStateToPostgres
+        mirrorEnterpriseOperationalStateToPostgres,
+        persistEnterpriseOperationalCollectionDeltaToPostgres
       };
     });
 
@@ -565,17 +569,42 @@ describe("enterprise repository launch work-order PostgreSQL authority", () => {
       resolutionNote: "Production policy evidence attached.",
       status: "resolved"
     });
-    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(2);
+    expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenCalledTimes(1);
+    expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "launch.work_order.updated",
+          entityType: "launch_work_order"
+        }),
+        expect.objectContaining({
+          action: "policy.violation.resolved",
+          entityType: "policy_violation"
+        })
+      ],
+      collections: [
+        { field: "launchWorkOrders", recordType: "launch_work_order" },
+        { field: "policyViolations", recordType: "policy_violation" },
+        { field: "adminNotifications", recordType: "admin_notification" }
+      ],
+      previousSnapshot: workOrderSnapshot,
+      snapshot: expect.objectContaining({
+        launchWorkOrders: [
+          expect.objectContaining({
+            id: linkedWorkOrder.id,
+            status: "completed"
+          })
+        ],
+        policyViolations: [
+          expect.objectContaining({
+            id: linkedViolation.id,
+            status: "resolved"
+          })
+        ]
+      })
+    });
+    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(1);
     expect(
       mirrorEnterpriseOperationalStateToPostgres.mock.calls[0][1].map(
-        (entry) => entry.action
-      )
-    ).toEqual([
-      "launch.work_order.updated",
-      "policy.violation.resolved"
-    ]);
-    expect(
-      mirrorEnterpriseOperationalStateToPostgres.mock.calls[1][1].map(
         (entry) => entry.action
       )
     ).toEqual(["policy.violation.resolved"]);
@@ -605,6 +634,9 @@ describe("enterprise repository launch work-order PostgreSQL authority", () => {
         records: 1,
         singletons: 0
       })
+    );
+    const persistEnterpriseOperationalCollectionDeltaToPostgres = vi.fn(
+      async (input: { snapshot: EnterpriseSnapshot }) => input.snapshot
     );
     const maybeMirrorEnterpriseOperationalResultToPostgres = vi.fn(async () => {
       throw new Error(
@@ -668,7 +700,8 @@ describe("enterprise repository launch work-order PostgreSQL authority", () => {
         ...original,
         maybeMirrorEnterpriseOperationalResultToPostgres,
         maybeMirrorEnterpriseOperationalSnapshotToPostgres,
-        mirrorEnterpriseOperationalStateToPostgres
+        mirrorEnterpriseOperationalStateToPostgres,
+        persistEnterpriseOperationalCollectionDeltaToPostgres
       };
     });
 
@@ -695,15 +728,41 @@ describe("enterprise repository launch work-order PostgreSQL authority", () => {
       resolutionNote: expect.stringContaining("Policy readiness evidence complete."),
       status: "resolved"
     });
-    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(2);
+    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(1);
     expect(
       mirrorEnterpriseOperationalStateToPostgres.mock.calls.map((call) =>
         call[1].map((entry) => entry.action)
       )
-    ).toEqual([
-      ["policy.violation.work_orders.created", "launch.work_order.created"],
-      ["launch.work_order.updated", "policy.violation.resolved"]
-    ]);
+    ).toEqual([["policy.violation.work_orders.created", "launch.work_order.created"]]);
+    expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenCalledTimes(1);
+    expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenCalledWith({
+      auditLog: [
+        expect.objectContaining({
+          action: "launch.work_order.updated",
+          entityType: "launch_work_order"
+        }),
+        expect.objectContaining({
+          action: "policy.violation.resolved",
+          entityType: "policy_violation"
+        })
+      ],
+      collections: [
+        { field: "launchWorkOrders", recordType: "launch_work_order" },
+        { field: "policyViolations", recordType: "policy_violation" },
+        { field: "adminNotifications", recordType: "admin_notification" }
+      ],
+      previousSnapshot: expect.objectContaining({
+        policyViolations: [expect.objectContaining({ id: targetViolation.id })]
+      }),
+      snapshot: expect.objectContaining({
+        policyViolations: [
+          expect.objectContaining({
+            id: targetViolation.id,
+            status: "resolved"
+          })
+        ]
+      })
+    });
     expect(loadState).not.toHaveBeenCalled();
     expect(updateState).not.toHaveBeenCalled();
     expect(maybeMirrorEnterpriseOperationalResultToPostgres).not.toHaveBeenCalled();

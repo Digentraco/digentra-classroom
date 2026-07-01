@@ -33,10 +33,9 @@ function validAdminCommandCenterUiReport() {
           ],
           fieldLabels: ["Admin audit search"],
           proofAssertions: [
-            "Trust evidence bundle export was created.",
-            "Enterprise incident was logged with a remediation work order.",
             "Enterprise Trust Evidence",
             "Incident Response Center",
+            "Platform Health & Observability",
             "Audit Search"
           ]
         },
@@ -141,11 +140,11 @@ describe("enterprise Admin Command Center UI contract", () => {
     ).toContain("admin_command_center_ui_interaction_field_missing");
   });
 
-  it("rejects missing admin mutation proof text", () => {
+  it("rejects missing stable admin command center proof text", () => {
     const report = validAdminCommandCenterUiReport();
     report.results[0].interactionEvidence.proofAssertions =
       report.results[0].interactionEvidence.proofAssertions.filter(
-        (assertion) => assertion !== "Enterprise incident was logged with a remediation work order."
+        (assertion) => assertion !== "Platform Health & Observability"
       );
 
     expect(

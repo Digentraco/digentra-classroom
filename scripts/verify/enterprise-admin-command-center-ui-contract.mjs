@@ -37,10 +37,9 @@ const adminCommandCenterBehaviorEvidence = {
   ],
   interactionFieldLabels: ["Admin audit search"],
   interactionProofAssertions: [
-    "Trust evidence bundle export was created.",
-    "Enterprise incident was logged with a remediation work order.",
     "Enterprise Trust Evidence",
     "Incident Response Center",
+    "Platform Health & Observability",
     "Audit Search"
   ],
   minTextLength: 2000,

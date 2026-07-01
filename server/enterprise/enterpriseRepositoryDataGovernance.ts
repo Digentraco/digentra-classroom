@@ -30,16 +30,23 @@ import {
 import {
   mirrorEnterpriseOperationalStateToPostgres,
   maybeMirrorEnterpriseOperationalResultToPostgres,
-  maybeMirrorEnterpriseOperationalSnapshotToPostgres
+  maybeMirrorEnterpriseOperationalSnapshotToPostgres,
+  persistEnterpriseOperationalCollectionDeltaToPostgres
 } from "./enterprisePostgresOperationalRecords";
-import {
-  isEnterpriseProductionRuntime,
-  shouldUsePostgresEnterpriseState
-} from "./enterpriseRuntimeBackend";
+import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 
 function shouldUsePostgresAuthoritativeDataGovernanceWrites(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
+
+const dataGovernanceLifecycleCollections = [
+  { field: "dataExports", recordType: "data_export" },
+  { field: "retentionRuns", recordType: "data_retention_run" },
+  { field: "dataSubjectRequests", recordType: "data_subject_request" }
+] as const satisfies {
+  field: keyof EnterpriseSnapshot;
+  recordType: string;
+}[];
 
 async function persistDataGovernanceOperationalMutationToPostgres(input: {
   auditLog: AuditLogEntry[];
@@ -47,6 +54,21 @@ async function persistDataGovernanceOperationalMutationToPostgres(input: {
 }): Promise<EnterpriseSnapshot> {
   await mirrorEnterpriseOperationalStateToPostgres(input.snapshot, input.auditLog);
   return input.snapshot;
+}
+
+function persistDataGovernanceLifecycleMutationToPostgres(
+  previousSnapshot?: EnterpriseSnapshot
+): (input: {
+  auditLog: AuditLogEntry[];
+  snapshot: EnterpriseSnapshot;
+}) => Promise<EnterpriseSnapshot> {
+  return (input) =>
+    persistEnterpriseOperationalCollectionDeltaToPostgres({
+      auditLog: input.auditLog,
+      collections: dataGovernanceLifecycleCollections,
+      previousSnapshot: previousSnapshot!,
+      snapshot: input.snapshot
+    });
 }
 
 export async function createDataExportRequest(
@@ -62,7 +84,7 @@ export async function createDataExportRequest(
       createAuditLogEntry,
       loadState,
       persistDataExportRequestToPostgres:
-        persistDataGovernanceOperationalMutationToPostgres,
+        persistDataGovernanceLifecycleMutationToPostgres(baseSnapshot),
       recordCountForDataExport,
       updateState
     },
@@ -91,7 +113,7 @@ export async function runDataRetention(
       assertTenantScoped,
       createAuditLogEntry,
       persistDataRetentionRunToPostgres:
-        persistDataGovernanceOperationalMutationToPostgres,
+        persistDataGovernanceLifecycleMutationToPostgres(baseSnapshot),
       updateState
     },
     request: input
@@ -117,7 +139,7 @@ export async function createDataSubjectRequest(
       createAuditLogEntry,
       loadState,
       persistDataSubjectRequestMutationToPostgres:
-        persistDataGovernanceOperationalMutationToPostgres,
+        persistDataGovernanceLifecycleMutationToPostgres(baseSnapshot),
       updateState
     },
     request: input
@@ -143,7 +165,7 @@ export async function updateDataSubjectRequestStatus(
       createAuditLogEntry,
       loadState,
       persistDataSubjectRequestMutationToPostgres:
-        persistDataGovernanceOperationalMutationToPostgres,
+        persistDataGovernanceLifecycleMutationToPostgres(baseSnapshot),
       updateState
     },
     request: input

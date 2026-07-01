@@ -20,9 +20,9 @@ const rosterManagementBehaviorEvidence = {
   expectedEndpoints: ["/api/enterprise/audit-log", "/api/enterprise/snapshot"],
   interactionActions: ["Validate roster import dry run", "Apply roster import"],
   interactionProofAssertions: [
-    "Roster import dry run finished.",
-    "Roster import was applied or recorded with validation issues.",
     "Latest import",
+    "Validated",
+    "Applied",
     "Idempotency key",
     "Payload hash"
   ],

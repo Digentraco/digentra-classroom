@@ -332,7 +332,15 @@ async function syncUsersAndRoles(
   const userIds = users.map((user) => userUuid(user.externalKey));
 
   await softDeleteUsersOutsideCurrentMirror(client, tenantId, userIds);
+  await upsertIdentityUserRows(client, tenantId, users);
+  await softDeleteUsersOutsideCurrentMirror(client, tenantId, userIds);
+}
 
+async function upsertIdentityUserRows(
+  client: PoolClient,
+  tenantId: string,
+  users: IdentityUserMirrorRow[]
+): Promise<void> {
   for (const user of users) {
     await client.query(
       `
@@ -384,8 +392,6 @@ async function syncUsersAndRoles(
       );
     }
   }
-
-  await softDeleteUsersOutsideCurrentMirror(client, tenantId, userIds);
 }
 
 async function softDeleteUsersOutsideCurrentMirror(
@@ -421,6 +427,29 @@ async function syncClassrooms(
 ): Promise<void> {
   const classroomIds = classrooms.map((classroom) => classroomUuid(classroom.id));
 
+  await upsertClassroomRows(client, tenantId, classrooms);
+
+  await client.query(
+    classroomIds.length > 0
+      ? `
+          UPDATE enterprise_classrooms
+          SET deleted_at = now()
+          WHERE tenant_id = $1 AND NOT (id = ANY($2::uuid[]))
+        `
+      : `
+          UPDATE enterprise_classrooms
+          SET deleted_at = now()
+          WHERE tenant_id = $1
+        `,
+    classroomIds.length > 0 ? [tenantId, classroomIds] : [tenantId]
+  );
+}
+
+async function upsertClassroomRows(
+  client: PoolClient,
+  tenantId: string,
+  classrooms: ClassroomGroup[]
+): Promise<void> {
   for (const classroom of classrooms) {
     await client.query(
       `
@@ -459,21 +488,69 @@ async function syncClassrooms(
       ]
     );
   }
+}
 
-  await client.query(
-    classroomIds.length > 0
-      ? `
-          UPDATE enterprise_classrooms
-          SET deleted_at = now()
-          WHERE tenant_id = $1 AND NOT (id = ANY($2::uuid[]))
-        `
-      : `
-          UPDATE enterprise_classrooms
-          SET deleted_at = now()
-          WHERE tenant_id = $1
-        `,
-    classroomIds.length > 0 ? [tenantId, classroomIds] : [tenantId]
+function entitySnapshotFingerprint(value: unknown): string {
+  return JSON.stringify(value ?? null);
+}
+
+function changedEntitiesById<T extends { id: string }>(
+  previousEntities: T[],
+  nextEntities: T[]
+): T[] {
+  const previousFingerprints = new Map(
+    previousEntities.map((entity) => [entity.id, entitySnapshotFingerprint(entity)])
   );
+
+  return nextEntities.filter(
+    (entity) => previousFingerprints.get(entity.id) !== entitySnapshotFingerprint(entity)
+  );
+}
+
+export async function persistEnterpriseRosterIdentityDeltaToPostgres(input: {
+  client?: PoolClient;
+  previousSnapshot: EnterpriseSnapshot;
+  snapshot: EnterpriseSnapshot;
+}): Promise<void> {
+  const changedTeachers = changedEntitiesById(
+    input.previousSnapshot.teachers,
+    input.snapshot.teachers
+  );
+  const changedStudents = changedEntitiesById(
+    input.previousSnapshot.students,
+    input.snapshot.students
+  );
+  const changedClassrooms = changedEntitiesById(
+    input.previousSnapshot.classrooms,
+    input.snapshot.classrooms
+  );
+  const changedUserExternalKeys = new Set([
+    ...changedTeachers.map((teacher) => teacher.id),
+    ...changedStudents.map((student) => student.id)
+  ]);
+
+  if (changedUserExternalKeys.size === 0 && changedClassrooms.length === 0) {
+    return;
+  }
+
+  const persist = async (client: PoolClient) => {
+    const tenantId = await resolveTenantId(client, input.snapshot.tenant.id);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+
+    const changedUsers = buildIdentityUserMirrorRows(input.snapshot).filter((user) =>
+      changedUserExternalKeys.has(user.externalKey)
+    );
+
+    await upsertIdentityUserRows(client, tenantId, changedUsers);
+    await upsertClassroomRows(client, tenantId, changedClassrooms);
+  };
+
+  if (input.client) {
+    await persist(input.client);
+    return;
+  }
+
+  await withPostgresTransaction(persist, getPostgresPool());
 }
 
 async function syncSessions(

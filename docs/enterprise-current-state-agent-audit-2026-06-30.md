@@ -19,6 +19,14 @@ Report completion state: the five read-only agent reports are complete enough to
 drive implementation. Future work should update these reports only when new
 evidence changes the launch order, not as a substitute for closing the blockers.
 
+2026-07-01 resume note: the current PostgreSQL authority/UI completion slice is
+locally green. `npm run verify:enterprise-database-completion` now reports
+`ok: true`; the standalone PostgreSQL UI smoke reports backend `postgres`, 13
+surfaces, 51 expected endpoints, and 174 observed responses. Reports UI evidence
+is focused through `--surface=desktop-enterprise-reports`, and Express remains
+production-retired but intentionally present as a legacy local regression harness
+until smoke/e2e entrypoints no longer depend on `legacy:api:once`.
+
 ## Canonical Agent Execution Queue
 
 This is the report order for implementation. The order follows hard launch

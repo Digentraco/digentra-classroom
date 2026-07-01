@@ -12,7 +12,10 @@ import type {
   EnterpriseAiOperationsEvidenceStatus
 } from "../../src/features/enterprise/enterpriseAiJobs";
 import { loadState } from "./enterpriseRepositoryKernel";
-import { syncAuditLog } from "./enterprisePostgresIdentityWrites";
+import {
+  persistEnterpriseRosterIdentityDeltaToPostgres,
+  syncAuditLog
+} from "./enterprisePostgresIdentityWrites";
 import { mirrorEnterpriseGovernanceStateToPostgres } from "./enterprisePostgresGovernanceWrites";
 import { withEnterprisePostgresMirrorDivergenceGuard } from "./enterprisePostgresMirrorDivergence";
 import { enterpriseJsonForPostgres } from "./enterprisePersistenceJson";
@@ -789,6 +792,164 @@ export function countOperationalRecords(snapshot: EnterpriseSnapshot): Operation
     records: collections + OPERATIONAL_SINGLETON_DEFINITIONS.length,
     singletons: OPERATIONAL_SINGLETON_DEFINITIONS.length
   };
+}
+
+function changedOperationalCollectionRecords(input: {
+  field: keyof EnterpriseSnapshot;
+  nextSnapshot: EnterpriseSnapshot;
+  previousSnapshot: EnterpriseSnapshot;
+  recordType: string;
+}): OperationalRecordUpsertInput[] {
+  const previousRecords = input.previousSnapshot[input.field];
+  const nextRecords = input.nextSnapshot[input.field];
+
+  if (!Array.isArray(previousRecords) || !Array.isArray(nextRecords)) {
+    throw new Error(`Operational roster delta field ${String(input.field)} must be an array.`);
+  }
+
+  const previousFingerprints = new Map<string, string>();
+
+  for (const [index, record] of previousRecords.entries()) {
+    const payload = assertOperationalRecordPayloadObject(
+      record,
+      `${input.recordType}/previous[${index}]`
+    );
+    const externalKey = stableExternalKeyForOperationalPayload(
+      payload,
+      `${input.recordType}/previous[${index}]`
+    );
+    previousFingerprints.set(externalKey, canonicalOperationalRecordPayload(payload));
+  }
+
+  return nextRecords.flatMap((record, orderIndex) => {
+    const payload = assertOperationalRecordPayloadObject(
+      record,
+      `${input.recordType}/next[${orderIndex}]`
+    );
+    const externalKey = stableExternalKeyForOperationalPayload(
+      payload,
+      `${input.recordType}/next[${orderIndex}]`
+    );
+
+    if (previousFingerprints.get(externalKey) === canonicalOperationalRecordPayload(payload)) {
+      return [];
+    }
+
+    return [{
+      externalKey,
+      orderIndex,
+      payload,
+      recordType: input.recordType
+    }];
+  });
+}
+
+function buildRosterImportOperationalDeltaRecords(input: {
+  previousSnapshot: EnterpriseSnapshot;
+  snapshot: EnterpriseSnapshot;
+}): OperationalRecordUpsertInput[] {
+  return [
+    ...changedOperationalCollectionRecords({
+      field: "adminNotifications",
+      nextSnapshot: input.snapshot,
+      previousSnapshot: input.previousSnapshot,
+      recordType: "admin_notification"
+    }),
+    ...changedOperationalCollectionRecords({
+      field: "rosterImportIssueQueue",
+      nextSnapshot: input.snapshot,
+      previousSnapshot: input.previousSnapshot,
+      recordType: "roster_import_issue"
+    }),
+    ...changedOperationalCollectionRecords({
+      field: "rosterImportRuns",
+      nextSnapshot: input.snapshot,
+      previousSnapshot: input.previousSnapshot,
+      recordType: "roster_import_run"
+    })
+  ];
+}
+
+export async function persistEnterpriseRosterImportDeltaToPostgres(input: {
+  auditLog: AuditLogEntry[];
+  client?: PoolClient;
+  previousSnapshot: EnterpriseSnapshot;
+  snapshot: EnterpriseSnapshot;
+}): Promise<EnterpriseSnapshot> {
+  const records = buildRosterImportOperationalDeltaRecords(input);
+
+  const persist = async (client: PoolClient) => {
+    const tenantId = await resolveTenantId(client, input.snapshot.tenant.id);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+    await persistEnterpriseRosterIdentityDeltaToPostgres({
+      client,
+      previousSnapshot: input.previousSnapshot,
+      snapshot: input.snapshot
+    });
+
+    if (records.length > 0) {
+      await persistEnterpriseOperationalRecordsToPostgres({
+        auditLog: input.auditLog,
+        client,
+        records,
+        tenantExternalKey: input.snapshot.tenant.id
+      });
+    } else if (input.auditLog.length > 0) {
+      await syncAuditLog(client, tenantId, input.auditLog);
+    }
+
+    return input.snapshot;
+  };
+
+  if (input.client) {
+    return persist(input.client);
+  }
+
+  return withPostgresTransaction(persist, getPostgresPool());
+}
+
+export async function persistEnterpriseOperationalCollectionDeltaToPostgres(input: {
+  auditLog: AuditLogEntry[];
+  client?: PoolClient;
+  collections: {
+    field: keyof EnterpriseSnapshot;
+    recordType: string;
+  }[];
+  previousSnapshot: EnterpriseSnapshot;
+  snapshot: EnterpriseSnapshot;
+}): Promise<EnterpriseSnapshot> {
+  const records = input.collections.flatMap((collection) =>
+    changedOperationalCollectionRecords({
+      field: collection.field,
+      nextSnapshot: input.snapshot,
+      previousSnapshot: input.previousSnapshot,
+      recordType: collection.recordType
+    })
+  );
+
+  const persist = async (client: PoolClient) => {
+    const tenantId = await resolveTenantId(client, input.snapshot.tenant.id);
+    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantId]);
+
+    if (records.length > 0) {
+      await persistEnterpriseOperationalRecordsToPostgres({
+        auditLog: input.auditLog,
+        client,
+        records,
+        tenantExternalKey: input.snapshot.tenant.id
+      });
+    } else if (input.auditLog.length > 0) {
+      await syncAuditLog(client, tenantId, input.auditLog);
+    }
+
+    return input.snapshot;
+  };
+
+  if (input.client) {
+    return persist(input.client);
+  }
+
+  return withPostgresTransaction(persist, getPostgresPool());
 }
 
 async function syncEnterpriseOperationalRecordsSnapshotToPostgresWithClient(

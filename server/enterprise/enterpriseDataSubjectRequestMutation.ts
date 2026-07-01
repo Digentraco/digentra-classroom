@@ -14,10 +14,7 @@ import {
   validateCreateDataSubjectRequestInput,
   validateUpdateDataSubjectRequestInput
 } from "./enterpriseDataGovernanceValidation";
-import {
-  isEnterpriseProductionRuntime,
-  shouldUsePostgresEnterpriseState
-} from "./enterpriseRuntimeBackend";
+import { shouldUsePostgresEnterpriseState } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
 
 export interface DataSubjectRequestMutationActor {
@@ -84,7 +81,7 @@ function isTerminalDataSubjectRequestStatus(status: DataSubjectRequestStatus): b
 }
 
 function shouldUsePostgresAuthoritativeDataSubjectRequestPersistence(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function assertDataSubjectRequestPersistenceAuthority(input: {

@@ -66,6 +66,7 @@ import {
   mirrorEnterpriseOperationalStateToPostgres,
   maybeMirrorEnterpriseOperationalResultToPostgres,
   maybeMirrorEnterpriseOperationalSnapshotToPostgres,
+  persistEnterpriseOperationalCollectionDeltaToPostgres,
   persistEnterpriseOperationalRecordsToPostgres,
   syncEnterpriseOperationalRecordsSnapshotToPostgres
 } from "./enterprisePostgresOperationalRecords";
@@ -224,7 +225,7 @@ function shouldUsePostgresAuthoritativeRiskRemediationPlanWrites(): boolean {
 }
 
 function shouldUsePostgresAuthoritativeEnterpriseIncidentWrites(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function shouldUsePostgresAuthoritativeLaunchSlaWrites(): boolean {
@@ -300,7 +301,7 @@ function shouldUsePostgresAuthoritativeCustomerSuccessWrites(): boolean {
 }
 
 function shouldUsePostgresAuthoritativeReportExportWrites(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function shouldUsePostgresAuthoritativeCompliancePolicyRuleWrites(): boolean {
@@ -312,7 +313,7 @@ function shouldUsePostgresAuthoritativeAdminNotificationStatusWrites(): boolean 
 }
 
 function shouldUsePostgresAuthoritativeLaunchWorkOrderUpdateWrites(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function shouldUsePostgresAuthoritativeRenewalReadinessWrites(): boolean {
@@ -732,8 +733,16 @@ export async function createEnterpriseIncident(
       createAuditLogEntry,
       loadState,
       persistEnterpriseIncidentMutationToPostgres: async ({ auditLog, snapshot }) => {
-        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
-        return snapshot;
+        return persistEnterpriseOperationalCollectionDeltaToPostgres({
+          auditLog,
+          collections: [
+            { field: "enterpriseIncidents", recordType: "enterprise_incident" },
+            { field: "adminNotifications", recordType: "admin_notification" },
+            { field: "launchWorkOrders", recordType: "launch_work_order" }
+          ],
+          previousSnapshot: baseSnapshot!,
+          snapshot
+        });
       },
       updateState
     },
@@ -760,8 +769,16 @@ export async function updateEnterpriseIncident(
       createAuditLogEntry,
       loadState,
       persistEnterpriseIncidentMutationToPostgres: async ({ auditLog, snapshot }) => {
-        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
-        return snapshot;
+        return persistEnterpriseOperationalCollectionDeltaToPostgres({
+          auditLog,
+          collections: [
+            { field: "enterpriseIncidents", recordType: "enterprise_incident" },
+            { field: "adminNotifications", recordType: "admin_notification" },
+            { field: "launchWorkOrders", recordType: "launch_work_order" }
+          ],
+          previousSnapshot: baseSnapshot!,
+          snapshot
+        });
       },
       updateState
     },
@@ -950,8 +967,12 @@ export async function createEnterpriseReportExport(
       assertTenantScoped,
       createAuditLogEntry,
       persistEnterpriseReportExportToPostgres: async ({ auditLog, snapshot }) => {
-        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
-        return snapshot;
+        return persistEnterpriseOperationalCollectionDeltaToPostgres({
+          auditLog,
+          collections: [{ field: "reportExports", recordType: "report_export" }],
+          previousSnapshot: baseSnapshot!,
+          snapshot
+        });
       },
       updateState
     },
@@ -1733,8 +1754,16 @@ export async function updateLaunchWorkOrder(
       isLaunchWorkOrderVisibleToActor,
       loadState,
       persistLaunchWorkOrderUpdateToPostgres: async ({ auditLog, snapshot }) => {
-        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
-        return snapshot;
+        return persistEnterpriseOperationalCollectionDeltaToPostgres({
+          auditLog,
+          collections: [
+            { field: "launchWorkOrders", recordType: "launch_work_order" },
+            { field: "policyViolations", recordType: "policy_violation" },
+            { field: "adminNotifications", recordType: "admin_notification" }
+          ],
+          previousSnapshot: baseSnapshot!,
+          snapshot
+        });
       },
       updateState
     },

@@ -94,12 +94,22 @@ const localWebPreviewHost = Boolean(
 );
 const localDevelopmentApiBaseUrl = isProductionBuild ? "" : "http://127.0.0.1:8787";
 
+declare global {
+  interface Window {
+    __DIGENTRA_RUNTIME_API_BASE_URL?: string;
+  }
+}
+
 function localRuntimeApiBaseUrlOverride() {
-  if (isProductionBuild || !localWebPreviewHost || !browserLocation?.search) {
+  if (isProductionBuild || !localWebPreviewHost) {
     return "";
   }
 
-  const value = new URLSearchParams(browserLocation.search).get("apiBaseUrl")?.trim();
+  const value =
+    window.__DIGENTRA_RUNTIME_API_BASE_URL?.trim() ||
+    (browserLocation?.search
+      ? new URLSearchParams(browserLocation.search).get("apiBaseUrl")?.trim()
+      : "");
 
   if (!value) {
     return "";

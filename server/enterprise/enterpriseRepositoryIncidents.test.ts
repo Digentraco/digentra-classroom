@@ -88,6 +88,9 @@ describe("enterprise repository incident PostgreSQL authority", () => {
         singletons: 0
       })
     );
+    const persistEnterpriseOperationalCollectionDeltaToPostgres = vi.fn(
+      async (input: { snapshot: EnterpriseSnapshot }) => input.snapshot
+    );
     const maybeMirrorEnterpriseOperationalResultToPostgres = vi.fn(async () => {
       throw new Error("Production incident mutation must not use operational mirror fallback.");
     });
@@ -142,7 +145,8 @@ describe("enterprise repository incident PostgreSQL authority", () => {
       return {
         ...original,
         maybeMirrorEnterpriseOperationalResultToPostgres,
-        mirrorEnterpriseOperationalStateToPostgres
+        mirrorEnterpriseOperationalStateToPostgres,
+        persistEnterpriseOperationalCollectionDeltaToPostgres
       };
     });
 
@@ -185,8 +189,21 @@ describe("enterprise repository incident PostgreSQL authority", () => {
       id: "incident_repo_unit",
       status: "triaging"
     });
-    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledWith(
-      expect.objectContaining({
+    expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenCalledTimes(2);
+    expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenNthCalledWith(1, {
+      auditLog: [
+        expect.objectContaining({
+          action: "incident.created",
+          entityType: "enterprise_incident"
+        })
+      ],
+      collections: [
+        { field: "enterpriseIncidents", recordType: "enterprise_incident" },
+        { field: "adminNotifications", recordType: "admin_notification" },
+        { field: "launchWorkOrders", recordType: "launch_work_order" }
+      ],
+      previousSnapshot: baseSnapshot,
+      snapshot: expect.objectContaining({
         enterpriseIncidents: [
           expect.objectContaining({
             status: "open",
@@ -197,25 +214,10 @@ describe("enterprise repository incident PostgreSQL authority", () => {
           })
         ],
         tenant: expect.objectContaining({ id: baseSnapshot.tenant.id })
-      }),
-      [
-        expect.objectContaining({
-          action: "incident.created",
-          entityType: "enterprise_incident"
-        })
-      ]
-    );
-    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledWith(
-      expect.objectContaining({
-        enterpriseIncidents: [
-          expect.objectContaining({
-            id: "incident_repo_unit",
-            status: "triaging"
-          })
-        ],
-        tenant: expect.objectContaining({ id: baseSnapshot.tenant.id })
-      }),
-      expect.arrayContaining([
+      })
+    });
+    expect(persistEnterpriseOperationalCollectionDeltaToPostgres).toHaveBeenNthCalledWith(2, {
+      auditLog: expect.arrayContaining([
         expect.objectContaining({
           action: "incident.runbook_step.updated",
           entityId: "incident_repo_unit"
@@ -224,8 +226,24 @@ describe("enterprise repository incident PostgreSQL authority", () => {
           action: "incident.updated",
           entityId: "incident_repo_unit"
         })
-      ])
-    );
+      ]),
+      collections: [
+        { field: "enterpriseIncidents", recordType: "enterprise_incident" },
+        { field: "adminNotifications", recordType: "admin_notification" },
+        { field: "launchWorkOrders", recordType: "launch_work_order" }
+      ],
+      previousSnapshot: baseSnapshot,
+      snapshot: expect.objectContaining({
+        enterpriseIncidents: [
+          expect.objectContaining({
+            id: "incident_repo_unit",
+            status: "triaging"
+          })
+        ],
+        tenant: expect.objectContaining({ id: baseSnapshot.tenant.id })
+      })
+    });
+    expect(mirrorEnterpriseOperationalStateToPostgres).not.toHaveBeenCalled();
     expect(loadState).not.toHaveBeenCalled();
     expect(updateState).not.toHaveBeenCalled();
     expect(maybeMirrorEnterpriseOperationalResultToPostgres).not.toHaveBeenCalled();

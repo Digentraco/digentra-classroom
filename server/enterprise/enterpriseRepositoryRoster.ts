@@ -26,15 +26,15 @@ import { normalizeStaffRoles } from "./enterpriseStaffRoleNormalization";
 import {
   mirrorEnterpriseOperationalStateToPostgres,
   maybeMirrorEnterpriseOperationalResultToPostgres,
-  maybeMirrorEnterpriseOperationalSnapshotToPostgres
+  maybeMirrorEnterpriseOperationalSnapshotToPostgres,
+  persistEnterpriseRosterImportDeltaToPostgres
 } from "./enterprisePostgresOperationalRecords";
 import {
-  isEnterpriseProductionRuntime,
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
 
 function shouldUsePostgresAuthoritativeRosterWrites(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 export async function runRosterImport(
@@ -52,8 +52,11 @@ export async function runRosterImport(
       loadState,
       normalizeStaffRoles,
       persistRosterImportToPostgres: async ({ auditLog, snapshot }) => {
-        await mirrorEnterpriseOperationalStateToPostgres(snapshot, auditLog);
-        return snapshot;
+        return persistEnterpriseRosterImportDeltaToPostgres({
+          auditLog,
+          previousSnapshot: baseSnapshot!,
+          snapshot
+        });
       },
       resolveOrganizationUnitId,
       updateState

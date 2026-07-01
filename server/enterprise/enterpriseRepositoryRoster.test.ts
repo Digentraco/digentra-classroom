@@ -44,8 +44,7 @@ afterEach(() => {
 });
 
 describe("enterprise repository roster PostgreSQL authority", () => {
-  it("routes production roster writes through PostgreSQL authority without mirror fallback", async () => {
-    vi.stubEnv("APP_ENV", "production");
+  it("routes PostgreSQL-backed roster writes through PostgreSQL authority without mirror fallback", async () => {
     vi.stubEnv("ENTERPRISE_STATE_BACKEND", "postgres");
     vi.resetModules();
 
@@ -55,6 +54,7 @@ describe("enterprise repository roster PostgreSQL authority", () => {
       records: 1,
       singletons: 0
     }));
+    const persistEnterpriseRosterImportDeltaToPostgres = vi.fn(async ({ snapshot }) => snapshot);
     const maybeMirrorEnterpriseOperationalResultToPostgres = vi.fn(async () => {
       throw new Error("Production roster result writes must not use mirror fallback.");
     });
@@ -143,7 +143,8 @@ describe("enterprise repository roster PostgreSQL authority", () => {
         ...original,
         mirrorEnterpriseOperationalStateToPostgres,
         maybeMirrorEnterpriseOperationalResultToPostgres,
-        maybeMirrorEnterpriseOperationalSnapshotToPostgres
+        maybeMirrorEnterpriseOperationalSnapshotToPostgres,
+        persistEnterpriseRosterImportDeltaToPostgres
       };
     });
 
@@ -203,7 +204,13 @@ describe("enterprise repository roster PostgreSQL authority", () => {
     expect(runRosterSyncJobUpsertWorkflow).toHaveBeenCalledTimes(1);
     expect(runRosterSyncJobWorkflow).toHaveBeenCalledTimes(1);
     expect(runRosterImportIssueStatusUpdateWorkflow).toHaveBeenCalledTimes(1);
-    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(4);
+    expect(persistEnterpriseRosterImportDeltaToPostgres).toHaveBeenCalledTimes(1);
+    expect(persistEnterpriseRosterImportDeltaToPostgres).toHaveBeenCalledWith({
+      auditLog: [expect.objectContaining({ action: "roster.import.applied" })],
+      previousSnapshot: baseSnapshot,
+      snapshot: baseSnapshot
+    });
+    expect(mirrorEnterpriseOperationalStateToPostgres).toHaveBeenCalledTimes(3);
     expect(maybeMirrorEnterpriseOperationalResultToPostgres).not.toHaveBeenCalled();
     expect(maybeMirrorEnterpriseOperationalSnapshotToPostgres).not.toHaveBeenCalled();
   });

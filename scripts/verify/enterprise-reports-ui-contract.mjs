@@ -31,10 +31,10 @@ const reportsBehaviorEvidence = {
     "Create Audit Activity report export as JSON"
   ],
   interactionProofAssertions: [
-    "Report export was created.",
-    "Renewal evidence packet export was created.",
     "Recent Report Exports",
+    "Audit Activity",
     "Renewal Evidence Packet",
+    "JSON -",
     "Export Report"
   ],
   minTextLength: 2200,
@@ -127,9 +127,9 @@ function redactProcessOutput(output) {
     .replace(/(api[_-]?key|token|secret|password)=([^&\s]+)/giu, "$1=[redacted]");
 }
 
-function runPackageScript(scriptName) {
+function runPackageScript(scriptName, scriptArgs = []) {
   const command = process.platform === "win32" ? "npm.cmd" : "npm";
-  const args = ["run", scriptName];
+  const args = ["run", scriptName, ...(scriptArgs.length ? ["--", ...scriptArgs] : [])];
   const startedAt = Date.now();
   const result = spawnSync(command, args, {
     cwd: rootDir,
@@ -168,7 +168,9 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
-  const reportsUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const reportsUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui", [
+    "--surface=desktop-enterprise-reports"
+  ]);
   const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
   const reportsResult = findEnterpriseUiSmokeResult(
     readModelSmokeReport,

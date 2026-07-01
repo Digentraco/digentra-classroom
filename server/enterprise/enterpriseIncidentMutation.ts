@@ -28,7 +28,6 @@ import {
   incidentOwnerRole
 } from "./enterpriseLaunchWorkOrderFactory";
 import {
-  isEnterpriseProductionRuntime,
   shouldUsePostgresEnterpriseState
 } from "./enterpriseRuntimeBackend";
 import type { EnterpriseStateFile } from "./enterpriseStateTypes";
@@ -99,7 +98,7 @@ export interface EnterpriseIncidentWorkflowDependencies<
 }
 
 function shouldUsePostgresAuthoritativeEnterpriseIncidentPersistence(): boolean {
-  return isEnterpriseProductionRuntime() && shouldUsePostgresEnterpriseState();
+  return shouldUsePostgresEnterpriseState();
 }
 
 function assertEnterpriseIncidentPersistenceAuthority(input: {
