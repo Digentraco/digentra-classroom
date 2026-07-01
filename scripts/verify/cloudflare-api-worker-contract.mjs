@@ -2798,6 +2798,8 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "rate-limits Worker AI job submission before idempotency, job, budget, or outbox writes",
     "rate-limits Worker AI outbox claim before outbox events are locked or updated",
     "rate-limits Worker generate-resource initialization before idempotency, policy, job, resource, or audit writes",
+    "rejects Worker generate-resource when PostgreSQL marks the session revoked before idempotency or AI writes",
+    "rejects Worker generate-resource when spoofed tenant headers conflict with the PostgreSQL session proof",
     "rate-limits Worker analytics reads before tenant analytics SQL runs",
     "rate-limits Worker service-health reads before service health SQL runs",
     "rejects service-health when PostgreSQL marks the session revoked before service health SQL runs",
