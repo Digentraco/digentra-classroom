@@ -32,6 +32,20 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Bootstrapped the Cloudflare API Worker metrics secret bridge for
+  the production remote-resource gate without printing or storing the secret
+  value. A fresh random `ENTERPRISE_METRICS_ACCESS_TOKEN` was written to the
+  GitHub `cloudflare-production` environment secret and to the
+  `digentra-classroom-api-production` Worker secret inventory. Read-only
+  verification now shows the GitHub environment exists, the GitHub secret name
+  is present, the Cloudflare API Worker has `ENTERPRISE_METRICS_ACCESS_TOKEN`
+  as a `secret_text` binding, and `npm run
+  verify:cloudflare-remote-resources:env` passes 9/9. GitHub rejected wait-timer
+  environment protection on the current billing plan, so the environment
+  currently has no protection rules; required-reviewer policy remains a
+  separate live GitHub environment hardening step before protected production
+  promotion is considered closed.
+
 - 2026-07-01: Wired Clerk into the Expo runtime and SSO callback exchange path.
   The local Clerk CLI is logged in, linked to the Digentra Classroom Clerk app,
   and `.env.local` has been pulled without committing secrets. The app now

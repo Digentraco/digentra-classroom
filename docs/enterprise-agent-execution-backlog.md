@@ -7,6 +7,24 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Cloudflare API Worker metrics secret bootstrap
+  - Created the GitHub `cloudflare-production` environment and set
+    `ENTERPRISE_METRICS_ACCESS_TOKEN` as an environment secret without printing
+    the generated value.
+  - Set the same freshly generated value as the
+    `digentra-classroom-api-production` Cloudflare Worker secret using
+    `wrangler secret put` over stdin with `WRANGLER_LOG=none`.
+  - Read-only inventory now shows the GitHub environment exists, the GitHub
+    environment secret name is present, and the API Worker secret list contains
+    `ENTERPRISE_METRICS_ACCESS_TOKEN` as `secret_text`.
+  - `npm run verify:cloudflare-remote-resources:env` now passes 9/9, covering
+    API Worker, edge Worker, dispatch Queue, DLQ, Hyperdrive, and Worker secret
+    inventory.
+  - GitHub rejected wait-timer environment protection on the current billing
+    plan, so `cloudflare-production` currently has no protection rules. Do not
+    treat this as protected promotion closure until the required-reviewer
+    policy is configured or the approval model is explicitly revised.
+
 - 2026-07-01 Clerk Expo session exchange wiring
   - Clerk CLI login, app link, and `clerk env pull` were completed locally; the
     pulled `.env.local` remains uncommitted.
@@ -1333,9 +1351,13 @@ Primary launch blockers:
   env before Worker secret inventory was added. A follow-up local-safe config
   slice moved production Worker/API/CORS
   hostnames off `.digentra.example` and added negative verifier behavior checks
-  for reserved/local/staging hostnames. The remaining Order 3 closure is to set
-  the required API Worker remote secret, redeploy that corrected config through
-  the protected path, and collect live DNS/route/protected promotion evidence.
+  for reserved/local/staging hostnames. The required API Worker metrics secret
+  is now present in both GitHub environment secret inventory and Cloudflare
+  Worker secret inventory, and `verify:cloudflare-remote-resources:env` passes
+  9/9. The remaining Order 3 closure is to configure GitHub environment
+  required-reviewer protection or explicitly revise the approval model, then
+  redeploy through the protected workflow and collect live
+  DNS/route/protected promotion evidence.
 
 ## Next Cursor
 
@@ -1343,13 +1365,13 @@ Order 2 restore/backup implementation evidence is complete, but production
 promotion remains blocked until provider-level PITR/latest-restorable-time
 evidence exists or the recovery policy is explicitly changed. While that
 external provider decision is pending, continue with the next actionable P0:
-Order 3 protected Cloudflare production deployment proof. Remote Worker and
-Queue resources now exist, but the API Worker remote secret inventory is still
-missing `ENTERPRISE_METRICS_ACCESS_TOKEN`. The protected deployment workflow now
-contains the approved secret-sync step, so the next Order 3 slice is to set the
-GitHub `cloudflare-production` environment secret value, run the protected
-Cloudflare workflow, redeploy the corrected production host config through that
-path, collect the protected deployment evidence manifest, run live edge evidence against
+Order 3 protected Cloudflare production deployment proof. Remote Worker, Queue,
+Hyperdrive, and API Worker metrics-secret inventory now exist and the
+current-env remote resource gate passes 9/9. The next Order 3 slice is to
+configure GitHub `cloudflare-production` required-reviewer protection or
+explicitly revise the approval model, run the protected Cloudflare workflow,
+redeploy the corrected production host config through that path, collect the
+protected deployment evidence manifest, run live edge evidence against
 `api.classroom.digentra.co`, and close any live manifest violations without
 introducing raw secret material into evidence. Do not start Worker monolith
 splitting, UI cleanup, or P2 migration policy until release-critical database

@@ -198,6 +198,17 @@ Worker secret inventory is proven before traffic promotion. The sync command
 uses stdin and `WRANGLER_LOG=none`; secret values must never be printed,
 uploaded in evidence, or copied into `wrangler.api.jsonc`.
 
+Current live bootstrap status from July 1, 2026: the
+`cloudflare-production` GitHub environment exists, its
+`ENTERPRISE_METRICS_ACCESS_TOKEN` secret name is present, and the
+`digentra-classroom-api-production` Worker secret inventory contains
+`ENTERPRISE_METRICS_ACCESS_TOKEN` as a `secret_text` binding. The secret value
+was freshly generated and was not printed, committed, or written to evidence.
+GitHub rejected wait-timer environment protection on the current billing plan,
+so the environment currently has no protection rules; required-reviewer
+hardening remains a separate environment administration task before final
+production promotion.
+
 ## Production Host Contract
 
 Production Worker config must use Digentra Classroom production hostnames, not
@@ -233,12 +244,11 @@ Current production inventory evidence from July 1, 2026:
 - Dispatch Queue consumer: `digentra-classroom-api-production`, DLQ
   `digentra-classroom-ai-outbox-dispatch-dlq`, batch size `10`, max retries
   `5`, max concurrency `2`, retry delay `300`
-- The resource inventory portion passed after the resource creation and deploy.
-  After the Worker secret inventory gate was added, the current live check fails
-  closed until `ENTERPRISE_METRICS_ACCESS_TOKEN` is set on
-  `digentra-classroom-api-production`. This is an intentional launch blocker,
-  not a code failure. The protected deployment workflow now contains the secret
-  sync step that will set this during an approved production run.
+- The full remote resource and Worker secret inventory gate now passes with
+  `npm run verify:cloudflare-remote-resources:env` reporting 9/9 checks. This
+  proves remote Worker, Queue, DLQ, Hyperdrive, and API Worker metrics-secret
+  inventory by name only; it is not DNS, route, traffic-promotion, runtime E2E,
+  or required-reviewer environment-protection evidence.
 
 Tenant-scoped data must not use Hyperdrive query caching. Hyperdrive caching is
 disabled for the production API Worker config, and
