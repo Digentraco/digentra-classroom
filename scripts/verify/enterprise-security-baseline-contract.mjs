@@ -107,6 +107,8 @@ const docRequiredTokens = [
   "npm run verify:enterprise-database-provider-recovery-evidence",
   "npm run verify:enterprise-backup-key-custody",
   "npm run verify:enterprise-backup-key-custody:env",
+  "npm run verify:enterprise-auth-key-custody",
+  "npm run verify:enterprise-auth-key-custody:env",
   "npm run verify:enterprise-database-promotion-evidence",
   "npm run verify:enterprise-db",
   "npm run verify:enterprise-local-postgres-compose",
@@ -170,6 +172,8 @@ const docRequiredTokens = [
   "database promotion evidence packet",
   "Backup key custody evidence",
   "KMS-backed backup key custody",
+  "Auth key custody evidence",
+  "Clerk JWT template `digentra-classroom-api`",
   "Production database parity",
   "managed PostgreSQL secrets, verified TLS, and role-isolated evidence",
   "Database runtime readiness",
@@ -590,6 +594,14 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-backup-key-custody:env",
     "node scripts/verify/enterprise-backup-key-custody-contract.mjs --current-env"
+  ],
+  [
+    "verify:enterprise-auth-key-custody",
+    "node scripts/verify/enterprise-auth-key-custody-contract.mjs"
+  ],
+  [
+    "verify:enterprise-auth-key-custody:env",
+    "node scripts/verify/enterprise-auth-key-custody-contract.mjs --current-env"
   ],
 	  [
 	    "verify:enterprise-database-promotion-evidence",

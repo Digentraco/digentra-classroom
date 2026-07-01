@@ -16111,3 +16111,17 @@ context compaction.
   `npm run verify:cloudflare-protected-deployment` and
   `npm run verify:cloudflare-remote-resources` passed. No Cloudflare secret
   value was read, printed, set, or modified in this local workflow slice.
+
+- 2026-07-01: Added auth key custody evidence as the production Clerk/JWT/KMS
+  closure gate. `digentra-auth-key-custody-evidence-v1` validates the Clerk
+  production instance, Clerk JWT template `digentra-classroom-api`, issuer/JWKS,
+  webhook signing, session token secret custody, Worker secret allowlist,
+  rotation cadence, MFA-reviewed identity/platform/security custodians, reviewer
+  approvals, and secret-free metadata. The protected `cloudflare-production`
+  workflow now materializes `ENTERPRISE_AUTH_KEY_CUSTODY_EVIDENCE_JSON` into
+  `work/enterprise-auth-key-custody-evidence.json`, verifies it with
+  `npm run verify:enterprise-auth-key-custody:env`, and protected release now
+  requires `enterprise-auth-key-custody-evidence-env`. No Clerk resource,
+  Cloudflare secret, GitHub secret, or production credential value was read,
+  printed, set, or modified in this local gate slice; live closure still
+  requires a real protected evidence manifest and production workflow run.

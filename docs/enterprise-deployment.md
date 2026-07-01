@@ -590,6 +590,16 @@ Production deployments must satisfy `.env.production.example`:
   must still exchange it for a Digentra enterprise session, store the exact
   issued session proof hash in `enterprise_sessions`, and require PostgreSQL
   session authority plus tenant/RLS checks on every protected route.
+- Before production auth cutover, load
+  `ENTERPRISE_AUTH_KEY_CUSTODY_EVIDENCE_JSON` from the protected secret manager
+  and materialize it to `work/enterprise-auth-key-custody-evidence.json` with
+  `npm run db:auth-key-custody-evidence:write`, then run
+  `npm run verify:enterprise-auth-key-custody:env`. The manifest uses schema
+  `digentra-auth-key-custody-evidence-v1` and proves the Clerk production
+  instance, Clerk JWT template `digentra-classroom-api`, issuer/JWKS, webhook
+  signing, session token secret custody, Worker secret allowlist, rotation
+  cadence, MFA-reviewed custodians, and reviewer approvals without storing raw
+  secret values, raw tokens, full keys, or credential-bearing URLs.
 - `REQUIRE_ENTERPRISE_SSO_JWT=true`
 - `REQUIRE_ENTERPRISE_SSO_JWT_TENANT_CLAIM=true`
 - `ENTERPRISE_SSO_JWT_ISSUER` is the HTTPS issuer for the connected IdP

@@ -5,6 +5,7 @@ import {
   buildProductionReadinessChecks,
   createReadinessReport,
   createEnvironmentCheckResult,
+  shouldRequireAuthKeyCustodyEvidenceEnvCheck,
   shouldRequireBackupKeyCustodyEvidenceEnvCheck,
   shouldRequireCloudflareLiveEdgeEvidenceEnvCheck,
   shouldRequireFrontendAuthGatingEnvCheck,
@@ -309,6 +310,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireFrontendAuthGatingEnvCheck(env)).toBe(false);
     expect(shouldRequireBackupKeyCustodyEvidenceEnvCheck(env)).toBe(false);
+    expect(shouldRequireAuthKeyCustodyEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(false);
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
       "enterprise-sso-live-evidence-env"
@@ -330,6 +332,9 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     );
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
       "enterprise-backup-key-custody-evidence-env"
+    );
+    expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
+      "enterprise-auth-key-custody-evidence-env"
     );
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).not.toContain(
       "enterprise-production-config-env"
@@ -358,6 +363,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
       expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireFrontendAuthGatingEnvCheck(env)).toBe(true);
       expect(shouldRequireBackupKeyCustodyEvidenceEnvCheck(env)).toBe(true);
+      expect(shouldRequireAuthKeyCustodyEvidenceEnvCheck(env)).toBe(true);
       expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(true);
       expect(buildProductionReadinessChecks(env).map((check) => check.name)).toEqual(
         expect.arrayContaining([
@@ -372,6 +378,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
           "enterprise-runtime-e2e-evidence-env",
           "enterprise-frontend-auth-gating-env",
           "enterprise-backup-key-custody-evidence-env",
+          "enterprise-auth-key-custody-evidence-env",
           "cloudflare-live-edge-evidence",
           "cloudflare-live-edge-evidence-env"
         ])
@@ -392,6 +399,7 @@ describe("enterprise production readiness SSO live evidence gating", () => {
     expect(shouldRequireRuntimeE2eEvidenceEnvCheck(env)).toBe(true);
     expect(shouldRequireFrontendAuthGatingEnvCheck(env)).toBe(true);
     expect(shouldRequireBackupKeyCustodyEvidenceEnvCheck(env)).toBe(false);
+    expect(shouldRequireAuthKeyCustodyEvidenceEnvCheck(env)).toBe(false);
     expect(shouldRequireProductionConfigCurrentEnvCheck(env)).toBe(true);
     expect(buildProductionReadinessChecks(env).map((check) => check.name)).toEqual(
       expect.arrayContaining([
@@ -413,6 +421,7 @@ describe("enterprise protected production release gate", () => {
     "enterprise-session-authority-live-evidence-env",
     "enterprise-database-credential-isolation-live-evidence-env",
     "enterprise-backup-key-custody-evidence-env",
+    "enterprise-auth-key-custody-evidence-env",
     "enterprise-live-response-redaction-env",
     "enterprise-observability-evidence-env",
     "cloudflare-live-edge-evidence-env",
@@ -479,6 +488,7 @@ describe("enterprise protected production release gate", () => {
         "enterprise-session-authority-live-evidence-env",
         "enterprise-database-credential-isolation-live-evidence-env",
         "enterprise-backup-key-custody-evidence-env",
+        "enterprise-auth-key-custody-evidence-env",
         "enterprise-live-response-redaction-env",
         "enterprise-observability-evidence-env",
         "cloudflare-live-edge-evidence-env",

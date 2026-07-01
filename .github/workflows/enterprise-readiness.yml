@@ -811,6 +811,8 @@ jobs:
       ENTERPRISE_AI_WORKER_POLL_STALE_SECONDS: "60"
       ENTERPRISE_AI_WORKER_STALE_PROCESSING_SECONDS: "300"
       ENTERPRISE_AI_WORKER_TENANTS: ${{ vars.ENTERPRISE_AI_WORKER_TENANTS }}
+      ENTERPRISE_AUTH_KEY_CUSTODY_EVIDENCE_JSON: ${{ secrets.PRODUCTION_AUTH_KEY_CUSTODY_EVIDENCE_JSON }}
+      ENTERPRISE_AUTH_KEY_CUSTODY_EVIDENCE_PATH: work/enterprise-auth-key-custody-evidence.json
       ENTERPRISE_DB_CREDENTIAL_ISOLATION_EVIDENCE_PATH: work/enterprise-database-credential-isolation-evidence.json
       ENTERPRISE_INTEGRATION_ALLOWED_HOSTS: ${{ vars.ENTERPRISE_INTEGRATION_ALLOWED_HOSTS }}
       ENTERPRISE_LIVE_RESPONSE_REDACTION_EVIDENCE_PATH: work/enterprise-live-response-redaction-evidence.json
@@ -921,6 +923,12 @@ jobs:
         with:
           name: production-database-release-evidence
           path: work
+
+      - name: Materialize production auth key custody evidence
+        run: npm run db:auth-key-custody-evidence:write
+
+      - name: Verify production auth key custody evidence
+        run: npm run verify:enterprise-auth-key-custody:env
 
       - name: Run production current-env config gate
         run: npm run verify:enterprise-production-config:env

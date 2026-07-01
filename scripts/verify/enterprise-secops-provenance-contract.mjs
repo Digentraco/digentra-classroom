@@ -101,6 +101,27 @@ const secretPatterns = [
 ];
 const allowedInstallScriptPackages = new Map([
   [
+    "node_modules/browser-tabs-lock",
+    {
+      reason: "Clerk browser coordination helper with registry SRI-pinned install script",
+      version: "1.3.0"
+    }
+  ],
+  [
+    "node_modules/bufferutil",
+    {
+      reason: "optional ws native performance package pinned by package-lock SRI",
+      version: "4.1.0"
+    }
+  ],
+  [
+    "node_modules/core-js",
+    {
+      reason: "Clerk dependency polyfill package with reviewed postinstall notice and SRI",
+      version: "3.47.0"
+    }
+  ],
+  [
     "node_modules/esbuild",
     {
       reason: "platform binary installer pinned by package-lock SRI",
@@ -126,6 +147,13 @@ const allowedInstallScriptPackages = new Map([
     {
       reason: "native image processing binary installer pinned by package-lock SRI",
       version: "0.34.5"
+    }
+  ],
+  [
+    "node_modules/utf-8-validate",
+    {
+      reason: "optional ws native validation package pinned by package-lock SRI",
+      version: "6.0.6"
     }
   ],
   [
@@ -263,16 +291,22 @@ function isSensitiveEnvName(name) {
     return false;
   }
 
+  const parts = normalized.split(/[_-]/u).filter(Boolean);
+
   return (
+    normalized === "DATABASE_URL" ||
+    normalized === "DATABASE_MIGRATION_URL" ||
+    normalized === "DATABASE_BACKUP_URL" ||
+    normalized === "DATABASE_RESTORE_URL" ||
     normalized === "FAL_KEY" ||
     normalized.endsWith("_API_KEY") ||
     normalized.endsWith("_ACCESS_KEY") ||
     normalized.endsWith("_PRIVATE_KEY") ||
     normalized.endsWith("_ENCRYPTION_KEY") ||
-    normalized.includes("PASSWORD") ||
-    normalized.includes("SECRET") ||
-    normalized.includes("TOKEN") ||
-    normalized.includes("CREDENTIAL")
+    parts.includes("PASSWORD") ||
+    parts.includes("SECRET") ||
+    parts.includes("TOKEN") ||
+    parts.includes("CREDENTIAL")
   );
 }
 
@@ -283,7 +317,9 @@ export function isAllowedSecretFinding({ file, line, patternName }) {
   if (
     normalizedLine.includes("[redacted]") ||
     normalizedLine.includes("<secret>") ||
-    normalizedLine.includes("=...")
+    normalizedLine.includes("=...") ||
+    normalizedLine.includes("sk_...") ||
+    normalizedLine.includes("whsec_...")
   ) {
     return true;
   }
@@ -313,6 +349,17 @@ export function isAllowedSecretFinding({ file, line, patternName }) {
     (normalizedLine.includes("postgres://digentra:digentra@127.0.0.1") ||
       normalizedLine.includes("postgres://digentra:digentra@localhost") ||
       normalizedLine.includes("${CI_DB_"))
+  ) {
+    return true;
+  }
+
+  if (
+    patternName === "sensitive-env-assignment" &&
+    normalizedLine.includes("${CI_DB_") &&
+    (
+      normalizedLine.includes("postgres://") ||
+      normalizedLine.includes("postgresql://")
+    )
   ) {
     return true;
   }
@@ -999,7 +1046,9 @@ async function main() {
     "lockfile integrity policy has no blocked findings",
     "work/enterprise-database-promotion-evidence-report.json",
     "work/enterprise-backup-key-custody-evidence.json",
-    "work/enterprise-backup-key-custody-report.json"
+    "work/enterprise-backup-key-custody-report.json",
+    "work/enterprise-auth-key-custody-evidence.json",
+    "work/enterprise-auth-key-custody-report.json"
   ]);
 
   pushResult(

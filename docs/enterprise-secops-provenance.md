@@ -226,6 +226,8 @@ evidence needed to reconstruct a release decision:
 - `work/enterprise-database-promotion-evidence-report.json`
 - `work/enterprise-backup-key-custody-evidence.json`
 - `work/enterprise-backup-key-custody-report.json`
+- `work/enterprise-auth-key-custody-evidence.json`
+- `work/enterprise-auth-key-custody-report.json`
 - `work/database-promotion-evidence-history/*.json`
 - `work/enterprise-secops-provenance-report.json`
 - `work/enterprise-secops-sbom.json`

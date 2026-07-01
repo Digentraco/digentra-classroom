@@ -479,6 +479,13 @@ const backupKeyCustodyEvidenceEnvCheck = {
   title: "Enterprise current-environment backup key custody, rotation, and recovery evidence"
 };
 
+const authKeyCustodyEvidenceEnvCheck = {
+  command: ["run", "verify:enterprise-auth-key-custody:env"],
+  name: "enterprise-auth-key-custody-evidence-env",
+  required: true,
+  title: "Enterprise current-environment Clerk JWT and auth secret custody evidence"
+};
+
 const liveResponseRedactionEvidenceEnvCheck = {
   command: ["run", "verify:enterprise-live-response-redaction:env"],
   name: "enterprise-live-response-redaction-env",
@@ -735,6 +742,7 @@ const protectedReleaseRequiredCheckNames = [
   "enterprise-session-authority-live-evidence-env",
   "enterprise-database-credential-isolation-live-evidence-env",
   "enterprise-backup-key-custody-evidence-env",
+  "enterprise-auth-key-custody-evidence-env",
   "enterprise-live-response-redaction-env",
   "enterprise-observability-evidence-env",
   "cloudflare-live-edge-evidence-env",
@@ -912,6 +920,21 @@ export function shouldRequireBackupKeyCustodyEvidenceEnvCheck(env = process.env,
   );
 }
 
+export function shouldRequireAuthKeyCustodyEvidenceEnvCheck(env = process.env, options = {}) {
+  return (
+    options.protectedRelease === true ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_SSO_LIVE_EVIDENCE) ||
+    envFlagEnabled(env.REQUIRE_ENTERPRISE_SESSION_AUTH_LIVE_EVIDENCE) ||
+    envFlagEnabled(env.REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH) ||
+    env.APP_ENV?.trim().toLowerCase() === "production" ||
+    env.NODE_ENV?.trim().toLowerCase() === "production" ||
+    env.CLOUDFLARE_ENV?.trim().toLowerCase() === "production" ||
+    ["production", "cloudflare-production"].includes(
+      env.DEPLOYMENT_TARGET?.trim().toLowerCase() ?? ""
+    )
+  );
+}
+
 export function shouldRequireProductionConfigCurrentEnvCheck(env = process.env, options = {}) {
   return (
     options.protectedRelease === true ||
@@ -959,6 +982,9 @@ export function buildProductionReadinessChecks(env = process.env, options = {}) 
       : []),
     ...(shouldRequireBackupKeyCustodyEvidenceEnvCheck(readinessEnv, options)
       ? [backupKeyCustodyEvidenceEnvCheck]
+      : []),
+    ...(shouldRequireAuthKeyCustodyEvidenceEnvCheck(readinessEnv, options)
+      ? [authKeyCustodyEvidenceEnvCheck]
       : []),
     ...(shouldRequireLiveResponseRedactionEvidenceEnvCheck(readinessEnv)
       ? [liveResponseRedactionEvidenceEnvCheck]

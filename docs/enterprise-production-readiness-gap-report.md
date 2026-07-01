@@ -112,6 +112,15 @@ These should be scheduled after the P0/P1 foundations are in place.
   gate validates hashed KMS key identity, rotation cadence, custodian MFA
   review, recovery ownership, separation of duties, break-glass review,
   digest-pinned source artifacts, and secret-free metadata.
+- Code-closed for auth key custody evidence: protected production deployment
+  must materialize `digentra-auth-key-custody-evidence-v1` from the
+  `cloudflare-production` environment, then run
+  `verify:enterprise-auth-key-custody:env` before the protected release gate.
+  The gate validates the Clerk production instance, Clerk JWT template
+  `digentra-classroom-api`, issuer/JWKS, webhook signing, session token secret
+  custody, Worker secret allowlist, rotation cadence, MFA-reviewed custodians,
+  reviewer approvals, and secret-free metadata. Remaining closure is loading the
+  real protected evidence manifest and executing the production workflow.
 - Code-closed for formal production runbooks: `docs/enterprise-production-runbooks.json`
   now defines deploy, rollback, managed PostgreSQL restore, incident response,
   secret rotation, AI provider outage, and tenant isolation response runbooks,
