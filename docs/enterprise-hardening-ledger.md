@@ -16203,3 +16203,14 @@ context compaction.
   does not serialize secret values, raw approval JSON, token material, or the
   public key body. Focused protected-deployment coverage now asserts the
   public-key placeholder is absent from the serialized preflight summary.
+
+- 2026-07-01: Added the Classroom Enterprise KMS keyring contract as a
+  secret-free planning and release-gate artifact. `docs/enterprise-kms-keyring.json`
+  requires 8 production keys and 8 staging keys for database backup, AI provider
+  credentials, webhook/outbox, auth/session, SSO/IdP material, release signing,
+  media assets, and data exports. `verify:enterprise-kms-keyring` rejects shared
+  Digentra/Core scope, per-tenant KMS defaults, managed local-development KMS,
+  count drift, missing purpose cardinality, rotation drift, and raw secret-like
+  material in the keyring. This does not claim live provider keys exist; live
+  closure still requires provider-side key provisioning and protected custody
+  evidence.

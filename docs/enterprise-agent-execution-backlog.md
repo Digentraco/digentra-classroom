@@ -7,6 +7,18 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Enterprise KMS keyring contract
+  - Added the secret-free Classroom KMS keyring plan with 8 production keys and
+    8 staging keys across database backup, AI provider credentials,
+    webhook/outbox, auth/session, SSO/IdP material, release signing, media
+    assets, and data exports.
+  - `verify:enterprise-kms-keyring` now fails closed on shared Digentra/Core
+    scope, per-tenant KMS defaults, managed local-development KMS, count drift,
+    missing purpose keys, rotation drift, or raw secret-like material.
+  - This is not live provider closure; the next live step is provisioning the
+    provider keys and attaching protected custody evidence without committing
+    live key ids or raw secrets.
+
 - 2026-07-01 Cloudflare approval preflight diagnostics
   - Tightened `verify:cloudflare-approval-evidence:env` so failed protected
     promotion now writes a secret-free preflight summary, not only raw

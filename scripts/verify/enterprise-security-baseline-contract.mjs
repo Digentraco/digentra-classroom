@@ -109,6 +109,9 @@ const docRequiredTokens = [
   "npm run verify:enterprise-backup-key-custody:env",
   "npm run verify:enterprise-auth-key-custody",
   "npm run verify:enterprise-auth-key-custody:env",
+  "npm run verify:enterprise-kms-keyring",
+  "Enterprise KMS keyring",
+  "classroom-prod-db-backup",
   "npm run verify:enterprise-database-promotion-evidence",
   "npm run verify:enterprise-db",
   "npm run verify:enterprise-local-postgres-compose",
@@ -607,6 +610,10 @@ const packageRequiredScripts = new Map([
   [
     "verify:enterprise-auth-key-custody:env",
     "node scripts/verify/enterprise-auth-key-custody-contract.mjs --current-env"
+  ],
+  [
+    "verify:enterprise-kms-keyring",
+    "node scripts/verify/enterprise-kms-keyring-contract.mjs"
   ],
 	  [
 	    "verify:enterprise-database-promotion-evidence",

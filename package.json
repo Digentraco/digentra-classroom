@@ -83,6 +83,7 @@
     "verify:enterprise-backup-key-custody:env": "node scripts/verify/enterprise-backup-key-custody-contract.mjs --current-env",
     "verify:enterprise-auth-key-custody": "node scripts/verify/enterprise-auth-key-custody-contract.mjs",
     "verify:enterprise-auth-key-custody:env": "node scripts/verify/enterprise-auth-key-custody-contract.mjs --current-env",
+    "verify:enterprise-kms-keyring": "node scripts/verify/enterprise-kms-keyring-contract.mjs",
     "verify:enterprise-database-promotion-evidence": "node scripts/verify/enterprise-database-promotion-evidence-contract.mjs",
     "verify:enterprise-database-promotion-evidence:refresh": "node scripts/verify/refresh-enterprise-database-promotion-evidence.mjs",
     "verify:enterprise-db": "npm run db:verify && npm run verify:enterprise-database-completion",

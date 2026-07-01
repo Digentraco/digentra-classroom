@@ -1,0 +1,259 @@
+{
+  "schema": "digentra-enterprise-kms-keyring-v1",
+  "product": "digentra-classroom",
+  "description": "Digentra Classroom managed KMS keyring contract. This is a secret-free planning and release-gate artifact; live provider key ids are proven by separate custody evidence.",
+  "isolation": {
+    "separateFromProducts": [
+      "digentra",
+      "digentra-core",
+      "digentra-main"
+    ],
+    "defaultTenantModel": "purpose-scoped-kms-key-per-environment",
+    "tenantDataKeyModel": "tenant-or-artifact DEKs are generated separately and wrapped by the purpose-scoped KMS key",
+    "forbidden": [
+      "shared-kms-key-with-digentra-core",
+      "one-kms-key-per-tenant-by-default",
+      "raw-secret-material-in-repository",
+      "raw-secret-material-in-evidence",
+      "production-secret-in-local-dev",
+      "worker-raw-database-url-secret"
+    ]
+  },
+  "requiredKeyCounts": {
+    "production": 8,
+    "staging": 8,
+    "managedTotal": 16,
+    "localDevelopment": 0
+  },
+  "environments": {
+    "production": {
+      "managed": true,
+      "aliasPrefix": "classroom-prod",
+      "required": true
+    },
+    "staging": {
+      "managed": true,
+      "aliasPrefix": "classroom-staging",
+      "required": true
+    },
+    "localDevelopment": {
+      "managed": false,
+      "mode": "mock-only",
+      "required": false
+    }
+  },
+  "rotationPolicy": {
+    "maxCadenceDays": 90,
+    "emergencyRotationRequired": true,
+    "breakGlassReviewRequired": true,
+    "custodianMfaRequired": true,
+    "separationOfDutiesRequired": true
+  },
+  "keyPurposes": [
+    {
+      "id": "db-backup",
+      "description": "PostgreSQL logical backup, restore drill, PITR/provider recovery evidence, and database export wrapping.",
+      "dataKeyModel": "backup artifact DEKs wrapped by environment key",
+      "requiredCustodianRoles": [
+        "database-owner",
+        "security-owner",
+        "recovery-owner"
+      ]
+    },
+    {
+      "id": "ai-provider-credentials",
+      "description": "Gemini, OpenAI, fal.ai, and future tenant/provider credential wrapping.",
+      "dataKeyModel": "provider credential DEKs wrapped by tenant and provider purpose",
+      "requiredCustodianRoles": [
+        "ai-platform-owner",
+        "security-owner"
+      ]
+    },
+    {
+      "id": "webhook-outbox",
+      "description": "fal.ai, IdP, LMS, outbox signing, replay ledger, and webhook secret wrapping.",
+      "dataKeyModel": "integration secret DEKs wrapped by provider and tenant",
+      "requiredCustodianRoles": [
+        "platform-owner",
+        "security-owner"
+      ]
+    },
+    {
+      "id": "auth-session",
+      "description": "Session ticket custody, session exchange secrets, native proof custody, and web cookie signing/encryption support.",
+      "dataKeyModel": "session secret DEKs wrapped by environment",
+      "requiredCustodianRoles": [
+        "identity-owner",
+        "security-owner"
+      ]
+    },
+    {
+      "id": "sso-idp-material",
+      "description": "School IdP/SAML/OIDC client secret, signing certificate, and directory-sync private material wrapping.",
+      "dataKeyModel": "tenant IdP DEKs wrapped by tenant and environment",
+      "requiredCustodianRoles": [
+        "identity-owner",
+        "school-success-owner",
+        "security-owner"
+      ]
+    },
+    {
+      "id": "release-signing",
+      "description": "Cloudflare external signed approval fallback, release artifact signing custody, and break-glass signing evidence.",
+      "dataKeyModel": "release signing key material never leaves approved signer; emergency DEKs are wrapped by the release-signing KMS key",
+      "requiredCustodianRoles": [
+        "platform-owner",
+        "security-owner",
+        "release-owner"
+      ]
+    },
+    {
+      "id": "media-assets",
+      "description": "AI-generated image, video, 3D, audio, and object-storage media asset wrapping.",
+      "dataKeyModel": "asset DEKs wrapped by tenant, asset class, and environment",
+      "requiredCustodianRoles": [
+        "media-platform-owner",
+        "security-owner"
+      ]
+    },
+    {
+      "id": "data-exports",
+      "description": "DSR exports, report exports, district compliance packets, and customer evidence export wrapping.",
+      "dataKeyModel": "export package DEKs wrapped by tenant, export id, and environment",
+      "requiredCustodianRoles": [
+        "compliance-owner",
+        "security-owner"
+      ]
+    }
+  ],
+  "keys": [
+    {
+      "alias": "classroom-prod-db-backup",
+      "environment": "production",
+      "purpose": "db-backup",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-prod-ai-provider-credentials",
+      "environment": "production",
+      "purpose": "ai-provider-credentials",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-prod-webhook-outbox",
+      "environment": "production",
+      "purpose": "webhook-outbox",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-prod-auth-session",
+      "environment": "production",
+      "purpose": "auth-session",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-prod-sso-idp-material",
+      "environment": "production",
+      "purpose": "sso-idp-material",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-prod-release-signing",
+      "environment": "production",
+      "purpose": "release-signing",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-prod-media-assets",
+      "environment": "production",
+      "purpose": "media-assets",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-prod-data-exports",
+      "environment": "production",
+      "purpose": "data-exports",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-staging-db-backup",
+      "environment": "staging",
+      "purpose": "db-backup",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-staging-ai-provider-credentials",
+      "environment": "staging",
+      "purpose": "ai-provider-credentials",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-staging-webhook-outbox",
+      "environment": "staging",
+      "purpose": "webhook-outbox",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-staging-auth-session",
+      "environment": "staging",
+      "purpose": "auth-session",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-staging-sso-idp-material",
+      "environment": "staging",
+      "purpose": "sso-idp-material",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-staging-release-signing",
+      "environment": "staging",
+      "purpose": "release-signing",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-staging-media-assets",
+      "environment": "staging",
+      "purpose": "media-assets",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    },
+    {
+      "alias": "classroom-staging-data-exports",
+      "environment": "staging",
+      "purpose": "data-exports",
+      "providerClass": "external_kms",
+      "rotationCadenceDays": 90,
+      "scope": "digentra-classroom-only"
+    }
+  ]
+}
