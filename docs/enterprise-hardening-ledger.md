@@ -32,6 +32,21 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-01: Moved synchronous Express `POST /api/generate-resource` into the
+  route side-effect idempotency contract already used by the Worker production
+  path. The route now requires `Idempotency-Key`, binds the validated
+  `ResourceInput` into the canonical request hash, replays completed
+  PostgreSQL idempotency responses before AI preflight/model/evaluation work,
+  and completes or fails the idempotency record around synchronous generation
+  and AI safety evaluation. The shared smoke helper now sends a generated
+  idempotency key for valid `/api/generate-resource` smoke calls, and the
+  route-side-effect verifier resolves the generated contract entrypoint back to
+  the real `server/api/resourceGenerationRoutes.ts` handler evidence. Focused
+  verification: `npm run test:unit -- server/api/resourceGenerationRoutes.test.ts`
+  passed 9/9 and `npm run verify:enterprise-route-side-effect-policy` passed
+  with 97 mutating routes, 10 policy groups, and 13
+  `required_before_production` routes remaining.
+
 - 2026-07-01: Commit `5d5dfe6` moved AI media lifecycle and manual AI outbox
   side-effect routes onto a shared `runIdempotentAiMutation` helper. Media
   quarantine/delete and outbox retry/dispatch require `Idempotency-Key`, include

@@ -266,17 +266,28 @@ export function stopEnterpriseApi(serverProcess, { graceMs = 1500 } = {}) {
 
 export async function request(baseUrl, pathName, options = {}) {
   const timeoutMs = Number(options.timeoutMs ?? process.env.ENTERPRISE_SMOKE_REQUEST_TIMEOUT_MS ?? 20_000);
+  const method = options.method ?? "GET";
+  const headers = {
+    "content-type": "application/json",
+    "x-digentra-user-id": "user_001",
+    "x-digentra-tenant-id": "tenant_northview",
+    "x-digentra-request-id": `${options.requestPrefix ?? "enterprise_smoke"}_${Date.now()}`,
+    ...(options.headers ?? {})
+  };
+  const headerNames = new Set(Object.keys(headers).map((key) => key.toLowerCase()));
+
+  if (
+    method.toUpperCase() === "POST" &&
+    pathName === "/api/generate-resource" &&
+    !headerNames.has("idempotency-key")
+  ) {
+    headers["Idempotency-Key"] = `${options.requestPrefix ?? "enterprise-smoke"}:generate-resource:${Date.now()}`;
+  }
 
   try {
     const response = await fetchWithTimeout(`${baseUrl}${pathName}`, {
-      method: options.method ?? "GET",
-      headers: {
-        "content-type": "application/json",
-        "x-digentra-user-id": "user_001",
-        "x-digentra-tenant-id": "tenant_northview",
-        "x-digentra-request-id": `${options.requestPrefix ?? "enterprise_smoke"}_${Date.now()}`,
-        ...(options.headers ?? {})
-      },
+      method,
+      headers,
       body: options.body ? JSON.stringify(options.body) : undefined
     }, timeoutMs);
     const payload = await response.json().catch(() => ({}));

@@ -39,8 +39,16 @@ function routePatternFor(endpoint) {
   return new RegExp(`app\\.${endpoint.method.toLowerCase()}\\(\\s*["\`]${escapedPath}["\`]`);
 }
 
+function routeSourcePathFor(endpoint) {
+  if (endpoint.operationId === "postApiGenerateResource") {
+    return path.join(rootDir, "server", "api", "resourceGenerationRoutes.ts");
+  }
+
+  return path.join(rootDir, endpoint.source);
+}
+
 async function routeSourceBlock(endpoint) {
-  const sourcePath = path.join(rootDir, endpoint.source);
+  const sourcePath = routeSourcePathFor(endpoint);
   const source = await fs.readFile(sourcePath, "utf8");
   const routePattern = routePatternFor(endpoint);
   const match = routePattern.exec(source);
@@ -68,6 +76,10 @@ function routeTokensForImplementedMechanism(mechanism) {
 
   if (mechanism === "postgres_api_idempotency_helper") {
     return ["runIdempotentAiMutation"];
+  }
+
+  if (mechanism === "postgres_resource_generation_idempotency") {
+    return ["runIdempotentResourceGeneration"];
   }
 
   if (mechanism === "signed_provider_replay_ledger") {
@@ -242,32 +254,59 @@ async function main() {
     }
   );
 
-  const requiresApiIdempotencyHelper = groups.some(
-    (group) => group.idempotency?.mechanism === "postgres_api_idempotency_helper"
-  );
+  const helperEvidenceChecks = [
+    {
+      mechanism: "postgres_api_idempotency_helper",
+      name: "api-idempotency-helper-source-evidence",
+      path: "server/api/enterpriseAiRoutes.ts",
+      title: "Shared API idempotency helper performs claim, replay, completion, and failure marking",
+      tokens: [
+        "async function runIdempotentAiMutation",
+        "idempotencyKeyFromRequest",
+        "enterpriseIdempotencyRequestHash",
+        "claimEnterpriseIdempotencyKey",
+        "completeEnterpriseIdempotencyKey",
+        "markIdempotencyFailure",
+        "x-digentra-idempotency-replayed"
+      ]
+    },
+    {
+      mechanism: "postgres_resource_generation_idempotency",
+      name: "resource-generation-idempotency-helper-source-evidence",
+      path: "server/api/resourceGenerationRoutes.ts",
+      title: "Resource generation helper performs PostgreSQL idempotency claim, replay, completion, and failure marking",
+      tokens: [
+        "async function runIdempotentResourceGeneration",
+        "idempotencyKeyFromRequest",
+        "enterpriseIdempotencyRequestHash",
+        "claimEnterpriseIdempotencyKey",
+        "completeEnterpriseIdempotencyKey",
+        "markIdempotencyFailure",
+        "shouldUsePostgresEnterpriseState",
+        "x-digentra-idempotency-replayed"
+      ]
+    }
+  ];
 
-  if (requiresApiIdempotencyHelper) {
-    const aiRoutesSource = await fs.readFile(path.join(rootDir, "server", "api", "enterpriseAiRoutes.ts"), "utf8");
-    const helperTokens = [
-      "async function runIdempotentAiMutation",
-      "idempotencyKeyFromRequest",
-      "enterpriseIdempotencyRequestHash",
-      "claimEnterpriseIdempotencyKey",
-      "completeEnterpriseIdempotencyKey",
-      "markIdempotencyFailure",
-      "x-digentra-idempotency-replayed"
-    ];
-    const missingHelperTokens = helperTokens.filter((token) => !aiRoutesSource.includes(token));
+  for (const check of helperEvidenceChecks) {
+    const required = groups.some((group) => group.idempotency?.mechanism === check.mechanism);
+
+    if (!required) {
+      continue;
+    }
+
+    const source = await fs.readFile(path.join(rootDir, check.path), "utf8");
+    const missingHelperTokens = check.tokens.filter((token) => !source.includes(token));
 
     pushResult(
       results,
-      "api-idempotency-helper-source-evidence",
-      "Shared API idempotency helper performs claim, replay, completion, and failure marking",
+      check.name,
+      check.title,
       missingHelperTokens.length === 0,
       {
         missingHelperTokens,
-        path: "server/api/enterpriseAiRoutes.ts",
-        requiredTokens: helperTokens
+        path: check.path,
+        requiredTokens: check.tokens
       }
     );
   }

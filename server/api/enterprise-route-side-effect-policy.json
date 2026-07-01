@@ -52,6 +52,19 @@
       ]
     },
     {
+      "id": "resource-generation-postgres-idempotency-implemented",
+      "idempotency": {
+        "status": "implemented",
+        "mechanism": "postgres_resource_generation_idempotency"
+      },
+      "outbox": {
+        "status": "not_required",
+        "mechanism": "synchronous_ai_generation_policy_and_safety_ledger"
+      },
+      "rationale": "Resource generation requires Idempotency-Key, binds the validated request body into a PostgreSQL idempotency request hash, replays completed responses before AI policy/model/evaluation work, and completes or fails the idempotency record around the synchronous AI generation and safety ledger.",
+      "operations": ["postApiGenerateResource"]
+    },
+    {
       "id": "domain-idempotency-supported",
       "idempotency": {
         "status": "supported",
@@ -117,8 +130,7 @@
         "postApiEnterpriseSecurityIdpDirectorySync",
         "postApiEnterpriseSecurityIdpDirectorySyncEventsByEventIdRetry",
         "postApiEnterpriseSecurityIdpDirectorySyncJobs",
-        "postApiEnterpriseSecurityIdpDirectorySyncJobsByJobIdRun",
-        "postApiGenerateResource"
+        "postApiEnterpriseSecurityIdpDirectorySyncJobsByJobIdRun"
       ]
     },
     {

@@ -1109,9 +1109,10 @@ Production deployments must satisfy `.env.production.example`:
   `NOBYPASSRLS`, forces RLS on tenant-scoped tables, and grants full
   logical-export visibility through the explicit
   `digentra_backup_full_logical_backup_select` RLS policy.
-- AI job submission requires an `Idempotency-Key` header. PostgreSQL stores only
-  tenant, operation, key, request hash, response body, and processing lock state
-  in `enterprise_api_idempotency_keys`; duplicate completed requests replay the
+- AI job submission and synchronous `/api/generate-resource` calls require an
+  `Idempotency-Key` header. PostgreSQL stores only tenant, operation, key,
+  request hash, response body, and processing lock state in
+  `enterprise_api_idempotency_keys`; duplicate completed requests replay the
   cached response with `x-digentra-idempotency-replayed: true`, conflicting
   payloads fail with 409, and active in-flight keys fail closed with 423.
   Migration `027_validate_api_idempotency_request_hash.sql` validates

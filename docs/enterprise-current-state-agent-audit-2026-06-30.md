@@ -47,7 +47,11 @@ posture, writes `work/enterprise-route-side-effect-policy-report.json`, and
 blocks strict/protected release while external side-effect routes remain
 `required_before_production`. The AI media/outbox idempotency slice moved media
 quarantine/delete plus manual outbox retry/dispatch to implemented, reducing
-the blocker count from 18 to 14.
+the blocker count from 18 to 14. The follow-up generate-resource slice moved
+`POST /api/generate-resource` to implemented with `Idempotency-Key`, canonical
+request-hash binding, completed-response replay before AI policy/model/evaluation
+work, and completion/failure marking around synchronous generation, reducing the
+blocker count from 14 to 13.
 
 ## Canonical Agent Execution Queue
 

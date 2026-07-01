@@ -1,7 +1,14 @@
 import type { Express, Request, Response } from "express";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { defaultResourceInput } from "../../src/features/resource-generation/options";
+import { runSynchronousEnterpriseAiGenerationJob } from "../ai/aiJobPipeline";
 import { callModel } from "../ai/callModel";
+import {
+  claimEnterpriseIdempotencyKey,
+  completeEnterpriseIdempotencyKey,
+  enterpriseIdempotencyRequestHash,
+  failEnterpriseIdempotencyKey
+} from "../enterprise/enterpriseApiIdempotency";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
 import {
   enforceAiGenerationPolicyPreflight,
@@ -12,12 +19,40 @@ import {
   AuthorizationError,
   getEnterpriseActorWithPermission
 } from "../enterprise/authorization";
+import { shouldUsePostgresEnterpriseState } from "../enterprise/enterpriseRuntimeBackend";
 import { registerResourceGenerationRoutes } from "./resourceGenerationRoutes";
+
+vi.mock("../ai/aiJobPipeline", () => ({
+  runSynchronousEnterpriseAiGenerationJob: vi.fn(async (_job, _actor, execute) => {
+    const result = await execute(undefined);
+
+    return {
+      value: result.value
+    };
+  })
+}));
 
 vi.mock("../ai/callModel", () => ({
   callModel: vi.fn(),
   repairJsonWithModel: vi.fn()
 }));
+
+const enterpriseIdempotencyMocks = vi.hoisted(() => ({
+  claimEnterpriseIdempotencyKey: vi.fn(),
+  completeEnterpriseIdempotencyKey: vi.fn(),
+  failEnterpriseIdempotencyKey: vi.fn()
+}));
+
+vi.mock("../enterprise/enterpriseApiIdempotency", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../enterprise/enterpriseApiIdempotency")>();
+
+  return {
+    ...actual,
+    claimEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.claimEnterpriseIdempotencyKey,
+    completeEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.completeEnterpriseIdempotencyKey,
+    failEnterpriseIdempotencyKey: enterpriseIdempotencyMocks.failEnterpriseIdempotencyKey
+  };
+});
 
 vi.mock("../enterprise/enterpriseRepository", () => ({
   enforceAiGenerationPolicyPreflight: vi.fn(),
@@ -31,6 +66,15 @@ vi.mock("../enterprise/authorization", async (importOriginal) => {
   return {
     ...actual,
     getEnterpriseActorWithPermission: vi.fn()
+  };
+});
+
+vi.mock("../enterprise/enterpriseRuntimeBackend", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../enterprise/enterpriseRuntimeBackend")>();
+
+  return {
+    ...actual,
+    shouldUsePostgresEnterpriseState: vi.fn(() => false)
   };
 });
 
@@ -55,11 +99,23 @@ function createRegisteredHandler(options = { useDemoGeneration: true }): Resourc
   return handler;
 }
 
-function createMockRequest(body: unknown = defaultResourceInput) {
+function createMockRequest(
+  body: unknown = defaultResourceInput,
+  headers: Record<string, string | undefined> = {}
+) {
+  const normalizedHeaders = new Map(
+    Object.entries({
+      "x-digentra-request-id": "req_generate",
+      ...headers
+    })
+      .filter((entry): entry is [string, string] => typeof entry[1] === "string")
+      .map(([key, value]) => [key.toLowerCase(), value])
+  );
+
   return {
     body,
     header(name: string) {
-      return name.toLowerCase() === "x-digentra-request-id" ? "req_generate" : undefined;
+      return normalizedHeaders.get(name.toLowerCase());
     }
   } as unknown as Request;
 }
@@ -91,6 +147,22 @@ describe("resource generation routes", () => {
     vi.mocked(enforceAiGenerationPolicyPreflight).mockResolvedValue({} as never);
     vi.mocked(recordAiSafetyEvaluation).mockResolvedValue(undefined as never);
     vi.mocked(callModel).mockResolvedValue("{}");
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(false);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      recordId: "idem_resource_1",
+      status: "started"
+    } as never);
+    vi.mocked(completeEnterpriseIdempotencyKey).mockResolvedValue(undefined as never);
+    vi.mocked(failEnterpriseIdempotencyKey).mockResolvedValue(undefined as never);
+    vi.mocked(runSynchronousEnterpriseAiGenerationJob).mockImplementation(
+      async (_job, _actor, execute) => {
+        const result = await execute(undefined);
+
+        return {
+          value: result.value
+        } as never;
+      }
+    );
     vi.mocked(getEnterpriseActorWithPermission).mockReturnValue({
       id: "user_001",
       tenantId: "tenant_northview",
@@ -154,12 +226,14 @@ describe("resource generation routes", () => {
 
   it("enforces AI generation preflight before returning generated resources", async () => {
     const handler = createRegisteredHandler({ useDemoGeneration: true });
-    const request = createMockRequest();
+    const request = createMockRequest(defaultResourceInput, {
+      "Idempotency-Key": "resource-generate:unit:001"
+    });
     const { json, response, status } = createMockResponse(request);
 
     await handler(request, response);
 
-    expect(status).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(200);
     expect(json.mock.calls[0]?.[0]).toMatchObject({
       success: true,
       resource: {
@@ -213,7 +287,9 @@ describe("resource generation routes", () => {
       )
     );
     const handler = createRegisteredHandler({ useDemoGeneration: false });
-    const request = createMockRequest();
+    const request = createMockRequest(defaultResourceInput, {
+      "Idempotency-Key": "resource-generate:unit:002"
+    });
     const { json, response, status } = createMockResponse(request);
 
     await handler(request, response);
@@ -231,5 +307,151 @@ describe("resource generation routes", () => {
     });
     expect(callModel).not.toHaveBeenCalled();
     expect(recordAiSafetyEvaluation).not.toHaveBeenCalled();
+  });
+
+  it("requires an idempotency key before AI policy, model, or evaluation work", async () => {
+    const handler = createRegisteredHandler({ useDemoGeneration: true });
+    const request = createMockRequest(defaultResourceInput, {
+      "x-digentra-request-id": "req_generate_missing_idempotency"
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: false,
+      error: "Idempotency-Key header is required for this mutation.",
+      errorInfo: {
+        code: "bad_request",
+        requestId: "req_generate_missing_idempotency",
+        status: 400
+      }
+    });
+    expect(claimEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(enforceAiGenerationPolicyPreflight).not.toHaveBeenCalled();
+    expect(runSynchronousEnterpriseAiGenerationJob).not.toHaveBeenCalled();
+    expect(callModel).not.toHaveBeenCalled();
+    expect(recordAiSafetyEvaluation).not.toHaveBeenCalled();
+  });
+
+  it("replays completed PostgreSQL idempotent resource generation without model or evaluation work", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      responseBody: {
+        success: true,
+        resource: {
+          id: "resource_replayed",
+          title: "Replayed Resource"
+        }
+      },
+      responseStatus: 200,
+      status: "replayed"
+    } as never);
+    const handler = createRegisteredHandler({ useDemoGeneration: true });
+    const request = createMockRequest(defaultResourceInput, {
+      "Idempotency-Key": "resource-generate:unit:replay"
+    });
+    const { json, response, setHeader, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(200);
+    expect(setHeader).toHaveBeenCalledWith("x-digentra-idempotency-replayed", "true");
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: true,
+      resource: {
+        id: "resource_replayed"
+      }
+    });
+    expect(enforceAiGenerationPolicyPreflight).not.toHaveBeenCalled();
+    expect(runSynchronousEnterpriseAiGenerationJob).not.toHaveBeenCalled();
+    expect(recordAiSafetyEvaluation).not.toHaveBeenCalled();
+    expect(completeEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+  });
+
+  it("claims and completes PostgreSQL idempotency around governed resource generation", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    const handler = createRegisteredHandler({ useDemoGeneration: true });
+    const request = createMockRequest(defaultResourceInput, {
+      "Idempotency-Key": "resource-generate:unit:complete"
+    });
+    const { response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(claimEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorExternalKey: "user_001",
+        idempotencyKey: "resource-generate:unit:complete",
+        operationKey: "resource.generate.sync",
+        requestHash: enterpriseIdempotencyRequestHash({
+          body: defaultResourceInput,
+          operationKey: "resource.generate.sync",
+          requestMethod: "POST",
+          requestPath: "/api/generate-resource"
+        }),
+        requestMethod: "POST",
+        requestPath: "/api/generate-resource",
+        tenantExternalKey: "tenant_northview"
+      })
+    );
+    expect(runSynchronousEnterpriseAiGenerationJob).toHaveBeenCalledWith(
+      expect.objectContaining({
+        metadata: expect.objectContaining({
+          workflow: "resource.generate"
+        })
+      }),
+      expect.objectContaining({
+        id: "user_001",
+        tenantId: "tenant_northview"
+      }),
+      expect.any(Function),
+      {}
+    );
+    expect(completeEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recordId: "idem_resource_1",
+        responseBody: expect.objectContaining({
+          success: true,
+          resource: expect.objectContaining({
+            input: defaultResourceInput
+          })
+        }),
+        responseStatus: 200,
+        tenantExternalKey: "tenant_northview"
+      })
+    );
+    expect(failEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(200);
+  });
+
+  it("marks the PostgreSQL idempotency record failed when post-generation evaluation fails", async () => {
+    vi.mocked(shouldUsePostgresEnterpriseState).mockReturnValue(true);
+    vi.mocked(recordAiSafetyEvaluation).mockRejectedValue(
+      new EnterpriseRepositoryError(503, "AI safety evaluation ledger is unavailable.")
+    );
+    const handler = createRegisteredHandler({ useDemoGeneration: true });
+    const request = createMockRequest(defaultResourceInput, {
+      "Idempotency-Key": "resource-generate:unit:failure"
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(503);
+    expect(json.mock.calls[0]?.[0]).toMatchObject({
+      success: false,
+      errorInfo: {
+        code: "service_unavailable",
+        status: 503
+      }
+    });
+    expect(failEnterpriseIdempotencyKey).toHaveBeenCalledWith({
+      error: expect.any(EnterpriseRepositoryError),
+      recordId: "idem_resource_1",
+      tenantExternalKey: "tenant_northview"
+    });
+    expect(completeEnterpriseIdempotencyKey).not.toHaveBeenCalled();
   });
 });

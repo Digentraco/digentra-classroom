@@ -14,6 +14,13 @@ import {
 import type { EnterpriseAiProviderRuntimeCredential } from "../ai/aiJobRepository";
 import { tryParseJson } from "../ai/repairJson";
 import { sendRouteError, sendValidationError } from "./enterpriseRouteUtils";
+import {
+  claimEnterpriseIdempotencyKey,
+  completeEnterpriseIdempotencyKey,
+  enterpriseIdempotencyRequestHash,
+  failEnterpriseIdempotencyKey,
+  idempotencyKeyFromRequest
+} from "../enterprise/enterpriseApiIdempotency";
 import { getEnterpriseActorWithPermission } from "../enterprise/authorization";
 import type { EnterpriseActor } from "../enterprise/enterpriseActor";
 import {
@@ -34,6 +41,9 @@ export interface ResourceGenerationRouteOptions {
 }
 
 type TextAiProviderKey = Extract<ResourceGovernanceMetadata["modelProvider"], "google" | "openai">;
+
+const generateResourceOperationKey = "resource.generate.sync";
+const generateResourceRoutePath = "/api/generate-resource";
 
 function configuredTextProvider(): TextAiProviderKey {
   return process.env.AI_DEFAULT_TEXT_PROVIDER?.trim() === "openai" ? "openai" : "google";
@@ -144,6 +154,122 @@ async function generateResourceWithEnterpriseLedger(
   return result.value;
 }
 
+async function markIdempotencyFailure(input: {
+  error: unknown;
+  recordId: string | undefined;
+  tenantExternalKey: string | undefined;
+}): Promise<void> {
+  if (!input.recordId || !input.tenantExternalKey) {
+    return;
+  }
+
+  try {
+    await failEnterpriseIdempotencyKey({
+      error: input.error,
+      recordId: input.recordId,
+      tenantExternalKey: input.tenantExternalKey
+    });
+  } catch (failureError) {
+    if (process.env.NODE_ENV === "test" || process.env.VITEST) {
+      return;
+    }
+
+    console.error(
+      JSON.stringify({
+        timestamp: new Date().toISOString(),
+        level: "error",
+        message: "Enterprise resource generation idempotency failure marker failed",
+        error: failureError instanceof Error
+          ? { message: failureError.message, stack: failureError.stack }
+          : { message: String(failureError) }
+      })
+    );
+  }
+}
+
+async function runIdempotentResourceGeneration(input: {
+  actor: EnterpriseActor;
+  options: ResourceGenerationRouteOptions;
+  request: Request;
+  requestBody: ResourceInput;
+  response: Response;
+  snapshot: Awaited<ReturnType<typeof getEnterpriseSnapshot>>;
+}): Promise<void> {
+  const idempotencyKey = idempotencyKeyFromRequest(input.request);
+  const requestHash = enterpriseIdempotencyRequestHash({
+    body: input.requestBody,
+    operationKey: generateResourceOperationKey,
+    requestMethod: "POST",
+    requestPath: generateResourceRoutePath
+  });
+
+  if (!shouldUsePostgresEnterpriseState()) {
+    await enforceAiGenerationPolicyPreflight(input.requestBody, input.actor, input.snapshot);
+    const resource = await generateResourceWithEnterpriseLedger(
+      input.requestBody,
+      input.options,
+      input.actor
+    );
+    await recordAiSafetyEvaluation(resource, input.actor, input.snapshot);
+
+    input.response.status(200).json({
+      success: true,
+      resource
+    });
+    return;
+  }
+
+  let idempotencyRecordId: string | undefined;
+  let idempotencyTenantExternalKey: string | undefined;
+
+  try {
+    idempotencyTenantExternalKey = input.actor.tenantId;
+    const idempotencyClaim = await claimEnterpriseIdempotencyKey({
+      actorExternalKey: input.actor.id,
+      idempotencyKey,
+      operationKey: generateResourceOperationKey,
+      requestHash,
+      requestMethod: "POST",
+      requestPath: generateResourceRoutePath,
+      tenantExternalKey: input.actor.tenantId
+    });
+
+    if (idempotencyClaim.status === "replayed") {
+      input.response.setHeader("x-digentra-idempotency-replayed", "true");
+      input.response.status(idempotencyClaim.responseStatus).json(idempotencyClaim.responseBody);
+      return;
+    }
+
+    idempotencyRecordId = idempotencyClaim.recordId;
+    await enforceAiGenerationPolicyPreflight(input.requestBody, input.actor, input.snapshot);
+    const resource = await generateResourceWithEnterpriseLedger(
+      input.requestBody,
+      input.options,
+      input.actor
+    );
+    await recordAiSafetyEvaluation(resource, input.actor, input.snapshot);
+    const responseBody = {
+      success: true,
+      resource
+    };
+
+    await completeEnterpriseIdempotencyKey({
+      recordId: idempotencyRecordId,
+      responseBody,
+      responseStatus: 200,
+      tenantExternalKey: input.actor.tenantId
+    });
+    input.response.status(200).json(responseBody);
+  } catch (error) {
+    await markIdempotencyFailure({
+      error,
+      recordId: idempotencyRecordId,
+      tenantExternalKey: idempotencyTenantExternalKey
+    });
+    throw error;
+  }
+}
+
 export function registerResourceGenerationRoutes(
   app: Express,
   options: ResourceGenerationRouteOptions
@@ -162,13 +288,13 @@ export function registerResourceGenerationRoutes(
       assertProductionGovernedAiRuntime();
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "resource.generate");
-      await enforceAiGenerationPolicyPreflight(input, actor, snapshot);
-      const resource = await generateResourceWithEnterpriseLedger(input, options, actor);
-      await recordAiSafetyEvaluation(resource, actor, snapshot);
-
-      response.json({
-        success: true,
-        resource
+      await runIdempotentResourceGeneration({
+        actor,
+        options,
+        request,
+        requestBody: input,
+        response,
+        snapshot
       });
     } catch (error) {
       sendRouteError(response, error);
