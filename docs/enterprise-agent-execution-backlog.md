@@ -7,6 +7,17 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 AI media/outbox route idempotency hardening
+  - Added a shared `runIdempotentAiMutation` helper for AI route side-effect
+    actions. AI media quarantine/delete and manual AI outbox retry/dispatch now
+    require `Idempotency-Key`, bind route object ids into the request hash,
+    replay completed responses, and complete/fail PostgreSQL API idempotency
+    records.
+  - Focused route tests cover missing idempotency denial, completed replay,
+    successful completion, and media asset route-param hash binding.
+  - `npm run verify:enterprise-route-side-effect-policy` now reports 14
+    `required_before_production` routes instead of 18.
+
 - 2026-07-01 mutating route side-effect policy gate (`e4e78a9`)
   - Added `npm run verify:enterprise-route-side-effect-policy` for the P1
     central API validation/idempotency stream. The verifier parses the generated
@@ -18,7 +29,8 @@ Recent completed slice:
     ledgers, production-disabled demo bootstrap, signed session bootstrap,
     deterministic state updates, tenant-internal audited mutations, and routes
     that still require idempotency/outbox hardening before production.
-  - Current blocker count is 18 `required_before_production` routes. Normal
+  - Current blocker count is 14 `required_before_production` routes after the
+    AI media/outbox idempotency slice. Normal
     local readiness records the count; protected release sets
     `ENTERPRISE_ROUTE_SIDE_EFFECT_POLICY_STRICT=true` so those blockers fail the
     release gate until each route receives real idempotency/outbox or
@@ -37,7 +49,7 @@ Recent completed slice:
     revoke, roster sync job run, IdP directory event retry, and enterprise
     session revoke.
   - Remaining P1 central API work moved from unsorted classification to the
-    18-route protected-release blocker list emitted by
+    14-route protected-release blocker list emitted by
     `npm run verify:enterprise-route-side-effect-policy`.
 
 - 2026-07-01 route-matrix and Worker browser runtime gate

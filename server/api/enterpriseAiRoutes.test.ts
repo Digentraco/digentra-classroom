@@ -1,6 +1,7 @@
 import type { Express, Request, Response } from "express";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
+  deleteAiMediaAsset,
   getAiMediaAsset,
   getAiProviderObservabilityReport,
   listAiGenerationJobs,
@@ -9,6 +10,8 @@ import {
   listAiOutboxEvents,
   listAiProviderCredentials,
   processFalAiWebhook,
+  quarantineAiMediaAsset,
+  retryAiOutboxEvent,
   rollbackEnterpriseAiModelConfigPolicy,
   upsertEnterpriseAiModelConfig,
   upsertEnterpriseAiProviderCredential
@@ -24,6 +27,7 @@ import { createSignedMediaAssetAccess } from "../ai/mediaAssetStorage";
 import {
   claimEnterpriseIdempotencyKey,
   completeEnterpriseIdempotencyKey,
+  enterpriseIdempotencyRequestHash,
   failEnterpriseIdempotencyKey
 } from "../enterprise/enterpriseApiIdempotency";
 import { EnterpriseRepositoryError } from "../enterprise/enterpriseErrors";
@@ -345,6 +349,38 @@ describe("enterprise AI routes", () => {
       retrying: 0,
       sent: 1
     });
+    vi.mocked(retryAiOutboxEvent).mockResolvedValue({
+      aggregateId: "job_1",
+      aggregateType: "ai_generation_job",
+      attempts: 0,
+      availableAt: "2026-06-18T12:00:00.000Z",
+      createdAt: "2026-06-18T12:00:00.000Z",
+      eventType: "ai.generation.queued",
+      id: "outbox_1",
+      payload: {},
+      status: "pending",
+      tenantId: "tenant_prod"
+    } as never);
+    vi.mocked(quarantineAiMediaAsset).mockResolvedValue({
+      contentType: "image/png",
+      createdAt: "2026-06-18T12:00:00.000Z",
+      id: "asset_1",
+      metadata: {},
+      status: "quarantined",
+      storageKey: "ai/fal/asset_1.png",
+      storageProvider: "r2",
+      tenantId: "tenant_prod"
+    } as never);
+    vi.mocked(deleteAiMediaAsset).mockResolvedValue({
+      contentType: "image/png",
+      createdAt: "2026-06-18T12:00:00.000Z",
+      id: "asset_1",
+      metadata: {},
+      status: "deleted",
+      storageKey: "ai/fal/asset_1.png",
+      storageProvider: "r2",
+      tenantId: "tenant_prod"
+    } as never);
   });
 
   it("rejects unknown provider credential secret fields before repository mutation", async () => {
@@ -407,6 +443,174 @@ describe("enterprise AI routes", () => {
         status: 409
       }
     });
+  });
+
+  it("requires an idempotency key before retrying AI outbox events", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/outbox-events/:id/retry");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "security_admin",
+      tenantId: "tenant_prod"
+    } as never);
+    const request = createMockRequest({
+      body: {},
+      headers: {
+        "x-digentra-request-id": "req_outbox_retry_missing_idempotency"
+      },
+      params: {
+        id: "outbox_1"
+      }
+    });
+    const { json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(claimEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(retryAiOutboxEvent).not.toHaveBeenCalled();
+    expect(errorPayloadFrom(json)).toMatchObject({
+      success: false,
+      error: "Idempotency-Key header is required for this mutation.",
+      errorInfo: {
+        code: "bad_request",
+        requestId: "req_outbox_retry_missing_idempotency",
+        status: 400
+      }
+    });
+  });
+
+  it("replays completed idempotent AI outbox retries without repository mutation", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/outbox-events/:id/retry");
+    const replayedBody = {
+      outboxEvent: {
+        id: "outbox_replayed",
+        status: "pending"
+      },
+      success: true
+    };
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "security_admin",
+      tenantId: "tenant_prod"
+    } as never);
+    vi.mocked(claimEnterpriseIdempotencyKey).mockResolvedValue({
+      responseBody: replayedBody,
+      responseStatus: 200,
+      status: "replayed"
+    } as never);
+    const request = createMockRequest({
+      body: {},
+      headers: {
+        "Idempotency-Key": "ai-outbox-retry:unit:001"
+      },
+      params: {
+        id: "outbox_1"
+      }
+    });
+    const { headers, json, response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(status).toHaveBeenCalledWith(200);
+    expect(headers.get("x-digentra-idempotency-replayed")).toBe("true");
+    expect(json).toHaveBeenCalledWith(replayedBody);
+    expect(retryAiOutboxEvent).not.toHaveBeenCalled();
+    expect(completeEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+  });
+
+  it("completes the idempotency record after retrying AI outbox events", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/outbox-events/:id/retry");
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "security_admin",
+      tenantId: "tenant_prod"
+    } as never);
+    const request = createMockRequest({
+      body: {},
+      headers: {
+        "Idempotency-Key": "ai-outbox-retry:unit:002"
+      },
+      params: {
+        id: "outbox_1"
+      }
+    });
+    const { response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(claimEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        actorExternalKey: "security_admin",
+        idempotencyKey: "ai-outbox-retry:unit:002",
+        operationKey: "enterprise.ai.outbox-events.retry",
+        requestMethod: "POST",
+        requestPath: "/api/enterprise/ai/outbox-events/:id/retry",
+        tenantExternalKey: "tenant_prod"
+      })
+    );
+    expect(retryAiOutboxEvent).toHaveBeenCalledWith({
+      outboxEventId: "outbox_1",
+      tenantExternalKey: "tenant_prod"
+    });
+    expect(completeEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        recordId: "idem_1",
+        responseStatus: 200,
+        tenantExternalKey: "tenant_prod"
+      })
+    );
+    expect(failEnterpriseIdempotencyKey).not.toHaveBeenCalled();
+    expect(status).toHaveBeenCalledWith(200);
+  });
+
+  it("binds media asset quarantine idempotency hashes to the route object id", async () => {
+    const handler = createRegisteredPostHandler("/api/enterprise/ai/media-assets/:id/quarantine");
+    const requestBody = {
+      reason: "Unsafe generated image content."
+    };
+    vi.mocked(authMocks.getEnterpriseActorWithPermission).mockReturnValue({
+      id: "security_admin",
+      tenantId: "tenant_prod"
+    } as never);
+    const request = createMockRequest({
+      body: requestBody,
+      headers: {
+        "Idempotency-Key": "ai-media-quarantine:unit:001"
+      },
+      params: {
+        id: "asset_123"
+      }
+    });
+    const { response, status } = createMockResponse(request);
+
+    await handler(request, response);
+
+    expect(claimEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        idempotencyKey: "ai-media-quarantine:unit:001",
+        operationKey: "enterprise.ai.media-assets.quarantine",
+        requestHash: enterpriseIdempotencyRequestHash({
+          body: {
+            ...requestBody,
+            mediaAssetId: "asset_123"
+          },
+          operationKey: "enterprise.ai.media-assets.quarantine",
+          requestMethod: "POST",
+          requestPath: "/api/enterprise/ai/media-assets/:id/quarantine"
+        }),
+        tenantExternalKey: "tenant_prod"
+      })
+    );
+    expect(quarantineAiMediaAsset).toHaveBeenCalledWith({
+      actorExternalKey: "security_admin",
+      mediaAssetId: "asset_123",
+      reason: "Unsafe generated image content.",
+      tenantExternalKey: "tenant_prod"
+    });
+    expect(completeEnterpriseIdempotencyKey).toHaveBeenCalledWith(
+      expect.objectContaining({
+        responseStatus: 200,
+        tenantExternalKey: "tenant_prod"
+      })
+    );
+    expect(status).toHaveBeenCalledWith(200);
   });
 
   it("rejects provider credential metadata secrets before auth and repository mutation", async () => {

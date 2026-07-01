@@ -34,6 +34,24 @@
       ]
     },
     {
+      "id": "ai-lifecycle-outbox-api-idempotency-implemented",
+      "idempotency": {
+        "status": "implemented",
+        "mechanism": "postgres_api_idempotency_helper"
+      },
+      "outbox": {
+        "status": "implemented",
+        "mechanism": "ai_outbox_lifecycle_or_dispatch_ledger"
+      },
+      "rationale": "AI media lifecycle and manual AI outbox routes require Idempotency-Key, bind route object ids into the request hash, replay completed responses, and complete/fail PostgreSQL idempotency records while the domain repository writes or dispatches through the AI outbox ledger.",
+      "operations": [
+        "postApiEnterpriseAiMediaAssetsByIdQuarantine",
+        "deleteApiEnterpriseAiMediaAssetsById",
+        "postApiEnterpriseAiOutboxEventsByIdRetry",
+        "postApiEnterpriseAiOutboxEventsDispatch"
+      ]
+    },
+    {
       "id": "domain-idempotency-supported",
       "idempotency": {
         "status": "supported",
@@ -87,10 +105,6 @@
       },
       "rationale": "These routes can enqueue, dispatch, generate, export, sync, notify, or mutate external-facing artifacts. Protected production release must implement replay/idempotency and outbox/replay evidence before launch.",
       "operations": [
-        "postApiEnterpriseAiMediaAssetsByIdQuarantine",
-        "deleteApiEnterpriseAiMediaAssetsById",
-        "postApiEnterpriseAiOutboxEventsByIdRetry",
-        "postApiEnterpriseAiOutboxEventsDispatch",
         "postApiEnterpriseAssignmentsByIdDelivery",
         "postApiEnterpriseAssignmentsByIdLmsSync",
         "postApiEnterpriseDataGovernanceExports",

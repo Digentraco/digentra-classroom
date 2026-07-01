@@ -62,6 +62,14 @@ const aiProviderKeys = ["openai", "fal", "google"] as const;
 const outboxStatuses = ["pending", "processing", "sent", "failed"] as const;
 const submitAiJobOperationKey = "enterprise.ai.jobs.submit";
 const submitAiJobRoutePath = "/api/enterprise/ai/jobs";
+const quarantineAiMediaAssetOperationKey = "enterprise.ai.media-assets.quarantine";
+const quarantineAiMediaAssetRoutePath = "/api/enterprise/ai/media-assets/:id/quarantine";
+const deleteAiMediaAssetOperationKey = "enterprise.ai.media-assets.delete";
+const deleteAiMediaAssetRoutePath = "/api/enterprise/ai/media-assets/:id";
+const dispatchAiOutboxEventsOperationKey = "enterprise.ai.outbox-events.dispatch";
+const dispatchAiOutboxEventsRoutePath = "/api/enterprise/ai/outbox-events/dispatch";
+const retryAiOutboxEventOperationKey = "enterprise.ai.outbox-events.retry";
+const retryAiOutboxEventRoutePath = "/api/enterprise/ai/outbox-events/:id/retry";
 
 const strictAiRouteObject = <Shape extends z.ZodRawShape>(shape: Shape) => z.object(shape).strict();
 const emptyAiRouteBodySchema = strictAiRouteObject({});
@@ -398,6 +406,67 @@ async function markIdempotencyFailure(input: {
           : { message: String(failureError) }
       })
     );
+  }
+}
+
+type EnterpriseAiRouteActor = ReturnType<typeof getEnterpriseActorWithPermission>;
+
+async function runIdempotentAiMutation(input: {
+  actor: EnterpriseAiRouteActor;
+  buildResponseBody: () => Promise<Record<string, unknown>>;
+  operationKey: string;
+  request: Request;
+  requestBody: unknown;
+  requestMethod: "DELETE" | "POST";
+  requestPath: string;
+  response: Response;
+  responseStatus: number;
+}): Promise<void> {
+  let idempotencyRecordId: string | undefined;
+  let idempotencyTenantExternalKey: string | undefined;
+
+  try {
+    idempotencyTenantExternalKey = input.actor.tenantId;
+    const idempotencyKey = idempotencyKeyFromRequest(input.request);
+    const requestHash = enterpriseIdempotencyRequestHash({
+      body: input.requestBody,
+      operationKey: input.operationKey,
+      requestMethod: input.requestMethod,
+      requestPath: input.requestPath
+    });
+    const idempotencyClaim = await claimEnterpriseIdempotencyKey({
+      actorExternalKey: input.actor.id,
+      idempotencyKey,
+      operationKey: input.operationKey,
+      requestHash,
+      requestMethod: input.requestMethod,
+      requestPath: input.requestPath,
+      tenantExternalKey: input.actor.tenantId
+    });
+
+    if (idempotencyClaim.status === "replayed") {
+      input.response.setHeader("x-digentra-idempotency-replayed", "true");
+      input.response.status(idempotencyClaim.responseStatus).json(idempotencyClaim.responseBody);
+      return;
+    }
+
+    idempotencyRecordId = idempotencyClaim.recordId;
+    const responseBody = await input.buildResponseBody();
+
+    await completeEnterpriseIdempotencyKey({
+      recordId: idempotencyRecordId,
+      responseBody,
+      responseStatus: input.responseStatus,
+      tenantExternalKey: input.actor.tenantId
+    });
+    input.response.status(input.responseStatus).json(responseBody);
+  } catch (error) {
+    await markIdempotencyFailure({
+      error,
+      recordId: idempotencyRecordId,
+      tenantExternalKey: idempotencyTenantExternalKey
+    });
+    throw error;
   }
 }
 
@@ -748,15 +817,29 @@ export function registerEnterpriseAiRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const mediaAssetId = routeParam(request.params.id);
 
-      response.json({
-        success: true,
-        mediaAsset: await quarantineAiMediaAsset({
-          actorExternalKey: actor.id,
-          mediaAssetId: routeParam(request.params.id),
-          reason: parsed.data.reason,
-          tenantExternalKey: actor.tenantId
-        })
+      await runIdempotentAiMutation({
+        actor,
+        buildResponseBody: async () => ({
+          success: true,
+          mediaAsset: await quarantineAiMediaAsset({
+            actorExternalKey: actor.id,
+            mediaAssetId,
+            reason: parsed.data.reason,
+            tenantExternalKey: actor.tenantId
+          })
+        }),
+        operationKey: quarantineAiMediaAssetOperationKey,
+        request,
+        requestBody: {
+          ...parsed.data,
+          mediaAssetId
+        },
+        requestMethod: "POST",
+        requestPath: quarantineAiMediaAssetRoutePath,
+        response,
+        responseStatus: 200
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -774,15 +857,29 @@ export function registerEnterpriseAiRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const mediaAssetId = routeParam(request.params.id);
 
-      response.json({
-        success: true,
-        mediaAsset: await deleteAiMediaAsset({
-          actorExternalKey: actor.id,
-          mediaAssetId: routeParam(request.params.id),
-          reason: parsed.data.reason,
-          tenantExternalKey: actor.tenantId
-        })
+      await runIdempotentAiMutation({
+        actor,
+        buildResponseBody: async () => ({
+          success: true,
+          mediaAsset: await deleteAiMediaAsset({
+            actorExternalKey: actor.id,
+            mediaAssetId,
+            reason: parsed.data.reason,
+            tenantExternalKey: actor.tenantId
+          })
+        }),
+        operationKey: deleteAiMediaAssetOperationKey,
+        request,
+        requestBody: {
+          ...parsed.data,
+          mediaAssetId
+        },
+        requestMethod: "DELETE",
+        requestPath: deleteAiMediaAssetRoutePath,
+        response,
+        responseStatus: 200
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -834,13 +931,23 @@ export function registerEnterpriseAiRoutes(app: Express) {
       }
       assertConfiguredAiOutboxWebhookDelivery();
 
-      response.status(202).json({
-        success: true,
-        result: await dispatchEnterpriseAiOutboxBatch({
-          ...parsed.data,
-          dispatchEvent: dispatchAiOutboxEventToWebhook,
-          tenantExternalKey: actor.tenantId
-        })
+      await runIdempotentAiMutation({
+        actor,
+        buildResponseBody: async () => ({
+          success: true,
+          result: await dispatchEnterpriseAiOutboxBatch({
+            ...parsed.data,
+            dispatchEvent: dispatchAiOutboxEventToWebhook,
+            tenantExternalKey: actor.tenantId
+          })
+        }),
+        operationKey: dispatchAiOutboxEventsOperationKey,
+        request,
+        requestBody: parsed.data,
+        requestMethod: "POST",
+        requestPath: dispatchAiOutboxEventsRoutePath,
+        response,
+        responseStatus: 202
       });
     } catch (error) {
       sendRouteError(response, error);
@@ -858,13 +965,26 @@ export function registerEnterpriseAiRoutes(app: Express) {
     try {
       const snapshot = await getEnterpriseSnapshot();
       const actor = getEnterpriseActorWithPermission(snapshot, request, "security.manage");
+      const outboxEventId = routeParam(request.params.id);
 
-      response.json({
-        success: true,
-        outboxEvent: await retryAiOutboxEvent({
-          outboxEventId: routeParam(request.params.id),
-          tenantExternalKey: actor.tenantId
-        })
+      await runIdempotentAiMutation({
+        actor,
+        buildResponseBody: async () => ({
+          success: true,
+          outboxEvent: await retryAiOutboxEvent({
+            outboxEventId,
+            tenantExternalKey: actor.tenantId
+          })
+        }),
+        operationKey: retryAiOutboxEventOperationKey,
+        request,
+        requestBody: {
+          outboxEventId
+        },
+        requestMethod: "POST",
+        requestPath: retryAiOutboxEventRoutePath,
+        response,
+        responseStatus: 200
       });
     } catch (error) {
       sendRouteError(response, error);

@@ -66,6 +66,10 @@ function routeTokensForImplementedMechanism(mechanism) {
     ];
   }
 
+  if (mechanism === "postgres_api_idempotency_helper") {
+    return ["runIdempotentAiMutation"];
+  }
+
   if (mechanism === "signed_provider_replay_ledger") {
     return ["requiredSignedWebhookSignatureHeader"];
   }
@@ -237,6 +241,36 @@ async function main() {
       implementedEvidenceFailures
     }
   );
+
+  const requiresApiIdempotencyHelper = groups.some(
+    (group) => group.idempotency?.mechanism === "postgres_api_idempotency_helper"
+  );
+
+  if (requiresApiIdempotencyHelper) {
+    const aiRoutesSource = await fs.readFile(path.join(rootDir, "server", "api", "enterpriseAiRoutes.ts"), "utf8");
+    const helperTokens = [
+      "async function runIdempotentAiMutation",
+      "idempotencyKeyFromRequest",
+      "enterpriseIdempotencyRequestHash",
+      "claimEnterpriseIdempotencyKey",
+      "completeEnterpriseIdempotencyKey",
+      "markIdempotencyFailure",
+      "x-digentra-idempotency-replayed"
+    ];
+    const missingHelperTokens = helperTokens.filter((token) => !aiRoutesSource.includes(token));
+
+    pushResult(
+      results,
+      "api-idempotency-helper-source-evidence",
+      "Shared API idempotency helper performs claim, replay, completion, and failure marking",
+      missingHelperTokens.length === 0,
+      {
+        missingHelperTokens,
+        path: "server/api/enterpriseAiRoutes.ts",
+        requiredTokens: helperTokens
+      }
+    );
+  }
 
   const pendingOperations = [];
   for (const endpoint of mutatingEndpoints) {

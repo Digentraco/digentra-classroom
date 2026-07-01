@@ -44,8 +44,10 @@ with `400`, and all path-parameter mutating routes reject invalid params with
 matrix. `npm run verify:enterprise-route-side-effect-policy` now classifies all
 97 mutating routes from the 141-route generated contract by idempotency/outbox
 posture, writes `work/enterprise-route-side-effect-policy-report.json`, and
-blocks strict/protected release while the 18 external side-effect routes remain
-`required_before_production`.
+blocks strict/protected release while external side-effect routes remain
+`required_before_production`. The AI media/outbox idempotency slice moved media
+quarantine/delete plus manual outbox retry/dispatch to implemented, reducing
+the blocker count from 18 to 14.
 
 ## Canonical Agent Execution Queue
 
