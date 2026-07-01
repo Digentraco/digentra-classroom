@@ -2806,6 +2806,8 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "rate-limits Worker service-health reads before service health SQL runs",
     "rejects service-health when PostgreSQL marks the session revoked before service health SQL runs",
     "rejects service-health when spoofed tenant headers conflict with the PostgreSQL session proof",
+    "rejects Worker continuity when PostgreSQL marks the session revoked before continuity SQL runs",
+    "rejects Worker continuity when spoofed tenant headers conflict with the PostgreSQL session proof",
     "rejects Worker support SLA when PostgreSQL marks the session revoked before support SQL runs",
     "rejects Worker support SLA when spoofed tenant headers conflict with the PostgreSQL session proof",
     "rejects Worker progress analytics when PostgreSQL marks the session revoked before progress SQL runs",
