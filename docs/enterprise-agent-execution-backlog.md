@@ -7,7 +7,7 @@ status and commit the change.
 
 Recent completed slice:
 
-- 2026-07-01 Cloudflare Worker secret inventory gate
+- 2026-07-01 Cloudflare Worker secret inventory gate (`3ad27ec`)
   - Extended `npm run verify:cloudflare-remote-resources` and
     `npm run verify:cloudflare-remote-resources:env` so the protected
     Cloudflare resource gate also checks Worker secret inventory by name.

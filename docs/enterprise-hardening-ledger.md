@@ -16014,7 +16014,8 @@ context compaction.
   local config/gate slice; the corrected config still needs a protected deploy
   and live edge evidence before P0-04 can close.
 
-- 2026-07-01: Added Cloudflare Worker secret inventory enforcement to the
+- 2026-07-01: Added Cloudflare Worker secret inventory enforcement in
+  `3ad27ec` to the
   remote resource gate. `scripts/verify/cloudflare-remote-resources-contract.mjs`
   now treats `ENTERPRISE_METRICS_ACCESS_TOKEN` as a required API Worker remote
   secret, requires IdP webhook and media storage secrets only when their Worker
