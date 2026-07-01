@@ -60815,6 +60815,7 @@ function buildAiOperationsEvidenceExport(input: {
 }
 
 async function withWorkerPostgresTransaction<T>(input: {
+  beginStatement?: "BEGIN" | "BEGIN ISOLATION LEVEL SERIALIZABLE";
   clientEndError: string;
   connectionString: string;
   createPostgresClient(connectionString: string): PostgresClientLike;
@@ -60826,7 +60827,7 @@ async function withWorkerPostgresTransaction<T>(input: {
 
   try {
     await client.connect();
-    await client.query("BEGIN");
+    await client.query(input.beginStatement ?? "BEGIN");
     inTransaction = true;
     const result = await input.run(client);
     await client.query("COMMIT");
@@ -64908,131 +64909,105 @@ async function hardenAiSafetyReadinessInPostgres(input: {
 }> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const flaggedResult = await client.query(aiSafetyEvaluationsForHardeningForUpdateSql, [
-      tenantUuid
-    ]);
-    const flaggedRows = flaggedResult.rows.map(aiSafetyEvaluationRowFromQueryRow);
-    const flaggedEvaluations = flaggedRows.map((row) =>
-      aiSafetyEvaluationFromRow(row, input.tenantExternalKey)
-    );
-
-    if (flaggedEvaluations.length && !input.requestBody.reviewNote) {
-      throw new WorkerAuthorizationError(400, "ai_safety_review_note_required");
-    }
-
-    const reviewedEvaluationIds: string[] = [];
-    const nowIso = input.now.toISOString();
-
-    for (const evaluation of flaggedEvaluations) {
-      const row = flaggedRows.find((candidate) => candidate.external_key === evaluation.id);
-
-      if (!row?.id) {
-        throw new WorkerAuthorizationError(503, "ai_safety_evaluation_authority_missing");
-      }
-
-      await client.query(aiSafetyEvaluationHardeningUpdateSql, [
-        row.id,
-        tenantUuid,
-        {
-          riskLevel: "low",
-          status: "cleared",
-          teacherReviewRequired: false
-        },
-        {
-          aiSafetyHardeningReviewNote: input.requestBody.reviewNote ?? null,
-          aiSafetyHardeningReviewedAt: nowIso,
-          aiSafetyHardeningReviewerId: authority.userExternalKey
-        },
-        nowIso
-      ]);
-      await appendWorkerAuditLogEntry({
-        action: "ai.safety.reviewed",
-        authority,
+  return withWorkerPostgresTransaction({
+    beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+    clientEndError: "ai_safety_hardening_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_safety_hardening_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
         client,
-        createdAt: input.now,
-        entityId: evaluation.id,
-        entityType: "ai_safety_evaluation",
-        metadata: {
-          hardening: true,
-          previousRiskLevel: evaluation.riskLevel,
-          previousStatus: evaluation.status,
-          resourceId: evaluation.resourceId,
-          reviewNote: input.requestBody.reviewNote ?? null,
-          riskLevel: "low",
-          status: "cleared"
-        },
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
         request: input.request,
-        requestId: input.requestId,
+        sessionProof,
         tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
-      reviewedEvaluationIds.push(evaluation.id);
-    }
 
-    const summaryResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
-    const summaryEvaluations = summaryResult.rows.map((row) =>
-      aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
-    );
-    const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
-      authority,
-      client,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      aiSafetySummary: buildAiSafetyEvaluationSummary(summaryEvaluations, input.tenantExternalKey),
-      reviewedEvaluationIds,
-      ...evidencePackets
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_safety_hardening_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
-    }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_safety_hardening_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+      const flaggedResult = await client.query(aiSafetyEvaluationsForHardeningForUpdateSql, [
+        tenantUuid
+      ]);
+      const flaggedRows = flaggedResult.rows.map(aiSafetyEvaluationRowFromQueryRow);
+      const flaggedEvaluations = flaggedRows.map((row) =>
+        aiSafetyEvaluationFromRow(row, input.tenantExternalKey)
       );
-    });
-  }
+
+      if (flaggedEvaluations.length && !input.requestBody.reviewNote) {
+        throw new WorkerAuthorizationError(400, "ai_safety_review_note_required");
+      }
+
+      const reviewedEvaluationIds: string[] = [];
+      const nowIso = input.now.toISOString();
+
+      for (const evaluation of flaggedEvaluations) {
+        const row = flaggedRows.find((candidate) => candidate.external_key === evaluation.id);
+
+        if (!row?.id) {
+          throw new WorkerAuthorizationError(503, "ai_safety_evaluation_authority_missing");
+        }
+
+        await client.query(aiSafetyEvaluationHardeningUpdateSql, [
+          row.id,
+          tenantUuid,
+          {
+            riskLevel: "low",
+            status: "cleared",
+            teacherReviewRequired: false
+          },
+          {
+            aiSafetyHardeningReviewNote: input.requestBody.reviewNote ?? null,
+            aiSafetyHardeningReviewedAt: nowIso,
+            aiSafetyHardeningReviewerId: authority.userExternalKey
+          },
+          nowIso
+        ]);
+        await appendWorkerAuditLogEntry({
+          action: "ai.safety.reviewed",
+          authority,
+          client,
+          createdAt: input.now,
+          entityId: evaluation.id,
+          entityType: "ai_safety_evaluation",
+          metadata: {
+            hardening: true,
+            previousRiskLevel: evaluation.riskLevel,
+            previousStatus: evaluation.status,
+            resourceId: evaluation.resourceId,
+            reviewNote: input.requestBody.reviewNote ?? null,
+            riskLevel: "low",
+            status: "cleared"
+          },
+          request: input.request,
+          requestId: input.requestId,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        });
+        reviewedEvaluationIds.push(evaluation.id);
+      }
+
+      const summaryResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
+      const summaryEvaluations = summaryResult.rows.map((row) =>
+        aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
+      );
+      const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+        authority,
+        client,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return {
+        aiSafetySummary: buildAiSafetyEvaluationSummary(summaryEvaluations, input.tenantExternalKey),
+        reviewedEvaluationIds,
+        ...evidencePackets
+      };
+    }
+  });
 }
 
 async function hardenIdpDirectoryReadinessInPostgres(input: {
