@@ -7,6 +7,15 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-01 Launch operations route Express type removal
+  - Removed the direct Express type dependency from
+    `server/api/enterpriseLaunchOperationsRoutes.ts` by moving it onto the
+    shared framework-neutral route registrar, ingress, and responder contracts.
+  - Preserved launch work-order, incident, customer-success, validation,
+    permission gates, timeout error, redaction, and route-matrix behavior.
+  - `npm run verify:legacy-express-retirement` now reports 8 remaining legacy
+    Express source files, down from 9, with the maximum pinned at 8.
+
 - 2026-07-01 Data governance route Express type removal
   - Removed the direct Express type dependency from
     `server/api/enterpriseDataGovernanceRoutes.ts` by moving it onto the shared

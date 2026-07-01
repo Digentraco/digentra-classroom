@@ -8,7 +8,6 @@ export const allowedLegacyExpressSourceFiles = [
   "server/api/enterpriseAiRoutes.ts",
   "server/api/enterpriseGovernanceRoutes.ts",
   "server/api/enterpriseIdentityAccessRoutes.ts",
-  "server/api/enterpriseLaunchOperationsRoutes.ts",
   "server/api/enterpriseLearningOperationsRoutes.ts",
   "server/api/enterpriseOverviewRoutes.ts",
   "server/api/enterpriseRosterRoutes.ts",
