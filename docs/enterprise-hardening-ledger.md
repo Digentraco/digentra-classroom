@@ -17866,6 +17866,25 @@ context compaction.
   pending deletion, and the existing KMS live evidence gate all pass; it never
   writes raw AWS ARNs, provider key ids, tokens, or secret values.
 
+- 2026-07-02: Added local-safe Worker classroom revoked/spoofed credential
+  behavior coverage for Order 6. `cloudflare/api-worker.test.ts` now proves
+  `POST /api/enterprise/classrooms` rejects a PostgreSQL session authority row
+  carrying `revoked_at` as `enterprise_session_invalid`, rejects spoofed
+  tenant/user/role headers when they conflict with the session proof tenant,
+  rolls both paths back without `COMMIT`, closes the Hyperdrive client, and
+  stops before `role_permission`, `classroom_create_teacher_for_update`,
+  organization-unit locks, classroom persistence, or audit SQL. Verification
+  before ledger logging: focused Worker classroom creation tests passed 11/11,
+  full `cloudflare/api-worker.test.ts` passed 976/976,
+  `npm run verify:cloudflare-api-worker` passed 9/9, `npm run
+  verify:enterprise-route-auth` passed with 138 protected routes and no
+  violations, `npm run typecheck`, `npm run lint`,
+  `npm audit --audit-level=moderate`, and `git diff --check` passed. No
+  Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched by this slice. Order 6 remains open for
+  equivalent revoked/spoofed coverage across the remaining Worker route
+  classes plus live Clerk/PostgreSQL session authority evidence.
+
 - 2026-07-02: Added local-safe Worker teacher-seat revoked/spoofed credential
   behavior coverage for Order 6. `cloudflare/api-worker.test.ts` now proves
   `POST /api/enterprise/teacher-seats` rejects a PostgreSQL session authority

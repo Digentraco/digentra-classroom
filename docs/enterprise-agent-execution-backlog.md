@@ -7,6 +7,25 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker classroom auth-negative coverage
+  - Added behavior tests proving `POST /api/enterprise/classrooms` rejects
+    revoked PostgreSQL sessions and spoofed tenant/user/role headers before
+    role-permission lookup, teacher-seat locks, organization-unit locks,
+    classroom persistence, or sealed audit writes.
+  - The spoofed-header test proves the Worker sets the requested tenant RLS
+    context for the lookup and still rejects the mismatched PostgreSQL session
+    authority before classroom SQL, preserving the Clerk/session proof over
+    attacker-controlled identity headers. Both negative paths roll back, never
+    commit, close the PostgreSQL client, and return `401
+    enterprise_session_invalid`.
+  - Verification: focused Worker classroom creation tests passed 11/11, full
+    `cloudflare/api-worker.test.ts` passed 976/976, and `npm run
+    verify:cloudflare-api-worker`, `npm run verify:enterprise-route-auth`,
+    `npm run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`,
+    and `git diff --check` passed. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe Order 6 proof slice. Code commit: `a8e0a86`.
+
 - 2026-07-02 Worker teacher-seat auth-negative coverage
   - Added behavior tests proving `POST /api/enterprise/teacher-seats` rejects
     revoked PostgreSQL sessions and spoofed tenant/user/role headers before
@@ -3591,6 +3610,21 @@ Recent completed slice:
   - Latest local-safe verification for the teacher-seat revoked/spoofed slice:
     focused Worker teacher-seat creation tests passed 10/10,
     `cloudflare/api-worker.test.ts` passed 974/974,
+    `npm run verify:cloudflare-api-worker` passed 9/9,
+    `npm run verify:enterprise-route-auth` passed with 138 protected routes and
+    no violations, `npm run typecheck`, `npm run lint`,
+    `npm audit --audit-level=moderate`, and `git diff --check` passed. No
+    Cloudflare remote resource, Clerk resource, KMS resource, or managed
+    PostgreSQL smoke was touched by this slice.
+  - Added classroom revoked/spoofed credential behavior coverage: PostgreSQL
+    rows with `revoked_at` are rejected as `enterprise_session_invalid`,
+    spoofed tenant/user/role headers cannot override the session proof tenant,
+    both paths roll back without `COMMIT`, close the Hyperdrive client, and
+    stop before `role_permission`, `classroom_create_teacher_for_update`,
+    organization-unit locks, classroom persistence, or audit SQL.
+  - Latest local-safe verification for the classroom revoked/spoofed slice:
+    focused Worker classroom creation tests passed 11/11,
+    `cloudflare/api-worker.test.ts` passed 976/976,
     `npm run verify:cloudflare-api-worker` passed 9/9,
     `npm run verify:enterprise-route-auth` passed with 138 protected routes and
     no violations, `npm run typecheck`, `npm run lint`,
