@@ -35939,15 +35939,14 @@ async function upsertAssignmentRubricInPostgres(input: {
 }): Promise<WorkerAssignmentRubricResult> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
+  return withWorkerPostgresTransaction({
+    clientEndError: "assignment_rubric_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "assignment_rubric_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
       client,
       config: input.config,
@@ -36034,39 +36033,13 @@ async function upsertAssignmentRubricInPostgres(input: {
       tenantUuid
     });
 
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
+      return {
       assignmentId: input.assignmentId,
       rubric,
       standardIds: rubric.standardIds
     };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "assignment_rubric_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
     }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "assignment_rubric_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 function workerHasTenantWideAssignmentDeliveryRole(authority: WorkerSessionAuthority): boolean {
