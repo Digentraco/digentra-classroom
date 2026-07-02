@@ -32,6 +32,29 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `e0da848` centralized the Cloudflare API Worker data
+  subject request status update PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  transaction boundary. The route keeps its own body/path validation,
+  rate-limit boundary, session proof extraction, tenant RLS `set_config`,
+  `data.manage` authorization, Worker app rate-limit enforcement,
+  subject-request operational-record `FOR UPDATE` lock, status transition
+  projection, operational `data_subject_request` persistence with payload
+  digest, sealed `data.subject_request.updated` audit append, protected SQL
+  ordering, rollback-on-operational/audit-persistence-failure behavior, and
+  client close behavior; only copied `connect -> BEGIN -> COMMIT/ROLLBACK ->
+  end` plumbing moved into the shared helper. Focused audit-insert failure
+  coverage now proves rollback when the operational update succeeds but the
+  sealed audit append fails. The Worker transaction helper verifier now covers
+  92 PostgreSQL wrappers and the current measured non-helper Worker PostgreSQL
+  transaction lifecycle count is 46. Verification passed: focused Worker data
+  subject request tests 15/15, full `cloudflare/api-worker.test.ts` 937/937,
+  `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+  `npm run verify:enterprise-route-auth`, and `git diff --check`. No
+  Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched, so this is local/static regression evidence
+  rather than live provider evidence.
+
 - 2026-07-02: Commit `5564251` centralized the Cloudflare API Worker data
   subject request creation PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`

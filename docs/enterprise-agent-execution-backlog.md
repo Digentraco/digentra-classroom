@@ -7,6 +7,36 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker data subject request status transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 92
+    verifier-enforced Worker PostgreSQL wrappers by moving data subject request
+    status writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+    lifecycle blocks while preserving the existing plain `BEGIN` transaction
+    boundary.
+  - Preserved route-local body/path validation, rate-limit boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context, `data.manage`
+    authorization, Worker app rate-limit enforcement, subject-request
+    operational-record `FOR UPDATE` locking, status transition projection,
+    operational `data_subject_request` persistence with payload digest, sealed
+    `data.subject_request.updated` audit append, protected SQL ordering,
+    rollback-on-operational/audit-persistence-failure behavior, and client
+    close behavior while centralizing only transaction plumbing.
+  - Added focused audit-insert failure coverage for data subject request status
+    updates so rollback is proven when the operational update succeeds but
+    sealed audit append fails.
+  - `verify:cloudflare-api-worker` now requires all 92 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including data subject request status updates.
+  - Verification: focused Worker data subject request tests passed 15/15, full
+    `cloudflare/api-worker.test.ts` passed 937/937, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 46. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `e0da848`.
+
 - 2026-07-02 Worker data subject request create transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 91
     verifier-enforced Worker PostgreSQL wrappers by moving data subject request
