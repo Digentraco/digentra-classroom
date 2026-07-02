@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `c8ec277` continued the Cloudflare Worker monolith
+  refactor by extracting AI provider credential response projection, provider
+  key, credential status/type, allowed modality validation, rotation metadata
+  allow-listing, and secret-reference preview hashing into
+  `cloudflare/api-worker/aiProviderCredentialPrimitives.ts`. AI provider
+  credential read/write routes, DB-backed session authority, tenant RLS,
+  provider credential upsert/rotation SQL, audit behavior, transaction helper
+  use, and `WorkerAuthorizationError` ownership intentionally remain in
+  `cloudflare/api-worker.ts`. Endpoint contracts are unchanged, but raw
+  `secret_ref` values are now covered by direct projection tests proving only
+  `scheme:configured:<sha256-prefix>` previews leave the primitive. Direct tests
+  now cover PostgreSQL row projection without raw secret disclosure,
+  env/vault/KMS-style preview scheme normalization, cross-tenant row rejection,
+  disabled/lifecycle invariants, rotation invariant failures, invalid
+  timestamps, invalid modalities, invalid credential type/provider key/status,
+  de-duplicated modalities, and metadata allow-listing that drops raw provider
+  payloads. `verify:cloudflare-api-worker` now enforces that the Worker imports
+  the AI provider credential primitive module and does not re-embed the
+  extracted local functions. Verification passed: focused credential + AI
+  outbox + fal payload primitive tests 13/13, Worker behavior report 1041/1041
+  across 15 files, `npm run verify:cloudflare-api-worker`, `npm run typecheck`,
+  `npm run lint`, `npm audit --audit-level=moderate`, and `git diff --check`.
+  No Cloudflare remote resource, Clerk resource, KMS resource, object-storage
+  bucket, fal.ai remote job, provider secret, or managed PostgreSQL smoke was
+  touched, so this is local/static refactor evidence rather than live provider
+  evidence.
+
 - 2026-07-02: Commit `9f45287` continued the Cloudflare Worker monolith
   refactor by extracting fal.ai webhook payload parsing, persistence
   sanitization, media-asset derivation, provider error redaction, signed-header

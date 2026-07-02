@@ -7,6 +7,32 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker AI provider credential primitive module split
+  - Extracted Worker AI provider credential response projection, provider key,
+    credential status/type, allowed modality validation, rotation metadata
+    allow-listing, and secret-reference preview hashing from
+    `cloudflare/api-worker.ts` into
+    `cloudflare/api-worker/aiProviderCredentialPrimitives.ts`.
+  - Kept AI provider credential read/write routes, DB-backed session authority,
+    tenant RLS, provider credential upsert/rotation SQL, audit behavior,
+    transaction helper use, and `WorkerAuthorizationError` ownership in
+    `cloudflare/api-worker.ts`. The endpoint contract remains unchanged, but
+    raw `secret_ref` values are now covered by direct projection tests proving
+    only `scheme:configured:<sha256-prefix>` previews leave the primitive.
+  - Added direct tests for PostgreSQL row projection without raw secret
+    disclosure, env/vault/KMS-style preview scheme normalization,
+    cross-tenant row rejection, disabled/lifecycle invariants, rotation
+    invariant failures, invalid timestamps, invalid modalities, invalid
+    credential type/provider key/status, de-duplicated modalities, and metadata
+    allow-listing that drops raw provider payloads.
+  - Verification: focused credential + AI outbox + fal payload primitive tests
+    passed 13/13, `npm run verify:cloudflare-api-worker` passed 21/21 with 15
+    Worker test files and 1041/1041 tests, and `npm run typecheck`, `npm run
+    lint`, `npm audit --audit-level=moderate`, and `git diff --check` passed.
+    No Cloudflare remote resource, Clerk resource, KMS resource, object-storage
+    bucket, fal.ai remote job, provider secret, or managed PostgreSQL smoke was
+    touched by this local-safe monolith-refactor slice. Code commit: `c8ec277`.
+
 - 2026-07-02 Worker fal.ai webhook payload primitive module split
   - Extracted Worker fal.ai webhook payload parsing, persistence sanitization,
     media-asset derivation, provider error redaction, signed-header regexes,
