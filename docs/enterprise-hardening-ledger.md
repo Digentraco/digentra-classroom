@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `2cd758c` centralized the Cloudflare API Worker data
+  export creation PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  transaction boundary. The route keeps its own body validation, rate-limit
+  boundary, session proof extraction, tenant RLS `set_config`, `data.manage`
+  authorization, Worker app rate-limit enforcement, student and organization
+  unit scope-reference checks, live record-count reads, operational
+  `data_export` persistence with payload digest, sealed
+  `data.export.completed` and `data.export.requested` audit appends, protected
+  SQL ordering, rollback-on-operational/audit-persistence-failure behavior,
+  and client close behavior; only copied `connect -> BEGIN ->
+  COMMIT/ROLLBACK -> end` plumbing moved into the shared helper. The Worker
+  transaction helper verifier now covers 88 PostgreSQL wrappers and the
+  current measured non-helper Worker PostgreSQL transaction lifecycle count is
+  50. Verification passed: focused Worker data export tests 9/9, full
+  `cloudflare/api-worker.test.ts` 936/936, `npm run
+  verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, `npm run
+  verify:enterprise-route-auth`, and `git diff --check`. No Cloudflare remote
+  resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+  touched, so this is local/static regression evidence rather than live
+  provider evidence.
+
 - 2026-07-02: Commit `93b4715` centralized the Cloudflare API Worker
   implementation checklist PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
