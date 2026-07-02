@@ -7,6 +7,39 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker launch approval work-order transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 115
+    verifier-enforced Worker PostgreSQL wrappers by moving launch approval
+    work-order creation off its copied `connect -> BEGIN -> COMMIT/ROLLBACK ->
+    end` lifecycle block while preserving the existing plain `BEGIN`
+    transaction boundary, including the no-new-requirements early return path.
+  - Preserved route-local boundary validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `implementation.manage` authorization, owner-scope launch work-order
+    authority, launch evidence/readiness/audit integrity/AI safety reads,
+    launch work-order `FOR UPDATE` lock, organization-unit resolution,
+    launch work-order/admin notification operational-record payload digest
+    validation, response launch evidence packet/queue assembly, sealed
+    `launch.approval_work_orders.created` and `launch.work_order.created`
+    audit appends, protected SQL ordering, rollback-on-operational/audit
+    failure behavior, and client close behavior while centralizing only
+    transaction plumbing.
+  - Added focused audit-insert failure coverage so rollback is proven after the
+    launch approval work-order operational writes succeed but the sealed audit
+    append fails.
+  - `verify:cloudflare-api-worker` now requires all 115 helper-covered
+    functions to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including launch approval work-order creation.
+  - Verification: focused Worker launch approval work-order tests passed 5/5,
+    full `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit`, and `git diff
+    --check` passed. The current measured non-helper Worker PostgreSQL
+    transaction lifecycle count is 23. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe refactor. Code commit: `d96b4de`.
+
 - 2026-07-02 Worker policy readiness transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 114
     verifier-enforced Worker PostgreSQL wrappers by moving policy readiness
