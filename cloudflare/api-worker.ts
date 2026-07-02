@@ -41970,117 +41970,92 @@ async function hardenDataGovernanceReadinessInPostgres(input: {
 }> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "data.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const openRequestResult = await client.query(dataSubjectRequestsForHardeningForUpdateSql, [
-      tenantUuid
-    ]);
-    const nowIso = input.now.toISOString();
-    const openRequests = await Promise.all(
-      openRequestResult.rows.map((row) =>
-        dataSubjectRequestFromOperationalRow({
-          row: row as DataSubjectRequestOperationalRow,
-          tenantExternalKey: input.tenantExternalKey
-        })
-      )
-    );
-    const updatedRequests = openRequests.map((request) =>
-      applyWorkerDataSubjectRequestStatusUpdate({
-        actorName: authority.userName,
-        now: nowIso,
-        request,
-        status: input.requestBody.subjectRequestStatus
-      })
-    );
-
-    for (const updatedRequest of updatedRequests) {
-      await upsertWorkerOperationalRecord({
+  return withWorkerPostgresTransaction({
+    beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+    clientEndError: "data_governance_hardening_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "data_governance_hardening_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
         client,
-        record: workerDataSubjectRequestRecordWrite({
-          occurredAt: nowIso,
-          request: updatedRequest
-        }),
-        tenantUuid
-      });
-      await appendWorkerAuditLogEntry({
-        action: "data.subject_request.updated",
-        authority,
-        client,
-        createdAt: input.now,
-        entityId: updatedRequest.id,
-        entityType: "data_subject_request",
-        metadata: {
-          ...dataSubjectRequestAuditMetadata({
-            now: nowIso,
-            status: input.requestBody.subjectRequestStatus
-          }),
-          hardening: true
-        },
+        config: input.config,
+        now: input.now,
+        permission: "data.manage",
         request: input.request,
-        requestId: input.requestId,
+        sessionProof,
         tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
-    }
 
-    const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
-      authority,
-      client,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      openDataSubjectRequests: 0,
-      updatedRequestIds: updatedRequests.map((request) => request.id),
-      ...evidencePackets
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "data_governance_hardening_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
+      const openRequestResult = await client.query(dataSubjectRequestsForHardeningForUpdateSql, [
+        tenantUuid
+      ]);
+      const nowIso = input.now.toISOString();
+      const openRequests = await Promise.all(
+        openRequestResult.rows.map((row) =>
+          dataSubjectRequestFromOperationalRow({
+            row: row as DataSubjectRequestOperationalRow,
+            tenantExternalKey: input.tenantExternalKey
           })
-        );
-      });
-    }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "data_governance_hardening_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
+        )
+      );
+      const updatedRequests = openRequests.map((request) =>
+        applyWorkerDataSubjectRequestStatusUpdate({
+          actorName: authority.userName,
+          now: nowIso,
+          request,
+          status: input.requestBody.subjectRequestStatus
         })
       );
-    });
-  }
+
+      for (const updatedRequest of updatedRequests) {
+        await upsertWorkerOperationalRecord({
+          client,
+          record: workerDataSubjectRequestRecordWrite({
+            occurredAt: nowIso,
+            request: updatedRequest
+          }),
+          tenantUuid
+        });
+        await appendWorkerAuditLogEntry({
+          action: "data.subject_request.updated",
+          authority,
+          client,
+          createdAt: input.now,
+          entityId: updatedRequest.id,
+          entityType: "data_subject_request",
+          metadata: {
+            ...dataSubjectRequestAuditMetadata({
+              now: nowIso,
+              status: input.requestBody.subjectRequestStatus
+            }),
+            hardening: true
+          },
+          request: input.request,
+          requestId: input.requestId,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        });
+      }
+
+      const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+        authority,
+        client,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return {
+        openDataSubjectRequests: 0,
+        updatedRequestIds: updatedRequests.map((request) => request.id),
+        ...evidencePackets
+      };
+    }
+  });
 }
 
 function rolePermissionPayloadError(): Error {

@@ -5809,6 +5809,7 @@ function fakePostgresClient(input: {
   failDataRetentionRunOperationalInsert?: boolean;
   failDataRetentionSummarySelect?: boolean;
   failDataRetentionTenantPolicySelect?: boolean;
+  failDataGovernanceHardeningAuditInsert?: boolean;
   failDataGovernanceHardeningEvidenceSelect?: boolean;
   failDataGovernanceHardeningOperationalUpdate?: boolean;
   failIdpDirectoryHardeningEvidenceSelect?: boolean;
@@ -7047,6 +7048,14 @@ function fakePostgresClient(input: {
         values?.[3] === "data_subject_request"
       ) {
         throw new Error("simulated data governance hardening operational update failure");
+      }
+
+      if (
+        input.failDataGovernanceHardeningAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "data.subject_request.updated"
+      ) {
+        throw new Error("simulated data governance hardening audit insert failure");
       }
 
       if (
@@ -36390,6 +36399,67 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker data governance hardening when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      dataGovernanceHardeningRows: [
+        snapshotDataSubjectRequestOperationalRow({
+          externalKey: "dsr_export_open",
+          payload: {
+            createdAt: "2026-06-22T10:00:00.000Z",
+            id: "dsr_export_open",
+            requestType: "export",
+            requesterName: "Parent Guardian",
+            status: "open",
+            studentId: "student_001",
+            studentName: "Jordan Lee",
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-23T10:00:00.000Z"
+          },
+          status: "open"
+        })
+      ],
+      failDataGovernanceHardeningAuditInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T17:28:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/data-governance-hardening", {
+        body: JSON.stringify({
+          subjectRequestStatus: "fulfilled"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_data_governance_hardening_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      dataGovernanceHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "data_governance_hardening_unavailable",
+      requestId: "req_data_governance_hardening_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(true);
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(createPostgresClient).toHaveBeenCalledTimes(1);
