@@ -49091,173 +49091,38 @@ async function hardenAdoptionReadinessInPostgres(input: {
 }): Promise<WorkerAdoptionReadinessHardeningResult> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
+  return withWorkerPostgresTransaction({
+    beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+    clientEndError: "adoption_readiness_hardening_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "adoption_readiness_hardening_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "implementation.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-  try {
-    await client.connect();
-    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "implementation.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const note = defaultWorkerAdoptionReadinessNote({
-      authority,
-      requestBody: input.requestBody
-    });
-    const launchApproval = await hardenLaunchApprovalInTransaction({
-      authority,
-      client,
-      now: input.now,
-      request: input.request,
-      requestBody: input.requestBody,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    const completedMilestoneIds = await completeAdoptionReadinessMilestonesInTransaction({
-      authority,
-      client,
-      note,
-      now: input.now,
-      request: input.request,
-      requestBody: input.requestBody,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    const assignmentReadiness = await publishAdoptionReadinessAssignmentsInTransaction({
-      authority,
-      client,
-      note,
-      now: input.now,
-      request: input.request,
-      requestBody: input.requestBody,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    let lmsReadiness: WorkerLmsReadinessHardeningResult | undefined;
-
-    if (input.requestBody.syncAssignmentsToLms !== false) {
-      const shouldAttemptLmsReadiness = input.requestBody.lmsIntegrationId
-        ? true
-        : Boolean((await client.query(templateAssignmentConnectedLmsIntegrationSql, [
-            tenantUuid
-          ])).rows[0]);
-
-      if (shouldAttemptLmsReadiness) {
-        lmsReadiness = await hardenLmsReadinessInTransaction({
-          authority,
-          client,
-          now: input.now,
-          request: input.request,
-          requestBody: {
-            completeChecklist: true,
-            ...(input.requestBody.lmsIntegrationId
-              ? { integrationId: input.requestBody.lmsIntegrationId }
-              : {}),
-            note,
-            retryFailedRuns: true,
-            syncDeliveredAssignments: true
-          },
-          requestId: input.requestId,
-          tenantExternalKey: input.tenantExternalKey,
-          tenantUuid
-        });
-      }
-    }
-
-    const adoptionAuditEntry = await appendWorkerAuditLogEntry({
-      action: "adoption.readiness_hardened",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: input.tenantExternalKey,
-      entityType: "enterprise",
-      metadata: adoptionReadinessHardenedAuditMetadata({
-        completedMilestoneIds,
-        lmsReadiness,
-        note,
-        publishedAssignmentIds: assignmentReadiness.publishedAssignmentIds,
-        skippedAssignmentIds: assignmentReadiness.skippedAssignmentIds
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    const tenantProfileResult = await client.query(launchEvidenceTenantProfileSql, [
-      tenantUuid
-    ]);
-    const tenantProfile = launchEvidenceTenantProfileFromRow(
-      tenantProfileResult.rows[0],
-      input.tenantExternalKey
-    );
-    const launchEvidence = await readWorkerLaunchEvidencePacketInTransaction({
-      auditEntries: [adoptionAuditEntry],
-      client,
-      generatedAt: input.now.toISOString(),
-      readiness: launchApproval.launchEvidence.launchReadiness,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantProfile,
-      tenantUuid
-    });
-    const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
-      authority,
-      client,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      completedMilestoneIds,
-      launchApproval,
-      launchEvidence,
-      ...(lmsReadiness ? { lmsReadiness } : {}),
-      procurementReadiness: evidencePackets.procurementReadiness,
-      publishedAssignmentIds: assignmentReadiness.publishedAssignmentIds,
-      skippedAssignmentIds: assignmentReadiness.skippedAssignmentIds,
-      trustEvidence: evidencePackets.trustEvidence
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "adoption_readiness_hardening_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+      return hardenAdoptionReadinessInTransaction({
+        authority,
+        client,
+        now: input.now,
+        request: input.request,
+        requestBody: input.requestBody,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
     }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "adoption_readiness_hardening_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 function defaultWorkerRenewalReadinessNote(input: {
