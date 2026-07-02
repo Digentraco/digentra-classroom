@@ -13079,6 +13079,111 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
   });
 
+  it("rejects incident creates when PostgreSQL marks the session revoked before owner or incident SQL runs", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      sessionRows: [
+        sessionAuthorityRow({
+          proof: sessionProof,
+          revokedAt: "2026-06-25T09:05:00.000Z"
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents", {
+        body: JSON.stringify({
+          category: "availability",
+          description: "Launch incident response queue is delayed.",
+          severity: "sev2",
+          title: "Launch incident delay"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      incidentCreatePreviewEnv(),
+      context()
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("record_type = 'role_permission'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_users"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("record_type = 'organization_unit'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("record_type = 'enterprise_incident'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects incident creates when spoofed tenant headers conflict with the PostgreSQL session proof", async () => {
+    const sessionProof = createWorkerSessionProof({
+      tenantId: "tenant_northview"
+    });
+    const spoofedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_other");
+    const fakeClient = fakePostgresClient({
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/incidents", {
+        body: JSON.stringify({
+          category: "availability",
+          description: "Launch incident response queue is delayed.",
+          severity: "sev2",
+          title: "Launch incident delay"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_other",
+          "X-Digentra-User-Id": "user_attacker",
+          "X-Digentra-User-Role": "owner"
+        },
+        method: "POST"
+      }),
+      incidentCreatePreviewEnv(),
+      context()
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(fakeClient.calls[1]).toMatchObject({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [spoofedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.values).toEqual([spoofedTenantUuid, sessionProof.hash]);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("record_type = 'role_permission'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_users"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("record_type = 'organization_unit'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("record_type = 'enterprise_incident'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("rate-limits Worker incident creates before owner, operational, work-order, or audit writes", async () => {
     const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({
