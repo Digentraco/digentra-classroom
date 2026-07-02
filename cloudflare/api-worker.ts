@@ -6280,6 +6280,7 @@ SET status = 'committed',
   updated_at = now()
 WHERE generation_job_id::text = $1
   AND tenant_id = $4
+  AND ($2 IS NULL OR $2 <= amount_cents)
 RETURNING id::text AS id
 `;
 const aiJobBudgetReleaseSql = `
@@ -6396,6 +6397,7 @@ SET status = 'committed',
   updated_at = now()
 WHERE generation_job_id::text = $1
   AND tenant_id = $4
+  AND ($2 IS NULL OR $2 <= amount_cents)
 RETURNING id::text AS id
 `;
 const falAiBudgetReleaseSql = `
@@ -54217,6 +54219,12 @@ function buildAiBudgetSummary(input: {
   };
 }
 
+function assertAiBudgetCommitRecorded(result: { rows: QueryResultRow[] }): void {
+  if (!result.rows[0]) {
+    throw new WorkerAuthorizationError(409, "ai_budget_commit_exceeds_reserved_amount");
+  }
+}
+
 function aiModelConfigPayloadError(): Error {
   return new Error("invalid_ai_model_config_payload");
 }
@@ -55899,7 +55907,7 @@ async function processFalAiWebhookInPostgres(input: {
       }
 
       if (status === "succeeded") {
-        await client.query(falAiBudgetCommitSql, [
+        const budgetCommit = await client.query(falAiBudgetCommitSql, [
           job.id,
           costCents ?? null,
           {
@@ -55907,6 +55915,8 @@ async function processFalAiWebhookInPostgres(input: {
           },
           tenantUuid
         ]);
+
+        assertAiBudgetCommitRecorded(budgetCommit);
       } else if (status === "failed" || status === "cancelled") {
         await client.query(falAiBudgetReleaseSql, [
           job.id,
@@ -61048,6 +61058,7 @@ async function markGenerateResourceJobFailed(input: {
   const code = input.error instanceof WorkerAuthorizationError
     ? input.error.code
     : "generate_resource_model_failed";
+  const responseStatus = input.error instanceof WorkerAuthorizationError ? input.error.status : 503;
   const nowIso = new Date().toISOString();
   const responseBody = {
     error: code,
@@ -61083,7 +61094,7 @@ async function markGenerateResourceJobFailed(input: {
         client,
         recordId: input.idempotencyRecordId,
         responseBody,
-        responseStatus: 503,
+        responseStatus,
         tenantUuid: input.tenantUuid
       });
     }
@@ -61142,7 +61153,7 @@ async function completeGenerateResourceInPostgres(input: {
         },
         nowIso
       ]);
-      await client.query(aiJobBudgetCommitSql, [
+      const budgetCommit = await client.query(aiJobBudgetCommitSql, [
         input.jobId,
         input.modelResult.costCents ?? null,
         {
@@ -61151,6 +61162,8 @@ async function completeGenerateResourceInPostgres(input: {
         },
         input.tenantUuid
       ]);
+
+      assertAiBudgetCommitRecorded(budgetCommit);
       await client.query(generatedResourceRuntimeInsertSql, [
         await workerLegacyIdToUuid("enterprise_resource", input.resource.id),
         input.tenantUuid,
@@ -61274,19 +61287,34 @@ async function generateResourceInPostgres(input: {
         : new WorkerAuthorizationError(503, "generate_resource_model_failed");
     }
 
-    const responseBody = await completeGenerateResourceInPostgres({
-      authority: initialized.authority,
-      client,
-      idempotencyRecordId: initialized.idempotencyRecordId,
-      jobId: initialized.jobId,
-      modelResult,
-      now: input.now,
-      request: input.request,
-      requestId: input.requestId,
-      resource,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid: initialized.tenantUuid
-    });
+    let responseBody: Record<string, unknown>;
+
+    try {
+      responseBody = await completeGenerateResourceInPostgres({
+        authority: initialized.authority,
+        client,
+        idempotencyRecordId: initialized.idempotencyRecordId,
+        jobId: initialized.jobId,
+        modelResult,
+        now: input.now,
+        request: input.request,
+        requestId: input.requestId,
+        resource,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid: initialized.tenantUuid
+      });
+    } catch (error) {
+      await markGenerateResourceJobFailed({
+        client,
+        error,
+        idempotencyRecordId: initialized.idempotencyRecordId,
+        jobId: initialized.jobId,
+        tenantUuid: initialized.tenantUuid
+      });
+      throw error instanceof WorkerAuthorizationError
+        ? error
+        : new WorkerAuthorizationError(503, "generate_resource_model_failed");
+    }
 
     return {
       replayed: false,

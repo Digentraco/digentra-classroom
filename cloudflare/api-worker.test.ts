@@ -29528,6 +29528,106 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("fails generated resource completion closed when actual provider cost exceeds the reserved budget row", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      generateResourceBudgetCommitRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["teacher"] })]
+    });
+    const generateResourceText = vi.fn(async () => ({
+      costCents: 100,
+      externalRequestId: "gemini_req_budget_overrun_001",
+      latencyMs: 1200,
+      raw: generatedResourceFixture({
+        gradeLevel: "Grade 5",
+        resourceType: "worksheet",
+        subject: "science",
+        title: "Water Cycle Investigation"
+      })
+    }));
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      generateResourceText,
+      now: () => new Date("2026-06-26T12:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/generate-resource", {
+        body: JSON.stringify({
+          colorMode: "low_ink",
+          detailLevel: "standard",
+          difficulty: "medium",
+          gradeLevel: "Grade 5",
+          includeAnswerKey: true,
+          questionCount: 8,
+          resourceType: "worksheet",
+          subject: "science",
+          topic: "Water cycle",
+          visualStyle: "clean"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "idem_generate_resource_budget_overrun",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      generateResourceWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json() as { error: string; success: boolean };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const budgetCommitCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_ai_budget_ledger") &&
+      call.text.includes("status = 'committed'")
+    );
+    const budgetReleaseCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_ai_budget_ledger") &&
+      call.text.includes("status = 'released'")
+    );
+    const idempotencyCompleteCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_api_idempotency_keys") &&
+      call.text.includes("status = 'completed'")
+    );
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "ai_budget_commit_exceeds_reserved_amount",
+      success: false
+    });
+    expect(generateResourceText).toHaveBeenCalledOnce();
+    expect(budgetCommitCall?.text).toContain("AND ($2 IS NULL OR $2 <= amount_cents)");
+    expect(budgetCommitCall?.values).toEqual([
+      "job_worker_ai_generation_001",
+      100,
+      expect.objectContaining({
+        committedAt: "2026-06-26T12:00:00.000Z"
+      }),
+      expectedTenantUuid
+    ]);
+    expect(budgetReleaseCall?.values).toEqual([
+      "job_worker_ai_generation_001",
+      expect.objectContaining({
+        reason: "ai_budget_commit_exceeds_reserved_amount"
+      }),
+      expectedTenantUuid
+    ]);
+    expect(idempotencyCompleteCall?.values?.slice(0, 3)).toEqual([
+      "idem_worker_ai_job_001",
+      {
+        error: "ai_budget_commit_exceeds_reserved_amount",
+        success: false
+      },
+      409
+    ]);
+    expect(sql.filter((statement) => statement === "COMMIT")).toHaveLength(2);
+    expect(sql.filter((statement) => statement === "ROLLBACK")).toHaveLength(1);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_resources"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("reads usage reports through Hyperdrive with tenant RLS, period filters, digest verification, and PostgreSQL session authority", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const periodStart = "2026-06-01T00:00:00.000Z";
@@ -51806,6 +51906,108 @@ describe("Cloudflare API Worker", () => {
     expect(sql).not.toContain("INSERT INTO enterprise_media_assets");
     expect(sql).not.toContain("INSERT INTO enterprise_outbox_events");
     expect(fakeClient.calls.at(-1)).toEqual({ text: "COMMIT", values: undefined });
+  });
+
+  it("rejects Worker FAL webhook cost commits when PostgreSQL budget reservation guard returns no row", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const timestamp = new Date().toISOString();
+    const payload = {
+      costCents: 42.125,
+      data: {
+        images: [
+          {
+            url: "https://cdn.example.test/output.png"
+          }
+        ]
+      },
+      eventId: "evt_fal_budget_overrun_001",
+      requestId: "fal_req_budget_overrun_001",
+      status: "completed"
+    };
+    const signature = falWebhookSignatureFixture({ payload, timestamp });
+    const fakeClient = fakePostgresClient({
+      aiFalWebhookBudgetCommitRows: [],
+      aiFalWebhookEventInsertRows: [
+        aiWebhookEventRow({
+          externalEventId: "evt_fal_budget_overrun_001",
+          id: "webhook_event_fal_budget_overrun_001",
+          payload: {
+            costCents: 42.125,
+            data: {
+              images: [
+                {
+                  url: "https://cdn.example.test/output.png"
+                }
+              ]
+            },
+            eventId: "evt_fal_budget_overrun_001",
+            redacted: true,
+            requestId: "fal_req_budget_overrun_001",
+            status: "completed"
+          }
+        })
+      ],
+      aiFalWebhookJobRows: [
+        aiGenerationJobRow({
+          completedAt: null,
+          costCents: null,
+          externalRequestId: "fal_req_budget_overrun_001",
+          id: "job_fal_budget_overrun_001",
+          metadata: {
+            modality: "image",
+            providerMode: "external_webhook"
+          },
+          modelId: "fal-ai/flux-pro",
+          output: null,
+          providerKey: "fal",
+          status: "running"
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/webhooks/fal", {
+        body: JSON.stringify(payload),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Ai-Signature": signature,
+          "X-Digentra-Ai-Timestamp": timestamp,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiFalWebhookPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as { error: string; success: boolean };
+    const calls = fakeClient.calls;
+    const sql = calls.map((call) => call.text);
+    const budgetCommitCall = calls.find((call) =>
+      call.text.includes("UPDATE enterprise_ai_budget_ledger") &&
+      call.text.includes("status = 'committed'")
+    );
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "ai_budget_commit_exceeds_reserved_amount",
+      success: false
+    });
+    expect(budgetCommitCall?.text).toContain("AND ($2 IS NULL OR $2 <= amount_cents)");
+    expect(budgetCommitCall?.values).toEqual([
+      "job_fal_budget_overrun_001",
+      42.125,
+      expect.objectContaining({
+        committedAt: expect.any(String)
+      }),
+      expectedTenantUuid
+    ]);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_media_assets"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_outbox_events"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
   it("rolls back Worker FAL webhook processing failures without leaking the Hyperdrive connection string", async () => {
