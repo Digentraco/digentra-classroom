@@ -7,6 +7,34 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker IdP directory sync job run transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 82
+    verifier-enforced Worker PostgreSQL wrappers by moving IdP directory sync
+    job run writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+    lifecycle blocks while preserving the serializable transaction boundary.
+  - Preserved route-local body validation, rate-limit boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `security.manage`
+    authorization, IdP directory sync job row locking, missing/paused/no-user
+    guards, manual trigger projection, queued/processing/finalized
+    `idp_directory_event` operational records, in-transaction directory sync
+    execution, updated `idp_directory_sync_job` persistence, sealed
+    `idp.directory_event.queued` and downstream sync audit appends,
+    protected SQL ordering, rollback-on-operational-persistence-failure
+    behavior, and client close behavior while centralizing only transaction
+    plumbing.
+  - `verify:cloudflare-api-worker` now requires all 82 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including IdP directory sync job run writes.
+  - Verification: focused Worker IdP directory sync job run tests passed 4/4,
+    full `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 56. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `c44d973`.
+
 - 2026-07-02 Worker roster sync run transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 81
     verifier-enforced Worker PostgreSQL wrappers by moving roster sync job run
