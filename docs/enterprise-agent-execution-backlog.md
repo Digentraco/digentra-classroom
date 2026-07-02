@@ -7,6 +7,35 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker launch readiness transaction helper expansion
+  - Extended measured `withWorkerPostgresTransaction` usage to 117 Worker
+    PostgreSQL wrappers by moving launch readiness hardening off its copied
+    `connect -> BEGIN ISOLATION LEVEL SERIALIZABLE -> COMMIT/ROLLBACK -> end`
+    lifecycle block while preserving the existing serializable transaction
+    boundary.
+  - Preserved route-local boundary validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `implementation.manage` authorization, owner-scope launch readiness
+    authority, launch readiness checklist row locking, checklist completion,
+    approval/review-task completion, billing activation, procurement/trust
+    evidence reads, sealed `implementation.step.updated`,
+    `review.task.completed`, `approval.status.updated`,
+    `billing.plan.updated`, and `launch.readiness.hardened` audit appends,
+    protected SQL ordering, rollback-on-persistence failure behavior, and
+    client close behavior while centralizing only transaction plumbing.
+  - Reused the existing focused rollback coverage for launch readiness
+    hardening, which already proves `ROLLBACK`, no `COMMIT`, single client
+    creation, and client close when checklist operational persistence fails
+    after the transaction starts.
+  - Verification: focused Worker launch readiness hardening tests passed 4/4,
+    full `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit`, and `git diff
+    --check` passed. The current measured non-helper Worker PostgreSQL
+    transaction lifecycle count is 21. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe refactor. Code commit: `9748635`.
+
 - 2026-07-02 Worker launch approval transaction helper expansion
   - Extended measured `withWorkerPostgresTransaction` usage to 116 Worker
     PostgreSQL wrappers by moving launch approval hardening off its copied
