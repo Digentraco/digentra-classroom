@@ -5957,6 +5957,22 @@ context compaction.
   runtime E2E with finance-approved Gemini/OpenAI/fal pricing, provider actual
   cost observations, tenant budget alerts, and spend-audit review evidence.
 
+- 2026-07-02: Tightened the Worker AI budget commit boundary for X-style
+  credit-burn abuse. Commit `27aa5fc` makes sync Gemini/OpenAI resource
+  completion and signed fal.ai webhook completion fail closed when PostgreSQL
+  cannot atomically commit an actual provider cost at or below the amount
+  reserved for that generation job. The budget ledger `UPDATE ... RETURNING`
+  now includes the tenant/job guard plus `actual_cost <= reserved_amount`, and
+  Worker code treats a zero-row commit as
+  `ai_budget_commit_exceeds_reserved_amount` instead of continuing to resource,
+  media, outbox, or idempotency success side effects. Sync generate-resource
+  now rolls the failed completion back, marks the job failed, releases the
+  reservation, and records the same 409 idempotency response. Focused Worker
+  regression coverage was added for both the sync resource path and signed
+  fal.ai webhook path; `cloudflare/api-worker.test.ts` passed 982/982,
+  `verify:cloudflare-api-worker` passed 22/22, and typecheck/lint/audit/diff
+  checks passed.
+
 - 2026-06-23: Closed the code-level P1-05 AI outbox webhook signing gap. Commit
   `93300c0` adds `verify:enterprise-outbox-webhook-signing`, wires it into
   production readiness and database completion, makes outbox HTTP delivery throw
