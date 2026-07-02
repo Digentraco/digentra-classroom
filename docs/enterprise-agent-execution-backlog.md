@@ -7,6 +7,25 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker request primitive module split
+  - Extracted Worker request primitives from `cloudflare/api-worker.ts` into
+    `cloudflare/api-worker/requestPrimitives.ts`: request id propagation,
+    Hyperdrive binding detection, deterministic legacy-id UUID derivation,
+    tenant header validation, path parameter regex sharing, record/string/number
+    guards, ISO timestamp normalization, and string-array normalization.
+  - Kept `workerPathParam` itself in the Worker entrypoint because it throws
+    `WorkerAuthorizationError` for HTTP `400 invalid_path_parameter`; only the
+    pure regex/primitive boundary moved. Added direct primitive tests and
+    extended `verify:cloudflare-api-worker` to read the new module and run the
+    new test file.
+  - Verification: `cloudflare/api-worker/requestPrimitives.test.ts` passed 4/4,
+    `npm run verify:cloudflare-api-worker` passed 10/10 with 4 Worker test
+    files and 994/994 tests, and `npm run typecheck`, `npm run lint`, `npm
+    audit --audit-level=moderate`, and `git diff --check` passed. No Cloudflare
+    remote resource, Clerk resource, KMS resource, or managed PostgreSQL smoke
+    was touched by this local-safe monolith-refactor slice. Code commit:
+    `fc80ace`.
+
 - 2026-07-02 Worker PostgreSQL transaction helper module split
   - Extracted the shared Worker PostgreSQL transaction lifecycle from
     `cloudflare/api-worker.ts` into

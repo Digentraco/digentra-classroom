@@ -32,6 +32,24 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `fc80ace` continued the post-BEGIN Cloudflare Worker
+  monolith refactor by extracting pure request primitives into
+  `cloudflare/api-worker/requestPrimitives.ts`. The module now owns request id
+  propagation, Hyperdrive binding detection, deterministic legacy-id UUID
+  derivation, tenant header validation, path parameter regex sharing,
+  record/string/number guards, ISO timestamp normalization, and string-array
+  normalization. The HTTP-erroring `workerPathParam` wrapper intentionally
+  remains in `cloudflare/api-worker.ts` so invalid path parameters still throw
+  `WorkerAuthorizationError` and return the existing `400 invalid_path_parameter`
+  behavior. `verify:cloudflare-api-worker` now enforces the request-primitive
+  boundary and includes `cloudflare/api-worker/requestPrimitives.test.ts` in the
+  behavior gate. Verification passed: primitive tests 4/4, Worker behavior
+  report 994/994 across 4 files, `npm run verify:cloudflare-api-worker`, `npm
+  run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`, and `git
+  diff --check`. No Cloudflare remote resource, Clerk resource, KMS resource, or
+  managed PostgreSQL smoke was touched, so this is local/static refactor evidence
+  rather than live provider evidence.
+
 - 2026-07-02: Commit `bee5167` started the post-BEGIN Cloudflare Worker
   monolith refactor by extracting the shared Worker PostgreSQL transaction
   helper into `cloudflare/api-worker/postgresTransaction.ts`. The extracted
