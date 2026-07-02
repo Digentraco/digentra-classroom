@@ -151,6 +151,18 @@ const apiWorkerAiOutboxEventPrimitivesTestPath = path.join(
   "api-worker",
   "aiOutboxEventPrimitives.test.ts"
 );
+const apiWorkerFalWebhookPayloadPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "falWebhookPayloadPrimitives.ts"
+);
+const apiWorkerFalWebhookPayloadPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "falWebhookPayloadPrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -177,7 +189,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "ssoJwtPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "webhookPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "mediaAssetAccess.test.ts"),
-  path.join("cloudflare", "api-worker", "aiOutboxEventPrimitives.test.ts")
+  path.join("cloudflare", "api-worker", "aiOutboxEventPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -3153,6 +3166,117 @@ function checkApiWorkerAiOutboxEventPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
+  apiWorkerSource,
+  falWebhookPayloadPrimitivesSource,
+  falWebhookPayloadPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/falWebhookPayloadPrimitives",
+    "falWebhookPayloadFromRequest(",
+    "sanitizeFalWebhookPayloadForPersistence(input.payload)",
+    "sanitizeFalWebhookHeadersForPersistence(input.headers)",
+    "falWebhookExternalRequestId(",
+    "new WorkerAuthorizationError(400, \"fal_webhook_request_id_required\")",
+    "workerSignedWebhookTimestampPattern",
+    "workerSignedWebhookSignaturePattern"
+  ];
+  const forbiddenWorkerFragments = [
+    "function workerFalWebhookInputError(",
+    "const workerFalWebhookPayloadMaxBytes",
+    "const workerFalWebhookPayloadMaxDepth",
+    "const workerFalWebhookPayloadMaxEntries",
+    "function assertWorkerFalWebhookPayloadValue(",
+    "function falWebhookPayloadFromRequest(",
+    "function safeFalResultUrl(",
+    "function sanitizeFalMediaAssetForPersistence(",
+    "function sanitizeFalMediaAssetListForPersistence(",
+    "function sanitizeFalResultDataForPersistence(",
+    "function sanitizeFalWebhookPayloadForPersistence(",
+    "function sanitizeFalWebhookHeadersForPersistence(",
+    "function falWebhookExternalRequestId(",
+    "function falWebhookStatus(",
+    "function falWebhookData(",
+    "function sanitizeAiProviderCostCentsForWebhook(",
+    "function sanitizeAiProviderLatencyMsForWebhook(",
+    "function redactWorkerAiProviderErrorMessage(",
+    "function falWebhookMediaAssetInputRows(",
+    "function falWebhookContentTypeForAsset(",
+    "function falWebhookExtensionForContentType(",
+    "function optionalWorkerNumber(",
+    "async function falWebhookStorageKeyForAsset(",
+    "async function falCanonicalSha256Checksum("
+  ];
+  const requiredFalWebhookPayloadPrimitivesFragments = [
+    "export type WorkerFalWebhookAiJobStatus",
+    "export const workerFalWebhookPayloadMaxBytes = 1_048_576",
+    "export const workerSignedWebhookTimestampPattern",
+    "export const workerSignedWebhookSignaturePattern",
+    "export function optionalWorkerNumber",
+    "export async function falWebhookPayloadFromRequest",
+    "request.text()",
+    "contentType.includes(\"application/json\")",
+    "workerFalWebhookPayloadMaxEntries",
+    "url.username = \"\"",
+    "url.search = \"\"",
+    "export function sanitizeFalWebhookPayloadForPersistence",
+    "export function sanitizeFalWebhookHeadersForPersistence",
+    "output.redacted = true",
+    "export function falWebhookExternalRequestId",
+    "export function redactWorkerAiProviderErrorMessage",
+    "Bearer [redacted]",
+    "sk-(?:proj-)?",
+    "export function falWebhookMediaAssetInputRows",
+    "export function falWebhookContentTypeForAsset",
+    "falWebhookExtensionForContentType",
+    "sha256Hex(JSON.stringify(input.asset ?? null))"
+  ];
+  const requiredFalWebhookPayloadPrimitivesTestFragments = [
+    "Worker fal webhook payload primitives",
+    "parses bounded JSON webhook payloads and fails closed for invalid bodies",
+    "sanitizes fal payloads and headers before persistence",
+    "derives media asset rows, content types, storage keys, and checksums deterministically",
+    "normalizes status, request ids, cost, latency, and provider errors",
+    "exports signed webhook header patterns used by the Worker route",
+    "invalid_ai_webhook_payload",
+    "Authorization",
+    "sk-proj",
+    "model/gltf-binary",
+    "sha256=not-hex"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingFalWebhookPayloadPrimitivesFragments = requiredFalWebhookPayloadPrimitivesFragments.filter(
+    (fragment) => !falWebhookPayloadPrimitivesSource.includes(fragment)
+  );
+  const missingFalWebhookPayloadPrimitivesTestFragments = requiredFalWebhookPayloadPrimitivesTestFragments.filter(
+    (fragment) => !falWebhookPayloadPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingFalWebhookPayloadPrimitivesFragments.length ||
+    missingFalWebhookPayloadPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-fal-webhook-payload-primitives-boundary", {
+      missingFalWebhookPayloadPrimitivesFragments,
+      missingFalWebhookPayloadPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-fal-webhook-payload-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerFalWebhookPayloadPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerFalWebhookPayloadPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
   const requiredWorkerFragments = [
     "./api-worker/snapshotReadModel",
@@ -4287,6 +4411,8 @@ async function main() {
     apiWorkerMediaAssetAccessTestSource,
     apiWorkerAiOutboxEventPrimitivesSource,
     apiWorkerAiOutboxEventPrimitivesTestSource,
+    apiWorkerFalWebhookPayloadPrimitivesSource,
+    apiWorkerFalWebhookPayloadPrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
@@ -4319,6 +4445,8 @@ async function main() {
       fs.readFile(apiWorkerMediaAssetAccessTestPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxEventPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxEventPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerFalWebhookPayloadPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerFalWebhookPayloadPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
@@ -4383,6 +4511,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerAiOutboxEventPrimitivesSource,
       apiWorkerAiOutboxEventPrimitivesTestSource
+    ),
+    checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerFalWebhookPayloadPrimitivesSource,
+      apiWorkerFalWebhookPayloadPrimitivesTestSource
     ),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(

@@ -16,6 +16,12 @@ async function signedWebhookMessage(secret: string, timestamp: string, payload: 
   return `sha256=${hexBytes(await hmacSha256(secret, `${timestamp}.${payload}`))}`;
 }
 
+function tamperWebhookSignature(signature: string): string {
+  return signature.endsWith("0")
+    ? `${signature.slice(0, -1)}1`
+    : `${signature.slice(0, -1)}0`;
+}
+
 describe("Worker webhook primitives", () => {
   it("creates HMAC-SHA256 signatures with deterministic hex encoding", async () => {
     const signature = await hmacSha256("key", "The quick brown fox jumps over the lazy dog");
@@ -114,7 +120,7 @@ describe("Worker webhook primitives", () => {
         createError: createWebhookError,
         payload,
         secret: "idp-webhook-secret",
-        signature: signature.replace(/.$/, "0"),
+        signature: tamperWebhookSignature(signature),
         timestamp
       })
     ).rejects.toThrow("401:idp_directory_webhook_signature_invalid");
@@ -184,7 +190,7 @@ describe("Worker webhook primitives", () => {
         createError: createWebhookError,
         payload,
         secret: "ai-webhook-secret",
-        signature: signature.replace(/.$/, "0"),
+        signature: tamperWebhookSignature(signature),
         timestamp
       })
     ).rejects.toThrow("401:ai_provider_webhook_signature_invalid");
