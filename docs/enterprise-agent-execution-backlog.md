@@ -7,6 +7,31 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker approval transaction helper expansion
+  - Extended measured `withWorkerPostgresTransaction` usage to 128 Worker
+    PostgreSQL wrappers by moving approval submission/status writes off their
+    copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle blocks while
+    preserving the existing plain transaction boundary.
+  - Preserved route-local boundary validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `approval.submit`/`approval.review` authorization, tenant approval policy
+    read, organization-scope guard, policy decision insert, approval/review
+    task/admin notification operational-record persistence, approval row
+    locking, blocked-resource approval rejection, review task row locking,
+    template approval status sync, sealed `policy.decision.recorded`,
+    `review.task.created`, `approval.submitted`, `review.task.completed`, and
+    `approval.status.updated` audit appends, protected SQL ordering,
+    rollback-on-operational/audit persistence failure behavior, and client
+    close behavior while centralizing transaction plumbing.
+  - Verification: focused Worker approval submission/status tests passed 11/11,
+    full `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit --audit-level=moderate`,
+    and `git diff --check` passed. The current measured non-helper Worker
+    PostgreSQL transaction lifecycle count is 10. No Cloudflare remote
+    resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+    touched by this local-safe refactor. Code commit: `c38a92e`.
+
 - 2026-07-02 Worker session policy exception transaction helper expansion
   - Extended measured `withWorkerPostgresTransaction` usage to 126 Worker
     PostgreSQL wrappers by moving session policy exception approval/status
