@@ -7,6 +7,35 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker AI operations evidence primitive module split
+  - Extracted Worker AI operations evidence category/status/export-profile
+    authority, operational-record digest verification, PostgreSQL row
+    normalization, tenant-scoped payload projection, release-gate/source-report
+    validation, and incident/procurement export summary construction from
+    `cloudflare/api-worker.ts` into
+    `cloudflare/api-worker/aiOperationsEvidencePrimitives.ts`.
+  - Kept the AI operations evidence route, query parsing,
+    `security.manage` authorization, PostgreSQL SQL, tenant RLS,
+    transaction helper use, session authority, and response envelopes in
+    `cloudflare/api-worker.ts`. Endpoint contracts are unchanged.
+  - Added direct primitive tests for digest-sealed row projection, digest
+    mismatch rejection, cross-tenant payload rejection, record-type/category
+    mismatch rejection, invalid source action, invalid timestamps, query-row
+    normalization, enum-like field validation, checks/source-report validation,
+    and incident/procurement export summaries.
+  - Updated `verify:cloudflare-api-worker` so the Worker must import the AI
+    operations evidence primitive module and must not re-embed the extracted
+    evidence payload/projection/export helpers. Verification passed: focused
+    AI operations evidence primitive + Worker route tests 11/11 across 2 files
+    with 975 unrelated tests skipped, `npm run verify:cloudflare-api-worker`
+    passed 25/25 with 19 Worker test files and 1061/1061 tests, and
+    `npm run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`,
+    and `git diff --check` passed. No Cloudflare remote resource, Clerk
+    resource, KMS resource, object-storage bucket, fal.ai remote job, provider
+    secret, Datadog/Sentry/PostHog remote project, or managed PostgreSQL smoke
+    was touched by this local-safe monolith-refactor slice. Code commit:
+    `150bdb4`.
+
 - 2026-07-02 Worker AI model config primitive module split
   - Extracted Worker AI model config provider/modality/status validation,
     policy-object validation, PostgreSQL row projection, tenant-row authority,
