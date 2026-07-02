@@ -7,6 +7,35 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker classroom transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 96
+    verifier-enforced Worker PostgreSQL wrappers by moving classroom creation
+    writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks while preserving the existing plain `BEGIN` transaction boundary.
+  - Preserved route-local body validation, rate-limit boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `roster.manage`
+    authorization, Worker app rate-limit enforcement, teacher-seat `FOR
+    UPDATE` lock, organization-unit `FOR UPDATE` lock, teacher scope
+    validation, classroom persistence, sealed `classroom.created` audit append,
+    protected SQL ordering, rollback-on-classroom/audit-persistence-failure
+    behavior, and client close behavior while centralizing only transaction
+    plumbing.
+  - Added focused audit-insert failure coverage for classroom creation so
+    rollback is proven when classroom persistence succeeds but sealed audit
+    append fails.
+  - `verify:cloudflare-api-worker` now requires all 96 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including classroom creation.
+  - Verification: focused Worker classroom creation tests passed 9/9, full
+    `cloudflare/api-worker.test.ts` passed 941/941, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 42. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `25ff7f5`.
+
 - 2026-07-02 Worker teacher-seat transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 95
     verifier-enforced Worker PostgreSQL wrappers by moving teacher-seat

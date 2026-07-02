@@ -32,6 +32,29 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `25ff7f5` centralized the Cloudflare API Worker
+  classroom creation PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  transaction boundary. The route keeps its own body validation, rate-limit
+  boundary, session proof extraction, tenant RLS `set_config`,
+  `roster.manage` authorization, Worker app rate-limit enforcement,
+  teacher-seat `FOR UPDATE` lock, organization-unit `FOR UPDATE` lock,
+  teacher scope validation, classroom persistence, sealed `classroom.created`
+  audit append, protected SQL ordering,
+  rollback-on-classroom/audit-persistence-failure behavior, and client close
+  behavior; only copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` plumbing
+  moved into the shared helper. Focused audit-insert failure coverage now
+  proves rollback when classroom persistence succeeds but the sealed audit
+  append fails. The Worker transaction helper verifier now covers 96
+  PostgreSQL wrappers and the current measured non-helper Worker PostgreSQL
+  transaction lifecycle count is 42. Verification passed: focused Worker
+  classroom creation tests 9/9, full `cloudflare/api-worker.test.ts` 941/941,
+  `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+  `npm run verify:enterprise-route-auth`, and `git diff --check`. No
+  Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched, so this is local/static regression evidence
+  rather than live provider evidence.
+
 - 2026-07-02: Commit `a03ab43` centralized the Cloudflare API Worker
   teacher-seat creation PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
