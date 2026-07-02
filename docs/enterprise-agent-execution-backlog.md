@@ -7,6 +7,32 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker adoption readiness transaction helper expansion
+  - Extended measured `withWorkerPostgresTransaction` usage to 118 Worker
+    PostgreSQL wrappers by moving adoption readiness hardening off its copied
+    `connect -> BEGIN ISOLATION LEVEL SERIALIZABLE -> COMMIT/ROLLBACK -> end`
+    lifecycle block while preserving the existing serializable transaction
+    boundary.
+  - Reused the existing `hardenAdoptionReadinessInTransaction` domain helper so
+    the route keeps a single implementation of launch approval chaining,
+    customer-success milestone completion, assignment publication, optional LMS
+    readiness, adoption audit persistence, launch evidence reads, and
+    procurement/trust evidence reads.
+  - Preserved route-local boundary validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `implementation.manage` authorization, sealed adoption and downstream
+    audit appends, protected SQL ordering, rollback-on-assignment-persistence
+    failure behavior, and client close behavior while centralizing transaction
+    plumbing.
+  - Verification: focused Worker adoption readiness tests passed 3/3, full
+    `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit`, and `git diff
+    --check` passed. The current measured non-helper Worker PostgreSQL
+    transaction lifecycle count is 20. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe refactor. Code commit: `c48be21`.
+
 - 2026-07-02 Worker launch readiness transaction helper expansion
   - Extended measured `withWorkerPostgresTransaction` usage to 117 Worker
     PostgreSQL wrappers by moving launch readiness hardening off its copied
