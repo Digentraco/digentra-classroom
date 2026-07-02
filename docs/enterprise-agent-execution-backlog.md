@@ -7,6 +7,33 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker launch approval transaction helper expansion
+  - Extended measured `withWorkerPostgresTransaction` usage to 116 Worker
+    PostgreSQL wrappers by moving launch approval hardening off its copied
+    `connect -> BEGIN ISOLATION LEVEL SERIALIZABLE -> COMMIT/ROLLBACK -> end`
+    lifecycle block while preserving the existing serializable transaction
+    boundary.
+  - Preserved route-local boundary validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `implementation.manage` authorization, launch approval transaction-domain
+    orchestration, launch readiness checklist persistence, approval/review task
+    completion, billing activation, tenant launch activation, owner sign-off,
+    launch evidence reads, procurement/trust evidence reads, sealed audit
+    appends, protected SQL ordering, rollback-on-persistence failure behavior,
+    and client close behavior while centralizing only transaction plumbing.
+  - Reused the existing focused rollback coverage for launch approval
+    hardening, which already proves `ROLLBACK`, no `COMMIT`, single client
+    creation, and client close when persistence fails after launch approval
+    writes begin.
+  - Verification: focused Worker launch approval hardening tests passed 3/3,
+    full `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit`, and `git diff
+    --check` passed. The current measured non-helper Worker PostgreSQL
+    transaction lifecycle count is 22. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe refactor. Code commit: `ad687e0`.
+
 - 2026-07-02 Worker launch approval work-order transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 115
     verifier-enforced Worker PostgreSQL wrappers by moving launch approval
