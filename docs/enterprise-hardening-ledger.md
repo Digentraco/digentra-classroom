@@ -32,6 +32,24 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `7b11338` continued the post-BEGIN Cloudflare Worker
+  monolith refactor by extracting pure config/env primitives into
+  `cloudflare/api-worker/configPrimitives.ts`. The module now owns boolean
+  feature flag parsing, bounded integer env parsing, comma-list/header
+  normalization, session-token audience fail-closed validation, Worker app
+  rate-limit store production enforcement, and Gemini/OpenAI text-generation
+  provider/model defaults. The large `loadConfig` mapping intentionally remains
+  in `cloudflare/api-worker.ts` so `ApiWorkerBindings` and `ApiWorkerConfig`
+  ownership stays stable while pure production guard behavior becomes directly
+  unit-tested. `verify:cloudflare-api-worker` now enforces the config-primitive
+  boundary and includes `cloudflare/api-worker/configPrimitives.test.ts` in the
+  behavior gate. Verification passed: primitive tests 5/5, Worker behavior
+  report 999/999 across 5 files, `npm run verify:cloudflare-api-worker`, `npm
+  run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`, and `git
+  diff --check`. No Cloudflare remote resource, Clerk resource, KMS resource, or
+  managed PostgreSQL smoke was touched, so this is local/static refactor evidence
+  rather than live provider evidence.
+
 - 2026-07-02: Commit `fc80ace` continued the post-BEGIN Cloudflare Worker
   monolith refactor by extracting pure request primitives into
   `cloudflare/api-worker/requestPrimitives.ts`. The module now owns request id

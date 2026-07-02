@@ -7,6 +7,26 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker config primitive module split
+  - Extracted Worker config/env primitives from `cloudflare/api-worker.ts` into
+    `cloudflare/api-worker/configPrimitives.ts`: boolean feature flag parsing,
+    bounded integer env parsing, comma-list/header normalization, session-token
+    audience fail-closed validation, Worker app rate-limit store production
+    enforcement, and Gemini/OpenAI text-generation provider/model defaults.
+  - Kept the large `loadConfig` mapping in the Worker entrypoint so existing
+    `ApiWorkerBindings` and `ApiWorkerConfig` ownership stays stable while pure
+    production guard behavior becomes directly unit-tested. Extended
+    `verify:cloudflare-api-worker` to enforce the config primitive boundary and
+    include `cloudflare/api-worker/configPrimitives.test.ts` in the Worker
+    behavior gate.
+  - Verification: `cloudflare/api-worker/configPrimitives.test.ts` passed 5/5,
+    `npm run verify:cloudflare-api-worker` passed 11/11 with 5 Worker test
+    files and 999/999 tests, and `npm run typecheck`, `npm run lint`, `npm
+    audit --audit-level=moderate`, and `git diff --check` passed. No Cloudflare
+    remote resource, Clerk resource, KMS resource, or managed PostgreSQL smoke
+    was touched by this local-safe monolith-refactor slice. Code commit:
+    `7b11338`.
+
 - 2026-07-02 Worker request primitive module split
   - Extracted Worker request primitives from `cloudflare/api-worker.ts` into
     `cloudflare/api-worker/requestPrimitives.ts`: request id propagation,
