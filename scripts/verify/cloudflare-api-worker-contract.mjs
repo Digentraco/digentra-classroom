@@ -139,6 +139,18 @@ const apiWorkerMediaAssetAccessTestPath = path.join(
   "api-worker",
   "mediaAssetAccess.test.ts"
 );
+const apiWorkerAiOutboxEventPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiOutboxEventPrimitives.ts"
+);
+const apiWorkerAiOutboxEventPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiOutboxEventPrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -164,7 +176,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "sessionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "ssoJwtPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "webhookPrimitives.test.ts"),
-  path.join("cloudflare", "api-worker", "mediaAssetAccess.test.ts")
+  path.join("cloudflare", "api-worker", "mediaAssetAccess.test.ts"),
+  path.join("cloudflare", "api-worker", "aiOutboxEventPrimitives.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -3060,6 +3073,86 @@ function checkApiWorkerMediaAssetAccessBoundary(
   });
 }
 
+function checkApiWorkerAiOutboxEventPrimitivesBoundary(
+  apiWorkerSource,
+  aiOutboxEventPrimitivesSource,
+  aiOutboxEventPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiOutboxEventPrimitives",
+    "assertNoOutboxSecretFields(",
+    "aiOutboxEventFromRow(",
+    "isOutboxSecretFieldName(normalized)"
+  ];
+  const forbiddenWorkerFragments = [
+    "function aiOutboxEventPayloadError(",
+    "function aiOutboxEventStatus(",
+    "function requiredOutboxAttempts(",
+    "function aiOutboxPayloadObject(",
+    "const outboxSecretFieldPattern",
+    "const outboxPayloadMaxDepth",
+    "const outboxPayloadMaxEntries",
+    "function assertNoOutboxSecretFields(",
+    "function aiOutboxEventFromRow("
+  ];
+  const requiredAiOutboxEventPrimitivesFragments = [
+    "export type WorkerOutboxEventStatus",
+    "export type WorkerEnterpriseOutboxEvent",
+    "export type WorkerAiOutboxEventRow",
+    "export function isOutboxSecretFieldName",
+    "export function assertNoOutboxSecretFields",
+    "export function aiOutboxEventFromRow",
+    "outboxSecretFieldPattern",
+    "outboxPayloadMaxDepth = 8",
+    "outboxPayloadMaxEntries = 500",
+    "createdAtMs > now.getTime() + 300_000",
+    "status === \"sent\" && !processedAt",
+    "tenantId !== tenantExternalKey"
+  ];
+  const requiredAiOutboxEventPrimitivesTestFragments = [
+    "Worker AI outbox event primitives",
+    "allows bounded payloads without secret-shaped fields",
+    "rejects secret-shaped fields across casing, depth, breadth, and cycles",
+    "maps valid PostgreSQL outbox rows without exposing secrets",
+    "fails closed for cross-tenant, temporal, sent, and malformed rows",
+    "webhookSecret",
+    "accessToken",
+    "processed_at: null",
+    "tenant_other"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingAiOutboxEventPrimitivesFragments = requiredAiOutboxEventPrimitivesFragments.filter(
+    (fragment) => !aiOutboxEventPrimitivesSource.includes(fragment)
+  );
+  const missingAiOutboxEventPrimitivesTestFragments = requiredAiOutboxEventPrimitivesTestFragments.filter(
+    (fragment) => !aiOutboxEventPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingAiOutboxEventPrimitivesFragments.length ||
+    missingAiOutboxEventPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-outbox-event-primitives-boundary", {
+      missingAiOutboxEventPrimitivesFragments,
+      missingAiOutboxEventPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-outbox-event-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerAiOutboxEventPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAiOutboxEventPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
   const requiredWorkerFragments = [
     "./api-worker/snapshotReadModel",
@@ -4192,6 +4285,8 @@ async function main() {
     apiWorkerWebhookPrimitivesTestSource,
     apiWorkerMediaAssetAccessSource,
     apiWorkerMediaAssetAccessTestSource,
+    apiWorkerAiOutboxEventPrimitivesSource,
+    apiWorkerAiOutboxEventPrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
@@ -4222,6 +4317,8 @@ async function main() {
       fs.readFile(apiWorkerWebhookPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerMediaAssetAccessPath, "utf8"),
       fs.readFile(apiWorkerMediaAssetAccessTestPath, "utf8"),
+      fs.readFile(apiWorkerAiOutboxEventPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAiOutboxEventPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
@@ -4281,6 +4378,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerMediaAssetAccessSource,
       apiWorkerMediaAssetAccessTestSource
+    ),
+    checkApiWorkerAiOutboxEventPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerAiOutboxEventPrimitivesSource,
+      apiWorkerAiOutboxEventPrimitivesTestSource
     ),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(

@@ -74,6 +74,11 @@ import {
 } from "./api-worker/webhookPrimitives";
 import { createWorkerSignedMediaAssetAccess } from "./api-worker/mediaAssetAccess";
 import {
+  aiOutboxEventFromRow,
+  assertNoOutboxSecretFields,
+  isOutboxSecretFieldName
+} from "./api-worker/aiOutboxEventPrimitives";
+import {
   aiOutboxDispatchDeadLetterQueueName,
   enqueueAiOutboxDispatchQueueMessages,
   aiOutboxDispatchQueueMessageFromBody,
@@ -54937,7 +54942,7 @@ function assertAiJobSubmissionPayloadValue(
     const normalized = normalizedFieldName(key);
 
     if (
-      outboxSecretFieldPattern.test(normalized) ||
+      isOutboxSecretFieldName(normalized) ||
       aiJobPayloadBinaryFieldPattern.test(normalized)
     ) {
       throw aiJobSubmissionInputError();
@@ -56744,7 +56749,7 @@ async function enqueueFalAiOutboxEvent(input: {
   tenantExternalKey: string;
   tenantUuid: string;
 }): Promise<EnterpriseOutboxEvent> {
-  assertNoOutboxSecretFields(input.payload, aiOutboxEventPayloadError);
+  assertNoOutboxSecretFields(input.payload);
   const result = await input.client.query(falOutboxEventInsertSql, [
     input.tenantUuid,
     input.aggregateType,
@@ -57002,157 +57007,6 @@ async function processFalAiWebhookInPostgres(input: {
       };
     }
   });
-}
-
-function aiOutboxEventPayloadError(): Error {
-  return new Error("invalid_ai_outbox_event_payload");
-}
-
-function aiOutboxEventStatus(value: unknown): EnterpriseOutboxEventStatus {
-  const candidate = nonEmptyString(value);
-
-  if (!candidate || !enterpriseOutboxEventStatuses.has(candidate as EnterpriseOutboxEventStatus)) {
-    throw aiOutboxEventPayloadError();
-  }
-
-  return candidate as EnterpriseOutboxEventStatus;
-}
-
-function requiredOutboxAttempts(value: unknown): number {
-  const parsed = typeof value === "number"
-    ? value
-    : typeof value === "string" && value.trim()
-      ? Number(value)
-      : Number.NaN;
-
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    throw aiOutboxEventPayloadError();
-  }
-
-  return Math.round(parsed);
-}
-
-function aiOutboxPayloadObject(value: unknown): Record<string, unknown> {
-  if (!isRecord(value)) {
-    throw aiOutboxEventPayloadError();
-  }
-
-  return value;
-}
-
-const outboxSecretFieldPattern =
-  /(^|[_-])(api[_-]?key|authorization|bearer|access[_-]?token|refresh[_-]?token|id[_-]?token|client[_-]?secret|private[_-]?key|secret|password|credential|signature|webhook[_-]?secret)([_-]|$)/i;
-const outboxPayloadMaxDepth = 8;
-const outboxPayloadMaxEntries = 500;
-
-function assertNoOutboxSecretFields(
-  value: unknown,
-  errorFactory: () => Error = aiOutboxEventPayloadError,
-  state: { entries: number; seen: WeakSet<object> } = {
-    entries: 0,
-    seen: new WeakSet<object>()
-  },
-  path: (string | number)[] = []
-): void {
-  if (path.length > outboxPayloadMaxDepth) {
-    throw errorFactory();
-  }
-
-  if (value === null || typeof value !== "object") {
-    return;
-  }
-
-  if (state.seen.has(value)) {
-    throw errorFactory();
-  }
-
-  state.seen.add(value);
-
-  if (Array.isArray(value)) {
-    for (const [index, item] of value.entries()) {
-      state.entries += 1;
-
-      if (state.entries > outboxPayloadMaxEntries) {
-        throw errorFactory();
-      }
-
-      assertNoOutboxSecretFields(item, errorFactory, state, [...path, index]);
-    }
-
-    return;
-  }
-
-  for (const [key, nestedValue] of Object.entries(value)) {
-    state.entries += 1;
-
-    if (state.entries > outboxPayloadMaxEntries) {
-      throw errorFactory();
-    }
-
-    if (outboxSecretFieldPattern.test(key.replace(/([a-z0-9])([A-Z])/g, "$1_$2"))) {
-      throw errorFactory();
-    }
-
-    assertNoOutboxSecretFields(nestedValue, errorFactory, state, [...path, key]);
-  }
-}
-
-function aiOutboxEventFromRow(
-  row: AiOutboxEventRow,
-  tenantExternalKey: string
-): EnterpriseOutboxEvent {
-  const id = nonEmptyString(row.id);
-  const tenantId = nonEmptyString(row.tenant_external_key);
-  const aggregateType = nonEmptyString(row.aggregate_type);
-  const aggregateId = nonEmptyString(row.aggregate_id);
-  const eventType = nonEmptyString(row.event_type);
-  const payload = aiOutboxPayloadObject(row.payload);
-  const availableAt = isoTimestamp(row.available_at);
-  const createdAt = isoTimestamp(row.created_at);
-  const lastAttemptedAt = isoTimestamp(row.last_attempted_at);
-  const lastError = nonEmptyString(row.last_error);
-  const processedAt = isoTimestamp(row.processed_at);
-  const status = aiOutboxEventStatus(row.status);
-  const attempts = requiredOutboxAttempts(row.attempts);
-  const createdAtMs = createdAt ? timestampMs(createdAt) : undefined;
-  const availableAtMs = availableAt ? timestampMs(availableAt) : undefined;
-  const lastAttemptedAtMs = lastAttemptedAt ? timestampMs(lastAttemptedAt) : undefined;
-  const processedAtMs = processedAt ? timestampMs(processedAt) : undefined;
-
-  assertNoOutboxSecretFields(payload);
-
-  if (
-    !id ||
-    tenantId !== tenantExternalKey ||
-    !aggregateType ||
-    !eventType ||
-    !availableAt ||
-    !createdAt ||
-    createdAtMs === undefined ||
-    createdAtMs > Date.now() + 300_000 ||
-    availableAtMs === undefined ||
-    (lastAttemptedAtMs !== undefined && lastAttemptedAtMs < createdAtMs) ||
-    (processedAtMs !== undefined && processedAtMs < createdAtMs) ||
-    (status === "sent" && !processedAt)
-  ) {
-    throw aiOutboxEventPayloadError();
-  }
-
-  return {
-    ...(aggregateId ? { aggregateId } : {}),
-    aggregateType,
-    attempts,
-    availableAt,
-    createdAt,
-    eventType,
-    id,
-    ...(lastAttemptedAt ? { lastAttemptedAt } : {}),
-    ...(lastError ? { lastError } : {}),
-    payload,
-    ...(processedAt ? { processedAt } : {}),
-    status,
-    tenantId
-  };
 }
 
 function aiOutboxEventLimit(limit: number | undefined): number {
@@ -61911,7 +61765,7 @@ async function submitAiGenerationJobToPostgres(input: {
         tenantId: input.tenantExternalKey
       };
 
-      assertNoOutboxSecretFields(outboxPayload, aiOutboxEventPayloadError);
+      assertNoOutboxSecretFields(outboxPayload);
       const outboxInsert = await client.query(aiJobSubmissionOutboxInsertSql, [
         tenantUuid,
         jobId,
