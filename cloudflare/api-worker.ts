@@ -37577,176 +37577,150 @@ async function reviewAssignmentSubmissionInPostgres(input: {
 }): Promise<WorkerAssignmentSubmissionResult> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "assignment.review",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const reviewSourceResult = await client.query(assignmentSubmissionReviewForUpdateSql, [
-      tenantUuid,
-      input.submissionId
-    ]);
-    const reviewSourceRow = reviewSourceResult.rows[0];
-
-    if (!reviewSourceRow) {
-      throw assignmentSubmissionPayloadError(404, "student_submission_not_found");
-    }
-
-    assertAssignmentSubmissionReviewScope({
-      authority,
-      row: reviewSourceRow
-    });
-
-    const assignmentUuid = nonEmptyString(reviewSourceRow.assignment_uuid);
-    const assignment = assignmentDeliveryAssignmentFromRow({
-      row: reviewSourceRow,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    const student = assignmentSubmissionStudentFromRow({
-      row: reviewSourceRow,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    if (!assignmentUuid) {
-      throw new Error("assignment_submission_review_assignment_uuid_missing");
-    }
-
-    const existingSubmission = assignmentSubmissionFromRow({
-      assignment,
-      row: assignmentSubmissionReviewSubmissionRow(reviewSourceRow),
-      student,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    if (existingSubmission.assignmentId !== assignment.id || existingSubmission.studentId !== student.id) {
-      throw new Error("assignment_submission_review_relationship_invalid");
-    }
-
-    const reviewScore = assignmentSubmissionReviewScoreFromRequest({
-      assignment,
-      requestBody: input.requestBody
-    });
-    const nowIso = input.now.toISOString();
-    const status: StudentSubmissionStatus = input.requestBody.returnToStudent ? "returned" : "reviewed";
-    const updateResult = await client.query(assignmentSubmissionReviewUpdateSql, [
-      tenantUuid,
-      input.submissionId,
-      authority.userUuid,
-      status,
-      assignmentSubmissionReviewFeedback({
-        requestBody: input.requestBody,
-        reviewScore
-      }),
-      nowIso
-    ]);
-    const updatedSubmissionRow = updateResult.rows[0];
-
-    if (!updatedSubmissionRow) {
-      throw new Error("assignment_submission_review_update_failed");
-    }
-
-    const summaryResult = await client.query(assignmentSubmissionSummarySql, [
-      tenantUuid,
-      assignmentUuid
-    ]);
-    const summary = assignmentSubmissionSummaryFromRow({
-      assignmentId: assignment.id,
-      row: summaryResult.rows[0] ?? {},
-      studentCount: student.studentCount
-    });
-    const assignmentUpdateResult = await client.query(assignmentSubmissionAssignmentUpdateSql, [
-      tenantUuid,
-      assignment.id,
-      assignmentSubmissionUpdatedSettings({
-        assignmentRow: reviewSourceRow,
-        summary
-      }),
-      nowIso
-    ]);
-
-    if (!assignmentUpdateResult.rows[0]) {
-      throw new Error("assignment_submission_review_assignment_summary_update_failed");
-    }
-
-    const submission = assignmentSubmissionFromRow({
-      assignment,
-      row: {
-        ...updatedSubmissionRow,
-        reviewed_by_external_key: authority.userExternalKey,
-        reviewed_by_name: authority.userName
-      },
-      student,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    await appendWorkerAuditLogEntry({
-      action: "assignment.submission.reviewed",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: assignment.id,
-      entityType: "assignment",
-      metadata: {
-        maxScore: reviewScore.maxScore,
-        returned: Boolean(input.requestBody.returnToStudent),
-        rubricCriteria: reviewScore.rubricScores?.length ?? 0,
-        score: reviewScore.score,
-        studentId: student.id,
-        submissionId: submission.id
-      },
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      assignmentSummary: summary,
-      submission
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "assignment_submission_review_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "assignment_submission_review_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "assignment_submission_review_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "assignment.review",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "assignment_submission_review_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const reviewSourceResult = await client.query(assignmentSubmissionReviewForUpdateSql, [
+        tenantUuid,
+        input.submissionId
+      ]);
+      const reviewSourceRow = reviewSourceResult.rows[0];
+
+      if (!reviewSourceRow) {
+        throw assignmentSubmissionPayloadError(404, "student_submission_not_found");
+      }
+
+      assertAssignmentSubmissionReviewScope({
+        authority,
+        row: reviewSourceRow
+      });
+
+      const assignmentUuid = nonEmptyString(reviewSourceRow.assignment_uuid);
+      const assignment = assignmentDeliveryAssignmentFromRow({
+        row: reviewSourceRow,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      const student = assignmentSubmissionStudentFromRow({
+        row: reviewSourceRow,
+        tenantExternalKey: input.tenantExternalKey
+      });
+
+      if (!assignmentUuid) {
+        throw new Error("assignment_submission_review_assignment_uuid_missing");
+      }
+
+      const existingSubmission = assignmentSubmissionFromRow({
+        assignment,
+        row: assignmentSubmissionReviewSubmissionRow(reviewSourceRow),
+        student,
+        tenantExternalKey: input.tenantExternalKey
+      });
+
+      if (existingSubmission.assignmentId !== assignment.id || existingSubmission.studentId !== student.id) {
+        throw new Error("assignment_submission_review_relationship_invalid");
+      }
+
+      const reviewScore = assignmentSubmissionReviewScoreFromRequest({
+        assignment,
+        requestBody: input.requestBody
+      });
+      const nowIso = input.now.toISOString();
+      const status: StudentSubmissionStatus = input.requestBody.returnToStudent ? "returned" : "reviewed";
+      const updateResult = await client.query(assignmentSubmissionReviewUpdateSql, [
+        tenantUuid,
+        input.submissionId,
+        authority.userUuid,
+        status,
+        assignmentSubmissionReviewFeedback({
+          requestBody: input.requestBody,
+          reviewScore
+        }),
+        nowIso
+      ]);
+      const updatedSubmissionRow = updateResult.rows[0];
+
+      if (!updatedSubmissionRow) {
+        throw new Error("assignment_submission_review_update_failed");
+      }
+
+      const summaryResult = await client.query(assignmentSubmissionSummarySql, [
+        tenantUuid,
+        assignmentUuid
+      ]);
+      const summary = assignmentSubmissionSummaryFromRow({
+        assignmentId: assignment.id,
+        row: summaryResult.rows[0] ?? {},
+        studentCount: student.studentCount
+      });
+      const assignmentUpdateResult = await client.query(assignmentSubmissionAssignmentUpdateSql, [
+        tenantUuid,
+        assignment.id,
+        assignmentSubmissionUpdatedSettings({
+          assignmentRow: reviewSourceRow,
+          summary
+        }),
+        nowIso
+      ]);
+
+      if (!assignmentUpdateResult.rows[0]) {
+        throw new Error("assignment_submission_review_assignment_summary_update_failed");
+      }
+
+      const submission = assignmentSubmissionFromRow({
+        assignment,
+        row: {
+          ...updatedSubmissionRow,
+          reviewed_by_external_key: authority.userExternalKey,
+          reviewed_by_name: authority.userName
+        },
+        student,
+        tenantExternalKey: input.tenantExternalKey
+      });
+
+      await appendWorkerAuditLogEntry({
+        action: "assignment.submission.reviewed",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: assignment.id,
+        entityType: "assignment",
+        metadata: {
+          maxScore: reviewScore.maxScore,
+          returned: Boolean(input.requestBody.returnToStudent),
+          rubricCriteria: reviewScore.rubricScores?.length ?? 0,
+          score: reviewScore.score,
+          studentId: student.id,
+          submissionId: submission.id
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return {
+        assignmentSummary: summary,
+        submission
+      };
+    }
+  });
 }
 
 async function updateAssignmentDeliveryInPostgres(input: {
