@@ -7,6 +7,39 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker user deprovision transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 104
+    verifier-enforced Worker PostgreSQL wrappers by moving enterprise user
+    deprovisioning off its copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+    lifecycle block while preserving the existing plain `BEGIN` transaction
+    boundary.
+  - Preserved route-local path/body validation, rate-limit boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `security.manage` authorization, Worker app rate-limit enforcement, target
+    user `FOR UPDATE` lock, self-deprovision guard, assignment/session impact
+    reads, user status update persistence checks, session revoke persistence
+    checks, deprovision notification operational-record digest validation,
+    sealed `teacher.deprovisioned`/`student.deprovisioned` and
+    `session.revoked` audit appends, protected SQL ordering,
+    rollback-on-write/audit-persistence failure behavior, and client close
+    behavior while centralizing only transaction plumbing.
+  - Added focused audit-insert failure coverage for user deprovision and
+    revoked-session audit persistence so rollback is proven after the user
+    update, session revoke, and operational notification write have succeeded
+    but sealed audit append fails.
+  - `verify:cloudflare-api-worker` now requires all 104 helper-covered
+    functions to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including enterprise user deprovisioning.
+  - Verification: focused Worker user deprovision tests passed 5/5, full
+    `cloudflare/api-worker.test.ts` passed 949/949, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 34. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `df81b67`.
+
 - 2026-07-02 Worker RBAC transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 103
     verifier-enforced Worker PostgreSQL wrappers by moving RBAC user-role and

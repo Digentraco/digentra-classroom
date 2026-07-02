@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `df81b67` centralized the Cloudflare API Worker
+  enterprise user deprovision PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  transaction boundary. The route keeps its own path/body validation,
+  rate-limit boundary, session proof extraction, tenant RLS `set_config`,
+  `security.manage` authorization, Worker app rate-limit enforcement, target
+  user `FOR UPDATE` lock, self-deprovision guard, assignment/session impact
+  reads, user status update persistence checks, session revoke persistence
+  checks, deprovision notification operational-record digest validation,
+  sealed `teacher.deprovisioned`/`student.deprovisioned` and
+  `session.revoked` audit appends, protected SQL ordering,
+  rollback-on-write/audit-persistence failure behavior, and client close
+  behavior; only copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` plumbing
+  moved into the shared helper. Focused audit-insert failure coverage now
+  proves rollback when the deprovision write/session revoke/operational
+  notification succeed but either the deprovision audit append or revoked
+  session audit append fails. The Worker transaction helper verifier now
+  covers 104 PostgreSQL wrappers and the current measured non-helper Worker
+  PostgreSQL transaction lifecycle count is 34. Verification passed: focused
+  Worker user deprovision tests 5/5, full `cloudflare/api-worker.test.ts`
+  949/949, `npm run verify:cloudflare-api-worker`, `npm run typecheck`,
+  `npm run lint`, `npm run verify:enterprise-route-auth`, and `git diff
+  --check`. No Cloudflare remote resource, Clerk resource, KMS resource, or
+  managed PostgreSQL smoke was touched, so this is local/static regression
+  evidence rather than live provider evidence.
+
 - 2026-07-02: Commit `4a8c057` centralized the Cloudflare API Worker RBAC
   user-role and role-permission PostgreSQL transaction lifecycles through
   `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
