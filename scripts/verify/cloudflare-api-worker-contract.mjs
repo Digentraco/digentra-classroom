@@ -127,6 +127,18 @@ const apiWorkerWebhookPrimitivesTestPath = path.join(
   "api-worker",
   "webhookPrimitives.test.ts"
 );
+const apiWorkerMediaAssetAccessPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "mediaAssetAccess.ts"
+);
+const apiWorkerMediaAssetAccessTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "mediaAssetAccess.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -151,7 +163,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "secretPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "sessionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "ssoJwtPrimitives.test.ts"),
-  path.join("cloudflare", "api-worker", "webhookPrimitives.test.ts")
+  path.join("cloudflare", "api-worker", "webhookPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "mediaAssetAccess.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -2888,8 +2901,6 @@ function checkApiWorkerWebhookPrimitivesBoundary(
     "verifyWorkerIdpDirectoryWebhookSignature({",
     "workerIdpDirectoryWebhookReplayKey({",
     "verifyWorkerAiWebhookSignature({",
-    "hmacSha256(",
-    "hexBytes(",
     "new WorkerAuthorizationError(status, code)"
   ];
   const forbiddenWorkerFragments = [
@@ -2957,6 +2968,95 @@ function checkApiWorkerWebhookPrimitivesBoundary(
   return passed("cloudflare-api-worker-webhook-primitives-boundary", {
     module: path.relative(rootDir, apiWorkerWebhookPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerWebhookPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerMediaAssetAccessBoundary(
+  apiWorkerSource,
+  mediaAssetAccessSource,
+  mediaAssetAccessTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/mediaAssetAccess",
+    "createWorkerSignedMediaAssetAccess({",
+    "createError: (status, code) => new WorkerAuthorizationError(status, code)",
+    "ai_media_asset_access_unavailable"
+  ];
+  const forbiddenWorkerFragments = [
+    "type RemoteMediaStorageConfig",
+    "function mediaStorageEnvValue(",
+    "function mediaAssetAccessExpiresAt(",
+    "function encodeRfc3986(",
+    "function encodedPathSegments(",
+    "function canonicalQueryString(",
+    "async function mediaAssetSigningKey(",
+    "function amzTimestamp(",
+    "function mediaStorageEndpoint(",
+    "function remoteMediaStorageConfig(",
+    "function assertHttpsUrl(",
+    "async function createRemoteSignedMediaAssetAccess(",
+    "function createLocalMediaAssetAccess(",
+    "async function createWorkerSignedMediaAssetAccess("
+  ];
+  const requiredMediaAssetAccessFragments = [
+    "export type WorkerMediaAssetStorageProvider",
+    "export type WorkerMediaAssetForAccess",
+    "export type WorkerMediaAssetAccess",
+    "export type WorkerMediaStorageEnv",
+    "export function mediaAssetAccessExpiresAt",
+    "export function encodeRfc3986",
+    "export function encodedPathSegments",
+    "export function canonicalQueryString",
+    "export function amzTimestamp",
+    "export async function createWorkerSignedMediaAssetAccess",
+    "AWS4-HMAC-SHA256",
+    "UNSIGNED-PAYLOAD",
+    "hmacSha256",
+    "sha256Hex(canonicalRequest)",
+    "createError(409, \"ai_media_asset_storage_not_configured\")",
+    "ai_media_asset_storage_endpoint_invalid",
+    "ai_media_asset_local_base_url_invalid"
+  ];
+  const requiredMediaAssetAccessTestFragments = [
+    "Worker media asset access primitives",
+    "builds deterministic expiry timestamps and canonical path/query encodings",
+    "creates R2-compatible SigV4 signed media access without leaking secrets",
+    "creates local media access while enforcing HTTPS in production",
+    "fails closed when remote media storage is incomplete or non-HTTPS",
+    "super-secret-r2-key",
+    "ai_media_asset_storage_not_configured",
+    "ai_media_asset_storage_endpoint_invalid"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingMediaAssetAccessFragments = requiredMediaAssetAccessFragments.filter(
+    (fragment) => !mediaAssetAccessSource.includes(fragment)
+  );
+  const missingMediaAssetAccessTestFragments = requiredMediaAssetAccessTestFragments.filter(
+    (fragment) => !mediaAssetAccessTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingMediaAssetAccessFragments.length ||
+    missingMediaAssetAccessTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-media-asset-access-boundary", {
+      missingMediaAssetAccessFragments,
+      missingMediaAssetAccessTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-media-asset-access-boundary", {
+    module: path.relative(rootDir, apiWorkerMediaAssetAccessPath),
+    tests: path.relative(rootDir, apiWorkerMediaAssetAccessTestPath)
   });
 }
 
@@ -4090,6 +4190,8 @@ async function main() {
     apiWorkerSsoJwtPrimitivesTestSource,
     apiWorkerWebhookPrimitivesSource,
     apiWorkerWebhookPrimitivesTestSource,
+    apiWorkerMediaAssetAccessSource,
+    apiWorkerMediaAssetAccessTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
@@ -4118,6 +4220,8 @@ async function main() {
       fs.readFile(apiWorkerSsoJwtPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerWebhookPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerWebhookPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerMediaAssetAccessPath, "utf8"),
+      fs.readFile(apiWorkerMediaAssetAccessTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
@@ -4172,6 +4276,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerWebhookPrimitivesSource,
       apiWorkerWebhookPrimitivesTestSource
+    ),
+    checkApiWorkerMediaAssetAccessBoundary(
+      apiWorkerSource,
+      apiWorkerMediaAssetAccessSource,
+      apiWorkerMediaAssetAccessTestSource
     ),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
