@@ -5965,6 +5965,7 @@ function fakePostgresClient(input: {
   failSessionRevokeSelect?: boolean;
   failSessionRevokeUpdate?: boolean;
   failInvitationRevoke?: boolean;
+  failInvitationRevokeAuditInsert?: boolean;
   failSsoClaimsEvaluationAuditInsert?: boolean;
   failSsoClaimsEvaluationMappingSelect?: boolean;
   failSsoReadinessAuditSignalsSelect?: boolean;
@@ -7076,6 +7077,14 @@ function fakePostgresClient(input: {
         values?.[5] === "student.created"
       ) {
         throw new Error("simulated student create audit insert failure");
+      }
+
+      if (
+        input.failInvitationRevokeAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "invitation.revoked"
+      ) {
+        throw new Error("simulated invitation revoke audit insert failure");
       }
 
       if (
@@ -41485,6 +41494,48 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker invitation revocation when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failInvitationRevokeAuditInsert: true,
+      invitationRevokeRows: [snapshotInvitationCoreRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:50:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/invitations/invitation_teacher_001/revoke", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_invitation_revoke_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationRevokeWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "invitation_revoke_unavailable",
+      requestId: "req_invitation_revoke_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("UPDATE enterprise_invitations"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(true);
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
