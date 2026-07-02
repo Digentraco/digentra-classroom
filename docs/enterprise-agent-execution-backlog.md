@@ -7,6 +7,34 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker admin notification transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 86
+    verifier-enforced Worker PostgreSQL wrappers by moving admin notification
+    status writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+    lifecycle blocks while preserving the existing plain `BEGIN` transaction
+    boundary.
+  - Preserved route-local body validation, path validation, rate-limit
+    boundary, session proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `roster.manage` authorization, admin notification row locking,
+    missing-notification rejection, status transition projection, operational
+    `admin_notification` persistence with payload digest, sealed
+    `admin.notification.updated` audit append, protected SQL ordering,
+    rollback-on-operational-persistence-failure behavior, and client close
+    behavior while centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 86 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including admin notification status writes.
+  - Verification: focused Worker admin notification status tests passed 4/4,
+    broader Worker admin notification tests passed 5/5, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 52. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `e561f7e`.
+
 - 2026-07-02 Worker roster import transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 85
     verifier-enforced Worker PostgreSQL wrappers by moving direct roster import
