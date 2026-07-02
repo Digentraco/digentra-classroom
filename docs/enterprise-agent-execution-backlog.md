@@ -7,6 +7,29 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker tenant plan transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 60
+    verifier-enforced Worker PostgreSQL wrappers by moving tenant billing plan
+    writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks.
+  - Preserved route-local session proof extraction, PostgreSQL `app.tenant_id`
+    RLS context, `billing.manage` authorization, tenant plan row lock, live
+    usage read, capacity guard, billing plan persistence, persisted plan
+    hydration, sealed audit append, secret-field assertions, and protected SQL
+    ordering while centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 60 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including tenant plan.
+  - Verification: focused tenant plan Worker tests passed 10/10, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 76. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `aeb341e`.
+
 - 2026-07-02 Worker tenant security policy transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 59
     verifier-enforced Worker PostgreSQL wrappers by moving tenant security
