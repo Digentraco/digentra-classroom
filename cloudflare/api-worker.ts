@@ -45971,132 +45971,105 @@ async function updateUserRolesInPostgres(input: {
 }): Promise<WorkerUserRoleAccountResponse> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const accountResult = await client.query(userRoleAccountForUpdateSql, [
-      tenantUuid,
-      input.userId
-    ]);
-    const accountRow = accountResult.rows[0];
-
-    if (!accountRow) {
-      throw new WorkerAuthorizationError(404, "staff_account_not_found");
-    }
-
-    const roleResult = await client.query(userRolesForUpdateSql, [
-      tenantUuid,
-      userRoleAccountText(accountRow.user_uuid, "user_role_account_uuid")
-    ]);
-    const existingRoles = roleResult.rows.map(userRoleFromRow);
-    const isTenantOwner = existingRoles.includes("owner");
-    const target = workerUserRoleAccountFromRow({
-      row: accountRow,
-      roles: existingRoles,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    if (target.userType !== "staff" || target.status === "deprovisioned") {
-      throw new WorkerAuthorizationError(404, "staff_account_not_found");
-    }
-
-    const roles = normalizeWorkerStaffRoles(input.requestBody.roles, isTenantOwner);
-
-    if (isTenantOwner && !roles.includes("owner")) {
-      throw new WorkerAuthorizationError(409, "tenant_owner_role_required");
-    }
-
-    const grantedAt = input.now.toISOString();
-    const grantedByUserUuid = authority.userUuid === target.userUuid
-      ? null
-      : authority.userUuid;
-
-    await client.query(userRolesDeleteSql, [
-      tenantUuid,
-      target.userUuid
-    ]);
-
-    const insertResult = await client.query(userRolesInsertSql, [
-      tenantUuid,
-      target.userUuid,
-      grantedByUserUuid,
-      grantedAt,
-      roles
-    ]);
-    const persistedRoles = insertResult.rows.map(userRoleFromRow);
-
-    if (
-      persistedRoles.length !== roles.length ||
-      persistedRoles.some((role, index) => role !== roles[index])
-    ) {
-      throw new WorkerAuthorizationError(409, "user_roles_not_persisted");
-    }
-
-    const updatedUser = {
-      ...target,
-      roles: persistedRoles
-    };
-
-    await appendWorkerAuditLogEntry({
-      action: "rbac.user_roles.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: updatedUser.id,
-      entityType: "teacher",
-      metadata: userRolesAuditMetadata(updatedUser.roles),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return workerUserRoleAccountResponse(updatedUser);
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "user_roles_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "user_roles_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "user_roles_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "user_roles_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const accountResult = await client.query(userRoleAccountForUpdateSql, [
+        tenantUuid,
+        input.userId
+      ]);
+      const accountRow = accountResult.rows[0];
+
+      if (!accountRow) {
+        throw new WorkerAuthorizationError(404, "staff_account_not_found");
+      }
+
+      const roleResult = await client.query(userRolesForUpdateSql, [
+        tenantUuid,
+        userRoleAccountText(accountRow.user_uuid, "user_role_account_uuid")
+      ]);
+      const existingRoles = roleResult.rows.map(userRoleFromRow);
+      const isTenantOwner = existingRoles.includes("owner");
+      const target = workerUserRoleAccountFromRow({
+        row: accountRow,
+        roles: existingRoles,
+        tenantExternalKey: input.tenantExternalKey
+      });
+
+      if (target.userType !== "staff" || target.status === "deprovisioned") {
+        throw new WorkerAuthorizationError(404, "staff_account_not_found");
+      }
+
+      const roles = normalizeWorkerStaffRoles(input.requestBody.roles, isTenantOwner);
+
+      if (isTenantOwner && !roles.includes("owner")) {
+        throw new WorkerAuthorizationError(409, "tenant_owner_role_required");
+      }
+
+      const grantedAt = input.now.toISOString();
+      const grantedByUserUuid = authority.userUuid === target.userUuid
+        ? null
+        : authority.userUuid;
+
+      await client.query(userRolesDeleteSql, [
+        tenantUuid,
+        target.userUuid
+      ]);
+
+      const insertResult = await client.query(userRolesInsertSql, [
+        tenantUuid,
+        target.userUuid,
+        grantedByUserUuid,
+        grantedAt,
+        roles
+      ]);
+      const persistedRoles = insertResult.rows.map(userRoleFromRow);
+
+      if (
+        persistedRoles.length !== roles.length ||
+        persistedRoles.some((role, index) => role !== roles[index])
+      ) {
+        throw new WorkerAuthorizationError(409, "user_roles_not_persisted");
+      }
+
+      const updatedUser = {
+        ...target,
+        roles: persistedRoles
+      };
+
+      await appendWorkerAuditLogEntry({
+        action: "rbac.user_roles.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: updatedUser.id,
+        entityType: "teacher",
+        metadata: userRolesAuditMetadata(updatedUser.roles),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return workerUserRoleAccountResponse(updatedUser);
+    }
+  });
 }
 
 async function deprovisionEnterpriseUserInPostgres(input: {
@@ -46328,104 +46301,77 @@ async function updateRolePermissionsInPostgres(input: {
 }): Promise<WorkerRolePermission> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    if (input.role === "owner") {
-      throw new WorkerAuthorizationError(409, "role_permissions_locked");
-    }
-
-    const rolePermissionResult = await client.query(rolePermissionForUpdateSql, [
-      tenantUuid,
-      input.role
-    ]);
-    const existing = rolePermissionResult.rows[0]
-      ? await rolePermissionFromOperationalRow({
-          expectedRole: input.role,
-          row: rolePermissionResult.rows[0]
-        })
-      : undefined;
-
-    if (!existing) {
-      throw new WorkerAuthorizationError(404, "role_permissions_not_found");
-    }
-
-    if (existing.locked) {
-      throw new WorkerAuthorizationError(409, "role_permissions_locked");
-    }
-
-    const rolePermission = applyWorkerRolePermissionsUpdate({
-      existing,
-      request: input.requestBody
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerRolePermissionRecordWrite({
-        rolePermission
-      }),
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "rbac.role_permissions.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: input.role,
-      entityType: "role",
-      metadata: rolePermissionsAuditMetadata(rolePermission),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return rolePermission;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "role_permissions_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "role_permissions_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "role_permissions_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "role_permissions_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      if (input.role === "owner") {
+        throw new WorkerAuthorizationError(409, "role_permissions_locked");
+      }
+
+      const rolePermissionResult = await client.query(rolePermissionForUpdateSql, [
+        tenantUuid,
+        input.role
+      ]);
+      const existing = rolePermissionResult.rows[0]
+        ? await rolePermissionFromOperationalRow({
+            expectedRole: input.role,
+            row: rolePermissionResult.rows[0]
+          })
+        : undefined;
+
+      if (!existing) {
+        throw new WorkerAuthorizationError(404, "role_permissions_not_found");
+      }
+
+      if (existing.locked) {
+        throw new WorkerAuthorizationError(409, "role_permissions_locked");
+      }
+
+      const rolePermission = applyWorkerRolePermissionsUpdate({
+        existing,
+        request: input.requestBody
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerRolePermissionRecordWrite({
+          rolePermission
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "rbac.role_permissions.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: input.role,
+        entityType: "role",
+        metadata: rolePermissionsAuditMetadata(rolePermission),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return rolePermission;
+    }
+  });
 }
 
 function applyWorkerPolicyViolationStatusUpdate(input: {

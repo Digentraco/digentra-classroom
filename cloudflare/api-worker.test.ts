@@ -5827,7 +5827,9 @@ function fakePostgresClient(input: {
   failDataSubjectRequestCreateOperationalInsert?: boolean;
   failDataSubjectRequestStatusAuditInsert?: boolean;
   failDataSubjectRequestStatusOperationalUpdate?: boolean;
+  failRolePermissionsAuditInsert?: boolean;
   failRolePermissionsOperationalUpdate?: boolean;
+  failUserRolesAuditInsert?: boolean;
   failUserRolesDelete?: boolean;
   failUserRolesInsert?: boolean;
   failCompliancePolicyOperationalUpdate?: boolean;
@@ -6947,6 +6949,22 @@ function fakePostgresClient(input: {
         text.includes("INSERT INTO enterprise_operational_records")
       ) {
         throw new Error("simulated role permissions operational update failure");
+      }
+
+      if (
+        input.failRolePermissionsAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "rbac.role_permissions.updated"
+      ) {
+        throw new Error("simulated role permissions audit insert failure");
+      }
+
+      if (
+        input.failUserRolesAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "rbac.user_roles.updated"
+      ) {
+        throw new Error("simulated user roles audit insert failure");
       }
 
       if (
@@ -37277,6 +37295,63 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("rolls back Worker role permission updates when audit persistence fails", async () => {
+    const role = "teacher";
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failRolePermissionsAuditInsert: true,
+      latestAuditHashRows: [
+        {
+          hash: "previous_role_permissions_audit_hash"
+        }
+      ],
+      rolePermissionUpdateRows: [
+        snapshotRolePermissionOperationalRow({
+          description: "Classroom instruction permissions",
+          label: "Teacher",
+          permissions: ["enterprise.read"],
+          role
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T17:37:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/access-control/roles/${role}`, {
+        body: JSON.stringify({
+          permissions: ["enterprise.read", "assignment.create"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_role_permissions_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      rolePermissionsWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "role_permissions_unavailable",
+      requestId: "req_role_permissions_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("keeps Worker user role updates disabled by default in production config", async () => {
     const createPostgresClient = vi.fn();
     const worker = createApiWorkerApp({
@@ -37564,6 +37639,57 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker user role updates when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failUserRolesAuditInsert: true,
+      latestAuditHashRows: [
+        {
+          hash: "previous_user_roles_audit_hash"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      userRoleAccountRows: [userRoleAccountRow()],
+      userRoleRows: userRoleRows(["teacher"])
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:17:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/users/teacher_northview_001/roles", {
+        body: JSON.stringify({
+          roles: ["teacher", "reviewer"]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_user_roles_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      userRolesWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "user_roles_unavailable",
+      requestId: "req_user_roles_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("DELETE FROM enterprise_user_roles"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_user_roles"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(true);
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
