@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `ce3f577` centralized the Cloudflare API Worker renewal
+  readiness hardening PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing `BEGIN
+  ISOLATION LEVEL SERIALIZABLE` boundary. The route keeps its own boundary
+  validation, tenant-header boundary, session proof extraction, tenant RLS
+  `set_config`, `implementation.manage` authorization, adoption readiness
+  chaining, renewal work-order completion, renewal customer-success milestone
+  completion, tenant-health review, renewal report export creation, renewal
+  evidence hydration, procurement/trust evidence reads, sealed adoption,
+  launch work-order, success milestone, tenant health, report export, and
+  renewal readiness audit appends, protected SQL ordering,
+  rollback-on-report-export-persistence failure behavior, and client close
+  behavior; only copied `connect -> BEGIN ISOLATION LEVEL SERIALIZABLE
+  -> COMMIT/ROLLBACK -> end` plumbing moved into the shared helper. The
+  measured Worker transaction helper usage count is now 119 and the current
+  measured non-helper Worker PostgreSQL transaction lifecycle count is 19.
+  Verification passed: focused Worker renewal readiness tests 3/3, full
+  `cloudflare/api-worker.test.ts` 962/962, `npm run
+  verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, `npm run
+  verify:enterprise-route-auth`, `npm audit`, and `git diff --check`. No
+  Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched, so this is local/static regression evidence
+  rather than live provider evidence.
+
 - 2026-07-02: Commit `c48be21` centralized the Cloudflare API Worker adoption
   readiness hardening PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the existing `BEGIN

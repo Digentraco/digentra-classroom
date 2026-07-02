@@ -7,6 +7,31 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker renewal readiness transaction helper expansion
+  - Extended measured `withWorkerPostgresTransaction` usage to 119 Worker
+    PostgreSQL wrappers by moving renewal readiness hardening off its copied
+    `connect -> BEGIN ISOLATION LEVEL SERIALIZABLE -> COMMIT/ROLLBACK -> end`
+    lifecycle block while preserving the existing serializable transaction
+    boundary.
+  - Preserved route-local boundary validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `implementation.manage` authorization, adoption readiness chaining,
+    renewal work-order completion, renewal customer-success milestone
+    completion, tenant-health review, renewal report export creation, renewal
+    evidence hydration, procurement/trust evidence reads, sealed adoption,
+    launch work-order, success milestone, tenant health, report export, and
+    renewal readiness audit appends, protected SQL ordering,
+    rollback-on-report-export-persistence failure behavior, and client close
+    behavior while centralizing transaction plumbing.
+  - Verification: focused Worker renewal readiness tests passed 3/3, full
+    `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit`, and `git diff
+    --check` passed. The current measured non-helper Worker PostgreSQL
+    transaction lifecycle count is 19. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe refactor. Code commit: `ce3f577`.
+
 - 2026-07-02 Worker adoption readiness transaction helper expansion
   - Extended measured `withWorkerPostgresTransaction` usage to 118 Worker
     PostgreSQL wrappers by moving adoption readiness hardening off its copied
