@@ -7,6 +7,28 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker risk remediation transaction helper expansion
+  - Extended measured `withWorkerPostgresTransaction` usage to 129 Worker
+    PostgreSQL wrappers by moving risk remediation plan writes off their copied
+    `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle block while
+    preserving the existing plain transaction boundary.
+  - Preserved route-local boundary validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `implementation.manage` authorization, tenant profile row locking,
+    launch operations policy read, risk register operational/AI-safety reads,
+    active admin-notification row locking, risk selection, notification
+    upserts, sealed `risk.remediation_plan.created` audit append, protected
+    SQL ordering, rollback-on-notification/audit persistence failure behavior,
+    and client close behavior while centralizing transaction plumbing.
+  - Verification: focused Worker risk remediation tests passed 5/5, full
+    `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit --audit-level=moderate`,
+    and `git diff --check` passed. The current measured non-helper Worker
+    PostgreSQL transaction lifecycle count is 9. No Cloudflare remote resource,
+    Clerk resource, KMS resource, or managed PostgreSQL smoke was touched by
+    this local-safe refactor. Code commit: `1cf6f14`.
+
 - 2026-07-02 Worker approval transaction helper expansion
   - Extended measured `withWorkerPostgresTransaction` usage to 128 Worker
     PostgreSQL wrappers by moving approval submission/status writes off their

@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `1cf6f14` centralized the Cloudflare API Worker risk
+  remediation plan PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  boundary. The route keeps its own boundary validation, tenant-header
+  boundary, session proof extraction, tenant RLS `set_config`,
+  `implementation.manage` authorization, tenant profile row locking, launch
+  operations policy read, risk register operational/AI-safety reads, active
+  admin-notification row locking, risk selection, notification upserts, sealed
+  `risk.remediation_plan.created` audit append, protected SQL ordering,
+  rollback-on-notification/audit persistence failure behavior, and client
+  close behavior; only copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+  plumbing moved into the shared helper. The measured Worker transaction
+  helper usage count is now 129 and the current measured non-helper Worker
+  PostgreSQL transaction lifecycle count is 9. Verification passed: focused
+  Worker risk remediation tests 5/5, full `cloudflare/api-worker.test.ts`
+  962/962, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm
+  run lint`, `npm run verify:enterprise-route-auth`, `npm audit
+  --audit-level=moderate`, and `git diff --check`. No Cloudflare remote
+  resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+  touched, so this is local/static regression evidence rather than live
+  provider evidence.
+
 - 2026-07-02: Commit `c38a92e` centralized the Cloudflare API Worker approval
   submission/status PostgreSQL transaction lifecycles through
   `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
