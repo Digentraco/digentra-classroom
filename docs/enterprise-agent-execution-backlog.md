@@ -7,6 +7,25 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker invitation revoke auth-negative coverage
+  - Added behavior tests proving `POST
+    /api/enterprise/invitations/:id/revoke` rejects revoked PostgreSQL sessions
+    and spoofed tenant/user/role headers before role-permission lookup,
+    invitation row locks, invitation status updates, or sealed audit writes.
+  - The spoofed-header test proves the Worker sets the requested tenant RLS
+    context for the lookup and still rejects the mismatched PostgreSQL session
+    authority before invitation SQL, preserving the Clerk/session proof over
+    attacker-controlled identity headers. Both negative paths roll back, never
+    commit, close the PostgreSQL client, and return `401
+    enterprise_session_invalid`.
+  - Verification: focused Worker invitation revocation tests passed 7/7, full
+    `cloudflare/api-worker.test.ts` passed 980/980, and `npm run
+    verify:cloudflare-api-worker`, `npm run verify:enterprise-route-auth`,
+    `npm run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`,
+    and `git diff --check` passed. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe Order 6 proof slice. Code commit: `5f9726c`.
+
 - 2026-07-02 Worker student auth-negative coverage
   - Added behavior tests proving `POST /api/enterprise/students` rejects
     revoked PostgreSQL sessions and spoofed tenant/user/role headers before
@@ -3662,6 +3681,21 @@ Recent completed slice:
   - Latest local-safe verification for the student revoked/spoofed slice:
     focused Worker student creation tests passed 12/12,
     `cloudflare/api-worker.test.ts` passed 978/978,
+    `npm run verify:cloudflare-api-worker` passed 9/9,
+    `npm run verify:enterprise-route-auth` passed with 138 protected routes and
+    no violations, `npm run typecheck`, `npm run lint`,
+    `npm audit --audit-level=moderate`, and `git diff --check` passed. No
+    Cloudflare remote resource, Clerk resource, KMS resource, or managed
+    PostgreSQL smoke was touched by this slice.
+  - Added invitation-revoke revoked/spoofed credential behavior coverage:
+    PostgreSQL rows with `revoked_at` are rejected as
+    `enterprise_session_invalid`, spoofed tenant/user/role headers cannot
+    override the session proof tenant, both paths roll back without `COMMIT`,
+    close the Hyperdrive client, and stop before `role_permission`,
+    invitation row locks, invitation status updates, or audit SQL.
+  - Latest local-safe verification for the invitation-revoke revoked/spoofed
+    slice: focused Worker invitation revocation tests passed 7/7,
+    `cloudflare/api-worker.test.ts` passed 980/980,
     `npm run verify:cloudflare-api-worker` passed 9/9,
     `npm run verify:enterprise-route-auth` passed with 138 protected routes and
     no violations, `npm run typecheck`, `npm run lint`,
