@@ -7,6 +7,39 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker policy readiness transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 114
+    verifier-enforced Worker PostgreSQL wrappers by moving policy readiness
+    hardening off its copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+    lifecycle block while preserving the existing plain `BEGIN` transaction
+    boundary.
+  - Preserved route-local boundary validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `security.manage` authorization, owner-scope launch work-order authority,
+    policy violation/work-order `FOR UPDATE` locks, organization-unit
+    resolution, launch work-order/admin notification/policy violation
+    operational-record payload digest validation, procurement/trust evidence
+    reads, sealed `policy.violation.work_orders.created`,
+    `launch.work_order.created`, `launch.work_order.updated`, and
+    `policy.violation.resolved` audit appends, protected SQL ordering,
+    rollback-on-operational/audit failure behavior, and client close behavior
+    while centralizing only transaction plumbing.
+  - Added focused audit-insert failure coverage so rollback is proven after the
+    policy readiness operational writes succeed but the sealed audit append
+    fails.
+  - `verify:cloudflare-api-worker` now requires all 114 helper-covered
+    functions to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including policy readiness hardening.
+  - Verification: focused Worker policy readiness tests passed 5/5, full
+    `cloudflare/api-worker.test.ts` passed 961/961, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit`, and `git diff
+    --check` passed. The current measured non-helper Worker PostgreSQL
+    transaction lifecycle count is 24. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe refactor. Code commit: `31bacb8`.
+
 - 2026-07-02 Worker policy compliance transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 113
     verifier-enforced Worker PostgreSQL wrappers by moving compliance policy

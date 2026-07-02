@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `31bacb8` centralized the Cloudflare API Worker policy
+  readiness hardening PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  transaction boundary. The route keeps its own boundary validation,
+  tenant-header boundary, session proof extraction, tenant RLS `set_config`,
+  `security.manage` authorization, owner-scope launch work-order authority,
+  policy violation/work-order `FOR UPDATE` locks, organization-unit
+  resolution, launch work-order/admin notification/policy violation
+  operational-record payload digest validation, procurement/trust evidence
+  reads, sealed `policy.violation.work_orders.created`,
+  `launch.work_order.created`, `launch.work_order.updated`, and
+  `policy.violation.resolved` audit appends, protected SQL ordering,
+  rollback-on-operational/audit failure behavior, and client close behavior;
+  only copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` plumbing moved into
+  the shared helper. Focused audit-insert failure coverage now proves rollback
+  after policy readiness operational persistence succeeds but the sealed audit
+  append fails. The Worker transaction helper verifier now covers 114
+  PostgreSQL wrappers and the current measured non-helper Worker PostgreSQL
+  transaction lifecycle count is 24. Verification passed: focused Worker
+  policy readiness tests 5/5, full `cloudflare/api-worker.test.ts` 961/961,
+  `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run
+  lint`, `npm run verify:enterprise-route-auth`, `npm audit`, and `git diff
+  --check`. No Cloudflare remote resource, Clerk resource, KMS resource, or
+  managed PostgreSQL smoke was touched, so this is local/static regression
+  evidence rather than live provider evidence.
+
 - 2026-07-02: Commit `cb93b31` centralized the Cloudflare API Worker compliance
   policy rule update, policy violation work-order creation, and policy
   violation status update PostgreSQL transaction lifecycles through
