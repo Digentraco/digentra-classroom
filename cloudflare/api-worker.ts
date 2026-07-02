@@ -41512,116 +41512,90 @@ async function createDataRetentionRunInPostgres(input: {
 }): Promise<WorkerDataRetentionRun> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "data.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const tenantPolicyResult = await client.query(dataRetentionTenantPolicyForUpdateSql, [
-      tenantUuid
-    ]);
-
-    if (!tenantPolicyResult.rows[0]) {
-      throw new WorkerAuthorizationError(404, "tenant_settings_not_found");
-    }
-
-    const policy = tenantSecurityPolicyFromRow(tenantPolicyResult.rows[0]);
-    const cutoffDate = new Date(
-      input.now.getTime() - policy.dataRetentionDays * 24 * 60 * 60 * 1000
-    ).toISOString();
-    const summary = await readWorkerDataRetentionSummary({
-      client,
-      cutoffDate,
-      tenantUuid
-    });
-    const shouldApplyRemoval = input.requestBody.mode === "apply" && !policy.legalHoldEnabled;
-    const removed = shouldApplyRemoval
-      ? await applyWorkerDataRetentionCleanup({
-          client,
-          cutoffDate,
-          now: input.now,
-          tenantUuid
-        })
-      : emptyWorkerDataRetentionSummary();
-    const occurredAt = input.now.toISOString();
-    const run = buildWorkerDataRetentionRun({
-      authority,
-      cutoffDate,
-      id: generatedWorkerDataRetentionRunExternalKey(input.now),
-      now: occurredAt,
-      policy,
-      removed,
-      requestBody: input.requestBody,
-      summary,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerDataRetentionRunRecordWrite({
-        occurredAt,
-        run
-      }),
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "data.retention.run",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: run.id,
-      entityType: "retention_run",
-      metadata: dataRetentionRunAuditMetadata(run),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return run;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "data_retention_run_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "data_retention_run_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "data_retention_run_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "data.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "data_retention_run_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const tenantPolicyResult = await client.query(dataRetentionTenantPolicyForUpdateSql, [
+        tenantUuid
+      ]);
+
+      if (!tenantPolicyResult.rows[0]) {
+        throw new WorkerAuthorizationError(404, "tenant_settings_not_found");
+      }
+
+      const policy = tenantSecurityPolicyFromRow(tenantPolicyResult.rows[0]);
+      const cutoffDate = new Date(
+        input.now.getTime() - policy.dataRetentionDays * 24 * 60 * 60 * 1000
+      ).toISOString();
+      const summary = await readWorkerDataRetentionSummary({
+        client,
+        cutoffDate,
+        tenantUuid
+      });
+      const shouldApplyRemoval = input.requestBody.mode === "apply" && !policy.legalHoldEnabled;
+      const removed = shouldApplyRemoval
+        ? await applyWorkerDataRetentionCleanup({
+            client,
+            cutoffDate,
+            now: input.now,
+            tenantUuid
+          })
+        : emptyWorkerDataRetentionSummary();
+      const occurredAt = input.now.toISOString();
+      const run = buildWorkerDataRetentionRun({
+        authority,
+        cutoffDate,
+        id: generatedWorkerDataRetentionRunExternalKey(input.now),
+        now: occurredAt,
+        policy,
+        removed,
+        requestBody: input.requestBody,
+        summary,
+        tenantExternalKey: input.tenantExternalKey
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerDataRetentionRunRecordWrite({
+          occurredAt,
+          run
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "data.retention.run",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: run.id,
+        entityType: "retention_run",
+        metadata: dataRetentionRunAuditMetadata(run),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return run;
+    }
+  });
 }
 
 async function createDataExportInPostgres(input: {

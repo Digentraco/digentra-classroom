@@ -2682,6 +2682,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "runRosterImportInPostgres",
     "updateAdminNotificationStatusInPostgres",
     "updateImplementationChecklistItemInPostgres",
+    "createDataRetentionRunInPostgres",
     "createDataExportInPostgres",
     "createReportExportInPostgres",
     "readReviewTaskQueueFromPostgres"
