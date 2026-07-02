@@ -46769,7 +46769,6 @@ async function commitTenantLaunchGateAuditAndReject(input: {
   createdAt: Date;
   entityId: string;
   metadata: Record<string, string | number | boolean | null>;
-  onCommitted(): void;
   request: Request;
   requestId: string;
   tenantExternalKey: string;
@@ -46788,10 +46787,10 @@ async function commitTenantLaunchGateAuditAndReject(input: {
     tenantExternalKey: input.tenantExternalKey,
     tenantUuid: input.tenantUuid
   });
-  await input.client.query("COMMIT");
-  input.onCommitted();
 
-  throw new WorkerAuthorizationError(409, input.code);
+  throw new WorkerPostgresCommittedTransactionError(
+    new WorkerAuthorizationError(409, input.code)
+  );
 }
 
 function districtLaunchUnitActionNextStatus(
@@ -50486,13 +50485,13 @@ async function activateTenantLaunchInPostgres(input: {
 }): Promise<void> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
+  return withWorkerPostgresTransaction({
+    clientEndError: "tenant_launch_activation_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "tenant_launch_activation_write_model_rollback_failed",
+    run: async (client) => {
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
     const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
@@ -50516,8 +50515,6 @@ async function activateTenantLaunchInPostgres(input: {
     );
 
     if (tenantProfile.status === "active") {
-      await client.query("COMMIT");
-      inTransaction = false;
       return;
     }
 
@@ -50592,9 +50589,6 @@ async function activateTenantLaunchInPostgres(input: {
           blockedChecks,
           readiness
         }),
-        onCommitted: () => {
-          inTransaction = false;
-        },
         request: input.request,
         requestId: input.requestId,
         tenantExternalKey: input.tenantExternalKey,
@@ -50616,9 +50610,6 @@ async function activateTenantLaunchInPostgres(input: {
           readiness,
           warningChecks
         }),
-        onCommitted: () => {
-          inTransaction = false;
-        },
         request: input.request,
         requestId: input.requestId,
         tenantExternalKey: input.tenantExternalKey,
@@ -50639,9 +50630,6 @@ async function activateTenantLaunchInPostgres(input: {
           readiness,
           remediationActions: packet.approvalGate.remediationActions
         }),
-        onCommitted: () => {
-          inTransaction = false;
-        },
         request: input.request,
         requestId: input.requestId,
         tenantExternalKey: input.tenantExternalKey,
@@ -50682,34 +50670,8 @@ async function activateTenantLaunchInPostgres(input: {
       tenantExternalKey: input.tenantExternalKey,
       tenantUuid
     });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "tenant_launch_activation_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
     }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "tenant_launch_activation_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 async function signOffTenantLaunchInPostgres(input: {
