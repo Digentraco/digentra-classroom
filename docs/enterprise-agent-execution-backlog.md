@@ -7,6 +7,37 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker SSO claim mapping transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 107
+    verifier-enforced Worker PostgreSQL wrappers by moving SSO claim mapping
+    upsert off its copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+    lifecycle block while preserving the existing plain `BEGIN` transaction
+    boundary.
+  - Preserved route-local body validation, tenant-header boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `security.manage`
+    authorization, existing claim-mapping evaluation read, organization-unit
+    resolution, operational-record payload digest validation, sealed
+    `sso.claim_mapping.upserted` audit append, protected SQL ordering,
+    rollback-on-operational/audit-persistence failure behavior, and client
+    close behavior while centralizing only transaction plumbing.
+  - Added focused operational-record failure coverage so rollback is proven
+    before the sealed audit append is attempted when SSO claim mapping
+    operational persistence fails. Existing audit-insert failure coverage still
+    proves rollback after the operational record write succeeds but sealed audit
+    append fails.
+  - `verify:cloudflare-api-worker` now requires all 107 helper-covered
+    functions to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including SSO claim mapping upsert.
+  - Verification: focused Worker SSO claim mapping tests passed 6/6, full
+    `cloudflare/api-worker.test.ts` passed 954/954, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit`, and `git diff
+    --check` passed. The current measured non-helper Worker PostgreSQL
+    transaction lifecycle count is 31. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe refactor. Code commit: `4a40c74`.
+
 - 2026-07-02 Worker SSO session transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 106
     verifier-enforced Worker PostgreSQL wrappers by moving SSO session creation
