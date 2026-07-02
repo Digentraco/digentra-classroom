@@ -41141,224 +41141,196 @@ async function runRosterImportInPostgres(input: {
 }): Promise<WorkerRosterImportRun> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "roster.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
+  return withWorkerPostgresTransaction({
+    beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+    clientEndError: "roster_import_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "roster_import_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "roster.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-    const payloadHash = await workerRosterDirectImportPayloadHash(input.requestBody);
-    const occurredAt = input.now.toISOString();
+      const payloadHash = await workerRosterDirectImportPayloadHash(input.requestBody);
+      const occurredAt = input.now.toISOString();
 
-    if (input.requestBody.idempotencyKey) {
-      const replayResult = await client.query(rosterImportRunForIdempotencyForUpdateSql, [
-        tenantUuid,
-        input.requestBody.idempotencyKey
-      ]);
-      const existingRun = replayResult.rows[0]
-        ? await rosterImportRunFromOperationalRow({
-            row: replayResult.rows[0] as RosterImportRunOperationalRow,
-            tenantExternalKey: input.tenantExternalKey
-          })
-        : undefined;
+      if (input.requestBody.idempotencyKey) {
+        const replayResult = await client.query(rosterImportRunForIdempotencyForUpdateSql, [
+          tenantUuid,
+          input.requestBody.idempotencyKey
+        ]);
+        const existingRun = replayResult.rows[0]
+          ? await rosterImportRunFromOperationalRow({
+              row: replayResult.rows[0] as RosterImportRunOperationalRow,
+              tenantExternalKey: input.tenantExternalKey
+            })
+          : undefined;
 
-      if (existingRun) {
-        if (!workerRosterPayloadHashMatches({ actual: existingRun.payloadHash, expected: payloadHash })) {
-          throw new WorkerAuthorizationError(
-            409,
-            "roster_import_idempotency_key_conflict"
-          );
+        if (existingRun) {
+          if (!workerRosterPayloadHashMatches({ actual: existingRun.payloadHash, expected: payloadHash })) {
+            throw new WorkerAuthorizationError(
+              409,
+              "roster_import_idempotency_key_conflict"
+            );
+          }
+
+          const replayRun: WorkerRosterImportRun = {
+            ...existingRun,
+            idempotentReplayOf: existingRun.id
+          };
+
+          await appendWorkerAuditLogEntry({
+            action: "roster.import.idempotent_replay",
+            authority,
+            client,
+            createdAt: input.now,
+            entityId: existingRun.id,
+            entityType: "roster_import",
+            metadata: {
+              idempotencyKey: input.requestBody.idempotencyKey,
+              payloadHash,
+              replayedImportRunId: existingRun.id,
+              status: existingRun.status
+            },
+            request: input.request,
+            requestId: input.requestId,
+            tenantExternalKey: input.tenantExternalKey,
+            tenantUuid
+          });
+
+          return replayRun;
         }
+      }
 
-        const replayRun: WorkerRosterImportRun = {
-          ...existingRun,
-          idempotentReplayOf: existingRun.id
-        };
+      const organizationUnitResult = await client.query(rosterSyncJobRunOrganizationUnitsSql, [
+        tenantUuid
+      ]);
+      const staffResult = await client.query(rosterSyncJobRunStaffSql, [tenantUuid]);
+      const classroomResult = await client.query(rosterSyncJobRunClassroomsSql, [tenantUuid]);
+      const studentResult = await client.query(rosterSyncJobRunStudentsSql, [tenantUuid]);
+      const activeAssignmentResult = await client.query(rosterSyncJobRunActiveAssignmentsSql, [
+        tenantUuid
+      ]);
+      const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
 
-        await appendWorkerAuditLogEntry({
-          action: "roster.import.idempotent_replay",
+      if (!planUsageResult.rows[0]) {
+        throw new WorkerAuthorizationError(503, "plan_usage_authority_missing");
+      }
+
+      const job = await workerRosterDirectImportJob({
+        now: input.now,
+        requestBody: input.requestBody,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      const prepared = await prepareWorkerRosterSyncJobRun({
+        activeAssignmentRows: activeAssignmentResult.rows,
+        authority,
+        classroomRows: classroomResult.rows,
+        job,
+        now: input.now,
+        organizationUnitRows: organizationUnitResult.rows,
+        planUsage: await planUsageFromRow(
+          usageOperationalRecordRowFromQueryRow(
+            planUsageResult.rows[0],
+            "plan_usage_snapshot"
+          ),
+          input.tenantExternalKey
+        ),
+        staffRows: staffResult.rows,
+        studentRows: studentResult.rows,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      const importRun: WorkerRosterImportRun = {
+        ...prepared.importRun,
+        ...(input.requestBody.idempotencyKey
+          ? { idempotencyKey: input.requestBody.idempotencyKey }
+          : {}),
+        payloadHash
+      };
+      const notification = workerRosterNotificationForImportRun({
+        entityId: importRun.id,
+        entityType: "roster_import",
+        importRun,
+        now: occurredAt
+      });
+
+      if (importRun.status === "applied") {
+        await writeWorkerRosterImportedEntities({
           authority,
           client,
-          createdAt: input.now,
-          entityId: existingRun.id,
-          entityType: "roster_import",
-          metadata: {
-            idempotencyKey: input.requestBody.idempotencyKey,
-            payloadHash,
-            replayedImportRunId: existingRun.id,
-            status: existingRun.status
-          },
-          request: input.request,
-          requestId: input.requestId,
-          tenantExternalKey: input.tenantExternalKey,
+          classroomsToCreate: prepared.classroomsToCreate,
+          importRun,
+          metadataSource: "worker.roster_import",
+          now: occurredAt,
+          studentsToCreate: prepared.studentsToCreate,
+          teachersToCreate: prepared.teachersToCreate,
           tenantUuid
         });
-
-        await client.query("COMMIT");
-        inTransaction = false;
-
-        return replayRun;
       }
-    }
 
-    const organizationUnitResult = await client.query(rosterSyncJobRunOrganizationUnitsSql, [
-      tenantUuid
-    ]);
-    const staffResult = await client.query(rosterSyncJobRunStaffSql, [tenantUuid]);
-    const classroomResult = await client.query(rosterSyncJobRunClassroomsSql, [tenantUuid]);
-    const studentResult = await client.query(rosterSyncJobRunStudentsSql, [tenantUuid]);
-    const activeAssignmentResult = await client.query(rosterSyncJobRunActiveAssignmentsSql, [
-      tenantUuid
-    ]);
-    const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerRosterImportRunRecordWrite({
+          importRun,
+          occurredAt
+        }),
+        tenantUuid
+      });
 
-    if (!planUsageResult.rows[0]) {
-      throw new WorkerAuthorizationError(503, "plan_usage_authority_missing");
-    }
+      for (const issue of prepared.issueQueueItems) {
+        await upsertWorkerOperationalRecord({
+          client,
+          record: workerRosterImportIssueRecordWrite({
+            issue,
+            occurredAt
+          }),
+          tenantUuid
+        });
+      }
 
-    const job = await workerRosterDirectImportJob({
-      now: input.now,
-      requestBody: input.requestBody,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    const prepared = await prepareWorkerRosterSyncJobRun({
-      activeAssignmentRows: activeAssignmentResult.rows,
-      authority,
-      classroomRows: classroomResult.rows,
-      job,
-      now: input.now,
-      organizationUnitRows: organizationUnitResult.rows,
-      planUsage: await planUsageFromRow(
-        usageOperationalRecordRowFromQueryRow(
-          planUsageResult.rows[0],
-          "plan_usage_snapshot"
-        ),
-        input.tenantExternalKey
-      ),
-      staffRows: staffResult.rows,
-      studentRows: studentResult.rows,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    const importRun: WorkerRosterImportRun = {
-      ...prepared.importRun,
-      ...(input.requestBody.idempotencyKey
-        ? { idempotencyKey: input.requestBody.idempotencyKey }
-        : {}),
-      payloadHash
-    };
-    const notification = workerRosterNotificationForImportRun({
-      entityId: importRun.id,
-      entityType: "roster_import",
-      importRun,
-      now: occurredAt
-    });
+      if (notification) {
+        await upsertWorkerOperationalRecord({
+          client,
+          record: workerAdminNotificationRecordWrite({
+            notification,
+            occurredAt
+          }),
+          tenantUuid
+        });
+      }
 
-    if (importRun.status === "applied") {
-      await writeWorkerRosterImportedEntities({
+      await appendWorkerAuditLogEntry({
+        action: importRun.status === "applied"
+          ? "roster.import.applied"
+          : importRun.status === "blocked"
+            ? "roster.import.blocked"
+            : "roster.import.validated",
         authority,
         client,
-        classroomsToCreate: prepared.classroomsToCreate,
-        importRun,
-        metadataSource: "worker.roster_import",
-        now: occurredAt,
-        studentsToCreate: prepared.studentsToCreate,
-        teachersToCreate: prepared.teachersToCreate,
+        createdAt: input.now,
+        entityId: importRun.id,
+        entityType: "roster_import",
+        metadata: workerRosterImportAuditMetadata(importRun),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
+
+      return importRun;
     }
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerRosterImportRunRecordWrite({
-        importRun,
-        occurredAt
-      }),
-      tenantUuid
-    });
-
-    for (const issue of prepared.issueQueueItems) {
-      await upsertWorkerOperationalRecord({
-        client,
-        record: workerRosterImportIssueRecordWrite({
-          issue,
-          occurredAt
-        }),
-        tenantUuid
-      });
-    }
-
-    if (notification) {
-      await upsertWorkerOperationalRecord({
-        client,
-        record: workerAdminNotificationRecordWrite({
-          notification,
-          occurredAt
-        }),
-        tenantUuid
-      });
-    }
-
-    await appendWorkerAuditLogEntry({
-      action: importRun.status === "applied"
-        ? "roster.import.applied"
-        : importRun.status === "blocked"
-          ? "roster.import.blocked"
-          : "roster.import.validated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: importRun.id,
-      entityType: "roster_import",
-      metadata: workerRosterImportAuditMetadata(importRun),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return importRun;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "roster_import_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
-    }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "roster_import_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 async function updateAdminNotificationStatusInPostgres(input: {
