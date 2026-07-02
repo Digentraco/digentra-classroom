@@ -39343,6 +39343,110 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("rolls back Worker SSO session creation when session audit persistence fails", async () => {
+    const fakeClient = fakePostgresClient({
+      failSsoSessionAuditInsert: true,
+      latestAuditHashRows: [{ hash: "previous_sso_session_hash" }],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      ssoClaimsEvaluationMappingRows: [snapshotSsoClaimMappingOperationalRow()],
+      usageReportPlanUsageRows: [snapshotPlanUsageOperationalRow()]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T20:11:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/sso-session", {
+        body: JSON.stringify({
+          claims: { groups: ["teachers"] },
+          deviceName: "Managed MacBook Pro",
+          email: "teacher@northview.edu"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_sso_session_audit_failure",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      ssoSessionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+    const auditCalls = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "sso_session_unavailable",
+      requestId: "req_sso_session_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("enterprise_sso_session_user_upsert"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("enterprise_sso_session_insert"))).toBe(true);
+    expect(auditCalls).toHaveLength(1);
+    expect(auditCalls[0]?.values?.[5]).toBe("session.created");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker SSO session creation when claims audit persistence fails", async () => {
+    const fakeClient = fakePostgresClient({
+      failSsoClaimsEvaluationAuditInsert: true,
+      latestAuditHashRows: [{ hash: "previous_sso_session_hash" }],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      ssoClaimsEvaluationMappingRows: [snapshotSsoClaimMappingOperationalRow()],
+      usageReportPlanUsageRows: [snapshotPlanUsageOperationalRow()]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T20:12:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/sso-session", {
+        body: JSON.stringify({
+          claims: { groups: ["teachers"] },
+          deviceName: "Managed MacBook Pro",
+          email: "teacher@northview.edu"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_sso_claims_audit_failure",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      ssoSessionPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+    const auditCalls = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "sso_session_unavailable",
+      requestId: "req_sso_claims_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("enterprise_sso_session_user_upsert"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("enterprise_sso_session_insert"))).toBe(true);
+    expect(auditCalls.map((call) => call.values?.[5])).toEqual([
+      "session.created",
+      "sso.claims.evaluated"
+    ]);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("keeps Worker invitation acceptance disabled by default in production config", async () => {
     const createPostgresClient = vi.fn();
     const worker = createApiWorkerApp({

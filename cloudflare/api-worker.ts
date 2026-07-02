@@ -44023,14 +44023,13 @@ async function createEnterpriseSsoSessionInPostgres(input: {
   ssoEvaluation: WorkerSsoClaimsEvaluation;
 }> {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+  return withWorkerPostgresTransaction({
+    clientEndError: "sso_session_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "sso_session_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
 
     await client.query(enterpriseInvitationCreateEmailLockSql, [
       input.tenantExternalKey,
@@ -44082,9 +44081,9 @@ async function createEnterpriseSsoSessionInPostgres(input: {
         tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
-      await client.query("COMMIT");
-      inTransaction = false;
-      throw new WorkerAuthorizationError(409, "sso_provider_not_connected");
+      throw new WorkerPostgresCommittedTransactionError(
+        new WorkerAuthorizationError(409, "sso_provider_not_connected")
+      );
     }
 
     assertWorkerInvitationEmailDomain({
@@ -44130,9 +44129,9 @@ async function createEnterpriseSsoSessionInPostgres(input: {
         tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
-      await client.query("COMMIT");
-      inTransaction = false;
-      throw new WorkerAuthorizationError(403, "sso_claim_mapping_denied");
+      throw new WorkerPostgresCommittedTransactionError(
+        new WorkerAuthorizationError(403, "sso_claim_mapping_denied")
+      );
     }
 
     const existingStaffResult = await client.query(enterpriseInvitationExistingStaffForUpdateSql, [
@@ -44162,9 +44161,9 @@ async function createEnterpriseSsoSessionInPostgres(input: {
         tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
-      await client.query("COMMIT");
-      inTransaction = false;
-      throw new WorkerAuthorizationError(409, "sso_staff_deprovisioned");
+      throw new WorkerPostgresCommittedTransactionError(
+        new WorkerAuthorizationError(409, "sso_staff_deprovisioned")
+      );
     }
 
     const requestedOrganizationUnitId = evaluation.organizationUnitId ??
@@ -44357,39 +44356,13 @@ async function createEnterpriseSsoSessionInPostgres(input: {
       tenantUuid
     });
 
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      session,
-      sessionToken: issuedSession.sessionToken,
-      ssoEvaluation: evaluation
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "sso_session_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
+      return {
+        session,
+        sessionToken: issuedSession.sessionToken,
+        ssoEvaluation: evaluation
+      };
     }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "sso_session_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 async function createEnterpriseInvitationInPostgres(input: {
