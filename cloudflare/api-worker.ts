@@ -47,6 +47,11 @@ import {
   timingSafeTokenMatch
 } from "./api-worker/cryptoPrimitives";
 import {
+  decryptWorkerSecret,
+  encryptWorkerSecret,
+  requiredWorkerSecretEnv
+} from "./api-worker/secretPrimitives";
+import {
   aiOutboxDispatchDeadLetterQueueName,
   enqueueAiOutboxDispatchQueueMessages,
   aiOutboxDispatchQueueMessageFromBody,
@@ -17590,6 +17595,8 @@ async function readWorkerIdpDirectoryWebhookSecret(input: {
   }
 
   const secret = await decryptWorkerSecret({
+    createInvalidSecretError: () =>
+      new WorkerAuthorizationError(409, "idp_directory_webhook_secret_invalid"),
     encryptedSecret,
     encryptionKey: input.encryptionKey
   });
@@ -18906,7 +18913,8 @@ async function upsertIdpDirectorySyncJobInPostgres(input: {
   const webhookSecretEncryptionKey = input.requestBody.webhookSecret
     ? requiredWorkerSecretEnv(
         input.webhookSecretEncryptionKey,
-        "ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY"
+        "ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY",
+        (code) => new WorkerAuthorizationError(503, code)
       )
     : undefined;
   return withWorkerPostgresTransaction({
@@ -19187,7 +19195,8 @@ async function runIdpDirectoryWebhookInPostgres(input: {
 }> {
   const encryptionKey = requiredWorkerSecretEnv(
     input.webhookSecretEncryptionKey,
-    "ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY"
+    "ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY",
+    (code) => new WorkerAuthorizationError(503, code)
   );
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
@@ -22047,70 +22056,6 @@ function requestMetricsToken(request: Request): string | undefined {
 
   return nonEmptyString(bearerMatch?.[1]) ??
     nonEmptyString(request.headers.get("X-Digentra-Metrics-Token"));
-}
-
-function requiredWorkerSecretEnv(value: string | undefined, name: string): string {
-  const secret = value?.trim();
-
-  if (!secret || secret.length < 32) {
-    throw new WorkerAuthorizationError(503, `${name.toLowerCase()}_required`);
-  }
-
-  return secret;
-}
-
-async function workerAesGcmKey(secret: string): Promise<CryptoKey> {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(secret));
-
-  return crypto.subtle.importKey("raw", digest, "AES-GCM", false, ["decrypt", "encrypt"]);
-}
-
-async function encryptWorkerSecret(input: {
-  encryptionKey: string;
-  secret: string;
-}): Promise<string> {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await workerAesGcmKey(input.encryptionKey);
-  const ciphertext = new Uint8Array(
-    await crypto.subtle.encrypt(
-      {
-        iv,
-        name: "AES-GCM"
-      },
-      key,
-      new TextEncoder().encode(input.secret)
-    )
-  );
-
-  return `v1:${bytesToBase64Url(iv)}:${bytesToBase64Url(ciphertext)}`;
-}
-
-async function decryptWorkerSecret(input: {
-  encryptedSecret: string;
-  encryptionKey: string;
-}): Promise<string> {
-  const [version, iv, ciphertext] = input.encryptedSecret.split(":");
-
-  if (version !== "v1" || !iv || !ciphertext) {
-    throw new WorkerAuthorizationError(409, "idp_directory_webhook_secret_invalid");
-  }
-
-  try {
-    const ivBytes = base64UrlToBytes(iv) as Uint8Array<ArrayBuffer>;
-    const ciphertextBytes = base64UrlToBytes(ciphertext) as Uint8Array<ArrayBuffer>;
-    const plaintext = await crypto.subtle.decrypt(
-      {
-        iv: ivBytes,
-        name: "AES-GCM"
-      },
-      await workerAesGcmKey(input.encryptionKey),
-      ciphertextBytes
-    );
-
-    return new TextDecoder().decode(plaintext);
-  } catch {
-    throw new WorkerAuthorizationError(409, "idp_directory_webhook_secret_invalid");
-  }
 }
 
 async function unauthorizedMetricsResponse(

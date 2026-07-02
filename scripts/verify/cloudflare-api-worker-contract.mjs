@@ -79,6 +79,18 @@ const apiWorkerCryptoPrimitivesTestPath = path.join(
   "api-worker",
   "cryptoPrimitives.test.ts"
 );
+const apiWorkerSecretPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "secretPrimitives.ts"
+);
+const apiWorkerSecretPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "secretPrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -99,7 +111,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "requestPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "configPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "responsePrimitives.test.ts"),
-  path.join("cloudflare", "api-worker", "cryptoPrimitives.test.ts")
+  path.join("cloudflare", "api-worker", "cryptoPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "secretPrimitives.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -2580,6 +2593,74 @@ function checkApiWorkerCryptoPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerSecretPrimitivesBoundary(
+  apiWorkerSource,
+  secretPrimitivesSource,
+  secretPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/secretPrimitives",
+    "requiredWorkerSecretEnv(",
+    "encryptWorkerSecret({",
+    "decryptWorkerSecret({",
+    "new WorkerAuthorizationError(503, code)",
+    "new WorkerAuthorizationError(409, \"idp_directory_webhook_secret_invalid\")"
+  ];
+  const forbiddenWorkerFragments = [
+    "function requiredWorkerSecretEnv(",
+    "async function workerAesGcmKey(",
+    "async function encryptWorkerSecret(",
+    "async function decryptWorkerSecret("
+  ];
+  const requiredSecretPrimitivesFragments = [
+    "export function requiredWorkerSecretEnv",
+    "export async function encryptWorkerSecret",
+    "export async function decryptWorkerSecret",
+    "crypto.subtle.importKey(\"raw\", digest, \"AES-GCM\"",
+    "crypto.subtle.encrypt",
+    "crypto.subtle.decrypt",
+    "createInvalidSecretError",
+    "`v1:${bytesToBase64Url(iv)}:${bytesToBase64Url(ciphertext)}`"
+  ];
+  const requiredSecretPrimitivesTestFragments = [
+    "Worker secret primitives",
+    "requires bounded secret env values with caller-owned error semantics",
+    "encrypts and decrypts Worker secrets with AES-GCM envelopes",
+    "rejects malformed or tampered Worker secret envelopes through caller errors"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingSecretPrimitivesFragments = requiredSecretPrimitivesFragments.filter(
+    (fragment) => !secretPrimitivesSource.includes(fragment)
+  );
+  const missingSecretPrimitivesTestFragments = requiredSecretPrimitivesTestFragments.filter(
+    (fragment) => !secretPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingSecretPrimitivesFragments.length ||
+    missingSecretPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-secret-primitives-boundary", {
+      missingSecretPrimitivesFragments,
+      missingSecretPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-secret-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerSecretPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerSecretPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
   const requiredWorkerFragments = [
     "./api-worker/snapshotReadModel",
@@ -3700,6 +3781,8 @@ async function main() {
     apiWorkerResponsePrimitivesTestSource,
     apiWorkerCryptoPrimitivesSource,
     apiWorkerCryptoPrimitivesTestSource,
+    apiWorkerSecretPrimitivesSource,
+    apiWorkerSecretPrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
@@ -3720,6 +3803,8 @@ async function main() {
       fs.readFile(apiWorkerResponsePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerCryptoPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerCryptoPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerSecretPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerSecretPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
@@ -3754,6 +3839,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerCryptoPrimitivesSource,
       apiWorkerCryptoPrimitivesTestSource
+    ),
+    checkApiWorkerSecretPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerSecretPrimitivesSource,
+      apiWorkerSecretPrimitivesTestSource
     ),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
