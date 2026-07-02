@@ -103,6 +103,18 @@ const apiWorkerSessionPrimitivesTestPath = path.join(
   "api-worker",
   "sessionPrimitives.test.ts"
 );
+const apiWorkerSsoJwtPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "ssoJwtPrimitives.ts"
+);
+const apiWorkerSsoJwtPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "ssoJwtPrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -125,7 +137,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "responsePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "cryptoPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "secretPrimitives.test.ts"),
-  path.join("cloudflare", "api-worker", "sessionPrimitives.test.ts")
+  path.join("cloudflare", "api-worker", "sessionPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "ssoJwtPrimitives.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -2544,8 +2557,6 @@ function checkApiWorkerCryptoPrimitivesBoundary(
     "./api-worker/cryptoPrimitives",
     "sha256Hex(",
     "timingSafeTokenMatch(",
-    "base64UrlJsonPayload(",
-    "base64UrlToBytes(",
     "canonicalOperationalRecordPayload("
   ];
   const forbiddenWorkerFragments = [
@@ -2762,6 +2773,94 @@ function checkApiWorkerSessionPrimitivesBoundary(
   return passed("cloudflare-api-worker-session-primitives-boundary", {
     module: path.relative(rootDir, apiWorkerSessionPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerSessionPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerSsoJwtPrimitivesBoundary(
+  apiWorkerSource,
+  ssoJwtPrimitivesSource,
+  ssoJwtPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/ssoJwtPrimitives",
+    "workerSsoJwtBearerToken(input.request, createSsoJwtError)",
+    "workerSsoJwtProof(input.request.headers.get(\"X-Digentra-SSO-JWT\") ?? undefined, createSsoJwtError)",
+    "verifyWorkerSsoJwt({",
+    "workerSsoEmailFromPayload({",
+    "workerSsoNameFromPayload({",
+    "workerSsoJwtClaimsFromPayload(payload)",
+    "new WorkerAuthorizationError(status, code)"
+  ];
+  const forbiddenWorkerFragments = [
+    "const workerSsoJwtMaxLength",
+    "const workerSsoJwtAllowedDefaultAlgorithms",
+    "const workerSsoJwtProofPattern",
+    "function workerSsoJwtProof(",
+    "function workerSsoJwtBearerToken(",
+    "function workerSsoJwtHeaderPayload(",
+    "function workerSsoJwtAlgorithms(",
+    "function workerSsoJwtCryptoAlgorithm(",
+    "function workerSsoJwks(",
+    "async function verifyWorkerSsoJwtSignature(",
+    "function assertWorkerSsoJwtStandardClaims(",
+    "async function verifyWorkerSsoJwt(",
+    "function workerSsoEmailFromPayload(",
+    "function workerSsoNameFromPayload("
+  ];
+  const requiredSsoJwtPrimitivesFragments = [
+    "export type WorkerSsoJwtEnv",
+    "export const workerSsoJwtAllowedDefaultAlgorithms",
+    "export function workerSsoJwtProof",
+    "export function workerSsoJwtBearerToken",
+    "export function workerSsoJwtClaimsFromPayload",
+    "export async function verifyWorkerSsoJwt",
+    "export function workerSsoEmailFromPayload",
+    "export function workerSsoNameFromPayload",
+    "crypto.subtle.importKey",
+    "crypto.subtle.verify",
+    "base64UrlJsonPayload",
+    "createError(401, \"sso_jwt_signature_invalid\")",
+    "createError(503, \"sso_jwks_required\")"
+  ];
+  const requiredSsoJwtPrimitivesTestFragments = [
+    "Worker SSO JWT primitives",
+    "extracts bounded SSO JWT proofs from Bearer authorization",
+    "verifies RS256 JWT signatures and extracts normalized claims",
+    "rejects tampered signatures and cross-tenant claims",
+    "fails closed on missing JWKS, issuer/audience config, and invalid email/name claims",
+    "crypto.subtle.generateKey",
+    "crypto.subtle.sign"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingSsoJwtPrimitivesFragments = requiredSsoJwtPrimitivesFragments.filter(
+    (fragment) => !ssoJwtPrimitivesSource.includes(fragment)
+  );
+  const missingSsoJwtPrimitivesTestFragments = requiredSsoJwtPrimitivesTestFragments.filter(
+    (fragment) => !ssoJwtPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingSsoJwtPrimitivesFragments.length ||
+    missingSsoJwtPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-sso-jwt-primitives-boundary", {
+      missingSsoJwtPrimitivesFragments,
+      missingSsoJwtPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-sso-jwt-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerSsoJwtPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerSsoJwtPrimitivesTestPath)
   });
 }
 
@@ -3889,6 +3988,8 @@ async function main() {
     apiWorkerSecretPrimitivesTestSource,
     apiWorkerSessionPrimitivesSource,
     apiWorkerSessionPrimitivesTestSource,
+    apiWorkerSsoJwtPrimitivesSource,
+    apiWorkerSsoJwtPrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
@@ -3913,6 +4014,8 @@ async function main() {
       fs.readFile(apiWorkerSecretPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSessionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerSessionPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerSsoJwtPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerSsoJwtPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
@@ -3957,6 +4060,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerSessionPrimitivesSource,
       apiWorkerSessionPrimitivesTestSource
+    ),
+    checkApiWorkerSsoJwtPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerSsoJwtPrimitivesSource,
+      apiWorkerSsoJwtPrimitivesTestSource
     ),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
