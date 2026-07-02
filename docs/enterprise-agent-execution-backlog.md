@@ -7,6 +7,35 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker generate-resource connected transaction helper cleanup
+  - Added `withWorkerConnectedPostgresTransaction` for already-connected Worker
+    PostgreSQL clients and moved generate-resource initialization, model-failure
+    marking, and successful completion writes off their copied
+    `BEGIN -> COMMIT/ROLLBACK` lifecycle blocks without changing the single
+    client connection boundary.
+  - Preserved the resource-generation route's tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `resource.generate` authorization and route quota enforcement, idempotency
+    claim/replay and request-hash binding, AI policy decision persistence and
+    sealed `policy.decision.recorded` audit append, governance/budget
+    reservation, provider credential last-used update, model execution outside
+    any database transaction, failure job marking with budget release and
+    idempotency completion, successful job completion with budget commit,
+    generated resource persistence, sealed `resource.generated` audit append,
+    protected SQL ordering, rollback-on-persistence failure behavior, and
+    client close behavior while centralizing transaction plumbing.
+  - Verification: focused Worker generate-resource tests passed 8/8, full
+    `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit --audit-level=moderate`,
+    and `git diff --check` passed. The measured
+    `withWorkerPostgresTransaction` usage remains 135 wrappers, the measured
+    connected-client helper usage is 3, and the current measured non-helper
+    Worker PostgreSQL transaction lifecycle count is 1, which is the shared
+    helper's own transaction-state marker. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe refactor. Code commit: `b5aa5fc`.
+
 - 2026-07-02 Worker tenant settings transaction helper expansion
   - Extended measured `withWorkerPostgresTransaction` usage to 135 Worker
     PostgreSQL wrappers by moving SSO configuration, school branding, and

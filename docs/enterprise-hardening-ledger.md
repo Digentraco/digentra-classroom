@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `b5aa5fc` centralized the Cloudflare API Worker
+  generate-resource connected-client PostgreSQL transaction phases through
+  `withWorkerConnectedPostgresTransaction` while preserving the existing
+  already-connected client boundary and plain `BEGIN` semantics. The route keeps
+  tenant-header validation, session proof extraction, tenant RLS `set_config`,
+  `resource.generate` authorization and route quota enforcement, idempotency
+  claim/replay and request-hash binding, AI policy decision persistence and
+  sealed `policy.decision.recorded` audit append, governance/budget
+  reservation, provider credential last-used update, model execution outside any
+  database transaction, failure job marking with budget release and idempotency
+  completion, successful job completion with budget commit, generated resource
+  persistence, sealed `resource.generated` audit append, protected SQL ordering,
+  rollback-on-persistence failure behavior, and client close behavior; only
+  copied `BEGIN -> COMMIT/ROLLBACK` plumbing moved into the connected-client
+  helper. The measured `withWorkerPostgresTransaction` usage remains 135, the
+  measured connected-client helper usage is 3, and the current measured
+  non-helper Worker PostgreSQL transaction lifecycle count is 1, which is the
+  shared helper's own transaction-state marker. Verification passed: focused
+  Worker generate-resource tests 8/8, full `cloudflare/api-worker.test.ts`
+  962/962, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run
+  lint`, `npm run verify:enterprise-route-auth`, `npm audit
+  --audit-level=moderate`, and `git diff --check`. No Cloudflare remote
+  resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+  touched, so this is local/static regression evidence rather than live
+  provider evidence.
+
 - 2026-07-02: Commit `1937ed1` centralized the Cloudflare API Worker SSO
   configuration, school branding, and workspace mode PostgreSQL transaction
   lifecycles through `withWorkerPostgresTransaction` while preserving the
