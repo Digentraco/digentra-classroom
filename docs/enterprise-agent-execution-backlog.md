@@ -7,6 +7,30 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker launch work-order SLA review transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 55
+    verifier-enforced Worker PostgreSQL wrappers by moving launch work-order
+    SLA review writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+    lifecycle blocks.
+  - Preserved route-local session proof extraction, PostgreSQL `app.tenant_id`
+    RLS context, `implementation.manage` authorization, organization-unit and
+    launch-operations policy reads, work-order row locks, SLA review
+    computation, operational-record persistence, admin notification
+    persistence, sealed audit append, queue hydration, secret-field assertions,
+    and protected SQL ordering while centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 55 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including launch work-order SLA review.
+  - Verification: focused launch work-order SLA review Worker tests passed
+    7/7, full `cloudflare/api-worker.test.ts` passed 936/936, and
+    `npm run verify:cloudflare-api-worker`, `npm run typecheck`,
+    `npm run lint`, `npm run verify:enterprise-route-auth`, and
+    `git diff --check` passed. The current measured non-helper Worker
+    PostgreSQL transaction lifecycle count is 81. No Cloudflare remote
+    resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+    touched by this local-safe refactor. Code commit: `84c8ca2`.
+
 - 2026-07-02 Worker launch work-order update transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 54
     verifier-enforced Worker PostgreSQL wrappers by moving launch work-order
