@@ -7,6 +7,29 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker district launch unit action transaction helper expansion
+  - Extended measured `withWorkerPostgresTransaction` usage to 122 Worker
+    PostgreSQL wrappers by moving district launch unit actions off their copied
+    `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle block while
+    preserving the existing plain transaction boundary.
+  - Preserved route-local boundary validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `implementation.manage` authorization, organization-unit row locking,
+    archived/scope denial rollback behavior, optional organization-unit status
+    update, launch work-order persistence, optional admin notification
+    persistence, sealed `district_launch.unit_action` and
+    `launch.work_order.created` audit appends, protected SQL ordering,
+    rollback-on-operational-persistence failure behavior, and client close
+    behavior while centralizing transaction plumbing.
+  - Verification: focused Worker district launch unit action tests passed 4/4,
+    full `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit`, and `git diff
+    --check` passed. The current measured non-helper Worker PostgreSQL
+    transaction lifecycle count is 16. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe refactor. Code commit: `a4ab6da`.
+
 - 2026-07-02 Worker tenant launch sign-off transaction helper expansion
   - Extended measured `withWorkerPostgresTransaction` usage to 121 Worker
     PostgreSQL wrappers by moving tenant launch sign-off off its copied
