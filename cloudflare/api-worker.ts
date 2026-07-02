@@ -41730,114 +41730,88 @@ async function createReportExportInPostgres(input: {
 }): Promise<WorkerReportExport> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "reports.export",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const period = workerReportExportPeriod({
-      now: input.now,
-      requestBody: input.requestBody
-    });
-    const metrics = await readWorkerReportExportMetrics({
-      client,
-      periodEnd: period.periodEnd,
-      periodStart: period.periodStart,
-      reportType: input.requestBody.reportType,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    const occurredAt = input.now.toISOString();
-    const reportExport = buildWorkerReportExport({
-      authority,
-      id: generatedWorkerReportExportExternalKey(),
-      metrics,
-      now: occurredAt,
-      periodEnd: period.periodEnd,
-      periodStart: period.periodStart,
-      requestBody: input.requestBody,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerReportExportRecordWrite({
-        occurredAt,
-        reportExport
-      }),
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "report.export.completed",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: reportExport.id,
-      entityType: "report_export",
-      metadata: reportExportCompletedAuditMetadata(reportExport),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "report.export.requested",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: reportExport.id,
-      entityType: "report_export",
-      metadata: reportExportRequestedAuditMetadata(reportExport),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return reportExport;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "report_export_create_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "report_export_create_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "report_export_create_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "reports.export",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "report_export_create_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const period = workerReportExportPeriod({
+        now: input.now,
+        requestBody: input.requestBody
+      });
+      const metrics = await readWorkerReportExportMetrics({
+        client,
+        periodEnd: period.periodEnd,
+        periodStart: period.periodStart,
+        reportType: input.requestBody.reportType,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      const occurredAt = input.now.toISOString();
+      const reportExport = buildWorkerReportExport({
+        authority,
+        id: generatedWorkerReportExportExternalKey(),
+        metrics,
+        now: occurredAt,
+        periodEnd: period.periodEnd,
+        periodStart: period.periodStart,
+        requestBody: input.requestBody,
+        tenantExternalKey: input.tenantExternalKey
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerReportExportRecordWrite({
+          occurredAt,
+          reportExport
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "report.export.completed",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: reportExport.id,
+        entityType: "report_export",
+        metadata: reportExportCompletedAuditMetadata(reportExport),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "report.export.requested",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: reportExport.id,
+        entityType: "report_export",
+        metadata: reportExportRequestedAuditMetadata(reportExport),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return reportExport;
+    }
+  });
 }
 
 async function createDataSubjectRequestInPostgres(input: {
