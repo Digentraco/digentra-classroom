@@ -32,6 +32,24 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `852fe45` extended local-safe Worker auth-negative
+  evidence to launch work-order updates. `PATCH
+  /api/enterprise/launch-work-orders/:id` now has behavior tests proving revoked
+  PostgreSQL sessions and spoofed tenant/user/role headers return `401
+  enterprise_session_invalid` before role-permission lookup, launch-work-order
+  reads/writes, operational-record writes, or audit-log writes. The spoofed
+  tenant test verifies the Worker sets the attacker-requested tenant RLS context
+  for the lookup and still rejects the mismatched PostgreSQL session authority,
+  so request headers cannot override session/tenant truth. Both negative paths
+  roll back, never commit, and close the PostgreSQL client. Verification passed:
+  focused Worker launch work-order update tests 7/7, full
+  `cloudflare/api-worker.test.ts` 964/964, `npm run
+  verify:cloudflare-api-worker`, `npm run verify:enterprise-route-auth`, `npm
+  run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`, and `git
+  diff --check`. No Cloudflare remote resource, Clerk resource, KMS resource, or
+  managed PostgreSQL smoke was touched, so this is local/static regression
+  evidence rather than live provider evidence.
+
 - 2026-07-02: Commit `b5aa5fc` centralized the Cloudflare API Worker
   generate-resource connected-client PostgreSQL transaction phases through
   `withWorkerConnectedPostgresTransaction` while preserving the existing
