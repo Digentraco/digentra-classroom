@@ -115,6 +115,18 @@ const apiWorkerSsoJwtPrimitivesTestPath = path.join(
   "api-worker",
   "ssoJwtPrimitives.test.ts"
 );
+const apiWorkerWebhookPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "webhookPrimitives.ts"
+);
+const apiWorkerWebhookPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "webhookPrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -138,7 +150,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "cryptoPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "secretPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "sessionPrimitives.test.ts"),
-  path.join("cloudflare", "api-worker", "ssoJwtPrimitives.test.ts")
+  path.join("cloudflare", "api-worker", "ssoJwtPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "webhookPrimitives.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -2864,6 +2877,89 @@ function checkApiWorkerSsoJwtPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerWebhookPrimitivesBoundary(
+  apiWorkerSource,
+  webhookPrimitivesSource,
+  webhookPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/webhookPrimitives",
+    "requiredWorkerSignedWebhookHeader(",
+    "verifyWorkerIdpDirectoryWebhookSignature({",
+    "workerIdpDirectoryWebhookReplayKey({",
+    "verifyWorkerAiWebhookSignature({",
+    "hmacSha256(",
+    "hexBytes(",
+    "new WorkerAuthorizationError(status, code)"
+  ];
+  const forbiddenWorkerFragments = [
+    "function normalizedWorkerWebhookSignature(",
+    "async function workerIdpDirectoryWebhookReplayKey(",
+    "async function verifyWorkerIdpDirectoryWebhookSignature(",
+    "function requiredWorkerSignedWebhookHeader(",
+    "function canonicalAiWebhookJson(",
+    "async function verifyWorkerAiWebhookSignature(",
+    "function arrayBufferFromBytes(",
+    "async function hmacSha256(",
+    "function hexBytes("
+  ];
+  const requiredWebhookPrimitivesFragments = [
+    "export async function hmacSha256",
+    "export function hexBytes",
+    "export function normalizedWorkerWebhookSignature",
+    "export function requiredWorkerSignedWebhookHeader",
+    "export function canonicalWebhookJson",
+    "export async function workerIdpDirectoryWebhookReplayKey",
+    "export async function verifyWorkerIdpDirectoryWebhookSignature",
+    "export async function verifyWorkerAiWebhookSignature",
+    "crypto.subtle.importKey",
+    "crypto.subtle.sign",
+    "timingSafeTokenMatch",
+    "createError(409, \"ai_provider_webhook_secret_not_configured\")"
+  ];
+  const requiredWebhookPrimitivesTestFragments = [
+    "Worker webhook primitives",
+    "creates HMAC-SHA256 signatures with deterministic hex encoding",
+    "canonicalizes webhook JSON with stable key ordering and undefined filtering",
+    "requires signed webhook headers with caller-owned error semantics",
+    "verifies IdP directory webhook signatures and replay keys",
+    "verifies AI provider webhook signatures with canonical payloads",
+    "idp_directory_webhook_timestamp_outside_replay_window",
+    "ai_provider_webhook_secret_not_configured"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWebhookPrimitivesFragments = requiredWebhookPrimitivesFragments.filter(
+    (fragment) => !webhookPrimitivesSource.includes(fragment)
+  );
+  const missingWebhookPrimitivesTestFragments = requiredWebhookPrimitivesTestFragments.filter(
+    (fragment) => !webhookPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWebhookPrimitivesFragments.length ||
+    missingWebhookPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-webhook-primitives-boundary", {
+      missingWebhookPrimitivesFragments,
+      missingWebhookPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-webhook-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerWebhookPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerWebhookPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
   const requiredWorkerFragments = [
     "./api-worker/snapshotReadModel",
@@ -3917,7 +4013,9 @@ async function runCloudflareApiWorkerBehaviorTests() {
     stdout: truncateOutput(childResult.stdout),
     summary,
     testCommandPaths: apiWorkerBehaviorTestCommandPaths,
-    testPaths: [apiWorkerTestPath, apiWorkerQueueTestPath],
+    testPaths: apiWorkerBehaviorTestCommandPaths.map((relativePath) =>
+      path.join(rootDir, relativePath)
+    ),
     valid
   };
 
@@ -3990,6 +4088,8 @@ async function main() {
     apiWorkerSessionPrimitivesTestSource,
     apiWorkerSsoJwtPrimitivesSource,
     apiWorkerSsoJwtPrimitivesTestSource,
+    apiWorkerWebhookPrimitivesSource,
+    apiWorkerWebhookPrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
@@ -4016,6 +4116,8 @@ async function main() {
       fs.readFile(apiWorkerSessionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSsoJwtPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerSsoJwtPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerWebhookPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerWebhookPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
@@ -4065,6 +4167,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerSsoJwtPrimitivesSource,
       apiWorkerSsoJwtPrimitivesTestSource
+    ),
+    checkApiWorkerWebhookPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerWebhookPrimitivesSource,
+      apiWorkerWebhookPrimitivesTestSource
     ),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(

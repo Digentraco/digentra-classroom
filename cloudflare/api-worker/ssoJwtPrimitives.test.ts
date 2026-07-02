@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { bytesToBase64Url } from "./cryptoPrimitives";
+import { base64UrlToBytes, bytesToBase64Url } from "./cryptoPrimitives";
 import {
   verifyWorkerSsoJwt,
   workerSsoEmailFromPayload,
@@ -14,6 +14,10 @@ const createError = (status: 401 | 503, code: string) => new Error(`${status}:${
 
 function encodeJwtPart(value: unknown): string {
   return bytesToBase64Url(new TextEncoder().encode(JSON.stringify(value)));
+}
+
+function decodeJwtPart(value: string): Record<string, unknown> {
+  return JSON.parse(new TextDecoder().decode(base64UrlToBytes(value))) as Record<string, unknown>;
 }
 
 async function signedRs256Jwt(input?: {
@@ -122,7 +126,11 @@ describe("Worker SSO JWT primitives", () => {
 
   it("rejects tampered signatures and cross-tenant claims", async () => {
     const { env, token } = await signedRs256Jwt();
-    const tamperedToken = token.replace(/.$/, (last) => (last === "A" ? "B" : "A"));
+    const [header, payload, signature] = token.split(".");
+    const tamperedToken = `${header}.${encodeJwtPart({
+      ...decodeJwtPart(payload),
+      sub: "teacher_tampered"
+    })}.${signature}`;
 
     await expect(
       verifyWorkerSsoJwt({

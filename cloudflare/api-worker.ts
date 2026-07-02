@@ -67,6 +67,14 @@ import {
   workerSsoNameFromPayload
 } from "./api-worker/ssoJwtPrimitives";
 import {
+  hexBytes,
+  hmacSha256,
+  requiredWorkerSignedWebhookHeader,
+  verifyWorkerAiWebhookSignature,
+  verifyWorkerIdpDirectoryWebhookSignature,
+  workerIdpDirectoryWebhookReplayKey
+} from "./api-worker/webhookPrimitives";
+import {
   aiOutboxDispatchDeadLetterQueueName,
   enqueueAiOutboxDispatchQueueMessages,
   aiOutboxDispatchQueueMessageFromBody,
@@ -16687,14 +16695,16 @@ async function runIdpDirectoryWebhookInputFromRequest(
     "x-digentra-idp-timestamp",
     workerSignedWebhookTimestampPattern,
     "idp_directory_webhook_timestamp_header_required",
-    "idp_directory_webhook_timestamp_invalid"
+    "idp_directory_webhook_timestamp_invalid",
+    (status, code) => new WorkerAuthorizationError(status, code)
   );
   const signature = requiredWorkerSignedWebhookHeader(
     request,
     "x-digentra-idp-signature",
     workerSignedWebhookSignaturePattern,
     "idp_directory_webhook_signature_header_required",
-    "idp_directory_webhook_signature_invalid"
+    "idp_directory_webhook_signature_invalid",
+    (status, code) => new WorkerAuthorizationError(status, code)
   );
   const rawBody = await request.text();
 
@@ -17107,51 +17117,6 @@ function workerIdpDirectoryWebhookPayload(input: {
     deprovisionMissingUsers: input.deprovisionMissingUsers,
     users: input.users
   });
-}
-
-function normalizedWorkerWebhookSignature(signature: string): string {
-  return signature.trim().replace(/^sha256=/i, "").toLowerCase();
-}
-
-async function workerIdpDirectoryWebhookReplayKey(input: {
-  jobId: string;
-  payload: string;
-  signature: string;
-  timestamp: string;
-}): Promise<string> {
-  return sha256Hex(
-    canonicalWorkerJson({
-      jobId: input.jobId,
-      payload: input.payload,
-      signature: normalizedWorkerWebhookSignature(input.signature),
-      timestamp: input.timestamp
-    })
-  );
-}
-
-async function verifyWorkerIdpDirectoryWebhookSignature(input: {
-  payload: string;
-  secret: string;
-  signature: string;
-  timestamp: string;
-}): Promise<void> {
-  const timestamp = Date.parse(input.timestamp);
-
-  if (!Number.isFinite(timestamp)) {
-    throw new WorkerAuthorizationError(400, "idp_directory_webhook_timestamp_invalid");
-  }
-
-  if (Math.abs(Date.now() - timestamp) > 10 * 60 * 1000) {
-    throw new WorkerAuthorizationError(401, "idp_directory_webhook_timestamp_outside_replay_window");
-  }
-
-  const expectedSignature = hexBytes(
-    await hmacSha256(input.secret, `${input.timestamp}.${input.payload}`)
-  );
-
-  if (!(await timingSafeTokenMatch(normalizedWorkerWebhookSignature(input.signature), expectedSignature))) {
-    throw new WorkerAuthorizationError(401, "idp_directory_webhook_signature_invalid");
-  }
 }
 
 async function upsertWorkerIdpDirectoryWebhookSecret(input: {
@@ -18854,6 +18819,7 @@ async function runIdpDirectoryWebhookInPostgres(input: {
       });
 
       await verifyWorkerIdpDirectoryWebhookSignature({
+        createError: (status, code) => new WorkerAuthorizationError(status, code),
         payload,
         secret,
         signature: input.requestBody.signature,
@@ -56235,79 +56201,6 @@ async function falWebhookPayloadFromRequest(request: Request): Promise<Record<st
   return parsed;
 }
 
-function requiredWorkerSignedWebhookHeader(
-  request: Request,
-  name: string,
-  pattern: RegExp,
-  missingCode: string,
-  invalidCode: string
-): string {
-  const value = request.headers.get(name)?.trim();
-
-  if (!value) {
-    throw new WorkerAuthorizationError(400, missingCode);
-  }
-
-  if (/[\u0000-\u001f\u007f]/.test(value) || value.length > 240 || !pattern.test(value)) {
-    throw new WorkerAuthorizationError(400, invalidCode);
-  }
-
-  return value;
-}
-
-function canonicalAiWebhookJson(value: unknown): string {
-  if (Array.isArray(value)) {
-    return `[${value.map(canonicalAiWebhookJson).join(",")}]`;
-  }
-
-  if (value && typeof value === "object") {
-    const record = value as Record<string, unknown>;
-
-    return `{${Object.keys(record)
-      .filter((key) => record[key] !== undefined)
-      .sort()
-      .map((key) => `${JSON.stringify(key)}:${canonicalAiWebhookJson(record[key])}`)
-      .join(",")}}`;
-  }
-
-  return JSON.stringify(value);
-}
-
-async function verifyWorkerAiWebhookSignature(input: {
-  payload: Record<string, unknown>;
-  secret?: string;
-  signature: string;
-  timestamp: string;
-}): Promise<void> {
-  const secret = input.secret?.trim();
-
-  if (!secret) {
-    throw new WorkerAuthorizationError(409, "ai_provider_webhook_secret_not_configured");
-  }
-
-  const timestamp = Date.parse(input.timestamp);
-
-  if (!Number.isFinite(timestamp)) {
-    throw new WorkerAuthorizationError(400, "ai_provider_webhook_timestamp_invalid");
-  }
-
-  if (Math.abs(Date.now() - timestamp) > 10 * 60 * 1000) {
-    throw new WorkerAuthorizationError(401, "ai_provider_webhook_timestamp_outside_replay_window");
-  }
-
-  const providedSignature = input.signature.trim().replace(/^sha256=/i, "").toLowerCase();
-  const expectedSignature = hexBytes(
-    await hmacSha256(
-      secret,
-      `${input.timestamp}.${canonicalAiWebhookJson(input.payload)}`
-    )
-  );
-
-  if (!(await timingSafeTokenMatch(providedSignature, expectedSignature))) {
-    throw new WorkerAuthorizationError(401, "ai_provider_webhook_signature_invalid");
-  }
-}
-
 function safeFalResultUrl(value: unknown): string | undefined {
   const raw = nonEmptyString(value);
 
@@ -57162,39 +57055,6 @@ function canonicalQueryString(params: [string, string][]): string {
     )
     .map(([key, value]) => `${encodeRfc3986(key)}=${encodeRfc3986(value)}`)
     .join("&");
-}
-
-function arrayBufferFromBytes(bytes: Uint8Array): ArrayBuffer {
-  const copy = new Uint8Array(bytes.byteLength);
-
-  copy.set(bytes);
-
-  return copy.buffer;
-}
-
-async function hmacSha256(key: string | Uint8Array, value: string): Promise<Uint8Array> {
-  const rawKey = typeof key === "string" ? new TextEncoder().encode(key) : key;
-  const cryptoKey = await crypto.subtle.importKey(
-    "raw",
-    arrayBufferFromBytes(rawKey),
-    {
-      hash: "SHA-256",
-      name: "HMAC"
-    },
-    false,
-    ["sign"]
-  );
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    cryptoKey,
-    arrayBufferFromBytes(new TextEncoder().encode(value))
-  );
-
-  return new Uint8Array(signature);
-}
-
-function hexBytes(bytes: Uint8Array): string {
-  return [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
 async function mediaAssetSigningKey(
@@ -77385,18 +77245,21 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
         "X-Digentra-Ai-Timestamp",
         workerSignedWebhookTimestampPattern,
         "ai_provider_webhook_timestamp_required",
-        "invalid_ai_provider_webhook_timestamp_header"
+        "invalid_ai_provider_webhook_timestamp_header",
+        (status, code) => new WorkerAuthorizationError(status, code)
       );
       const signature = requiredWorkerSignedWebhookHeader(
         c.req.raw,
         "X-Digentra-Ai-Signature",
         workerSignedWebhookSignaturePattern,
         "ai_provider_webhook_signature_required",
-        "invalid_ai_provider_webhook_signature_header"
+        "invalid_ai_provider_webhook_signature_header",
+        (status, code) => new WorkerAuthorizationError(status, code)
       );
       const payload = await falWebhookPayloadFromRequest(c.req.raw);
 
       await verifyWorkerAiWebhookSignature({
+        createError: (status, code) => new WorkerAuthorizationError(status, code),
         payload,
         secret: c.env.FAL_WEBHOOK_SECRET,
         signature,
