@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `2254251` centralized the Cloudflare API Worker
+  data-governance readiness hardening PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing `BEGIN
+  ISOLATION LEVEL SERIALIZABLE` transaction boundary through the helper
+  `beginStatement` option. The route keeps its own body validation, rate-limit
+  boundary, session proof extraction, tenant RLS `set_config`, `data.manage`
+  authorization, Worker app rate-limit enforcement, open data-subject request
+  `FOR UPDATE` locks, status transition projection, operational
+  `data_subject_request` persistence with payload digest, sealed hardening
+  `data.subject_request.updated` audit appends, in-transaction readiness
+  evidence hydration, protected SQL ordering,
+  rollback-on-operational/audit/evidence-persistence-failure behavior, and
+  client close behavior; only copied `connect -> BEGIN -> COMMIT/ROLLBACK ->
+  end` plumbing moved into the shared helper. Focused audit-insert failure
+  coverage now proves rollback when the operational DSR update succeeds but
+  the sealed audit append fails. The Worker transaction helper verifier now
+  covers 93 PostgreSQL wrappers and the current measured non-helper Worker
+  PostgreSQL transaction lifecycle count is 45. Verification passed: focused
+  Worker data-governance hardening tests 7/7, full
+  `cloudflare/api-worker.test.ts` 938/938, `npm run
+  verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, `npm run
+  verify:enterprise-route-auth`, and `git diff --check`. No Cloudflare remote
+  resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+  touched, so this is local/static regression evidence rather than live
+  provider evidence.
+
 - 2026-07-02: Commit `e0da848` centralized the Cloudflare API Worker data
   subject request status update PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
