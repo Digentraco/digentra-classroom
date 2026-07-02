@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `b49e1bd` continued the post-BEGIN Cloudflare Worker
+  monolith refactor by extracting AI outbox event payload and PostgreSQL row
+  parsing primitives into `cloudflare/api-worker/aiOutboxEventPrimitives.ts`.
+  The module now owns outbox secret-field detection, payload depth/breadth/cycle
+  limits, event-status validation, attempts normalization, tenant-scoped row
+  projection, and timestamp fail-closed validation. Route handlers, SQL
+  statements, DB-backed session authority, tenant RLS, transaction helper use,
+  dispatch-result persistence, queue consumer flow, and `WorkerAuthorizationError`
+  ownership intentionally remain in `cloudflare/api-worker.ts`, preserving
+  existing endpoint contracts and response envelopes while making the outbox
+  event boundary directly testable. Direct tests now cover bounded safe
+  payloads, camelCase and snake_case secret-shaped fields, nested secrets,
+  payload depth, 500-entry breadth limits, circular payloads, valid PostgreSQL
+  row mapping, cross-tenant row rejection, future `created_at`, invalid temporal
+  ordering, `sent` rows without `processed_at`, secret-bearing row payloads, and
+  negative attempts. `verify:cloudflare-api-worker` now enforces that the Worker
+  imports the primitive module and does not re-embed the extracted local
+  functions. Verification passed: focused AI outbox event + media asset
+  primitive tests 8/8, Worker behavior report 1032/1032 across 13 files, `npm
+  run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, `npm
+  audit --audit-level=moderate`, and `git diff --check`. No Cloudflare remote
+  resource, Clerk resource, KMS resource, object-storage bucket, or managed
+  PostgreSQL smoke was touched, so this is local/static refactor evidence rather
+  than live provider evidence.
+
 - 2026-07-02: Commit `392a2c0` continued the post-BEGIN Cloudflare Worker
   monolith refactor by extracting media asset access/signing primitives into
   `cloudflare/api-worker/mediaAssetAccess.ts`. The module now owns media access

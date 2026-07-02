@@ -7,6 +7,35 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker AI outbox event primitive module split
+  - Extracted Worker AI outbox event payload and PostgreSQL row parsing
+    primitives from `cloudflare/api-worker.ts` into
+    `cloudflare/api-worker/aiOutboxEventPrimitives.ts`: outbox secret-field
+    detection, payload depth/breadth/cycle limits, event-status validation,
+    attempts normalization, tenant-scoped row projection, and timestamp
+    fail-closed validation.
+  - Kept all route handlers, SQL statements, DB-backed session authority,
+    tenant RLS, transaction helper use, dispatch-result persistence, queue
+    consumer flow, and `WorkerAuthorizationError` ownership in
+    `cloudflare/api-worker.ts`. Existing endpoint contracts and response
+    envelopes are unchanged; the refactor makes the outbox event boundary
+    directly testable while preserving runtime behavior.
+  - Added direct primitive tests for bounded safe payloads, camelCase and
+    snake_case secret-shaped fields, nested secret fields, payload depth,
+    500-entry breadth limits, circular payloads, valid PostgreSQL row mapping,
+    cross-tenant row rejection, future `created_at`, invalid temporal ordering,
+    `sent` rows without `processed_at`, secret-bearing row payloads, and
+    negative attempts. Extended `verify:cloudflare-api-worker` to enforce that
+    the Worker imports this primitive module and does not re-embed the extracted
+    local functions.
+  - Verification: focused AI outbox event + media asset primitive tests passed
+    8/8, `npm run verify:cloudflare-api-worker` passed 19/19 with 13 Worker
+    test files and 1032/1032 tests, and `npm run typecheck`, `npm run lint`,
+    `npm audit --audit-level=moderate`, and `git diff --check` passed. No
+    Cloudflare remote resource, Clerk resource, KMS resource, object-storage
+    bucket, or managed PostgreSQL smoke was touched by this local-safe
+    monolith-refactor slice. Code commit: `b49e1bd`.
+
 - 2026-07-02 Worker media asset access module split
   - Extracted Worker media asset access/signing primitives from
     `cloudflare/api-worker.ts` into `cloudflare/api-worker/mediaAssetAccess.ts`:
