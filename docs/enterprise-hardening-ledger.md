@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `cb93b31` centralized the Cloudflare API Worker compliance
+  policy rule update, policy violation work-order creation, and policy
+  violation status update PostgreSQL transaction lifecycles through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  transaction boundary. The routes keep their own boundary validation,
+  tenant-header boundary, session proof extraction, tenant RLS `set_config`,
+  `security.manage` authorization, compliance policy and policy violation
+  `FOR UPDATE` locks, organization-unit scope validation, work-order
+  organization-unit UUID resolution, operational-record payload digest
+  validation, launch work-order and admin notification persistence, sealed
+  `policy.rule.updated`, `policy.violation.resolved`,
+  `policy.violation.acknowledged`, `policy.violation.work_orders.created`, and
+  `launch.work_order.created` audit appends, protected SQL ordering,
+  rollback-on-operational/audit failure behavior, and client close behavior;
+  only copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` plumbing moved into
+  the shared helper. Focused audit-insert failure coverage now proves rollback
+  for all three routes after operational persistence succeeds but the sealed
+  audit append fails. The Worker transaction helper verifier now covers 113
+  PostgreSQL wrappers and the current measured non-helper Worker PostgreSQL
+  transaction lifecycle count is 25. Verification passed: focused Worker
+  compliance/policy tests 28/28, full `cloudflare/api-worker.test.ts`
+  960/960, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm
+  run lint`, `npm run verify:enterprise-route-auth`, `npm audit`, and `git
+  diff --check`. No Cloudflare remote resource, Clerk resource, KMS resource,
+  or managed PostgreSQL smoke was touched, so this is local/static regression
+  evidence rather than live provider evidence.
+
 - 2026-07-02: Commit `2717609` centralized the Cloudflare API Worker tenant
   health review and customer success milestone PostgreSQL transaction
   lifecycles through `withWorkerPostgresTransaction` while preserving the
