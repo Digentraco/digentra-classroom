@@ -7,6 +7,28 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker curriculum standard transaction helper expansion
+  - Extended measured `withWorkerPostgresTransaction` usage to 124 Worker
+    PostgreSQL wrappers by moving curriculum standard create/update writes off
+    their copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle blocks
+    while preserving the existing plain transaction boundary.
+  - Preserved route-local boundary validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `curriculum.manage` authorization, create/update duplicate-code checks,
+    update row locking, standard authority guard, curriculum standard
+    operational record persistence, sealed `curriculum.standard.created` and
+    `curriculum.standard.updated` audit appends, protected SQL ordering,
+    rollback-on-operational-persistence failure behavior, and client close
+    behavior while centralizing transaction plumbing.
+  - Verification: focused Worker curriculum standard tests passed 16/16, full
+    `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit --audit-level=moderate`,
+    and `git diff --check` passed. The current measured non-helper Worker
+    PostgreSQL transaction lifecycle count is 14. No Cloudflare remote
+    resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+    touched by this local-safe refactor. Code commit: `791dd77`.
+
 - 2026-07-02 Worker district launch unit action transaction helper expansion
   - Extended measured `withWorkerPostgresTransaction` usage to 122 Worker
     PostgreSQL wrappers by moving district launch unit actions off their copied
