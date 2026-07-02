@@ -7,6 +7,36 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker teacher-seat transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 95
+    verifier-enforced Worker PostgreSQL wrappers by moving teacher-seat
+    creation writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+    lifecycle blocks while preserving the existing plain `BEGIN` transaction
+    boundary.
+  - Preserved route-local body validation, rate-limit boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `roster.manage`
+    authorization, Worker app rate-limit enforcement, advisory email lock,
+    organization-unit `FOR UPDATE` lock, existing-teacher email `FOR UPDATE`
+    lock, plan-usage seat capacity checks, teacher user insert, role insert,
+    sealed `teacher.invited` audit append, protected SQL ordering,
+    rollback-on-staff/audit-persistence-failure behavior, and client close
+    behavior while centralizing only transaction plumbing.
+  - Added focused audit-insert failure coverage for teacher-seat creation so
+    rollback is proven when teacher user and role persistence succeeds but
+    sealed audit append fails.
+  - `verify:cloudflare-api-worker` now requires all 95 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including teacher-seat creation.
+  - Verification: focused Worker teacher-seat creation tests passed 8/8, full
+    `cloudflare/api-worker.test.ts` passed 940/940, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 43. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `a03ab43`.
+
 - 2026-07-02 Worker invitation creation transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 94
     verifier-enforced Worker PostgreSQL wrappers by moving invitation creation
