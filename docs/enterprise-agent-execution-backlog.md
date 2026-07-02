@@ -7,6 +7,36 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker customer success transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 110
+    verifier-enforced Worker PostgreSQL wrappers by moving tenant health review
+    and customer success milestone updates off copied `connect -> BEGIN ->
+    COMMIT/ROLLBACK -> end` lifecycle blocks while preserving the existing
+    plain `BEGIN` transaction boundary.
+  - Preserved route-local boundary validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `implementation.manage` authorization, tenant health and customer success
+    plan `FOR UPDATE` locks, operational-record payload digest validation,
+    admin notification persistence, sealed `tenant.health.reviewed` and
+    `success.milestone.updated` audit appends, protected SQL ordering,
+    rollback-on-operational/audit failure behavior, and client close behavior
+    while centralizing only transaction plumbing.
+  - Added focused audit-insert failure coverage for both tenant health review
+    and customer success milestone updates so rollback is proven after the
+    operational write succeeds but sealed audit append fails.
+  - `verify:cloudflare-api-worker` now requires all 110 helper-covered
+    functions to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including tenant health review and customer success milestone updates.
+  - Verification: focused Worker tenant health/customer success tests passed
+    18/18, full `cloudflare/api-worker.test.ts` passed 957/957, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit`, and `git diff
+    --check` passed. The current measured non-helper Worker PostgreSQL
+    transaction lifecycle count is 28. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe refactor. Code commit: `2717609`.
+
 - 2026-07-02 Worker SSO readiness hardening transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 108
     verifier-enforced Worker PostgreSQL wrappers by moving SSO readiness

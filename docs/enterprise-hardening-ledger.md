@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `2717609` centralized the Cloudflare API Worker tenant
+  health review and customer success milestone PostgreSQL transaction
+  lifecycles through `withWorkerPostgresTransaction` while preserving the
+  existing plain `BEGIN` transaction boundary. The routes keep their own
+  boundary validation, tenant-header boundary, session proof extraction, tenant
+  RLS `set_config`, `implementation.manage` authorization, tenant health and
+  customer success plan `FOR UPDATE` locks, operational-record payload digest
+  validation, admin notification persistence, sealed `tenant.health.reviewed`
+  and `success.milestone.updated` audit appends, protected SQL ordering,
+  rollback-on-operational/audit failure behavior, and client close behavior;
+  only copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` plumbing moved into
+  the shared helper. Focused audit-insert failure coverage now proves rollback
+  for both routes after the operational write succeeds but the sealed audit
+  append fails. The Worker transaction helper verifier now covers 110
+  PostgreSQL wrappers and the current measured non-helper Worker PostgreSQL
+  transaction lifecycle count is 28. Verification passed: focused Worker
+  tenant health/customer success tests 18/18, full
+  `cloudflare/api-worker.test.ts` 957/957, `npm run
+  verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, `npm run
+  verify:enterprise-route-auth`, `npm audit`, and `git diff --check`. No
+  Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched, so this is local/static regression evidence
+  rather than live provider evidence.
+
 - 2026-07-02: Commit `25ac455` centralized the Cloudflare API Worker SSO
   readiness hardening PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
