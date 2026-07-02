@@ -40727,347 +40727,322 @@ async function runRosterSyncJobInPostgres(input: {
 }> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN ISOLATION LEVEL SERIALIZABLE");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "roster.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const existingJobResult = await client.query(rosterSyncJobForUpdateSql, [
-      tenantUuid,
-      input.jobId
-    ]);
-    const job = existingJobResult.rows[0]
-      ? await rosterSyncJobFromOperationalRow({
-          row: existingJobResult.rows[0] as RosterSyncJobOperationalRow,
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-
-    if (!job) {
-      throw new WorkerAuthorizationError(404, "roster_sync_job_not_found");
-    }
-
-    if (!job.enabled || job.status === "paused") {
-      throw new WorkerAuthorizationError(409, "roster_sync_job_paused");
-    }
-
-    const organizationUnitResult = await client.query(rosterSyncJobRunOrganizationUnitsSql, [
-      tenantUuid
-    ]);
-    const staffResult = await client.query(rosterSyncJobRunStaffSql, [tenantUuid]);
-    const classroomResult = await client.query(rosterSyncJobRunClassroomsSql, [tenantUuid]);
-    const studentResult = await client.query(rosterSyncJobRunStudentsSql, [tenantUuid]);
-    const activeAssignmentResult = await client.query(rosterSyncJobRunActiveAssignmentsSql, [
-      tenantUuid
-    ]);
-    const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
-
-    if (!planUsageResult.rows[0]) {
-      throw new WorkerAuthorizationError(503, "plan_usage_authority_missing");
-    }
-
-    const prepared = await prepareWorkerRosterSyncJobRun({
-      activeAssignmentRows: activeAssignmentResult.rows,
-      authority,
-      classroomRows: classroomResult.rows,
-      job,
-      now: input.now,
-      organizationUnitRows: organizationUnitResult.rows,
-      planUsage: await planUsageFromRow(
-        usageOperationalRecordRowFromQueryRow(
-          planUsageResult.rows[0],
-          "plan_usage_snapshot"
-        ),
-        input.tenantExternalKey
-      ),
-      staffRows: staffResult.rows,
-      studentRows: studentResult.rows,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    const occurredAt = input.now.toISOString();
-
-    if (prepared.importRun.status === "applied") {
-      for (const teacher of prepared.teachersToCreate) {
-        const teacherMetadata = {
-          importRunId: prepared.importRun.id,
-          jobId: job.id,
-          legacyId: teacher.externalKey,
-          ...(teacher.organizationUnitExternalKey
-            ? { organizationUnitId: teacher.organizationUnitExternalKey }
-            : {}),
-          source: "worker.roster_sync_import",
-          syncRunId: prepared.syncRun.id
-        };
-
-        assertNoOutboxSecretFields(
-          teacherMetadata,
-          () => new WorkerAuthorizationError(409, "roster_sync_teacher_metadata_invalid")
-        );
-
-        const teacherResult = await client.query(teacherSeatUserInsertSql, [
-          teacher.uuid,
-          tenantUuid,
-          teacher.organizationUnitUuid ?? null,
-          teacher.externalKey,
-          teacher.email,
-          teacher.name,
-          teacherMetadata,
-          occurredAt
-        ]);
-        const insertedTeacher = teacherResult.rows[0];
-
-        if (!insertedTeacher || insertedTeacher.external_key !== teacher.externalKey) {
-          throw new WorkerAuthorizationError(409, "roster_sync_teacher_not_persisted");
-        }
-
-        const insertRolesResult = await client.query(userRolesInsertSql, [
-          tenantUuid,
-          teacher.uuid,
-          authority.userUuid === teacher.uuid ? null : authority.userUuid,
-          occurredAt,
-          teacher.roles
-        ]);
-        const persistedRoles = insertRolesResult.rows.map(userRoleFromRow);
-
-        if (
-          persistedRoles.length !== teacher.roles.length ||
-          persistedRoles.some((role, index) => role !== teacher.roles[index])
-        ) {
-          throw new WorkerAuthorizationError(409, "roster_sync_teacher_roles_not_persisted");
-        }
-      }
-
-      for (const classroom of prepared.classroomsToCreate) {
-        const classroomMetadata = {
-          importRunId: prepared.importRun.id,
-          jobId: job.id,
-          legacyId: classroom.externalKey,
-          ...(classroom.organizationUnitExternalKey
-            ? { organizationUnitId: classroom.organizationUnitExternalKey }
-            : {}),
-          source: "worker.roster_sync_import",
-          syncRunId: prepared.syncRun.id,
-          teacherId: classroom.teacherExternalKey
-        };
-
-        assertNoOutboxSecretFields(
-          classroomMetadata,
-          () => new WorkerAuthorizationError(409, "roster_sync_classroom_metadata_invalid")
-        );
-
-        const insertClassroomResult = await client.query(classroomCreateInsertSql, [
-          classroom.uuid,
-          tenantUuid,
-          classroom.organizationUnitUuid ?? null,
-          classroom.teacherUuid,
-          classroom.externalKey,
-          classroom.name,
-          classroom.gradeLevel,
-          classroom.studentCount,
-          classroom.subjectFocus,
-          classroomMetadata,
-          occurredAt
-        ]);
-        const insertedClassroom = insertClassroomResult.rows[0];
-
-        if (
-          !insertedClassroom ||
-          insertedClassroom.external_key !== classroom.externalKey ||
-          requiredNonNegativeInteger(
-            insertedClassroom.student_count,
-            "roster_sync_classroom_student_count"
-          ) !== classroom.studentCount
-        ) {
-          throw new WorkerAuthorizationError(409, "roster_sync_classroom_not_persisted");
-        }
-      }
-
-      for (const student of prepared.studentsToCreate) {
-        const studentMetadata = {
-          activeAssignments: student.activeAssignments,
-          classroomId: student.classroomExternalKey,
-          gradeLevel: student.gradeLevel,
-          importRunId: prepared.importRun.id,
-          jobId: job.id,
-          legacyId: student.externalKey,
-          ...(student.organizationUnitExternalKey
-            ? { organizationUnitId: student.organizationUnitExternalKey }
-            : {}),
-          source: "worker.roster_sync_import",
-          syncRunId: prepared.syncRun.id
-        };
-
-        assertNoOutboxSecretFields(
-          studentMetadata,
-          () => new WorkerAuthorizationError(409, "roster_sync_student_metadata_invalid")
-        );
-
-        const studentResult = await client.query(studentUserInsertSql, [
-          student.uuid,
-          tenantUuid,
-          student.organizationUnitUuid ?? null,
-          student.externalKey,
-          student.name,
-          studentMetadata,
-          occurredAt
-        ]);
-        const insertedStudent = studentResult.rows[0];
-
-        if (!insertedStudent || insertedStudent.external_key !== student.externalKey) {
-          throw new WorkerAuthorizationError(409, "roster_sync_student_not_persisted");
-        }
-
-        const insertRolesResult = await client.query(userRolesInsertSql, [
-          tenantUuid,
-          student.uuid,
-          authority.userUuid === student.uuid ? null : authority.userUuid,
-          occurredAt,
-          ["student"]
-        ]);
-        const persistedRoles = insertRolesResult.rows.map(userRoleFromRow);
-
-        if (persistedRoles.length !== 1 || persistedRoles[0] !== "student") {
-          throw new WorkerAuthorizationError(409, "roster_sync_student_role_not_persisted");
-        }
-
-        const classroomUpdateResult = await client.query(studentClassroomCountUpdateSql, [
-          tenantUuid,
-          student.classroomUuid,
-          occurredAt
-        ]);
-        const updatedClassroom = classroomUpdateResult.rows[0];
-
-        if (!updatedClassroom || updatedClassroom.external_key !== student.classroomExternalKey) {
-          throw new WorkerAuthorizationError(409, "roster_sync_student_classroom_not_persisted");
-        }
-      }
-    }
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerRosterImportRunRecordWrite({
-        importRun: prepared.importRun,
-        occurredAt
-      }),
-      tenantUuid
-    });
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerRosterSyncRunRecordWrite({
-        syncRun: prepared.syncRun,
-        occurredAt
-      }),
-      tenantUuid
-    });
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerRosterSyncJobRecordWrite({
-        job: prepared.updatedJob,
-        occurredAt
-      }),
-      tenantUuid
-    });
-
-    for (const issue of prepared.issueQueueItems) {
-      await upsertWorkerOperationalRecord({
+  return withWorkerPostgresTransaction({
+    beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
+    clientEndError: "roster_sync_job_run_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "roster_sync_job_run_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
         client,
-        record: workerRosterImportIssueRecordWrite({
-          issue,
-          occurredAt
-        }),
+        config: input.config,
+        now: input.now,
+        permission: "roster.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
-    }
 
-    if (prepared.notification) {
-      await upsertWorkerOperationalRecord({
-        client,
-        record: workerAdminNotificationRecordWrite({
-          notification: prepared.notification,
-          occurredAt
-        }),
-        tenantUuid
-      });
-    }
-
-    await appendWorkerAuditLogEntry({
-      action: prepared.importRun.status === "applied"
-        ? "roster.import.applied"
-        : prepared.importRun.status === "blocked"
-          ? "roster.import.blocked"
-          : "roster.import.validated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: prepared.importRun.id,
-      entityType: "roster_import",
-      metadata: workerRosterImportAuditMetadata(prepared.importRun),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "roster.sync.run",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: prepared.syncRun.id,
-      entityType: "roster_sync",
-      metadata: workerRosterSyncRunAuditMetadata(prepared.syncRun),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      importRun: prepared.importRun,
-      syncRun: prepared.syncRun
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "roster_sync_job_run_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
+      const existingJobResult = await client.query(rosterSyncJobForUpdateSql, [
+        tenantUuid,
+        input.jobId
+      ]);
+      const job = existingJobResult.rows[0]
+        ? await rosterSyncJobFromOperationalRow({
+            row: existingJobResult.rows[0] as RosterSyncJobOperationalRow,
+            tenantExternalKey: input.tenantExternalKey
           })
-        );
-      });
-    }
+        : undefined;
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "roster_sync_job_run_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      if (!job) {
+        throw new WorkerAuthorizationError(404, "roster_sync_job_not_found");
+      }
+
+      if (!job.enabled || job.status === "paused") {
+        throw new WorkerAuthorizationError(409, "roster_sync_job_paused");
+      }
+
+      const organizationUnitResult = await client.query(rosterSyncJobRunOrganizationUnitsSql, [
+        tenantUuid
+      ]);
+      const staffResult = await client.query(rosterSyncJobRunStaffSql, [tenantUuid]);
+      const classroomResult = await client.query(rosterSyncJobRunClassroomsSql, [tenantUuid]);
+      const studentResult = await client.query(rosterSyncJobRunStudentsSql, [tenantUuid]);
+      const activeAssignmentResult = await client.query(rosterSyncJobRunActiveAssignmentsSql, [
+        tenantUuid
+      ]);
+      const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
+
+      if (!planUsageResult.rows[0]) {
+        throw new WorkerAuthorizationError(503, "plan_usage_authority_missing");
+      }
+
+      const prepared = await prepareWorkerRosterSyncJobRun({
+        activeAssignmentRows: activeAssignmentResult.rows,
+        authority,
+        classroomRows: classroomResult.rows,
+        job,
+        now: input.now,
+        organizationUnitRows: organizationUnitResult.rows,
+        planUsage: await planUsageFromRow(
+          usageOperationalRecordRowFromQueryRow(
+            planUsageResult.rows[0],
+            "plan_usage_snapshot"
+          ),
+          input.tenantExternalKey
+        ),
+        staffRows: staffResult.rows,
+        studentRows: studentResult.rows,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      const occurredAt = input.now.toISOString();
+
+      if (prepared.importRun.status === "applied") {
+        for (const teacher of prepared.teachersToCreate) {
+          const teacherMetadata = {
+            importRunId: prepared.importRun.id,
+            jobId: job.id,
+            legacyId: teacher.externalKey,
+            ...(teacher.organizationUnitExternalKey
+              ? { organizationUnitId: teacher.organizationUnitExternalKey }
+              : {}),
+            source: "worker.roster_sync_import",
+            syncRunId: prepared.syncRun.id
+          };
+
+          assertNoOutboxSecretFields(
+            teacherMetadata,
+            () => new WorkerAuthorizationError(409, "roster_sync_teacher_metadata_invalid")
+          );
+
+          const teacherResult = await client.query(teacherSeatUserInsertSql, [
+            teacher.uuid,
+            tenantUuid,
+            teacher.organizationUnitUuid ?? null,
+            teacher.externalKey,
+            teacher.email,
+            teacher.name,
+            teacherMetadata,
+            occurredAt
+          ]);
+          const insertedTeacher = teacherResult.rows[0];
+
+          if (!insertedTeacher || insertedTeacher.external_key !== teacher.externalKey) {
+            throw new WorkerAuthorizationError(409, "roster_sync_teacher_not_persisted");
+          }
+
+          const insertRolesResult = await client.query(userRolesInsertSql, [
+            tenantUuid,
+            teacher.uuid,
+            authority.userUuid === teacher.uuid ? null : authority.userUuid,
+            occurredAt,
+            teacher.roles
+          ]);
+          const persistedRoles = insertRolesResult.rows.map(userRoleFromRow);
+
+          if (
+            persistedRoles.length !== teacher.roles.length ||
+            persistedRoles.some((role, index) => role !== teacher.roles[index])
+          ) {
+            throw new WorkerAuthorizationError(409, "roster_sync_teacher_roles_not_persisted");
+          }
+        }
+
+        for (const classroom of prepared.classroomsToCreate) {
+          const classroomMetadata = {
+            importRunId: prepared.importRun.id,
+            jobId: job.id,
+            legacyId: classroom.externalKey,
+            ...(classroom.organizationUnitExternalKey
+              ? { organizationUnitId: classroom.organizationUnitExternalKey }
+              : {}),
+            source: "worker.roster_sync_import",
+            syncRunId: prepared.syncRun.id,
+            teacherId: classroom.teacherExternalKey
+          };
+
+          assertNoOutboxSecretFields(
+            classroomMetadata,
+            () => new WorkerAuthorizationError(409, "roster_sync_classroom_metadata_invalid")
+          );
+
+          const insertClassroomResult = await client.query(classroomCreateInsertSql, [
+            classroom.uuid,
+            tenantUuid,
+            classroom.organizationUnitUuid ?? null,
+            classroom.teacherUuid,
+            classroom.externalKey,
+            classroom.name,
+            classroom.gradeLevel,
+            classroom.studentCount,
+            classroom.subjectFocus,
+            classroomMetadata,
+            occurredAt
+          ]);
+          const insertedClassroom = insertClassroomResult.rows[0];
+
+          if (
+            !insertedClassroom ||
+            insertedClassroom.external_key !== classroom.externalKey ||
+            requiredNonNegativeInteger(
+              insertedClassroom.student_count,
+              "roster_sync_classroom_student_count"
+            ) !== classroom.studentCount
+          ) {
+            throw new WorkerAuthorizationError(409, "roster_sync_classroom_not_persisted");
+          }
+        }
+
+        for (const student of prepared.studentsToCreate) {
+          const studentMetadata = {
+            activeAssignments: student.activeAssignments,
+            classroomId: student.classroomExternalKey,
+            gradeLevel: student.gradeLevel,
+            importRunId: prepared.importRun.id,
+            jobId: job.id,
+            legacyId: student.externalKey,
+            ...(student.organizationUnitExternalKey
+              ? { organizationUnitId: student.organizationUnitExternalKey }
+              : {}),
+            source: "worker.roster_sync_import",
+            syncRunId: prepared.syncRun.id
+          };
+
+          assertNoOutboxSecretFields(
+            studentMetadata,
+            () => new WorkerAuthorizationError(409, "roster_sync_student_metadata_invalid")
+          );
+
+          const studentResult = await client.query(studentUserInsertSql, [
+            student.uuid,
+            tenantUuid,
+            student.organizationUnitUuid ?? null,
+            student.externalKey,
+            student.name,
+            studentMetadata,
+            occurredAt
+          ]);
+          const insertedStudent = studentResult.rows[0];
+
+          if (!insertedStudent || insertedStudent.external_key !== student.externalKey) {
+            throw new WorkerAuthorizationError(409, "roster_sync_student_not_persisted");
+          }
+
+          const insertRolesResult = await client.query(userRolesInsertSql, [
+            tenantUuid,
+            student.uuid,
+            authority.userUuid === student.uuid ? null : authority.userUuid,
+            occurredAt,
+            ["student"]
+          ]);
+          const persistedRoles = insertRolesResult.rows.map(userRoleFromRow);
+
+          if (persistedRoles.length !== 1 || persistedRoles[0] !== "student") {
+            throw new WorkerAuthorizationError(409, "roster_sync_student_role_not_persisted");
+          }
+
+          const classroomUpdateResult = await client.query(studentClassroomCountUpdateSql, [
+            tenantUuid,
+            student.classroomUuid,
+            occurredAt
+          ]);
+          const updatedClassroom = classroomUpdateResult.rows[0];
+
+          if (!updatedClassroom || updatedClassroom.external_key !== student.classroomExternalKey) {
+            throw new WorkerAuthorizationError(409, "roster_sync_student_classroom_not_persisted");
+          }
+        }
+      }
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerRosterImportRunRecordWrite({
+          importRun: prepared.importRun,
+          occurredAt
+        }),
+        tenantUuid
+      });
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerRosterSyncRunRecordWrite({
+          syncRun: prepared.syncRun,
+          occurredAt
+        }),
+        tenantUuid
+      });
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerRosterSyncJobRecordWrite({
+          job: prepared.updatedJob,
+          occurredAt
+        }),
+        tenantUuid
+      });
+
+      for (const issue of prepared.issueQueueItems) {
+        await upsertWorkerOperationalRecord({
+          client,
+          record: workerRosterImportIssueRecordWrite({
+            issue,
+            occurredAt
+          }),
+          tenantUuid
+        });
+      }
+
+      if (prepared.notification) {
+        await upsertWorkerOperationalRecord({
+          client,
+          record: workerAdminNotificationRecordWrite({
+            notification: prepared.notification,
+            occurredAt
+          }),
+          tenantUuid
+        });
+      }
+
+      await appendWorkerAuditLogEntry({
+        action: prepared.importRun.status === "applied"
+          ? "roster.import.applied"
+          : prepared.importRun.status === "blocked"
+            ? "roster.import.blocked"
+            : "roster.import.validated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: prepared.importRun.id,
+        entityType: "roster_import",
+        metadata: workerRosterImportAuditMetadata(prepared.importRun),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "roster.sync.run",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: prepared.syncRun.id,
+        entityType: "roster_sync",
+        metadata: workerRosterSyncRunAuditMetadata(prepared.syncRun),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return {
+        importRun: prepared.importRun,
+        syncRun: prepared.syncRun
+      };
+    }
+  });
 }
 
 async function writeWorkerRosterImportedEntities(input: {
