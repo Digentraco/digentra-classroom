@@ -40639,102 +40639,76 @@ async function upsertRosterSyncJobInPostgres(input: {
 }): Promise<WorkerRosterSyncJob> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "roster.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const existingJobResult = input.requestBody.id
-      ? await client.query(rosterSyncJobForUpdateSql, [
-          tenantUuid,
-          input.requestBody.id
-        ])
-      : { rows: [] };
-    const existingJob = existingJobResult.rows[0]
-      ? await rosterSyncJobFromOperationalRow({
-          row: existingJobResult.rows[0] as RosterSyncJobOperationalRow,
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-
-    if (input.requestBody.id && !existingJob) {
-      throw new WorkerAuthorizationError(404, "roster_sync_job_not_found");
-    }
-
-    const occurredAt = input.now.toISOString();
-    const job = await buildWorkerRosterSyncJob({
-      existingJob,
-      now: input.now,
-      requestBody: input.requestBody,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerRosterSyncJobRecordWrite({
-        job,
-        occurredAt
-      }),
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "roster.sync.scheduled",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: job.id,
-      entityType: "roster_sync",
-      metadata: rosterSyncJobAuditMetadata(job),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return job;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "roster_sync_job_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "roster_sync_job_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "roster_sync_job_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "roster.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "roster_sync_job_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const existingJobResult = input.requestBody.id
+        ? await client.query(rosterSyncJobForUpdateSql, [
+            tenantUuid,
+            input.requestBody.id
+          ])
+        : { rows: [] };
+      const existingJob = existingJobResult.rows[0]
+        ? await rosterSyncJobFromOperationalRow({
+            row: existingJobResult.rows[0] as RosterSyncJobOperationalRow,
+            tenantExternalKey: input.tenantExternalKey
+          })
+        : undefined;
+
+      if (input.requestBody.id && !existingJob) {
+        throw new WorkerAuthorizationError(404, "roster_sync_job_not_found");
+      }
+
+      const occurredAt = input.now.toISOString();
+      const job = await buildWorkerRosterSyncJob({
+        existingJob,
+        now: input.now,
+        requestBody: input.requestBody,
+        tenantExternalKey: input.tenantExternalKey
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerRosterSyncJobRecordWrite({
+          job,
+          occurredAt
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "roster.sync.scheduled",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: job.id,
+        entityType: "roster_sync",
+        metadata: rosterSyncJobAuditMetadata(job),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return job;
+    }
+  });
 }
 
 async function runRosterSyncJobInPostgres(input: {
