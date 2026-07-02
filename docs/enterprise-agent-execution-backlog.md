@@ -7,6 +7,30 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker tenant export policy transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 58
+    verifier-enforced Worker PostgreSQL wrappers by moving tenant export policy
+    writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks.
+  - Preserved route-local session proof extraction, PostgreSQL `app.tenant_id`
+    RLS context, `branding.manage` authorization, export policy payload
+    persistence, persisted export policy hydration, sealed audit append,
+    secret-field assertions, and protected SQL ordering while centralizing only
+    transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 58 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including tenant export policy.
+  - Verification: focused tenant export policy Worker tests passed 8/8 across
+    guard/rollback and sealed-audit success paths, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 78. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `1ae76de`.
+
 - 2026-07-02 Worker launch operations policy transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 57
     verifier-enforced Worker PostgreSQL wrappers by moving launch operations

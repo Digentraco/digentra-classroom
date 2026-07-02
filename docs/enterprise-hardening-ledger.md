@@ -17070,3 +17070,24 @@ context compaction.
   Order 5 remains open for remaining Worker monolith/module split, broader
   write-transaction helper coverage, generate-resource transaction cleanup, and
   live Hyperdrive/session parity evidence.
+- 2026-07-02: Extended local-safe Worker tenant export policy transaction
+  wrapper coverage for Order 5 monolith reduction. Commit `1ae76de`
+  centralizes tenant export policy PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction`, bringing the verifier-enforced
+  helper-covered Worker PostgreSQL wrapper count to 58 and reducing the current
+  measured local non-helper transaction lifecycle count to 78. Route-level
+  session proof extraction, PostgreSQL `app.tenant_id` RLS context,
+  `branding.manage` authorization, export policy payload persistence, persisted
+  export policy hydration, sealed audit append, secret-field assertions, and
+  protected SQL ordering remain in the route function. The Cloudflare API
+  Worker contract rejects reintroduced local transaction lifecycle copies in all
+  58 helper-covered function bodies. Verification before ledger logging:
+  focused tenant export policy Worker tests passed 8/8 across guard/rollback
+  and sealed-audit success paths, full `cloudflare/api-worker.test.ts` passed
+  936/936, `npm run verify:cloudflare-api-worker` passed 9/9, `npm run
+  typecheck`, `npm run lint`, `npm run verify:enterprise-route-auth`, and
+  `git diff --check` passed. No Cloudflare remote resource, Clerk resource, KMS
+  resource, or managed PostgreSQL smoke was touched by this local-safe refactor.
+  Order 5 remains open for remaining Worker monolith/module split, broader
+  write-transaction helper coverage, generate-resource transaction cleanup, and
+  live Hyperdrive/session parity evidence.
