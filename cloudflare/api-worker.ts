@@ -64441,172 +64441,145 @@ async function createEnterpriseIncidentInPostgres(input: {
 }> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "implementation.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const targetOwner = await resolveWorkerEnterpriseIncidentTargetOwner({
-      authority,
-      client,
-      requestBody: {
-        ...(input.requestBody.ownerUserId
-          ? { ownerUserId: input.requestBody.ownerUserId }
-          : {})
-      },
-      tenantUuid
-    });
-    const artifacts = buildWorkerIncidentCreateArtifacts({
-      authority,
-      now: input.now,
-      requestBody: input.requestBody,
-      targetOwner,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    const nowIso = input.now.toISOString();
-    let incident = artifacts.incident;
-    let workOrder: LaunchWorkOrder | undefined;
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerAdminNotificationRecordWrite({
-        notification: artifacts.notification,
-        occurredAt: nowIso
-      }),
-      tenantUuid
-    });
-
-    if (input.requestBody.createWorkOrder !== false) {
-      const organizationUnitResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
+  return withWorkerPostgresTransaction({
+    clientEndError: "incident_create_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "incident_create_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "implementation.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
         tenantUuid
-      ]);
-      const organizationUnit = workerIncidentWorkOrderOrganizationUnit(
-        organizationUnitResult.rows.map(workerOrganizationUnitFromRow)
-      );
-      workOrder = workerIncidentWorkOrder({
-        incident,
-        now: nowIso,
-        organizationUnit,
+      });
+
+      const targetOwner = await resolveWorkerEnterpriseIncidentTargetOwner({
+        authority,
+        client,
+        requestBody: {
+          ...(input.requestBody.ownerUserId
+            ? { ownerUserId: input.requestBody.ownerUserId }
+            : {})
+        },
+        tenantUuid
+      });
+      const artifacts = buildWorkerIncidentCreateArtifacts({
+        authority,
+        now: input.now,
+        requestBody: input.requestBody,
+        targetOwner,
         tenantExternalKey: input.tenantExternalKey
       });
-      incident = {
-        ...incident,
-        workOrderId: workOrder.id
-      };
-      const organizationUnitUuid = await resolveLaunchWorkOrderOrganizationUnitUuid({
-        client,
-        organizationUnitId: organizationUnit.id,
-        tenantUuid
-      });
+      const nowIso = input.now.toISOString();
+      let incident = artifacts.incident;
+      let workOrder: LaunchWorkOrder | undefined;
 
       await upsertWorkerOperationalRecord({
         client,
-        organizationUnitUuid,
-        record: workerLaunchWorkOrderRecordWrite({
-          occurredAt: nowIso,
-          workOrder
+        record: workerAdminNotificationRecordWrite({
+          notification: artifacts.notification,
+          occurredAt: nowIso
+        }),
+        tenantUuid
+      });
+
+      if (input.requestBody.createWorkOrder !== false) {
+        const organizationUnitResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
+          tenantUuid
+        ]);
+        const organizationUnit = workerIncidentWorkOrderOrganizationUnit(
+          organizationUnitResult.rows.map(workerOrganizationUnitFromRow)
+        );
+        workOrder = workerIncidentWorkOrder({
+          incident,
+          now: nowIso,
+          organizationUnit,
+          tenantExternalKey: input.tenantExternalKey
+        });
+        incident = {
+          ...incident,
+          workOrderId: workOrder.id
+        };
+        const organizationUnitUuid = await resolveLaunchWorkOrderOrganizationUnitUuid({
+          client,
+          organizationUnitId: organizationUnit.id,
+          tenantUuid
+        });
+
+        await upsertWorkerOperationalRecord({
+          client,
+          organizationUnitUuid,
+          record: workerLaunchWorkOrderRecordWrite({
+            occurredAt: nowIso,
+            workOrder
+          }),
+          tenantUuid
+        });
+        await appendWorkerAuditLogEntry({
+          action: "incident.work_order.created",
+          authority,
+          client,
+          createdAt: input.now,
+          entityId: workOrder.id,
+          entityType: "launch_work_order",
+          metadata: incidentWorkOrderCreatedAuditMetadata(incident),
+          request: input.request,
+          requestId: input.requestId,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        });
+      }
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerEnterpriseIncidentRecordWrite({
+          incident,
+          occurredAt: nowIso
         }),
         tenantUuid
       });
       await appendWorkerAuditLogEntry({
-        action: "incident.work_order.created",
+        action: "incident.created",
         authority,
         client,
         createdAt: input.now,
-        entityId: workOrder.id,
-        entityType: "launch_work_order",
-        metadata: incidentWorkOrderCreatedAuditMetadata(incident),
+        entityId: incident.id,
+        entityType: "enterprise_incident",
+        metadata: incidentCreatedAuditMetadata({ incident, workOrder }),
         request: input.request,
         requestId: input.requestId,
         tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
-    }
 
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerEnterpriseIncidentRecordWrite({
-        incident,
-        occurredAt: nowIso
-      }),
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "incident.created",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: incident.id,
-      entityType: "enterprise_incident",
-      metadata: incidentCreatedAuditMetadata({ incident, workOrder }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const queueResult = await client.query(incidentQueueReadModelSql, [tenantUuid]);
-    const queueIncidents = queueResult.rows
-      .map((row) =>
-        enterpriseIncidentFromRow(
-          enterpriseIncidentRowFromQueryRow(row),
-          input.tenantExternalKey
+      const queueResult = await client.query(incidentQueueReadModelSql, [tenantUuid]);
+      const queueIncidents = queueResult.rows
+        .map((row) =>
+          enterpriseIncidentFromRow(
+            enterpriseIncidentRowFromQueryRow(row),
+            input.tenantExternalKey
+          )
         )
-      )
-      .filter((item) => item.id !== incident.id);
-    const queue = buildEnterpriseIncidentQueueSummary(
-      [incident, ...queueIncidents],
-      input.tenantExternalKey
-    );
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      incident,
-      queue,
-      ...(workOrder ? { workOrder } : {})
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "incident_create_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
-    }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "incident_create_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+        .filter((item) => item.id !== incident.id);
+      const queue = buildEnterpriseIncidentQueueSummary(
+        [incident, ...queueIncidents],
+        input.tenantExternalKey
       );
-    });
-  }
+
+      return {
+        incident,
+        queue,
+        ...(workOrder ? { workOrder } : {})
+      };
+    }
+  });
 }
 
 async function updateEnterpriseIncidentInPostgres(input: {
@@ -64627,184 +64600,157 @@ async function updateEnterpriseIncidentInPostgres(input: {
 }> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
+  return withWorkerPostgresTransaction({
+    clientEndError: "incident_update_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "incident_update_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "implementation.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "implementation.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const incidentResult = await client.query(incidentForUpdateSql, [
-      tenantUuid,
-      input.incidentId
-    ]);
-    const incidentRow = incidentResult.rows[0]
-      ? enterpriseIncidentRowFromQueryRow(incidentResult.rows[0])
-      : undefined;
-
-    if (!incidentRow) {
-      throw new WorkerAuthorizationError(404, "enterprise_incident_not_found");
-    }
-
-    await assertOperationalRecordPayloadDigest(incidentRow);
-    const incident = enterpriseIncidentFromRow(incidentRow, input.tenantExternalKey);
-
-    if (
-      incident.id !== input.incidentId ||
-      incident.tenantId !== input.tenantExternalKey
-    ) {
-      throw new WorkerAuthorizationError(403, "enterprise_incident_scope_denied");
-    }
-
-    const targetOwner = await resolveWorkerEnterpriseIncidentTargetOwner({
-      authority,
-      client,
-      requestBody: input.requestBody,
-      tenantUuid
-    });
-    const nowIso = input.now.toISOString();
-    const {
-      incident: updatedIncident,
-      runbookStepUpdated
-    } = applyWorkerEnterpriseIncidentUpdate({
-      authority,
-      incident,
-      now: nowIso,
-      requestBody: input.requestBody,
-      targetOwner
-    });
-    let updatedWorkOrder: LaunchWorkOrder | undefined;
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerEnterpriseIncidentRecordWrite({
-        incident: updatedIncident,
-        occurredAt: nowIso
-      }),
-      tenantUuid
-    });
-
-    if (updatedIncident.status === "resolved" && incident.workOrderId) {
-      const workOrderResult = await client.query(launchWorkOrderForUpdateSql, [
+      const incidentResult = await client.query(incidentForUpdateSql, [
         tenantUuid,
-        incident.workOrderId
+        input.incidentId
       ]);
-      const workOrderRow = workOrderResult.rows[0] as
-        | (LaunchWorkOrderRow & { organization_unit_uuid?: string | null })
-        | undefined;
-      const workOrder = workOrderRow
-        ? launchWorkOrderFromRow(workOrderRow, input.tenantExternalKey)
+      const incidentRow = incidentResult.rows[0]
+        ? enterpriseIncidentRowFromQueryRow(incidentResult.rows[0])
         : undefined;
 
-      if (workOrder) {
-        updatedWorkOrder = {
-          ...workOrder,
-          completedAt: workOrder.completedAt ?? nowIso,
-          status: "completed",
-          updatedAt: nowIso
-        };
-        await upsertWorkerOperationalRecord({
+      if (!incidentRow) {
+        throw new WorkerAuthorizationError(404, "enterprise_incident_not_found");
+      }
+
+      await assertOperationalRecordPayloadDigest(incidentRow);
+      const incident = enterpriseIncidentFromRow(incidentRow, input.tenantExternalKey);
+
+      if (
+        incident.id !== input.incidentId ||
+        incident.tenantId !== input.tenantExternalKey
+      ) {
+        throw new WorkerAuthorizationError(403, "enterprise_incident_scope_denied");
+      }
+
+      const targetOwner = await resolveWorkerEnterpriseIncidentTargetOwner({
+        authority,
+        client,
+        requestBody: input.requestBody,
+        tenantUuid
+      });
+      const nowIso = input.now.toISOString();
+      const {
+        incident: updatedIncident,
+        runbookStepUpdated
+      } = applyWorkerEnterpriseIncidentUpdate({
+        authority,
+        incident,
+        now: nowIso,
+        requestBody: input.requestBody,
+        targetOwner
+      });
+      let updatedWorkOrder: LaunchWorkOrder | undefined;
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerEnterpriseIncidentRecordWrite({
+          incident: updatedIncident,
+          occurredAt: nowIso
+        }),
+        tenantUuid
+      });
+
+      if (updatedIncident.status === "resolved" && incident.workOrderId) {
+        const workOrderResult = await client.query(launchWorkOrderForUpdateSql, [
+          tenantUuid,
+          incident.workOrderId
+        ]);
+        const workOrderRow = workOrderResult.rows[0] as
+          | (LaunchWorkOrderRow & { organization_unit_uuid?: string | null })
+          | undefined;
+        const workOrder = workOrderRow
+          ? launchWorkOrderFromRow(workOrderRow, input.tenantExternalKey)
+          : undefined;
+
+        if (workOrder) {
+          updatedWorkOrder = {
+            ...workOrder,
+            completedAt: workOrder.completedAt ?? nowIso,
+            status: "completed",
+            updatedAt: nowIso
+          };
+          await upsertWorkerOperationalRecord({
+            client,
+            organizationUnitUuid: workOrderRow?.organization_unit_uuid ?? null,
+            record: workerLaunchWorkOrderRecordWrite({
+              occurredAt: nowIso,
+              workOrder: updatedWorkOrder
+            }),
+            tenantUuid
+          });
+        }
+      }
+
+      if (runbookStepUpdated) {
+        await appendWorkerAuditLogEntry({
+          action: "incident.runbook_step.updated",
+          authority,
           client,
-          organizationUnitUuid: workOrderRow?.organization_unit_uuid ?? null,
-          record: workerLaunchWorkOrderRecordWrite({
-            occurredAt: nowIso,
-            workOrder: updatedWorkOrder
-          }),
+          createdAt: input.now,
+          entityId: updatedIncident.id,
+          entityType: "enterprise_incident",
+          metadata: incidentRunbookUpdatedAuditMetadata(input.requestBody),
+          request: input.request,
+          requestId: input.requestId,
+          tenantExternalKey: input.tenantExternalKey,
           tenantUuid
         });
       }
-    }
 
-    if (runbookStepUpdated) {
       await appendWorkerAuditLogEntry({
-        action: "incident.runbook_step.updated",
+        action: "incident.updated",
         authority,
         client,
         createdAt: input.now,
         entityId: updatedIncident.id,
         entityType: "enterprise_incident",
-        metadata: incidentRunbookUpdatedAuditMetadata(input.requestBody),
+        metadata: incidentUpdatedAuditMetadata(updatedIncident),
         request: input.request,
         requestId: input.requestId,
         tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
-    }
 
-    await appendWorkerAuditLogEntry({
-      action: "incident.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: updatedIncident.id,
-      entityType: "enterprise_incident",
-      metadata: incidentUpdatedAuditMetadata(updatedIncident),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const queueResult = await client.query(incidentQueueReadModelSql, [tenantUuid]);
-    const queueIncidents = queueResult.rows
-      .map((row) =>
-        enterpriseIncidentFromRow(
-          enterpriseIncidentRowFromQueryRow(row),
-          input.tenantExternalKey
+      const queueResult = await client.query(incidentQueueReadModelSql, [tenantUuid]);
+      const queueIncidents = queueResult.rows
+        .map((row) =>
+          enterpriseIncidentFromRow(
+            enterpriseIncidentRowFromQueryRow(row),
+            input.tenantExternalKey
+          )
         )
-      )
-      .filter((item) => item.id !== updatedIncident.id);
-    const queue = buildEnterpriseIncidentQueueSummary(
-      [updatedIncident, ...queueIncidents],
-      input.tenantExternalKey
-    );
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      incident: updatedIncident,
-      queue,
-      ...(updatedWorkOrder ? { workOrder: updatedWorkOrder } : {})
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "incident_update_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
-    }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "incident_update_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+        .filter((item) => item.id !== updatedIncident.id);
+      const queue = buildEnterpriseIncidentQueueSummary(
+        [updatedIncident, ...queueIncidents],
+        input.tenantExternalKey
       );
-    });
-  }
+
+      return {
+        incident: updatedIncident,
+        queue,
+        ...(updatedWorkOrder ? { workOrder: updatedWorkOrder } : {})
+      };
+    }
+  });
 }
 
 async function readReviewTaskQueueFromPostgres(input: {
