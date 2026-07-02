@@ -2641,6 +2641,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "readSsoReadinessFromPostgres",
     "evaluateSsoClaimsInPostgres",
     "readIdpDirectoryReadinessFromPostgres",
+    "runIdpDirectorySyncInPostgres",
     "readTrustEvidenceFromPostgres",
     "readLmsSyncQueueFromPostgres",
     "readLaunchWorkOrderQueueFromPostgres",
