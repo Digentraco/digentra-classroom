@@ -116,6 +116,12 @@ import {
   workerIdpDirectoryWebhookReplayKey
 } from "./api-worker/webhookPrimitives";
 import {
+  webhookEventFromRow,
+  type WorkerWebhookEvent as EnterpriseWebhookEvent,
+  type WorkerWebhookEventRow as WebhookEventRow,
+  type WorkerWebhookEventStatus as EnterpriseWebhookEventStatus
+} from "./api-worker/webhookEventPrimitives";
+import {
   falCanonicalSha256Checksum,
   falWebhookContentTypeForAsset,
   falWebhookData,
@@ -2059,22 +2065,6 @@ type EnterpriseMediaAssetLifecycleInput = {
 
 type EnterpriseMediaAssetLifecycleAction = "delete" | "quarantine";
 
-type EnterpriseWebhookEventStatus = "received" | "processed" | "failed" | "ignored";
-
-type EnterpriseWebhookEvent = {
-  errorMessage?: string;
-  eventType: string;
-  externalEventId?: string;
-  headers: Record<string, unknown>;
-  id: string;
-  payload: Record<string, unknown>;
-  processedAt?: string;
-  providerKey: EnterpriseAiProviderKey;
-  receivedAt: string;
-  status: EnterpriseWebhookEventStatus;
-  tenantId?: string;
-};
-
 type EnterpriseOutboxEvent = {
   aggregateId?: string;
   aggregateType: string;
@@ -2996,20 +2986,6 @@ type AiOutboxEventRow = QueryResultRow & {
   processed_at: Date | string | null;
   status: unknown;
   tenant_external_key: unknown;
-};
-
-type WebhookEventRow = QueryResultRow & {
-  error_message: string | null;
-  event_type: string | null;
-  external_event_id: string | null;
-  headers: unknown;
-  id: string | null;
-  payload: unknown;
-  processed_at: Date | string | null;
-  provider_key: string | null;
-  received_at: Date | string | null;
-  status: string | null;
-  tenant_external_key: string | null;
 };
 
 type WorkerFalWebhookRegistration = {
@@ -54636,83 +54612,6 @@ async function evaluateWorkerAiJobGovernance(input: {
 
 function mediaAssetPayloadError(): Error {
   return new Error("invalid_ai_media_asset_payload");
-}
-
-function webhookEventPayloadError(): Error {
-  return new Error("invalid_ai_webhook_event_payload");
-}
-
-function webhookEventStatus(value: unknown): EnterpriseWebhookEventStatus {
-  const candidate = nonEmptyString(value);
-
-  if (
-    candidate === "received" ||
-    candidate === "processed" ||
-    candidate === "failed" ||
-    candidate === "ignored"
-  ) {
-    return candidate;
-  }
-
-  throw webhookEventPayloadError();
-}
-
-function webhookJsonObject(value: unknown): Record<string, unknown> {
-  if (!isRecord(value)) {
-    throw webhookEventPayloadError();
-  }
-
-  assertNoOutboxSecretFields(value, webhookEventPayloadError);
-  return value;
-}
-
-function webhookEventFromRow(
-  row: WebhookEventRow,
-  tenantExternalKey: string
-): EnterpriseWebhookEvent {
-  const id = nonEmptyString(row.id);
-  const tenantId = nonEmptyString(row.tenant_external_key);
-  const providerKey = aiModelConfigProviderKey(row.provider_key);
-  const eventType = nonEmptyString(row.event_type);
-  const externalEventId = nonEmptyString(row.external_event_id);
-  const status = webhookEventStatus(row.status);
-  const receivedAt = isoTimestamp(row.received_at);
-  const processedAt = isoTimestamp(row.processed_at);
-  const receivedAtMs = receivedAt ? timestampMs(receivedAt) : undefined;
-  const processedAtMs = processedAt ? timestampMs(processedAt) : undefined;
-  const headers = webhookJsonObject(row.headers);
-  const payload = webhookJsonObject(row.payload);
-  const errorMessage = nonEmptyString(row.error_message);
-
-  if (
-    !id ||
-    tenantId !== tenantExternalKey ||
-    providerKey !== "fal" ||
-    !eventType ||
-    !receivedAt ||
-    receivedAtMs === undefined ||
-    receivedAtMs > Date.now() + 300_000 ||
-    (processedAtMs !== undefined && processedAtMs < receivedAtMs) ||
-    (status === "received" && processedAt !== undefined) ||
-    (status !== "received" && processedAt === undefined) ||
-    (status === "failed" && !errorMessage)
-  ) {
-    throw webhookEventPayloadError();
-  }
-
-  return {
-    ...(errorMessage ? { errorMessage } : {}),
-    eventType,
-    ...(externalEventId ? { externalEventId } : {}),
-    headers,
-    id,
-    payload,
-    ...(processedAt ? { processedAt } : {}),
-    providerKey,
-    receivedAt,
-    status,
-    ...(tenantId ? { tenantId } : {})
-  };
 }
 
 async function insertFalWebhookEvent(input: {

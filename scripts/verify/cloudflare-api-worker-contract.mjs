@@ -127,6 +127,18 @@ const apiWorkerWebhookPrimitivesTestPath = path.join(
   "api-worker",
   "webhookPrimitives.test.ts"
 );
+const apiWorkerWebhookEventPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "webhookEventPrimitives.ts"
+);
+const apiWorkerWebhookEventPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "webhookEventPrimitives.test.ts"
+);
 const apiWorkerMediaAssetAccessPath = path.join(
   rootDir,
   "cloudflare",
@@ -284,6 +296,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "sessionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "ssoJwtPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "webhookPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "webhookEventPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "mediaAssetAccess.test.ts"),
   path.join("cloudflare", "api-worker", "mediaAssetPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxEventPrimitives.test.ts"),
@@ -3100,6 +3113,89 @@ function checkApiWorkerWebhookPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerWebhookEventPrimitivesBoundary(
+  apiWorkerSource,
+  webhookEventPrimitivesSource,
+  webhookEventPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/webhookEventPrimitives",
+    "webhookEventFromRow(insertedRow as WebhookEventRow, input.tenantExternalKey)",
+    "webhookEventFromRow(resetRow as WebhookEventRow, input.tenantExternalKey)",
+    "webhookEventFromRow(row as WebhookEventRow, input.tenantExternalKey)",
+    "type WorkerWebhookEvent as EnterpriseWebhookEvent",
+    "type WorkerWebhookEventRow as WebhookEventRow",
+    "type WorkerWebhookEventStatus as EnterpriseWebhookEventStatus"
+  ];
+  const forbiddenWorkerFragments = [
+    "type EnterpriseWebhookEventStatus =",
+    "type EnterpriseWebhookEvent =",
+    "type WebhookEventRow = QueryResultRow",
+    "function webhookEventPayloadError(",
+    "function webhookEventStatus(",
+    "function webhookJsonObject(",
+    "function webhookEventFromRow("
+  ];
+  const requiredWebhookEventPrimitivesFragments = [
+    "export type WorkerWebhookEventStatus",
+    "export type WorkerWebhookEvent",
+    "export type WorkerWebhookEventRow",
+    "export function webhookEventStatus",
+    "export function webhookJsonObject",
+    "export function webhookEventFromRow",
+    "invalid_ai_webhook_event_payload",
+    "tenantId !== tenantExternalKey",
+    "providerKey !== \"fal\"",
+    "receivedAtMs > now.getTime() + 300_000",
+    "processedAtMs !== undefined && processedAtMs < receivedAtMs",
+    "status === \"received\" && processedAt !== undefined",
+    "status !== \"received\" && processedAt === undefined",
+    "status === \"failed\" && !errorMessage",
+    "assertNoOutboxSecretFields(value, webhookEventPayloadError)"
+  ];
+  const requiredWebhookEventPrimitivesTestFragments = [
+    "Worker webhook event primitives",
+    "projects tenant-scoped FAL webhook event rows without leaking secrets",
+    "fails closed for tenant, provider, temporal, status, and secret corruption",
+    "validates webhook object payloads and statuses directly",
+    "authorization",
+    "webhookSecret",
+    "tenant_other",
+    "invalid_ai_webhook_event_payload"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWebhookEventPrimitivesFragments = requiredWebhookEventPrimitivesFragments.filter(
+    (fragment) => !webhookEventPrimitivesSource.includes(fragment)
+  );
+  const missingWebhookEventPrimitivesTestFragments = requiredWebhookEventPrimitivesTestFragments.filter(
+    (fragment) => !webhookEventPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWebhookEventPrimitivesFragments.length ||
+    missingWebhookEventPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-webhook-event-primitives-boundary", {
+      missingWebhookEventPrimitivesFragments,
+      missingWebhookEventPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-webhook-event-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerWebhookEventPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerWebhookEventPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerMediaAssetAccessBoundary(
   apiWorkerSource,
   mediaAssetAccessSource,
@@ -5199,6 +5295,8 @@ async function main() {
     apiWorkerSsoJwtPrimitivesTestSource,
     apiWorkerWebhookPrimitivesSource,
     apiWorkerWebhookPrimitivesTestSource,
+    apiWorkerWebhookEventPrimitivesSource,
+    apiWorkerWebhookEventPrimitivesTestSource,
     apiWorkerMediaAssetAccessSource,
     apiWorkerMediaAssetAccessTestSource,
     apiWorkerMediaAssetPrimitivesSource,
@@ -5249,6 +5347,8 @@ async function main() {
       fs.readFile(apiWorkerSsoJwtPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerWebhookPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerWebhookPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerWebhookEventPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerWebhookEventPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerMediaAssetAccessPath, "utf8"),
       fs.readFile(apiWorkerMediaAssetAccessTestPath, "utf8"),
       fs.readFile(apiWorkerMediaAssetPrimitivesPath, "utf8"),
@@ -5325,6 +5425,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerWebhookPrimitivesSource,
       apiWorkerWebhookPrimitivesTestSource
+    ),
+    checkApiWorkerWebhookEventPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerWebhookEventPrimitivesSource,
+      apiWorkerWebhookEventPrimitivesTestSource
     ),
     checkApiWorkerMediaAssetAccessBoundary(
       apiWorkerSource,
