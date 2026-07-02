@@ -34158,6 +34158,124 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("rejects approval submissions when PostgreSQL marks the session revoked before policy or audit writes", async () => {
+    const sessionProof = createWorkerSessionProof({
+      userId: "teacher_northview_001"
+    });
+    const fakeClient = fakePostgresClient({
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "org_school_northview_elementary",
+          organizationUnitName: "Northview Elementary",
+          proof: sessionProof,
+          revokedAt: "2026-06-25T09:05:00.000Z",
+          roles: ["teacher"]
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/approvals", {
+        body: JSON.stringify({
+          resource: generatedResourceFixture(),
+          resourceType: "worksheet",
+          riskFlags: ["District curriculum review"],
+          subject: "english_language_arts",
+          title: "Central Idea Worksheet Review"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      approvalSubmissionPreviewEnv(),
+      context()
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("record_type = 'role_permission'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_policy_decisions"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_policy_decisions"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rejects approval submissions when spoofed tenant headers conflict with the PostgreSQL session proof", async () => {
+    const sessionProof = createWorkerSessionProof({
+      tenantId: "tenant_northview",
+      userId: "teacher_northview_001"
+    });
+    const spoofedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_other");
+    const fakeClient = fakePostgresClient({
+      sessionRows: [
+        sessionAuthorityRow({
+          organizationUnitId: "org_school_northview_elementary",
+          organizationUnitName: "Northview Elementary",
+          proof: sessionProof,
+          roles: ["teacher"]
+        })
+      ]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/approvals", {
+        body: JSON.stringify({
+          resource: generatedResourceFixture(),
+          resourceType: "worksheet",
+          riskFlags: ["District curriculum review"],
+          subject: "english_language_arts",
+          title: "Central Idea Worksheet Review"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_other",
+          "X-Digentra-User-Id": "teacher_attacker",
+          "X-Digentra-User-Role": "school_admin"
+        },
+        method: "POST"
+      }),
+      approvalSubmissionPreviewEnv(),
+      context()
+    );
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    await expect(response.json()).resolves.toEqual({
+      error: "enterprise_session_invalid",
+      success: false
+    });
+    expect(response.status).toBe(401);
+    expect(fakeClient.calls[1]).toMatchObject({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [spoofedTenantUuid]
+    });
+    expect(fakeClient.calls[2]?.values).toEqual([spoofedTenantUuid, sessionProof.hash]);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("record_type = 'role_permission'"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("FROM enterprise_policy_decisions"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_policy_decisions"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(false);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("creates Worker approval submissions through Hyperdrive with policy decision and sealed audit", async () => {
     const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
     const sessionProof = createWorkerSessionProof({
