@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `97ec73b` continued the Cloudflare Worker monolith
+  refactor by extracting AI model config provider/modality/status validation,
+  policy-object validation, PostgreSQL row projection, tenant-row authority,
+  and global fallback row handling into
+  `cloudflare/api-worker/aiModelConfigPrimitives.ts`. AI model config
+  read/write/rollback routes, query parsing, request body validation,
+  PostgreSQL SQL, tenant RLS, transaction helper use, provider defaults, and
+  `WorkerAuthorizationError` ownership intentionally remain in
+  `cloudflare/api-worker.ts`, preserving endpoint contracts and response
+  envelopes. Direct tests now cover tenant-scoped row projection, global
+  fallback rows without invented tenant authority, cross-tenant rejection,
+  missing/malformed/corrupt row fields, invalid provider/modality/status
+  values, invalid timestamps, and policy-object corruption.
+  `verify:cloudflare-api-worker` now enforces that the Worker imports the AI
+  model config primitive module and does not re-embed the extracted model
+  config payload/projection helpers. Verification passed: focused AI model
+  config primitive + Worker model config tests 986/986 across 2 files, Worker
+  contract 24/24 with 18 Worker test files, `npm run typecheck`, `npm run
+  lint`, `npm audit --audit-level=moderate`, and `git diff --check`. No
+  Cloudflare remote resource, Clerk resource, KMS resource, object-storage
+  bucket, fal.ai remote job, provider secret, or managed PostgreSQL smoke was
+  touched, so this is local/static refactor evidence rather than live provider
+  evidence.
+
 - 2026-07-02: Commit `120a9b5` continued the Cloudflare Worker monolith
   refactor by extracting AI budget decimal parsing, `NUMERIC(12,4)`
   cost-policy validation, tenant monthly budget summary construction, and

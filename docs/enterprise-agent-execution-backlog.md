@@ -7,6 +7,31 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker AI model config primitive module split
+  - Extracted Worker AI model config provider/modality/status validation,
+    policy-object validation, PostgreSQL row projection, tenant-row authority,
+    and global fallback row handling from `cloudflare/api-worker.ts` into
+    `cloudflare/api-worker/aiModelConfigPrimitives.ts`.
+  - Kept AI model config read/write/rollback routes, query parsing, request
+    body validation, PostgreSQL SQL, tenant RLS, transaction helper use,
+    provider defaults, and `WorkerAuthorizationError` ownership in
+    `cloudflare/api-worker.ts`. Endpoint contracts and response envelopes are
+    unchanged.
+  - Added direct primitive tests for tenant-scoped row projection, global
+    fallback rows without invented tenant authority, cross-tenant rejection,
+    missing/malformed/corrupt row fields, invalid provider/modality/status
+    values, invalid timestamps, and policy-object corruption.
+  - Updated `verify:cloudflare-api-worker` so the Worker must import the AI
+    model config primitive module and must not re-embed the extracted model
+    config payload/projection helpers. Verification passed: focused model config
+    primitive + Worker model config tests 986/986 across 2 files, `npm run
+    verify:cloudflare-api-worker` passed 24/24 with 18 Worker test files, and
+    `npm run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`,
+    and `git diff --check` passed. No Cloudflare remote resource, Clerk
+    resource, KMS resource, object-storage bucket, fal.ai remote job, provider
+    secret, or managed PostgreSQL smoke was touched by this local-safe
+    monolith-refactor slice. Code commit: `97ec73b`.
+
 - 2026-07-02 Worker AI budget primitive module split
   - Extracted Worker AI budget decimal parsing, `NUMERIC(12,4)` cost-policy
     validation, tenant monthly budget summary construction, and guarded budget
