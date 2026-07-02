@@ -1,6 +1,6 @@
 # Enterprise Delivery Ledger and Security Baseline
 
-Last reviewed: 2026-07-01.
+Last reviewed: 2026-07-02.
 
 This document is the living enterprise source of truth for Digentra Classroom.
 When a future Codex context starts cold, read this file after `git status` and
@@ -70,6 +70,7 @@ protocol before selecting the next enterprise slice:
 
 | Commit / slice | Area | Enterprise control added |
 | --- | --- | --- |
+| `34f4483` | Worker assignment submission transaction helper expansion | Centralized assignment submission PostgreSQL transaction lifecycle through `withWorkerPostgresTransaction`, extending the Cloudflare API Worker transaction-helper verifier set to 72 functions and reducing the current measured local non-helper transaction lifecycle count from 67 to 66. Route-level request validation, session proof extraction, tenant RLS `set_config`, `student.access` authorization, assignment/student row locking, submitter/student ownership guard, open-submission checks, policy decision persistence, submission upsert, assignment summary/settings persistence, sealed audit append, secret-field assertions, and protected SQL ordering remain inside the route function. Focused Worker assignment submission tests passed 14/14, full Worker tests passed 936/936, and Cloudflare verifier/typecheck/lint/route-auth/diff-check passed without changing Cloudflare, Clerk, KMS, or managed PostgreSQL resources. |
 | `e1715fd` | Worker assignment rubric transaction evidence ledger commit | Recorded the `c285a83` Worker assignment rubric transaction helper expansion in the execution backlog, hardening ledger, and security baseline so the delivery ledger can trace the helper coverage increase to 71 PostgreSQL wrappers, focused/full Worker evidence, current local lifecycle count 67, and local-safe no-remote-resource boundary. |
 | `c285a83` | Worker assignment rubric transaction helper expansion | Centralized assignment rubric PostgreSQL transaction lifecycle through `withWorkerPostgresTransaction`, extending the Cloudflare API Worker transaction-helper verifier set to 71 functions and reducing the current measured local non-helper transaction lifecycle count from 68 to 67. Route-level session proof extraction, tenant RLS `set_config`, `assignment.review` authorization, assignment row locking, teacher/classroom scope checks, curriculum standard validation, rubric settings persistence, sealed audit append, secret-field assertions, and protected SQL ordering remain inside the route function. Focused Worker assignment rubric tests passed 8/8, full Worker tests passed 936/936, and Cloudflare verifier/typecheck/lint/route-auth/diff-check passed without changing Cloudflare, Clerk, KMS, or managed PostgreSQL resources. |
 | `5ec8668` | Worker template rollback transaction evidence ledger commit | Recorded the `30a7473` Worker template rollback transaction helper expansion in the execution backlog, hardening ledger, and security baseline so the delivery ledger can trace the helper coverage increase to 70 PostgreSQL wrappers, focused/full Worker evidence, current local lifecycle count 68, and local-safe no-remote-resource boundary. |
