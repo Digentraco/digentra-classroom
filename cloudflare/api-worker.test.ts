@@ -5865,6 +5865,7 @@ function fakePostgresClient(input: {
   failTeacherSeatCreateInsert?: boolean;
   failPolicyViolationWorkOrderAuditInsert?: boolean;
   failPolicyViolationWorkOrderOperationalInsert?: boolean;
+  failLaunchApprovalWorkOrderAuditInsert?: boolean;
   failLaunchApprovalWorkOrderOperationalInsert?: boolean;
   failLaunchReadinessChecklistSelect?: boolean;
   failLaunchReadinessOperationalInsert?: boolean;
@@ -7309,6 +7310,17 @@ function fakePostgresClient(input: {
         values?.[3] === "launch_work_order"
       ) {
         throw new Error("simulated launch approval work-order operational insert failure");
+      }
+
+      if (
+        input.failLaunchApprovalWorkOrderAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        (
+          values?.[5] === "launch.approval_work_orders.created" ||
+          values?.[5] === "launch.work_order.created"
+        )
+      ) {
+        throw new Error("simulated launch approval work-order audit insert failure");
       }
 
       if (
@@ -47218,6 +47230,126 @@ describe("Cloudflare API Worker", () => {
       requestId: "req_launch_approval_work_order_failure",
       success: false
     });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker launch approval work-order creation when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failLaunchApprovalWorkOrderAuditInsert: true,
+      implementationReadinessRows: [
+        sealedUsageOperationalRow({
+          externalKey: "launch_readiness",
+          payload: {
+            blockers: 1,
+            checks: [
+              {
+                blocking: true,
+                category: "tenant_setup",
+                evidence: "Launch blocker remains.",
+                id: "required_blocker",
+                message: "Clear launch blocker.",
+                status: "blocked",
+                title: "Launch blocker"
+              }
+            ],
+            completedRequiredSteps: 7,
+            generatedAt: "2026-06-25T12:00:00.000Z",
+            ready: false,
+            requiredSteps: 8,
+            warnings: 0
+          },
+          recordType: "launch_readiness",
+          title: "Launch readiness"
+        })
+      ],
+      latestAuditHashRows: [
+        {
+          hash: "previous_launch_approval_work_order_audit_hash"
+        }
+      ],
+      launchEvidenceTenantProfileRows: [
+        {
+          billing_status: "active",
+          external_key: "tenant_northview",
+          name: "Northview District",
+          settings: {
+            securityPolicy: {
+              allowedEmailDomains: ["northview.example"],
+              dataRetentionDays: 365
+            },
+            sso: {
+              provider: "google",
+              status: "connected"
+            }
+          },
+          status: "active"
+        }
+      ],
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      launchWorkOrderOrganizationUnitUuidRows: [
+        {
+          organization_unit_uuid: legacyIdToUuid(
+            "enterprise_organization_unit",
+            "org_district_northview"
+          )
+        }
+      ],
+      launchWorkOrderRows: [],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T18:15:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/implementation/launch-approval/work-orders", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_launch_approval_work_order_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      launchApprovalWorkOrderPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "launch_approval_work_order_unavailable",
+      requestId: "req_launch_approval_work_order_audit_failure",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "launch_work_order"
+    )).toBe(true);
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "admin_notification"
+    )).toBe(true);
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log") &&
+      call.values?.[5] === "launch.approval_work_orders.created"
+    )).toBe(true);
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
