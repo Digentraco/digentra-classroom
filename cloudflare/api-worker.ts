@@ -58988,6 +58988,61 @@ async function withWorkerPostgresTransaction<T>(input: {
   }
 }
 
+async function withWorkerConnectedPostgresTransaction<T>(input: {
+  beginStatement?: "BEGIN" | "BEGIN ISOLATION LEVEL SERIALIZABLE";
+  client: PostgresClientLike;
+  rollbackError: string;
+  run(client: PostgresClientLike): Promise<T>;
+}): Promise<T> {
+  let transactionOpen = false;
+
+  try {
+    await input.client.query(input.beginStatement ?? "BEGIN");
+    transactionOpen = true;
+    const result = await input.run(input.client);
+    await input.client.query("COMMIT");
+    transactionOpen = false;
+    return result;
+  } catch (error) {
+    if (error instanceof WorkerPostgresCommittedTransactionError) {
+      try {
+        await input.client.query("COMMIT");
+        transactionOpen = false;
+      } catch (commitError) {
+        if (transactionOpen) {
+          await input.client.query("ROLLBACK").catch((rollbackError: unknown) => {
+            console.error(
+              JSON.stringify({
+                error: input.rollbackError,
+                errorType: safeErrorType(rollbackError),
+                service: serviceName
+              })
+            );
+          });
+        }
+
+        throw commitError;
+      }
+
+      throw error.cause;
+    }
+
+    if (transactionOpen) {
+      await input.client.query("ROLLBACK").catch((rollbackError: unknown) => {
+        console.error(
+          JSON.stringify({
+            error: input.rollbackError,
+            errorType: safeErrorType(rollbackError),
+            service: serviceName
+          })
+        );
+      });
+    }
+
+    throw error;
+  }
+}
+
 async function readServiceHealthSummaryFromPostgres(input: {
   audience: string;
   config: ApiWorkerConfig;
@@ -63270,209 +63325,188 @@ async function initializeGenerateResourceInPostgres(input: {
     requestMethod: "POST",
     requestPath: generateResourceRoutePath
   });
-  let inTransaction = false;
 
-  try {
-  await input.client.query("BEGIN");
-  inTransaction = true;
-  await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-  const authority = await authorizeWorkerSessionForRoute({
-    audience: input.audience,
+  return withWorkerConnectedPostgresTransaction({
     client: input.client,
-    config: input.config,
-    now: input.now,
-    permission: "resource.generate",
-    request: input.request,
-    sessionProof,
-    tenantExternalKey: input.tenantExternalKey,
-    tenantUuid
-  });
-
-  const idempotencyClaim = await claimWorkerIdempotencyKey({
-    actorUserUuid: authority.userUuid,
-    client: input.client,
-    idempotencyKey,
-    operationKey: generateResourceOperationKey,
-    requestHash,
-    requestPath: generateResourceRoutePath,
-    tenantUuid
-  });
-
-  if (idempotencyClaim.status === "replayed") {
-    await input.client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      finalized: false,
-      replayed: true,
-      responseBody: idempotencyClaim.responseBody,
-      responseStatus: idempotencyClaim.responseStatus
-    };
-  }
-
-  const nowIso = input.now.toISOString();
-  const preflightGovernance = await workerGenerateResourceGovernance({
-    checkedAt: nowIso,
-    modelProvider: input.providerKey,
-    resourceInput: input.requestBody
-  });
-  const policyDecision = workerGenerateResourcePolicyDecision({
-    authority,
-    governance: preflightGovernance,
-    nowIso,
-    requestId: input.requestId,
-    tenantExternalKey: input.tenantExternalKey
-  });
-
-  await insertWorkerPolicyDecision({
-    authority,
-    client: input.client,
-    decision: policyDecision,
-    tenantUuid
-  });
-  await appendWorkerAuditLogEntry({
-    action: "policy.decision.recorded",
-    authority,
-    client: input.client,
-    createdAt: new Date(nowIso),
-    entityId: policyDecision.id,
-    entityType: "policy",
-    metadata: {
-      effect: policyDecision.effect,
-      inputFingerprint: policyDecision.entityId ?? null,
-      resourceType: input.requestBody.resourceType,
-      workflow: "ai.generation.preflight"
-    },
-    request: input.request,
-    requestId: input.requestId,
-    tenantExternalKey: input.tenantExternalKey,
-    tenantUuid
-  });
-
-  if (policyDecision.effect === "block") {
-    const responseBody = {
-      error: "ai_generation_policy_preflight_blocked",
-      success: false
-    };
-
-    await completeWorkerIdempotencyKey({
-      client: input.client,
-      recordId: idempotencyClaim.recordId,
-      responseBody,
-      responseStatus: 409,
-      tenantUuid
-    });
-    await input.client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      finalized: true,
-      replayed: false,
-      responseBody,
-      responseStatus: 409
-    };
-  }
-
-  const governance = await evaluateWorkerAiJobGovernance({
-    client: input.client,
-    jobInput,
-    providerKey: input.providerKey,
-    tenantUuid
-  });
-  const promptHash = await workerAiJobPromptHash({
-    input: jobInput,
-    providerKey: input.providerKey
-  });
-  const metadata = {
-    aiBudget: {
-      estimatedCostCents: governance.estimatedCostCents,
-      limitCents: governance.budgetLimitCents,
-      periodEnd: governance.budgetPeriod.end,
-      periodStart: governance.budgetPeriod.start
-    },
-    aiModelConfigId: governance.modelConfigId,
-    aiPolicyDecisionId: policyDecision.id,
-    aiProviderAuthRecordId: governance.credentialId,
-    modality: "text",
-    providerMode: "sync-worker",
-    queuedBy: "cloudflare-worker",
-    workflow: "resource.generate"
-  };
-
-  assertNoOutboxSecretFields(jobInput.input, aiJobPayloadError);
-  assertNoOutboxSecretFields(metadata, aiJobPayloadError);
-  const insertResult = await input.client.query(aiJobSubmissionInsertSql, [
-    tenantUuid,
-    authority.userUuid,
-    input.providerKey,
-    input.modelId,
-    promptHash,
-    jobInput.input,
-    metadata
-  ]);
-  const jobId = nonEmptyString(insertResult.rows[0]?.id);
-
-  if (!jobId) {
-    throw new Error("generate_resource_ai_job_insert_failed");
-  }
-
-  await input.client.query(aiJobBudgetReservationInsertSql, [
-    tenantUuid,
-    jobId,
-    input.providerKey,
-    input.modelId,
-    "text",
-    governance.estimatedCostCents,
-    governance.budgetPeriod.start,
-    governance.budgetPeriod.end,
-    {
-      budgetLimitCents: governance.budgetLimitCents,
-      credentialId: governance.credentialId,
-      modelConfigId: governance.modelConfigId,
-      workflow: "resource.generate"
-    }
-  ]);
-
-  const credentialUpdate = await input.client.query(aiJobCredentialLastUsedUpdateSql, [
-    tenantUuid,
-    governance.credentialId
-  ]);
-
-  if (!credentialUpdate.rows[0]) {
-    throw new WorkerAuthorizationError(409, "ai_provider_credential_missing");
-  }
-
-  await input.client.query("COMMIT");
-  inTransaction = false;
-
-  return {
-    authority,
-    credentialId: governance.credentialId,
-    finalized: false,
-    governance,
-    idempotencyRecordId: idempotencyClaim.recordId,
-    jobId,
-    modelId: input.modelId,
-    providerKey: input.providerKey,
-    promptHash,
-    replayed: false,
-    tenantUuid
-  };
-  } catch (error) {
-    if (inTransaction) {
-      await input.client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "generate_resource_initialization_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+    rollbackError: "generate_resource_initialization_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "resource.generate",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  }
+      const idempotencyClaim = await claimWorkerIdempotencyKey({
+        actorUserUuid: authority.userUuid,
+        client,
+        idempotencyKey,
+        operationKey: generateResourceOperationKey,
+        requestHash,
+        requestPath: generateResourceRoutePath,
+        tenantUuid
+      });
+
+      if (idempotencyClaim.status === "replayed") {
+        return {
+          finalized: false,
+          replayed: true,
+          responseBody: idempotencyClaim.responseBody,
+          responseStatus: idempotencyClaim.responseStatus
+        };
+      }
+
+      const nowIso = input.now.toISOString();
+      const preflightGovernance = await workerGenerateResourceGovernance({
+        checkedAt: nowIso,
+        modelProvider: input.providerKey,
+        resourceInput: input.requestBody
+      });
+      const policyDecision = workerGenerateResourcePolicyDecision({
+        authority,
+        governance: preflightGovernance,
+        nowIso,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey
+      });
+
+      await insertWorkerPolicyDecision({
+        authority,
+        client,
+        decision: policyDecision,
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "policy.decision.recorded",
+        authority,
+        client,
+        createdAt: new Date(nowIso),
+        entityId: policyDecision.id,
+        entityType: "policy",
+        metadata: {
+          effect: policyDecision.effect,
+          inputFingerprint: policyDecision.entityId ?? null,
+          resourceType: input.requestBody.resourceType,
+          workflow: "ai.generation.preflight"
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      if (policyDecision.effect === "block") {
+        const responseBody = {
+          error: "ai_generation_policy_preflight_blocked",
+          success: false
+        };
+
+        await completeWorkerIdempotencyKey({
+          client,
+          recordId: idempotencyClaim.recordId,
+          responseBody,
+          responseStatus: 409,
+          tenantUuid
+        });
+
+        return {
+          finalized: true,
+          replayed: false,
+          responseBody,
+          responseStatus: 409
+        };
+      }
+
+      const governance = await evaluateWorkerAiJobGovernance({
+        client,
+        jobInput,
+        providerKey: input.providerKey,
+        tenantUuid
+      });
+      const promptHash = await workerAiJobPromptHash({
+        input: jobInput,
+        providerKey: input.providerKey
+      });
+      const metadata = {
+        aiBudget: {
+          estimatedCostCents: governance.estimatedCostCents,
+          limitCents: governance.budgetLimitCents,
+          periodEnd: governance.budgetPeriod.end,
+          periodStart: governance.budgetPeriod.start
+        },
+        aiModelConfigId: governance.modelConfigId,
+        aiPolicyDecisionId: policyDecision.id,
+        aiProviderAuthRecordId: governance.credentialId,
+        modality: "text",
+        providerMode: "sync-worker",
+        queuedBy: "cloudflare-worker",
+        workflow: "resource.generate"
+      };
+
+      assertNoOutboxSecretFields(jobInput.input, aiJobPayloadError);
+      assertNoOutboxSecretFields(metadata, aiJobPayloadError);
+      const insertResult = await client.query(aiJobSubmissionInsertSql, [
+        tenantUuid,
+        authority.userUuid,
+        input.providerKey,
+        input.modelId,
+        promptHash,
+        jobInput.input,
+        metadata
+      ]);
+      const jobId = nonEmptyString(insertResult.rows[0]?.id);
+
+      if (!jobId) {
+        throw new Error("generate_resource_ai_job_insert_failed");
+      }
+
+      await client.query(aiJobBudgetReservationInsertSql, [
+        tenantUuid,
+        jobId,
+        input.providerKey,
+        input.modelId,
+        "text",
+        governance.estimatedCostCents,
+        governance.budgetPeriod.start,
+        governance.budgetPeriod.end,
+        {
+          budgetLimitCents: governance.budgetLimitCents,
+          credentialId: governance.credentialId,
+          modelConfigId: governance.modelConfigId,
+          workflow: "resource.generate"
+        }
+      ]);
+
+      const credentialUpdate = await client.query(aiJobCredentialLastUsedUpdateSql, [
+        tenantUuid,
+        governance.credentialId
+      ]);
+
+      if (!credentialUpdate.rows[0]) {
+        throw new WorkerAuthorizationError(409, "ai_provider_credential_missing");
+      }
+
+      return {
+        authority,
+        credentialId: governance.credentialId,
+        finalized: false,
+        governance,
+        idempotencyRecordId: idempotencyClaim.recordId,
+        jobId,
+        modelId: input.modelId,
+        providerKey: input.providerKey,
+        promptHash,
+        replayed: false,
+        tenantUuid
+      };
+    }
+  });
 }
 
 async function markGenerateResourceJobFailed(input: {
@@ -63491,35 +63525,39 @@ async function markGenerateResourceJobFailed(input: {
     success: false
   };
 
-  await input.client.query("BEGIN");
-  await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [input.tenantUuid]);
-  await input.client.query(aiJobSyncFailureUpdateSql, [
-    input.jobId,
-    input.tenantUuid,
-    code,
-    {
-      failedAt: nowIso,
-      failureType: safeErrorType(input.error),
-      providerMode: "sync-worker"
-    },
-    nowIso
-  ]);
-  await input.client.query(aiJobBudgetReleaseSql, [
-    input.jobId,
-    {
-      reason: code,
-      releasedAt: nowIso
-    },
-    input.tenantUuid
-  ]);
-  await completeWorkerIdempotencyKey({
+  await withWorkerConnectedPostgresTransaction({
     client: input.client,
-    recordId: input.idempotencyRecordId,
-    responseBody,
-    responseStatus: 503,
-    tenantUuid: input.tenantUuid
+    rollbackError: "generate_resource_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [input.tenantUuid]);
+      await client.query(aiJobSyncFailureUpdateSql, [
+        input.jobId,
+        input.tenantUuid,
+        code,
+        {
+          failedAt: nowIso,
+          failureType: safeErrorType(input.error),
+          providerMode: "sync-worker"
+        },
+        nowIso
+      ]);
+      await client.query(aiJobBudgetReleaseSql, [
+        input.jobId,
+        {
+          reason: code,
+          releasedAt: nowIso
+        },
+        input.tenantUuid
+      ]);
+      await completeWorkerIdempotencyKey({
+        client,
+        recordId: input.idempotencyRecordId,
+        responseBody,
+        responseStatus: 503,
+        tenantUuid: input.tenantUuid
+      });
+    }
   });
-  await input.client.query("COMMIT");
 }
 
 async function completeGenerateResourceInPostgres(input: {
@@ -63551,76 +63589,80 @@ async function completeGenerateResourceInPostgres(input: {
     );
   }
 
-  await input.client.query("BEGIN");
-  await input.client.query("SELECT set_config('app.tenant_id', $1, true)", [input.tenantUuid]);
-  await input.client.query(aiJobSyncCompletionUpdateSql, [
-    input.jobId,
-    input.tenantUuid,
-    aiSafetyOutput,
-    input.modelResult.costCents ?? null,
-    input.modelResult.latencyMs ?? null,
-    input.modelResult.externalRequestId ?? null,
-    input.modelResult.externalGatewayRequestId ?? null,
-    {
-      aiSafetyEvaluationId: evaluationId,
-      generatedResourceId: input.resource.id,
-      providerMode: "sync-worker",
-      resultReceivedAt: nowIso,
-      ...(input.modelResult.metadata ? { providerMetadata: input.modelResult.metadata } : {})
-    },
-    nowIso
-  ]);
-  await input.client.query(aiJobBudgetCommitSql, [
-    input.jobId,
-    input.modelResult.costCents ?? null,
-    {
-      committedAt: nowIso,
-      resourceId: input.resource.id
-    },
-    input.tenantUuid
-  ]);
-  await input.client.query(generatedResourceRuntimeInsertSql, [
-    await workerLegacyIdToUuid("enterprise_resource", input.resource.id),
-    input.tenantUuid,
-    input.resource.id,
-    input.authority.userUuid,
-    input.resource.title,
-    input.resource.resourceType,
-    input.resource.subject,
-    input.resource.gradeLevel,
-    input.resource.input,
-    workerGeneratedResourceContent(input.resource),
-    input.resource.governance ?? {},
-    input.resource.createdAt
-  ]);
-  await appendWorkerAuditLogEntry({
-    action: "resource.generated",
-    authority: input.authority,
+  await withWorkerConnectedPostgresTransaction({
     client: input.client,
-    createdAt: input.now,
-    entityId: input.resource.id,
-    entityType: "resource",
-    metadata: {
-      aiJobId: input.jobId,
-      evaluationId,
-      modelProvider: nonEmptyString(governance.modelProvider) ?? null,
-      resourceType: input.resource.resourceType,
-      riskLevel: nonEmptyString(governance.riskLevel) ?? null,
-      status: nonEmptyString(governance.status) ?? null
-    },
-    request: input.request,
-    requestId: input.requestId,
-    tenantExternalKey: input.tenantExternalKey,
-    tenantUuid: input.tenantUuid
+    rollbackError: "generate_resource_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [input.tenantUuid]);
+      await client.query(aiJobSyncCompletionUpdateSql, [
+        input.jobId,
+        input.tenantUuid,
+        aiSafetyOutput,
+        input.modelResult.costCents ?? null,
+        input.modelResult.latencyMs ?? null,
+        input.modelResult.externalRequestId ?? null,
+        input.modelResult.externalGatewayRequestId ?? null,
+        {
+          aiSafetyEvaluationId: evaluationId,
+          generatedResourceId: input.resource.id,
+          providerMode: "sync-worker",
+          resultReceivedAt: nowIso,
+          ...(input.modelResult.metadata ? { providerMetadata: input.modelResult.metadata } : {})
+        },
+        nowIso
+      ]);
+      await client.query(aiJobBudgetCommitSql, [
+        input.jobId,
+        input.modelResult.costCents ?? null,
+        {
+          committedAt: nowIso,
+          resourceId: input.resource.id
+        },
+        input.tenantUuid
+      ]);
+      await client.query(generatedResourceRuntimeInsertSql, [
+        await workerLegacyIdToUuid("enterprise_resource", input.resource.id),
+        input.tenantUuid,
+        input.resource.id,
+        input.authority.userUuid,
+        input.resource.title,
+        input.resource.resourceType,
+        input.resource.subject,
+        input.resource.gradeLevel,
+        input.resource.input,
+        workerGeneratedResourceContent(input.resource),
+        input.resource.governance ?? {},
+        input.resource.createdAt
+      ]);
+      await appendWorkerAuditLogEntry({
+        action: "resource.generated",
+        authority: input.authority,
+        client,
+        createdAt: input.now,
+        entityId: input.resource.id,
+        entityType: "resource",
+        metadata: {
+          aiJobId: input.jobId,
+          evaluationId,
+          modelProvider: nonEmptyString(governance.modelProvider) ?? null,
+          resourceType: input.resource.resourceType,
+          riskLevel: nonEmptyString(governance.riskLevel) ?? null,
+          status: nonEmptyString(governance.status) ?? null
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid: input.tenantUuid
+      });
+      await completeWorkerIdempotencyKey({
+        client,
+        recordId: input.idempotencyRecordId,
+        responseBody,
+        responseStatus: 200,
+        tenantUuid: input.tenantUuid
+      });
+    }
   });
-  await completeWorkerIdempotencyKey({
-    client: input.client,
-    recordId: input.idempotencyRecordId,
-    responseBody,
-    responseStatus: 200,
-    tenantUuid: input.tenantUuid
-  });
-  await input.client.query("COMMIT");
 
   return responseBody;
 }
@@ -63641,7 +63683,6 @@ async function generateResourceInPostgres(input: {
 }): Promise<{ replayed: boolean; responseBody: Record<string, unknown>; responseStatus: number }> {
   const client = input.createPostgresClient(input.connectionString);
   let initialized: WorkerGenerateResourceInitialization | undefined;
-  let inTransaction = false;
 
   try {
     await client.connect();
@@ -63690,7 +63731,6 @@ async function generateResourceInPostgres(input: {
         resourceInput: input.requestBody
       });
     } catch (error) {
-      inTransaction = true;
       await markGenerateResourceJobFailed({
         client,
         error,
@@ -63698,13 +63738,11 @@ async function generateResourceInPostgres(input: {
         jobId: initialized.jobId,
         tenantUuid: initialized.tenantUuid
       });
-      inTransaction = false;
       throw error instanceof WorkerAuthorizationError
         ? error
         : new WorkerAuthorizationError(503, "generate_resource_model_failed");
     }
 
-    inTransaction = true;
     const responseBody = await completeGenerateResourceInPostgres({
       authority: initialized.authority,
       client,
@@ -63718,27 +63756,12 @@ async function generateResourceInPostgres(input: {
       tenantExternalKey: input.tenantExternalKey,
       tenantUuid: initialized.tenantUuid
     });
-    inTransaction = false;
 
     return {
       replayed: false,
       responseBody,
       responseStatus: 200
     };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "generate_resource_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
-    }
-
-    throw error;
   } finally {
     await client.end().catch((endError: unknown) => {
       console.error(
