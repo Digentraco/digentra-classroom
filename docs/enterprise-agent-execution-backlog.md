@@ -7,6 +7,30 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker template publish transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 64
+    verifier-enforced Worker PostgreSQL wrappers by moving template publish
+    writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks.
+  - Preserved route-local session proof extraction, PostgreSQL `app.tenant_id`
+    RLS context, `template.publish` authorization, approval row locking,
+    duplicate approval guard, open policy-violation gate, organization-unit
+    scope checks, policy decision persistence, template insert, sealed audit
+    append, secret-field assertions, and protected SQL ordering while
+    centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 64 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including template publish.
+  - Verification: focused Worker template publish tests passed 9/9, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 74. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `9fce9c9`.
+
 - 2026-07-02 Worker IdP directory sync job transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 63
     verifier-enforced Worker PostgreSQL wrappers by moving IdP directory sync
