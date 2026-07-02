@@ -61393,90 +61393,63 @@ async function updateSsoConfigurationInPostgres(input: {
 }): Promise<WorkerSsoConfiguration> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const currentResult = await client.query(ssoConfigurationForUpdateSql, [
-      tenantUuid,
-      input.tenantExternalKey
-    ]);
-
-    if (currentResult.rows.length === 0) {
-      throw new WorkerAuthorizationError(404, "sso_configuration_not_found");
-    }
-
-    const updateResult = await client.query(ssoConfigurationUpdateSql, [
-      tenantUuid,
-      input.requestBody,
-      input.tenantExternalKey
-    ]);
-
-    if (updateResult.rows.length === 0) {
-      throw new WorkerAuthorizationError(404, "sso_configuration_not_found");
-    }
-
-    const persistedSso = ssoConfigurationFromRow(updateResult.rows[0]);
-
-    await appendWorkerAuditLogEntry({
-      action: "sso.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: "sso",
-      entityType: "enterprise",
-      metadata: ssoConfigurationUpdatedAuditMetadata(persistedSso),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return persistedSso;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "sso_configuration_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "sso_configuration_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "sso_configuration_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "sso_configuration_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const currentResult = await client.query(ssoConfigurationForUpdateSql, [
+        tenantUuid,
+        input.tenantExternalKey
+      ]);
+
+      if (currentResult.rows.length === 0) {
+        throw new WorkerAuthorizationError(404, "sso_configuration_not_found");
+      }
+
+      const updateResult = await client.query(ssoConfigurationUpdateSql, [
+        tenantUuid,
+        input.requestBody,
+        input.tenantExternalKey
+      ]);
+
+      if (updateResult.rows.length === 0) {
+        throw new WorkerAuthorizationError(404, "sso_configuration_not_found");
+      }
+
+      const persistedSso = ssoConfigurationFromRow(updateResult.rows[0]);
+
+      await appendWorkerAuditLogEntry({
+        action: "sso.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: "sso",
+        entityType: "enterprise",
+        metadata: ssoConfigurationUpdatedAuditMetadata(persistedSso),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return persistedSso;
+    }
+  });
 }
 
 async function updateSchoolBrandingInPostgres(input: {
@@ -61492,81 +61465,54 @@ async function updateSchoolBrandingInPostgres(input: {
 }): Promise<SchoolBranding> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "branding.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const updateResult = await client.query(schoolBrandingUpdateSql, [
-      tenantUuid,
-      input.requestBody,
-      input.tenantExternalKey
-    ]);
-
-    if (updateResult.rows.length === 0) {
-      throw new WorkerAuthorizationError(404, "tenant_settings_not_found");
-    }
-
-    const persistedBranding = schoolBrandingFromRow(updateResult.rows[0]);
-
-    await appendWorkerAuditLogEntry({
-      action: "branding.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: "school-branding",
-      entityType: "branding",
-      metadata: schoolBrandingUpdatedAuditMetadata(persistedBranding),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return persistedBranding;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "branding_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "branding_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "branding_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "branding.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "branding_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const updateResult = await client.query(schoolBrandingUpdateSql, [
+        tenantUuid,
+        input.requestBody,
+        input.tenantExternalKey
+      ]);
+
+      if (updateResult.rows.length === 0) {
+        throw new WorkerAuthorizationError(404, "tenant_settings_not_found");
+      }
+
+      const persistedBranding = schoolBrandingFromRow(updateResult.rows[0]);
+
+      await appendWorkerAuditLogEntry({
+        action: "branding.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: "school-branding",
+        entityType: "branding",
+        metadata: schoolBrandingUpdatedAuditMetadata(persistedBranding),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return persistedBranding;
+    }
+  });
 }
 
 async function updateWorkspaceModeInPostgres(input: {
@@ -61582,112 +61528,85 @@ async function updateWorkspaceModeInPostgres(input: {
 }): Promise<WorkerWorkspaceModeMutationResult> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "workspace.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const currentUserResult = await client.query(workspaceModeUserForUpdateSql, [
-      tenantUuid,
-      authority.userExternalKey
-    ]);
-    const currentUser = currentUserResult.rows[0];
-
-    if (!currentUser) {
-      throw new WorkerAuthorizationError(404, "workspace_user_not_found");
-    }
-
-    const currentMetadata = isRecord(currentUser.metadata) ? currentUser.metadata : {};
-    const previousMode = optionalWorkerWorkspaceModeFromValue(currentMetadata.mode);
-    const tenantExternalKey = nonEmptyString(currentUser.tenant_external_key);
-
-    if (tenantExternalKey !== input.tenantExternalKey) {
-      throw new WorkerAuthorizationError(403, "workspace_mode_tenant_mismatch");
-    }
-
-    const updateResult = await client.query(workspaceModeUserUpdateSql, [
-      tenantUuid,
-      authority.userExternalKey,
-      input.requestBody.mode
-    ]);
-
-    if (updateResult.rows.length === 0) {
-      throw new WorkerAuthorizationError(404, "workspace_user_not_found");
-    }
-
-    const persistedMetadata = isRecord(updateResult.rows[0]?.metadata)
-      ? updateResult.rows[0]!.metadata
-      : {};
-    const persistedMode = workerWorkspaceModeFromValue(persistedMetadata.mode);
-
-    await appendWorkerAuditLogEntry({
-      action: "workspace.mode.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: authority.userExternalKey,
-      entityType: "workspace",
-      metadata: workspaceModeUpdatedAuditMetadata({
-        mode: persistedMode,
-        previousMode,
-        tenantId: input.tenantExternalKey,
-        tenantName: nonEmptyString(currentUser.tenant_name)
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      mode: persistedMode,
-      ...(previousMode ? { previousMode } : {}),
-      tenantId: input.tenantExternalKey,
-      userId: authority.userExternalKey
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "workspace_mode_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "workspace_mode_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "workspace_mode_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "workspace.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "workspace_mode_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const currentUserResult = await client.query(workspaceModeUserForUpdateSql, [
+        tenantUuid,
+        authority.userExternalKey
+      ]);
+      const currentUser = currentUserResult.rows[0];
+
+      if (!currentUser) {
+        throw new WorkerAuthorizationError(404, "workspace_user_not_found");
+      }
+
+      const currentMetadata = isRecord(currentUser.metadata) ? currentUser.metadata : {};
+      const previousMode = optionalWorkerWorkspaceModeFromValue(currentMetadata.mode);
+      const tenantExternalKey = nonEmptyString(currentUser.tenant_external_key);
+
+      if (tenantExternalKey !== input.tenantExternalKey) {
+        throw new WorkerAuthorizationError(403, "workspace_mode_tenant_mismatch");
+      }
+
+      const updateResult = await client.query(workspaceModeUserUpdateSql, [
+        tenantUuid,
+        authority.userExternalKey,
+        input.requestBody.mode
+      ]);
+
+      if (updateResult.rows.length === 0) {
+        throw new WorkerAuthorizationError(404, "workspace_user_not_found");
+      }
+
+      const persistedMetadata = isRecord(updateResult.rows[0]?.metadata)
+        ? updateResult.rows[0]!.metadata
+        : {};
+      const persistedMode = workerWorkspaceModeFromValue(persistedMetadata.mode);
+
+      await appendWorkerAuditLogEntry({
+        action: "workspace.mode.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: authority.userExternalKey,
+        entityType: "workspace",
+        metadata: workspaceModeUpdatedAuditMetadata({
+          mode: persistedMode,
+          previousMode,
+          tenantId: input.tenantExternalKey,
+          tenantName: nonEmptyString(currentUser.tenant_name)
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return {
+        mode: persistedMode,
+        ...(previousMode ? { previousMode } : {}),
+        tenantId: input.tenantExternalKey,
+        userId: authority.userExternalKey
+      };
+    }
+  });
 }
 
 async function updateTenantExportPolicyInPostgres(input: {
