@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `11f3b56` centralized the Cloudflare API Worker IdP
+  directory webhook PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the serializable transaction
+  boundary and replay early-return commit semantics. The route keeps its own
+  tenant-header requirement, signed webhook input validation,
+  encryption-key fail-closed guard before PostgreSQL opens, tenant RLS
+  `set_config`, IdP directory sync job row lock,
+  missing/paused/webhook-not-configured guards, encrypted webhook-secret read,
+  signature verification before side effects, replay-key derivation, replay
+  row lock, replayed run lookup, sealed `idp.directory_event.replay_ignored`
+  audit append, queued/processing/finalized `idp_directory_event` operational
+  records, in-transaction directory sync execution, updated
+  `idp_directory_sync_job` persistence, sealed `idp.directory_event.queued` and
+  `idp.directory_sync.webhook_received` audit appends, protected SQL ordering,
+  rollback-on-operational-persistence-failure behavior, and client close
+  behavior; only copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` plumbing
+  moved into the shared helper. The Worker transaction helper verifier now
+  covers 83 PostgreSQL wrappers and the current measured non-helper Worker
+  PostgreSQL transaction lifecycle count is 55. Verification passed: focused
+  Worker IdP directory webhook tests 8/8, full `cloudflare/api-worker.test.ts`
+  936/936, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm
+  run lint`, `npm run verify:enterprise-route-auth`, and `git diff --check`.
+  No Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched, so this is local/static regression evidence
+  rather than live provider evidence.
+
 - 2026-07-02: Commit `c44d973` centralized the Cloudflare API Worker IdP
   directory sync job run PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the serializable transaction
