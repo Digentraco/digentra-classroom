@@ -47121,116 +47121,90 @@ async function reviewTenantHealthInPostgres(input: {
 }> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "implementation.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
+  return withWorkerPostgresTransaction({
+    clientEndError: "tenant_health_review_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "tenant_health_review_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "implementation.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-    const tenantHealthResult = await client.query(tenantHealthForUpdateSql, [tenantUuid]);
-    const existingRow = tenantHealthResult.rows[0] as UsageOperationalRecordRow | undefined;
+      const tenantHealthResult = await client.query(tenantHealthForUpdateSql, [tenantUuid]);
+      const existingRow = tenantHealthResult.rows[0] as UsageOperationalRecordRow | undefined;
 
-    if (!existingRow) {
-      throw new WorkerAuthorizationError(404, "tenant_health_not_found");
-    }
+      if (!existingRow) {
+        throw new WorkerAuthorizationError(404, "tenant_health_not_found");
+      }
 
-    const existingHealth = await tenantHealthFromRowForUpdate(
-      existingRow,
-      input.tenantExternalKey
-    );
-    const nowIso = input.now.toISOString();
-    const reviewedHealth = applyWorkerTenantHealthReview({
-      actorName: authority.userName,
-      now: nowIso,
-      tenantHealth: existingHealth
-    });
-    const adminNotification = await workerTenantHealthReviewNotification({
-      now: nowIso,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantHealth: reviewedHealth
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: tenantHealthRecordWrite({
-        occurredAt: nowIso,
+      const existingHealth = await tenantHealthFromRowForUpdate(
+        existingRow,
+        input.tenantExternalKey
+      );
+      const nowIso = input.now.toISOString();
+      const reviewedHealth = applyWorkerTenantHealthReview({
+        actorName: authority.userName,
+        now: nowIso,
+        tenantHealth: existingHealth
+      });
+      const adminNotification = await workerTenantHealthReviewNotification({
+        now: nowIso,
         tenantExternalKey: input.tenantExternalKey,
         tenantHealth: reviewedHealth
-      }),
-      tenantUuid
-    });
+      });
 
-    if (adminNotification) {
       await upsertWorkerOperationalRecord({
         client,
-        record: workerAdminNotificationRecordWrite({
-          notification: adminNotification,
-          occurredAt: nowIso
+        record: tenantHealthRecordWrite({
+          occurredAt: nowIso,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantHealth: reviewedHealth
         }),
         tenantUuid
       });
-    }
 
-    await appendWorkerAuditLogEntry({
-      action: "tenant.health.reviewed",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: input.tenantExternalKey,
-      entityType: "tenant_health",
-      metadata: tenantHealthReviewAuditMetadata(reviewedHealth),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
+      if (adminNotification) {
+        await upsertWorkerOperationalRecord({
+          client,
+          record: workerAdminNotificationRecordWrite({
+            notification: adminNotification,
+            occurredAt: nowIso
+          }),
+          tenantUuid
+        });
+      }
 
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      ...(adminNotification ? { adminNotification } : {}),
-      tenantHealth: reviewedHealth
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "tenant_health_review_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+      await appendWorkerAuditLogEntry({
+        action: "tenant.health.reviewed",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: input.tenantExternalKey,
+        entityType: "tenant_health",
+        metadata: tenantHealthReviewAuditMetadata(reviewedHealth),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "tenant_health_review_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      return {
+        ...(adminNotification ? { adminNotification } : {}),
+        tenantHealth: reviewedHealth
+      };
+    }
+  });
 }
 
 async function updateCustomerSuccessMilestoneInPostgres(input: {
@@ -47250,120 +47224,94 @@ async function updateCustomerSuccessMilestoneInPostgres(input: {
 }> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "implementation.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const planResult = await client.query(customerSuccessPlanForUpdateSql, [tenantUuid]);
-    const existingRow = planResult.rows[0] as UsageOperationalRecordRow | undefined;
-
-    if (!existingRow) {
-      throw new WorkerAuthorizationError(404, "customer_success_plan_not_found");
-    }
-
-    const existingPlan = await customerSuccessPlanFromRowForUpdate(
-      existingRow,
-      input.tenantExternalKey
-    );
-    const existingMilestone = existingPlan.milestones.find(
-      (milestone) => milestone.id === input.milestoneId
-    );
-
-    if (!existingMilestone) {
-      throw new WorkerAuthorizationError(404, "customer_success_milestone_not_found");
-    }
-
-    const nowIso = input.now.toISOString();
-    const updatedMilestone = applyWorkerCustomerSuccessMilestoneUpdate({
-      milestone: existingMilestone,
-      now: nowIso,
-      request: input.requestBody
-    });
-    const updatedPlan: WorkerCustomerSuccessPlan = {
-      ...existingPlan,
-      milestones: existingPlan.milestones.map((milestone) =>
-        milestone.id === input.milestoneId ? updatedMilestone : milestone
-      ),
-      updatedAt: nowIso
-    };
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: customerSuccessMilestoneRecordWrite({
-        externalKey: existingRow.external_key,
-        occurredAt: nowIso,
-        plan: updatedPlan,
-        status: existingRow.status,
-        title: existingRow.title
-      }),
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "success.milestone.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: updatedMilestone.id,
-      entityType: "success_plan",
-      metadata: customerSuccessMilestoneUpdatedAuditMetadata({
-        previousMilestone: existingMilestone,
-        request: input.requestBody,
-        updatedMilestone
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      customerSuccessPlan: updatedPlan,
-      milestone: updatedMilestone
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "customer_success_milestone_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "customer_success_milestone_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "customer_success_milestone_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "implementation.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "customer_success_milestone_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+      const planResult = await client.query(customerSuccessPlanForUpdateSql, [tenantUuid]);
+      const existingRow = planResult.rows[0] as UsageOperationalRecordRow | undefined;
+
+      if (!existingRow) {
+        throw new WorkerAuthorizationError(404, "customer_success_plan_not_found");
+      }
+
+      const existingPlan = await customerSuccessPlanFromRowForUpdate(
+        existingRow,
+        input.tenantExternalKey
       );
-    });
-  }
+      const existingMilestone = existingPlan.milestones.find(
+        (milestone) => milestone.id === input.milestoneId
+      );
+
+      if (!existingMilestone) {
+        throw new WorkerAuthorizationError(404, "customer_success_milestone_not_found");
+      }
+
+      const nowIso = input.now.toISOString();
+      const updatedMilestone = applyWorkerCustomerSuccessMilestoneUpdate({
+        milestone: existingMilestone,
+        now: nowIso,
+        request: input.requestBody
+      });
+      const updatedPlan: WorkerCustomerSuccessPlan = {
+        ...existingPlan,
+        milestones: existingPlan.milestones.map((milestone) =>
+          milestone.id === input.milestoneId ? updatedMilestone : milestone
+        ),
+        updatedAt: nowIso
+      };
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: customerSuccessMilestoneRecordWrite({
+          externalKey: existingRow.external_key,
+          occurredAt: nowIso,
+          plan: updatedPlan,
+          status: existingRow.status,
+          title: existingRow.title
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "success.milestone.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: updatedMilestone.id,
+        entityType: "success_plan",
+        metadata: customerSuccessMilestoneUpdatedAuditMetadata({
+          previousMilestone: existingMilestone,
+          request: input.requestBody,
+          updatedMilestone
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return {
+        customerSuccessPlan: updatedPlan,
+        milestone: updatedMilestone
+      };
+    }
+  });
 }
 
 function compliancePolicyRuleRecordWrite(input: {

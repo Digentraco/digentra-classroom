@@ -5833,7 +5833,9 @@ function fakePostgresClient(input: {
   failUserRolesDelete?: boolean;
   failUserRolesInsert?: boolean;
   failCompliancePolicyOperationalUpdate?: boolean;
+  failCustomerSuccessMilestoneAuditInsert?: boolean;
   failCustomerSuccessMilestoneOperationalUpdate?: boolean;
+  failTenantHealthReviewAuditInsert?: boolean;
   failTenantHealthReviewOperationalUpdate?: boolean;
   failTenantHealthReviewNotificationUpdate?: boolean;
   failTenantPlanUpdate?: boolean;
@@ -7004,6 +7006,14 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failCustomerSuccessMilestoneAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "success.milestone.updated"
+      ) {
+        throw new Error("simulated customer success milestone audit insert failure");
+      }
+
+      if (
         input.failTenantHealthReviewOperationalUpdate &&
         text.includes("INSERT INTO enterprise_operational_records") &&
         values?.[3] === "tenant_health"
@@ -7017,6 +7027,14 @@ function fakePostgresClient(input: {
         values?.[3] === "admin_notification"
       ) {
         throw new Error("simulated tenant health review notification update failure");
+      }
+
+      if (
+        input.failTenantHealthReviewAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "tenant.health.reviewed"
+      ) {
+        throw new Error("simulated tenant health review audit insert failure");
       }
 
       if (
@@ -18907,6 +18925,53 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
   });
 
+  it("rolls back tenant health review writes when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failTenantHealthReviewAuditInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:35:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/customer-success/health-review", {
+        headers: {
+          "X-Digentra-Request-Id": "req_tenant_health_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      tenantHealthReviewPreviewEnv(),
+      context()
+    );
+
+    await expect(response.json()).resolves.toEqual({
+      error: "tenant_health_review_unavailable",
+      requestId: "req_tenant_health_audit_failure",
+      success: false
+    });
+    expect(response.status).toBe(503);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("INSERT INTO enterprise_operational_records") &&
+          call.values?.[3] === "tenant_health"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("INSERT INTO enterprise_audit_log") &&
+          call.values?.[5] === "tenant.health.reviewed"
+      )
+    ).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
   it("keeps customer success milestone writes disabled by default", async () => {
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
     const worker = createApiWorkerApp({ createPostgresClient });
@@ -19353,6 +19418,59 @@ describe("Cloudflare API Worker", () => {
       error: "customer_success_milestone_unavailable",
       success: false
     });
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("rolls back customer success milestone writes when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failCustomerSuccessMilestoneAuditInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:20:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/customer-success/milestones/success_lms_handoff",
+        {
+          body: JSON.stringify(customerSuccessMilestoneRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Request-Id": "req_customer_success_audit_failure",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      customerSuccessMilestonePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "customer_success_milestone_unavailable",
+      requestId: "req_customer_success_audit_failure",
+      success: false
+    });
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("INSERT INTO enterprise_operational_records") &&
+          call.values?.[3] === "customer_success_plan"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("INSERT INTO enterprise_audit_log") &&
+          call.values?.[5] === "success.milestone.updated"
+      )
+    ).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
   });
