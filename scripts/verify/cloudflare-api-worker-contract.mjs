@@ -31,6 +31,18 @@ const apiWorkerPostgresTransactionTestPath = path.join(
   "api-worker",
   "postgresTransaction.test.ts"
 );
+const apiWorkerRequestPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "requestPrimitives.ts"
+);
+const apiWorkerRequestPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "requestPrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -47,7 +59,8 @@ const apiWorkerQueueTestPath = path.join(
 const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxQueue.test.ts"),
-  path.join("cloudflare", "api-worker", "postgresTransaction.test.ts")
+  path.join("cloudflare", "api-worker", "postgresTransaction.test.ts"),
+  path.join("cloudflare", "api-worker", "requestPrimitives.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -2234,6 +2247,86 @@ function checkApiWorkerQueueBoundary(apiWorkerSource, queueSource, queueTestSour
   });
 }
 
+function checkApiWorkerRequestPrimitivesBoundary(
+  apiWorkerSource,
+  requestPrimitivesSource,
+  requestPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/requestPrimitives",
+    "validatedTenantExternalKey",
+    "workerLegacyIdToUuid",
+    "workerPathParamPattern"
+  ];
+  const forbiddenWorkerFragments = [
+    "const tenantExternalKeyPattern =",
+    "function requestIdFor(request: Request): string",
+    "function hyperdriveConfigured(env:",
+    "function uuidFromHex(hex: string)",
+    "async function workerLegacyIdToUuid(",
+    "function isRecord(value: unknown): value is Record<string, unknown>",
+    "function nonEmptyString(value: unknown): string | undefined",
+    "function boundedNumber(value: unknown, fallback: number, min: number, max: number): number",
+    "function nonNegativeInteger(value: unknown, fallback: number): number",
+    "function isoTimestamp(value: unknown): string | undefined",
+    "function stringArray(value: unknown): string[]",
+    "function validatedTenantExternalKey(request: Request): string | undefined"
+  ];
+  const requiredRequestPrimitivesFragments = [
+    "export const tenantExternalKeyPattern",
+    "export const workerPathParamPattern",
+    "export function requestIdFor(request: Request): string",
+    "export function hyperdriveConfigured(env: WorkerHyperdriveEnv): boolean",
+    "export function uuidFromHex(hex: string): string",
+    "export async function workerLegacyIdToUuid(",
+    "export function isRecord(value: unknown): value is Record<string, unknown>",
+    "export function nonEmptyString(value: unknown): string | undefined",
+    "export function boundedNumber(value: unknown, fallback: number, min: number, max: number): number",
+    "export function nonNegativeInteger(value: unknown, fallback: number): number",
+    "export function isoTimestamp(value: unknown): string | undefined",
+    "export function stringArray(value: unknown): string[]",
+    "export function validatedTenantExternalKey(request: Request): string | undefined"
+  ];
+  const requiredRequestPrimitivesTestFragments = [
+    "Worker request primitives",
+    "validates tenant headers without accepting invalid tenant keys",
+    "keeps request-id and Hyperdrive binding checks deterministic",
+    "derives deterministic UUIDs from legacy identifiers",
+    "normalizes common request primitive values"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingRequestPrimitivesFragments = requiredRequestPrimitivesFragments.filter(
+    (fragment) => !requestPrimitivesSource.includes(fragment)
+  );
+  const missingRequestPrimitivesTestFragments = requiredRequestPrimitivesTestFragments.filter(
+    (fragment) => !requestPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingRequestPrimitivesFragments.length ||
+    missingRequestPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-request-primitives-boundary", {
+      missingRequestPrimitivesFragments,
+      missingRequestPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-request-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerRequestPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerRequestPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
   const requiredWorkerFragments = [
     "./api-worker/snapshotReadModel",
@@ -3346,6 +3439,8 @@ async function main() {
     apiWorkerQueueSource,
     apiWorkerPostgresTransactionSource,
     apiWorkerPostgresTransactionTestSource,
+    apiWorkerRequestPrimitivesSource,
+    apiWorkerRequestPrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
@@ -3358,6 +3453,8 @@ async function main() {
       fs.readFile(apiWorkerQueuePath, "utf8"),
       fs.readFile(apiWorkerPostgresTransactionPath, "utf8"),
       fs.readFile(apiWorkerPostgresTransactionTestPath, "utf8"),
+      fs.readFile(apiWorkerRequestPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerRequestPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
@@ -3373,6 +3470,11 @@ async function main() {
     checkApiWorkerSource(apiWorkerSource),
     checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSource, serverApiSources),
     checkApiWorkerQueueBoundary(apiWorkerSource, apiWorkerQueueSource, apiWorkerQueueTestSource),
+    checkApiWorkerRequestPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerRequestPrimitivesSource,
+      apiWorkerRequestPrimitivesTestSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       apiWorkerSource,

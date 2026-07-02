@@ -11,6 +11,19 @@ import {
   type PostgresClientLike
 } from "./api-worker/postgresTransaction";
 import {
+  boundedNumber,
+  hyperdriveConfigured,
+  isRecord,
+  isoTimestamp,
+  nonEmptyString,
+  nonNegativeInteger,
+  requestIdFor,
+  stringArray,
+  validatedTenantExternalKey,
+  workerLegacyIdToUuid,
+  workerPathParamPattern
+} from "./api-worker/requestPrimitives";
+import {
   aiOutboxDispatchDeadLetterQueueName,
   enqueueAiOutboxDispatchQueueMessages,
   aiOutboxDispatchQueueMessageFromBody,
@@ -4397,7 +4410,6 @@ const enterpriseSessionTokenAudiencePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,120
 const enterpriseSessionTokenIdPattern = /^[A-Za-z0-9_-]{32,128}$/;
 const enterpriseSessionProofMaxLength = 1024;
 const enterpriseSessionProofPattern = /^dst1\.[A-Za-z0-9_-]{16,768}\.[A-Za-z0-9_-]{32,128}$/;
-const tenantExternalKeyPattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,159}$/;
 const serviceHealthStatuses = new Set<ServiceHealthStatus>([
   "operational",
   "degraded",
@@ -10697,10 +10709,6 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
   };
 }
 
-function requestIdFor(request: Request): string {
-  return request.headers.get("X-Digentra-Request-Id") ?? crypto.randomUUID();
-}
-
 function isAllowedHost(request: Request, config: ApiWorkerConfig): boolean {
   if (config.allowedHosts.size === 0) {
     return !config.isProduction;
@@ -10713,77 +10721,6 @@ function hasForbiddenRuntimeBinding(env: ApiWorkerBindings): boolean {
   const runtimeEnv = env as Record<string, unknown>;
 
   return forbiddenRuntimeBindings.some((key) => runtimeEnv[key] !== undefined);
-}
-
-function hyperdriveConfigured(env: ApiWorkerBindings): boolean {
-  return Boolean(env.HYPERDRIVE?.connectionString?.trim());
-}
-
-function uuidFromHex(hex: string): string {
-  const normalized = hex.slice(0, 32).padEnd(32, "0").split("");
-
-  normalized[12] = "5";
-  normalized[16] = ((parseInt(normalized[16] ?? "0", 16) & 0x3) | 0x8).toString(16);
-
-  const value = normalized.join("");
-
-  return [
-    value.slice(0, 8),
-    value.slice(8, 12),
-    value.slice(12, 16),
-    value.slice(16, 20),
-    value.slice(20, 32)
-  ].join("-");
-}
-
-async function workerLegacyIdToUuid(scope: string, legacyId: string | undefined): Promise<string> {
-  const input = new TextEncoder().encode(`digentra-classroom:${scope}:${legacyId || "missing"}`);
-  const digest = await crypto.subtle.digest("SHA-256", input);
-  const hex = [...new Uint8Array(digest)]
-    .map((byte) => byte.toString(16).padStart(2, "0"))
-    .join("");
-
-  return uuidFromHex(hex);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function nonEmptyString(value: unknown): string | undefined {
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
-}
-
-function boundedNumber(value: unknown, fallback: number, min: number, max: number): number {
-  return typeof value === "number" && Number.isFinite(value)
-    ? Math.max(min, Math.min(max, value))
-    : fallback;
-}
-
-function nonNegativeInteger(value: unknown, fallback: number): number {
-  return typeof value === "number" && Number.isFinite(value)
-    ? Math.max(0, Math.round(value))
-    : fallback;
-}
-
-function isoTimestamp(value: unknown): string | undefined {
-  if (value instanceof Date && Number.isFinite(value.getTime())) {
-    return value.toISOString();
-  }
-
-  if (typeof value !== "string" || !value.trim()) {
-    return undefined;
-  }
-
-  const timestamp = Date.parse(value);
-
-  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined;
-}
-
-function stringArray(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
-    : [];
 }
 
 function boundedTextQueryParam(
@@ -21426,8 +21363,6 @@ async function emptyJsonObjectInputFromRequest(request: Request): Promise<void> 
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
 }
-
-const workerPathParamPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
 
 function workerPathParam(value: string | undefined): string {
   const trimmed = value?.trim() ?? "";
@@ -65303,14 +65238,6 @@ async function readAiProviderObservabilityFromPostgres(input: {
       });
     }
   });
-}
-
-function validatedTenantExternalKey(request: Request): string | undefined {
-  const tenantExternalKey = request.headers.get("X-Digentra-Tenant-Id")?.trim();
-
-  return tenantExternalKey && tenantExternalKeyPattern.test(tenantExternalKey)
-    ? tenantExternalKey
-    : undefined;
 }
 
 function applyEnterpriseHeaders(response: Response, config: ApiWorkerConfig, requestId: string): void {
