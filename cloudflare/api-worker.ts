@@ -62766,14 +62766,13 @@ async function evaluateSsoClaimsInPostgres(input: {
 }): Promise<WorkerSsoClaimsEvaluation> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+  return withWorkerPostgresTransaction({
+    clientEndError: "sso_claims_evaluation_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "sso_claims_evaluation_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
     const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
       client,
@@ -62821,35 +62820,9 @@ async function evaluateSsoClaimsInPostgres(input: {
       tenantUuid
     });
 
-    await client.query("COMMIT");
-    inTransaction = false;
-
     return evaluation;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "sso_claims_evaluation_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
     }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "sso_claims_evaluation_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 function tenantPlanUpdatedAuditMetadata(
