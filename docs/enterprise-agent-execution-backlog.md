@@ -7,6 +7,30 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker IdP directory sync job transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 63
+    verifier-enforced Worker PostgreSQL wrappers by moving IdP directory sync
+    job upsert writes off copied `connect -> BEGIN SERIALIZABLE -> COMMIT/
+    ROLLBACK -> end` lifecycle blocks.
+  - Preserved route-local session proof extraction, PostgreSQL `app.tenant_id`
+    RLS context, `security.manage` authorization, serializable isolation,
+    existing-job row locking, job payload validation, webhook secret encryption,
+    sealed operational record persistence, sealed audit append,
+    secret-field assertions, and protected SQL ordering while centralizing only
+    transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 63 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including IdP directory sync job upsert.
+  - Verification: focused Worker IdP directory sync job tests passed 13/13,
+    full `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 75. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `2495566`.
+
 - 2026-07-02 Worker IdP directory sync transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 62
     verifier-enforced Worker PostgreSQL wrappers by moving IdP directory sync
