@@ -32,6 +32,25 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `0a52c3b` centralized the Cloudflare API Worker
+  assignment delivery PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction`. The route keeps its own request validation,
+  session proof extraction, tenant RLS `set_config`, `assignment.create`
+  authorization, assignment/classroom row locks, teacher/classroom scope check,
+  tenant security policy and LMS integration reads, delivery policy decision
+  insert, readiness/action guards, assignment delivery update, sealed audit
+  append, secret-field assertions, and protected SQL ordering; only copied
+  `connect -> BEGIN -> COMMIT/ROLLBACK -> end` plumbing moved into the shared
+  helper. The Worker transaction helper verifier now covers 74 PostgreSQL
+  wrappers and the current measured non-helper Worker PostgreSQL transaction
+  lifecycle count is 64. Verification passed: focused Worker assignment
+  delivery tests 8/8, full `cloudflare/api-worker.test.ts` 936/936, `npm run
+  verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+  `npm run verify:enterprise-route-auth`, and `git diff --check`. No
+  Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched, so this is local/static regression evidence
+  rather than live provider evidence.
+
 - 2026-07-02: Commit `d464e32` centralized the Cloudflare API Worker
   assignment submission review PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction`. The route keeps its own request validation,
