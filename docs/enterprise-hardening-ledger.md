@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `120a9b5` continued the Cloudflare Worker monolith
+  refactor by extracting AI budget decimal parsing, `NUMERIC(12,4)`
+  cost-policy validation, tenant monthly budget summary construction, and
+  guarded budget commit row assertion into
+  `cloudflare/api-worker/aiBudgetPrimitives.ts`. The sync generate-resource
+  route, signed fal.ai webhook route, PostgreSQL budget SQL, tenant RLS,
+  transaction helper use, idempotency cleanup behavior, and
+  `WorkerAuthorizationError` ownership intentionally remain in
+  `cloudflare/api-worker.ts` through caller-owned error factories, preserving
+  endpoint contracts and response envelopes. Direct tests now cover decimal
+  cent normalization, non-finite rejection, cost-policy exponent,
+  overprecision, negative, and overrange rejection, strongest tenant budget
+  selection across approved-model policy rows, bounded summary math, and
+  fail-closed budget commit overrun errors. `verify:cloudflare-api-worker` now
+  enforces that the Worker imports the AI budget primitive module and does not
+  re-embed the extracted budget parser, cost-policy, summary, or commit
+  assertion helpers. Verification passed: focused AI budget + Worker overrun
+  tests 987/987 across 2 files, Worker contract 23/23 with 17 Worker test
+  files, `npm run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`,
+  and `git diff --check`. No Cloudflare remote resource, Clerk resource, KMS
+  resource, object-storage bucket, fal.ai remote job, provider secret, or
+  managed PostgreSQL smoke was touched, so this is local/static refactor
+  evidence rather than live provider evidence.
+
 - 2026-07-02: Commit `95ce3c8` continued the Cloudflare Worker monolith
   refactor by extracting approval submission request parsing, generated-resource
   validation, safe-text/id validation, allowed resource/subject sets,

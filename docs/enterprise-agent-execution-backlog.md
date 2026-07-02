@@ -7,6 +7,31 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker AI budget primitive module split
+  - Extracted Worker AI budget decimal parsing, `NUMERIC(12,4)` cost-policy
+    validation, tenant monthly budget summary construction, and guarded budget
+    commit row assertion from `cloudflare/api-worker.ts` into
+    `cloudflare/api-worker/aiBudgetPrimitives.ts`.
+  - Kept the sync generate-resource route, signed fal.ai webhook route,
+    PostgreSQL budget SQL, tenant RLS, transaction helper use, idempotency
+    cleanup behavior, and `WorkerAuthorizationError` ownership in
+    `cloudflare/api-worker.ts` through caller-owned error factories. Endpoint
+    contracts and response envelopes are unchanged.
+  - Added direct primitive tests for decimal cent normalization, non-finite
+    rejection, cost-policy exponent/overprecision/negative/overrange
+    rejection, strongest tenant budget selection across approved-model policy
+    rows, bounded summary math, and fail-closed budget commit overrun errors.
+  - Updated `verify:cloudflare-api-worker` so the Worker must import the AI
+    budget primitive module and must not re-embed the extracted budget parser,
+    cost-policy, summary, or commit assertion helpers. Verification passed:
+    focused AI budget + Worker overrun tests 987/987 across 2 files, `npm run
+    verify:cloudflare-api-worker` passed 23/23 with 17 Worker test files, and
+    `npm run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`,
+    and `git diff --check` passed. No Cloudflare remote resource, Clerk
+    resource, KMS resource, object-storage bucket, fal.ai remote job, provider
+    secret, or managed PostgreSQL smoke was touched by this local-safe
+    monolith-refactor slice. Code commit: `120a9b5`.
+
 - 2026-07-02 Worker approval submission primitive module split
   - Extracted Worker approval submission request parsing, generated-resource
     validation, safe-text/id validation, allowed resource/subject sets,
