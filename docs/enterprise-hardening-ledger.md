@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `81bc61d` continued the post-BEGIN Cloudflare Worker
+  monolith refactor by extracting session/cookie/token primitives into
+  `cloudflare/api-worker/sessionPrimitives.ts`. The module now owns native
+  session-token header extraction, host-only `__Host-` web cookie extraction,
+  Bearer fallback parsing, fail-closed proof sanitization through caller-owned
+  error factories, database session proof issuance, session token payload
+  parsing/hash generation, strict web session cookie construction, and internal
+  proof request wrapping. Shared base64url JSON decode moved into
+  `cloudflare/api-worker/cryptoPrimitives.ts` so SSO JWT and session token
+  envelopes use the same tested primitive. DB-backed authorization, RLS/session
+  authority reads, and `WorkerAuthorizationError` ownership intentionally remain
+  in `cloudflare/api-worker.ts`. `verify:cloudflare-api-worker` now enforces the
+  session-primitive boundary and includes
+  `cloudflare/api-worker/sessionPrimitives.test.ts` in the behavior gate.
+  Verification passed: session primitive tests 4/4, crypto primitive tests 5/5,
+  Worker behavior report 1015/1015 across 9 files, `npm run
+  verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, `npm audit
+  --audit-level=moderate`, and `git diff --check`. No Cloudflare remote
+  resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+  touched, so this is local/static refactor evidence rather than live provider
+  evidence.
+
 - 2026-07-02: Commit `a27dbfe` continued the post-BEGIN Cloudflare Worker
   monolith refactor by extracting pure secret/AES-GCM primitives into
   `cloudflare/api-worker/secretPrimitives.ts`. The module now owns bounded

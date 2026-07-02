@@ -7,6 +7,31 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker session primitive module split
+  - Extracted Worker session/cookie/token primitives from
+    `cloudflare/api-worker.ts` into
+    `cloudflare/api-worker/sessionPrimitives.ts`: native session-token header,
+    host-only `__Host-` web cookie extraction, Bearer fallback parsing,
+    fail-closed proof sanitization through caller-owned error factories,
+    database session proof issuance, session token payload parsing/hash
+    generation, strict web session cookie construction, and internal proof
+    request wrapping.
+  - Moved shared base64url JSON decode into
+    `cloudflare/api-worker/cryptoPrimitives.ts` so SSO JWT and session token
+    envelopes use the same tested primitive. Kept DB-backed authorization,
+    RLS/session authority reads, and `WorkerAuthorizationError` ownership in the
+    Worker entrypoint. Extended `verify:cloudflare-api-worker` to enforce the
+    session primitive boundary and include
+    `cloudflare/api-worker/sessionPrimitives.test.ts` in the Worker behavior
+    gate.
+  - Verification: `cloudflare/api-worker/sessionPrimitives.test.ts` passed 4/4,
+    crypto primitive tests passed 5/5, `npm run verify:cloudflare-api-worker`
+    passed 15/15 with 9 Worker test files and 1015/1015 tests, and `npm run
+    typecheck`, `npm run lint`, `npm audit --audit-level=moderate`, and `git
+    diff --check` passed. No Cloudflare remote resource, Clerk resource, KMS
+    resource, or managed PostgreSQL smoke was touched by this local-safe
+    monolith-refactor slice. Code commit: `81bc61d`.
+
 - 2026-07-02 Worker secret primitive module split
   - Extracted Worker secret/AES-GCM primitives from `cloudflare/api-worker.ts`
     into `cloudflare/api-worker/secretPrimitives.ts`: bounded secret-env
