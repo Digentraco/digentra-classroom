@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `b7fe279` continued the post-BEGIN Cloudflare Worker
+  monolith refactor by extracting webhook/HMAC primitives into
+  `cloudflare/api-worker/webhookPrimitives.ts`. The module now owns
+  HMAC-SHA256 signing, hex encoding, signature normalization, signed webhook
+  header validation, canonical webhook JSON serialization, IdP directory webhook
+  replay-key derivation, IdP directory signature verification, and AI provider
+  webhook signature verification. Request payload parsing, route-level
+  tenant/header policy, PostgreSQL webhook ledgers, and `WorkerAuthorizationError`
+  ownership intentionally remain in `cloudflare/api-worker.ts` through
+  caller-owned error factories. The same HMAC/hex primitive is reused for the
+  existing R2/S3-compatible media asset SigV4 URL signing path without changing
+  the storage-provider decision or moving tenant database state into object
+  storage. `cloudflare/api-worker/ssoJwtPrimitives.test.ts` was strengthened so
+  the tampered-token negative test mutates the JWT payload while retaining the
+  old signature, avoiding base64url trailing-bit flakiness.
+  `verify:cloudflare-api-worker` now enforces the webhook primitive boundary and
+  includes `cloudflare/api-worker/webhookPrimitives.test.ts` in the behavior
+  gate. Verification passed: webhook primitive tests 5/5, focused SSO+webhook
+  primitive tests 9/9, Worker behavior report 1024/1024 across 11 files, `npm
+  run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, `npm
+  audit --audit-level=moderate`, and `git diff --check`. No Cloudflare remote
+  resource, Clerk resource, KMS resource, object-storage bucket, or managed
+  PostgreSQL smoke was touched, so this is local/static refactor evidence rather
+  than live provider evidence.
+
 - 2026-07-02: Commit `e56417a` continued the post-BEGIN Cloudflare Worker
   monolith refactor by extracting SSO JWT/JWKS primitives into
   `cloudflare/api-worker/ssoJwtPrimitives.ts`. The module now owns bounded JWT

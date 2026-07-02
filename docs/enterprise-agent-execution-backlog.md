@@ -7,6 +7,34 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker webhook primitive module split
+  - Extracted Worker webhook/HMAC primitives from `cloudflare/api-worker.ts`
+    into `cloudflare/api-worker/webhookPrimitives.ts`: HMAC-SHA256 signing,
+    hex encoding, signature normalization, signed webhook header validation,
+    canonical webhook JSON serialization, IdP directory webhook replay-key
+    derivation, IdP directory signature verification, and AI provider webhook
+    signature verification.
+  - Kept request payload parsing, route-level tenant/header policy, PostgreSQL
+    webhook ledgers, and `WorkerAuthorizationError` ownership in
+    `cloudflare/api-worker.ts` through caller-owned error factories. Reused the
+    same HMAC/hex primitive for existing R2/S3-compatible media asset SigV4 URL
+    signing without changing the storage-provider decision or moving tenant
+    database state into object storage.
+  - Strengthened `cloudflare/api-worker/ssoJwtPrimitives.test.ts` so the
+    tampered-token negative test changes the JWT payload while keeping the old
+    signature, avoiding base64url trailing-bit flakiness. Extended
+    `verify:cloudflare-api-worker` to enforce the webhook primitive boundary and
+    include `cloudflare/api-worker/webhookPrimitives.test.ts` in the Worker
+    behavior gate.
+  - Verification: `cloudflare/api-worker/webhookPrimitives.test.ts` passed 5/5,
+    focused SSO+webhook primitive tests passed 9/9, `npm run
+    verify:cloudflare-api-worker` passed 17/17 with 11 Worker test files and
+    1024/1024 tests, and `npm run typecheck`, `npm run lint`, `npm audit
+    --audit-level=moderate`, and `git diff --check` passed. No Cloudflare remote
+    resource, Clerk resource, KMS resource, object-storage bucket, or managed
+    PostgreSQL smoke was touched by this local-safe monolith-refactor slice. Code
+    commit: `b7fe279`.
+
 - 2026-07-02 Worker SSO JWT primitive module split
   - Extracted Worker SSO JWT/JWKS primitives from `cloudflare/api-worker.ts`
     into `cloudflare/api-worker/ssoJwtPrimitives.ts`: bounded JWT proof
