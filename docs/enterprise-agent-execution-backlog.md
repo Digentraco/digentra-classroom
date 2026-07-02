@@ -7,6 +7,36 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker student transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 97
+    verifier-enforced Worker PostgreSQL wrappers by moving student creation
+    writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks while preserving the existing plain `BEGIN` transaction boundary.
+  - Preserved route-local body validation, rate-limit boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `roster.manage`
+    authorization, Worker app rate-limit enforcement, classroom `FOR UPDATE`
+    lock, organization-unit `FOR UPDATE` lock, organization/classroom scope
+    validation, live plan-usage student-capacity check, active-assignment
+    count read, student user insert, role insert, classroom student-count
+    update, sealed `student.created` audit append, protected SQL ordering,
+    rollback-on-account/audit-persistence-failure behavior, and client close
+    behavior while centralizing only transaction plumbing.
+  - Added focused audit-insert failure coverage for student creation so
+    rollback is proven when student user, role, and classroom-count persistence
+    succeeds but sealed audit append fails.
+  - `verify:cloudflare-api-worker` now requires all 97 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including student creation.
+  - Verification: focused Worker student creation tests passed 10/10, full
+    `cloudflare/api-worker.test.ts` passed 942/942, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 41. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `db97505`.
+
 - 2026-07-02 Worker classroom transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 96
     verifier-enforced Worker PostgreSQL wrappers by moving classroom creation
