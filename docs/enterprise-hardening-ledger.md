@@ -16981,3 +16981,25 @@ context compaction.
   Order 5 remains open for remaining Worker monolith/module split, broader
   write-transaction helper coverage, generate-resource transaction cleanup, and
   live Hyperdrive/session parity evidence.
+- 2026-07-02: Extended local-safe Worker launch work-order update transaction
+  wrapper coverage for Order 5 monolith reduction. Commit `5148b01`
+  centralizes launch work-order update PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction`, bringing the verifier-enforced
+  helper-covered Worker PostgreSQL wrapper count to 54 and reducing local
+  non-helper transaction lifecycle copies to 83. Route-level session proof
+  extraction, PostgreSQL `app.tenant_id` RLS context, `implementation.manage`
+  authorization, organization-unit lookup, work-order row lock, object-scope
+  authorization, owner resolution, policy-violation resolution, notification
+  persistence, sealed operational records, sealed audit append, secret-field
+  assertions, and protected SQL ordering remain in the route function. The
+  Cloudflare API Worker contract rejects reintroduced local transaction
+  lifecycle copies in all 54 helper-covered function bodies. Verification
+  before ledger logging: focused launch work-order update Worker tests passed
+  5/5, full `cloudflare/api-worker.test.ts` passed 936/936, `npm run
+  verify:cloudflare-api-worker` passed 9/9, `npm run typecheck`,
+  `npm run lint`, `npm run verify:enterprise-route-auth`, and
+  `git diff --check` passed. No Cloudflare remote resource, Clerk resource, KMS
+  resource, or managed PostgreSQL smoke was touched by this local-safe refactor.
+  Order 5 remains open for remaining Worker monolith/module split, broader
+  write-transaction helper coverage, generate-resource transaction cleanup, and
+  live Hyperdrive/session parity evidence.
