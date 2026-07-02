@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `3f8dda7` continued the Cloudflare Worker monolith
+  refactor by extracting AI provider observability model/job keying, policy
+  normalization, quantile/average/ratio math, SLA status classification,
+  expected-cost resolution, cost-anomaly construction, severity-ordered anomaly
+  sorting, and deterministic report/recommendation construction into
+  `cloudflare/api-worker/aiProviderObservabilityPrimitives.ts`. The AI provider
+  observability route, query parsing, `security.manage` authorization,
+  PostgreSQL SQL, tenant RLS, transaction helper use, session authority,
+  model/job row projection, and response envelopes intentionally remain in
+  `cloudflare/api-worker.ts`, preserving endpoint contracts. Direct tests now
+  cover deterministic SLA metrics, critical and warning cost anomalies,
+  insufficient/degraded/breached/on-track status classification, numeric policy
+  coercion, invalid observability keys, expected-cost fallback order, direct
+  cost-anomaly construction, deterministic model sorting, and critical-first
+  anomaly ordering. `verify:cloudflare-api-worker` now enforces that the Worker
+  imports the AI provider observability primitive module and does not re-embed
+  the extracted policy/math/SLA/cost-anomaly/report helpers. Verification
+  passed: focused AI provider observability primitive + Worker route tests
+  10/10 across 2 files with 976 unrelated tests skipped, Worker contract 26/26
+  with 20 Worker test files and 1065/1065 tests, full `npm test` 451/451 files
+  and 3724/3724 tests, `npm run typecheck`, `npm run lint`, `npm audit
+  --audit-level=moderate`, and `git diff --check`. No Cloudflare remote
+  resource, Clerk resource, KMS resource, object-storage bucket, fal.ai remote
+  job, provider secret, Datadog/Sentry/PostHog remote project, or managed
+  PostgreSQL smoke was touched, so this is local/static refactor evidence
+  rather than live provider evidence.
+
 - 2026-07-02: Commit `150bdb4` continued the Cloudflare Worker monolith
   refactor by extracting AI operations evidence category/status/export-profile
   authority, operational-record digest verification, PostgreSQL row

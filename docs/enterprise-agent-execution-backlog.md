@@ -7,6 +7,37 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker AI provider observability primitive module split
+  - Extracted Worker AI provider observability model/job keying, policy
+    normalization, quantile/average/ratio math, SLA status classification,
+    expected-cost resolution, cost-anomaly construction, severity-ordered
+    anomaly sorting, and deterministic report/recommendation construction from
+    `cloudflare/api-worker.ts` into
+    `cloudflare/api-worker/aiProviderObservabilityPrimitives.ts`.
+  - Kept the AI provider observability route, query parsing,
+    `security.manage` authorization, PostgreSQL SQL, tenant RLS,
+    transaction helper use, session authority, model/job row projection, and
+    response envelopes in `cloudflare/api-worker.ts`. Endpoint contracts are
+    unchanged.
+  - Added direct primitive tests for deterministic SLA metrics, critical and
+    warning cost anomalies, insufficient/degraded/breached/on-track status
+    classification, numeric policy coercion, invalid observability keys,
+    expected-cost fallback order, direct cost-anomaly construction, deterministic
+    model sorting, and critical-first anomaly ordering.
+  - Updated `verify:cloudflare-api-worker` so the Worker must import the AI
+    provider observability primitive module and must not re-embed the extracted
+    policy/math/SLA/cost-anomaly/report helpers. Verification passed: focused
+    AI provider observability primitive + Worker route tests 10/10 across 2
+    files with 976 unrelated tests skipped, `npm run verify:cloudflare-api-worker`
+    passed 26/26 with 20 Worker test files and 1065/1065 tests, full `npm test`
+    passed 451/451 files and 3724/3724 tests, and `npm run typecheck`, `npm run
+    lint`, `npm audit --audit-level=moderate`, and `git diff --check` passed.
+    No Cloudflare remote resource, Clerk resource, KMS resource,
+    object-storage bucket, fal.ai remote job, provider secret,
+    Datadog/Sentry/PostHog remote project, or managed PostgreSQL smoke was
+    touched by this local-safe monolith-refactor slice. Code commit:
+    `3f8dda7`.
+
 - 2026-07-02 Worker AI operations evidence primitive module split
   - Extracted Worker AI operations evidence category/status/export-profile
     authority, operational-record digest verification, PostgreSQL row
