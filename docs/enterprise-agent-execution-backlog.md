@@ -7,6 +7,33 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker report export transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 89
+    verifier-enforced Worker PostgreSQL wrappers by moving report export
+    creation writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+    lifecycle blocks while preserving the existing plain `BEGIN` transaction
+    boundary.
+  - Preserved route-local body validation, rate-limit boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `reports.export`
+    authorization, Worker app rate-limit enforcement, bounded report period
+    derivation, live report metrics reads, operational `report_export`
+    persistence with payload digest, sealed `report.export.completed` and
+    `report.export.requested` audit appends, protected SQL ordering,
+    rollback-on-operational/audit-persistence-failure behavior, and client
+    close behavior while centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 89 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including report export creation.
+  - Verification: focused Worker report export tests passed 7/7, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 49. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `f4d1557`.
+
 - 2026-07-02 Worker data export transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 88
     verifier-enforced Worker PostgreSQL wrappers by moving data export creation
