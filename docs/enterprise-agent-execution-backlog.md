@@ -7,6 +7,31 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker assignment submission review transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 73
+    verifier-enforced Worker PostgreSQL wrappers by moving assignment
+    submission review writes off copied `connect -> BEGIN ->
+    COMMIT/ROLLBACK -> end` lifecycle blocks.
+  - Preserved route-local request validation, session proof extraction,
+    PostgreSQL `app.tenant_id` RLS context, `assignment.review`
+    authorization, submission/assignment row locking, teacher/classroom scope
+    checks, submission relationship validation, rubric score validation,
+    review feedback persistence, assignment summary/settings persistence,
+    sealed audit append, secret-field assertions, and protected SQL ordering
+    while centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 73 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including assignment submission review writes.
+  - Verification: focused Worker assignment submission review tests passed
+    6/6, full `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 65. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `d464e32`.
+
 - 2026-07-02 Worker assignment submission transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 72
     verifier-enforced Worker PostgreSQL wrappers by moving assignment
