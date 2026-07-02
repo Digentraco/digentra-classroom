@@ -40460,112 +40460,86 @@ async function revokeEnterpriseSessionInPostgres(input: {
 }): Promise<EnterpriseSession> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const existingResult = await client.query(enterpriseSessionForRevokeSql, [
-      tenantUuid,
-      input.sessionId
-    ]);
-    const existingSession = existingResult.rows[0]
-      ? enterpriseSessionFromRow(existingResult.rows[0] as EnterpriseSessionRow, input.tenantExternalKey)
-      : undefined;
-
-    if (!existingSession) {
-      throw new WorkerAuthorizationError(404, "session_not_found");
-    }
-
-    if (existingSession.status !== "active") {
-      throw new WorkerAuthorizationError(409, "session_not_revocable");
-    }
-
-    const revokedAt = input.now.toISOString();
-    const metadataPatch = {
-      revokedByExternalKey: authority.userExternalKey,
-      revokedByName: authority.userName,
-      revokedVia: "cloudflare-worker"
-    };
-
-    assertNoOutboxSecretFields(metadataPatch, enterpriseSessionPayloadError);
-
-    const updateResult = await client.query(enterpriseSessionRevokeSql, [
-      tenantUuid,
-      input.sessionId,
-      revokedAt,
-      metadataPatch,
-      input.tenantExternalKey
-    ]);
-    const revokedSession = updateResult.rows[0]
-      ? enterpriseSessionFromRow(updateResult.rows[0] as EnterpriseSessionRow, input.tenantExternalKey)
-      : undefined;
-
-    if (!revokedSession || revokedSession.status !== "revoked" || revokedSession.revokedAt !== revokedAt) {
-      throw new WorkerAuthorizationError(409, "session_not_revocable");
-    }
-
-    await appendWorkerAuditLogEntry({
-      action: "session.revoked",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: input.sessionId,
-      entityType: "session",
-      metadata: {
-        deviceName: existingSession.deviceName,
-        userId: existingSession.userId
-      },
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return revokedSession;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "session_revoke_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "session_revoke_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "session_revoke_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "session_revoke_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const existingResult = await client.query(enterpriseSessionForRevokeSql, [
+        tenantUuid,
+        input.sessionId
+      ]);
+      const existingSession = existingResult.rows[0]
+        ? enterpriseSessionFromRow(existingResult.rows[0] as EnterpriseSessionRow, input.tenantExternalKey)
+        : undefined;
+
+      if (!existingSession) {
+        throw new WorkerAuthorizationError(404, "session_not_found");
+      }
+
+      if (existingSession.status !== "active") {
+        throw new WorkerAuthorizationError(409, "session_not_revocable");
+      }
+
+      const revokedAt = input.now.toISOString();
+      const metadataPatch = {
+        revokedByExternalKey: authority.userExternalKey,
+        revokedByName: authority.userName,
+        revokedVia: "cloudflare-worker"
+      };
+
+      assertNoOutboxSecretFields(metadataPatch, enterpriseSessionPayloadError);
+
+      const updateResult = await client.query(enterpriseSessionRevokeSql, [
+        tenantUuid,
+        input.sessionId,
+        revokedAt,
+        metadataPatch,
+        input.tenantExternalKey
+      ]);
+      const revokedSession = updateResult.rows[0]
+        ? enterpriseSessionFromRow(updateResult.rows[0] as EnterpriseSessionRow, input.tenantExternalKey)
+        : undefined;
+
+      if (!revokedSession || revokedSession.status !== "revoked" || revokedSession.revokedAt !== revokedAt) {
+        throw new WorkerAuthorizationError(409, "session_not_revocable");
+      }
+
+      await appendWorkerAuditLogEntry({
+        action: "session.revoked",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: input.sessionId,
+        entityType: "session",
+        metadata: {
+          deviceName: existingSession.deviceName,
+          userId: existingSession.userId
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return revokedSession;
+    }
+  });
 }
 
 async function updateRosterImportIssueStatusInPostgres(input: {
