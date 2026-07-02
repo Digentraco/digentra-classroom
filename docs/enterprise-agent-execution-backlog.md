@@ -7,6 +7,31 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker IdP directory hardening transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage from 50 to 51 Worker
+    PostgreSQL wrappers by moving IdP directory hardening writes off copied
+    `connect -> BEGIN SERIALIZABLE -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks.
+  - Reused the shared helper's explicit `beginStatement` support so the route
+    still opens `BEGIN ISOLATION LEVEL SERIALIZABLE` while rollback, commit,
+    and client-end handling are centralized.
+  - Preserved route-local session proof extraction, PostgreSQL `app.tenant_id`
+    RLS context, `security.manage` authorization, tenant SSO/security settings
+    lock, organization-unit lookup, staff row locks, generated dry-run/apply
+    payloads, sealed operational records, sealed audit append, evidence
+    hydration, secret-field assertions, and protected SQL ordering while
+    centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 51 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies.
+  - Verification: focused IdP directory Worker tests passed 41/41, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and
+    `npm run verify:cloudflare-api-worker`, `npm run typecheck`,
+    `npm run lint`, `npm run verify:enterprise-route-auth`, and
+    `git diff --check` passed. No Cloudflare remote resource, Clerk resource,
+    KMS resource, or managed PostgreSQL smoke was touched by this local-safe
+    refactor. Code commit: `e5f61e8`.
+
 - 2026-07-02 Worker AI safety hardening transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage from 49 to 50 Worker
     PostgreSQL wrappers by moving AI safety hardening writes off copied

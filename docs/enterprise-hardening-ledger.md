@@ -16936,3 +16936,25 @@ context compaction.
   write-transaction helper coverage, IdP directory serializable helper coverage,
   generate-resource transaction cleanup, and live Hyperdrive/session parity
   evidence.
+- 2026-07-02: Extended local-safe Worker IdP directory hardening transaction
+  wrapper coverage for Order 5 monolith reduction. Commit `e5f61e8`
+  centralizes IdP directory hardening PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction`, uses the shared serializable begin-statement
+  support, brings the helper-covered Worker PostgreSQL wrapper count to 51, and
+  reduces local non-helper transaction lifecycle copies from 91 to 90.
+  Route-level session proof extraction, PostgreSQL `app.tenant_id` RLS context,
+  `security.manage` authorization, tenant SSO/security settings lock,
+  organization-unit lookup, staff row locks, generated dry-run/apply payloads,
+  sealed operational records, sealed audit append, evidence hydration,
+  secret-field assertions, and protected SQL ordering remain in the route
+  function. The Cloudflare API Worker contract now requires all 51 functions to
+  use the helper and rejects reintroduced local transaction lifecycle copies in
+  their bodies. Verification before ledger logging: focused IdP directory
+  Worker tests passed 41/41, full `cloudflare/api-worker.test.ts` passed
+  936/936, `npm run verify:cloudflare-api-worker` passed 9/9,
+  `npm run typecheck`, `npm run lint`, `npm run verify:enterprise-route-auth`,
+  and `git diff --check` passed. No Cloudflare remote resource, Clerk resource,
+  KMS resource, or managed PostgreSQL smoke was touched by this local-safe
+  refactor. Order 5 remains open for remaining Worker monolith/module split,
+  broader write-transaction helper coverage, generate-resource transaction
+  cleanup, and live Hyperdrive/session parity evidence.
