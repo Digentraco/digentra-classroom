@@ -32,6 +32,24 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `a27dbfe` continued the post-BEGIN Cloudflare Worker
+  monolith refactor by extracting pure secret/AES-GCM primitives into
+  `cloudflare/api-worker/secretPrimitives.ts`. The module now owns bounded
+  secret-env validation, AES-GCM key derivation from configured encryption
+  material, encrypted secret envelope creation, encrypted secret envelope
+  parsing, and decrypt-time invalid-secret mapping through caller-owned error
+  factories. HTTP/domain error ownership remains in `cloudflare/api-worker.ts`
+  because route-level call sites pass `WorkerAuthorizationError` factories into
+  the primitive boundary. `verify:cloudflare-api-worker` now enforces the
+  secret-primitive boundary and includes
+  `cloudflare/api-worker/secretPrimitives.test.ts` in the behavior gate.
+  Verification passed: primitive tests 3/3, Worker behavior report 1010/1010
+  across 8 files, `npm run verify:cloudflare-api-worker`, `npm run typecheck`,
+  `npm run lint`, `npm audit --audit-level=moderate`, and `git diff --check`.
+  No Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched, so this is local/static refactor evidence rather
+  than live provider evidence.
+
 - 2026-07-02: Commit `efb8e63` continued the post-BEGIN Cloudflare Worker
   monolith refactor by extracting pure crypto/digest primitives into
   `cloudflare/api-worker/cryptoPrimitives.ts`. The module now owns SHA-256 hex

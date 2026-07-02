@@ -7,6 +7,25 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker secret primitive module split
+  - Extracted Worker secret/AES-GCM primitives from `cloudflare/api-worker.ts`
+    into `cloudflare/api-worker/secretPrimitives.ts`: bounded secret-env
+    validation, AES-GCM key derivation from configured encryption material,
+    encrypted secret envelope creation, encrypted secret envelope parsing, and
+    decrypt-time invalid-secret mapping through caller-owned error factories.
+  - Kept HTTP/domain error ownership in the Worker entrypoint by passing
+    `WorkerAuthorizationError` factories from the route-level call sites.
+    Extended `verify:cloudflare-api-worker` to enforce the secret primitive
+    boundary and include `cloudflare/api-worker/secretPrimitives.test.ts` in the
+    Worker behavior gate.
+  - Verification: `cloudflare/api-worker/secretPrimitives.test.ts` passed 3/3,
+    `npm run verify:cloudflare-api-worker` passed 14/14 with 8 Worker test
+    files and 1010/1010 tests, and `npm run typecheck`, `npm run lint`, `npm
+    audit --audit-level=moderate`, and `git diff --check` passed. No Cloudflare
+    remote resource, Clerk resource, KMS resource, or managed PostgreSQL smoke
+    was touched by this local-safe monolith-refactor slice. Code commit:
+    `a27dbfe`.
+
 - 2026-07-02 Worker crypto primitive module split
   - Extracted Worker crypto/digest primitives from `cloudflare/api-worker.ts`
     into `cloudflare/api-worker/cryptoPrimitives.ts`: SHA-256 hex digesting,
