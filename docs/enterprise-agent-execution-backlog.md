@@ -7,6 +7,35 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker media asset access module split
+  - Extracted Worker media asset access/signing primitives from
+    `cloudflare/api-worker.ts` into `cloudflare/api-worker/mediaAssetAccess.ts`:
+    media access expiry calculation, RFC3986 path/query encoding,
+    AWS4/SigV4 timestamp generation, R2/S3-compatible signed GET URL creation,
+    local media URL creation, remote storage configuration validation, and
+    production HTTPS enforcement for local-media base URLs.
+  - Kept the media-asset read route, DB-backed session authority, tenant RLS,
+    `resource.generate` authorization, Hyperdrive cache guard, PostgreSQL
+    asset availability checks, and `WorkerAuthorizationError` ownership in
+    `cloudflare/api-worker.ts` through caller-owned error factories. The helper
+    uses S3-compatible SigV4 for R2/S3-style object storage; this does not
+    change the storage-provider decision and does not move tenant database state
+    into object storage.
+  - Added direct media access tests for deterministic expiry/path/query
+    encoding, R2 default endpoint signing via `CLOUDFLARE_ACCOUNT_ID`, secret
+    non-disclosure, local provider access, production HTTPS enforcement, missing
+    remote storage config, and non-HTTPS remote endpoint rejection. The local
+    provider now preserves path components in `ENTERPRISE_MEDIA_LOCAL_BASE_URL`
+    instead of dropping them when the asset path is appended.
+  - Verification: `cloudflare/api-worker/mediaAssetAccess.test.ts` passed 4/4,
+    focused media+webhook primitive tests passed 9/9, `npm run
+    verify:cloudflare-api-worker` passed 18/18 with 12 Worker test files and
+    1028/1028 tests, and `npm run typecheck`, `npm run lint`, `npm audit
+    --audit-level=moderate`, and `git diff --check` passed. No Cloudflare remote
+    resource, Clerk resource, KMS resource, object-storage bucket, or managed
+    PostgreSQL smoke was touched by this local-safe monolith-refactor slice. Code
+    commit: `392a2c0`.
+
 - 2026-07-02 Worker webhook primitive module split
   - Extracted Worker webhook/HMAC primitives from `cloudflare/api-worker.ts`
     into `cloudflare/api-worker/webhookPrimitives.ts`: HMAC-SHA256 signing,
