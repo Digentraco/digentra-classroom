@@ -7,6 +7,35 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker roster sync run transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 81
+    verifier-enforced Worker PostgreSQL wrappers by moving roster sync job run
+    writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks while preserving the serializable transaction boundary.
+  - Preserved route-local path validation, rate-limit boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `roster.manage`
+    authorization, roster sync job row locking, paused/missing-job guards, plan
+    usage authority, organization-unit/staff/classroom/student/assignment reads,
+    teacher/classroom/student entity writes, role persistence checks,
+    classroom count update, operational records for `roster_import_run`,
+    `roster_sync_run`, `roster_sync_job`, roster issue queue items and admin
+    notification, sealed `roster.import.*` and `roster.sync.run` audit appends,
+    secret-field assertions, protected SQL ordering,
+    rollback-on-operational-persistence-failure behavior, and client close
+    behavior while centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 81 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including roster sync job run writes.
+  - Verification: focused Worker roster sync job run tests passed 11/11, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 57. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `fc6869a`.
+
 - 2026-07-02 Worker roster sync job transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 80
     verifier-enforced Worker PostgreSQL wrappers by moving roster sync job
