@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `eb76958` continued the Cloudflare Worker monolith
+  refactor by extracting AI media asset PostgreSQL row projection, storage
+  provider and lifecycle status normalization, byte-size normalization,
+  checksum validation, tenant-row authority, metadata secret-field rejection,
+  and created/deleted temporal invariants into
+  `cloudflare/api-worker/mediaAssetPrimitives.ts`. The media asset
+  list/access/lifecycle routes, signed access helper, lifecycle mutation
+  transaction, PostgreSQL SQL, tenant RLS, session authority,
+  `security.manage`/`resource.generate` authorization, outbox writes, and
+  response envelopes intentionally remain in `cloudflare/api-worker.ts`,
+  preserving endpoint contracts and side-effect ordering. Direct tests now
+  cover tenant-scoped row projection, cross-tenant rejection, future
+  `createdAt`, deleted/non-deleted lifecycle timestamp mismatches,
+  deletion-before-creation rejection, checksum validation, metadata secret
+  rejection, invalid storage provider/status values, and unsafe/negative
+  byte-size inputs. `verify:cloudflare-api-worker` now enforces that the Worker
+  imports the media asset primitive module and does not re-embed the extracted
+  media asset row helpers. Verification passed: focused media asset primitive +
+  Worker media asset route tests 31/31 across 2 files with 954 unrelated tests
+  skipped, Worker contract 28/28 with 22 Worker test files and 1073/1073 tests,
+  full `npm test` 453/453 files and 3732/3732 tests, `npm run typecheck`,
+  `npm run lint`, `npm audit --audit-level=moderate`, and `git diff --check`.
+  No Cloudflare remote resource, Clerk resource, KMS resource, object-storage
+  bucket, fal.ai remote job, provider secret, Datadog/Sentry/PostHog remote
+  project, or managed PostgreSQL smoke was touched, so this is local/static
+  refactor evidence rather than live provider evidence.
+
 - 2026-07-02: Commit `fdc8c8c` continued the Cloudflare Worker monolith
   refactor by extracting AI generation job PostgreSQL row projection, job
   status and cost/latency normalization, terminal-state timestamp invariants,

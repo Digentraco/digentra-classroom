@@ -7,6 +7,37 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker media asset primitive module split
+  - Extracted Worker AI media asset PostgreSQL row projection, storage provider
+    and lifecycle status normalization, byte-size normalization, checksum
+    validation, tenant-row authority, metadata secret-field rejection, and
+    created/deleted temporal invariants from `cloudflare/api-worker.ts` into
+    `cloudflare/api-worker/mediaAssetPrimitives.ts`.
+  - Kept the media asset list/access/lifecycle routes, signed access helper,
+    lifecycle mutation transaction, PostgreSQL SQL, tenant RLS, session
+    authority, `security.manage`/`resource.generate` authorization, outbox
+    writes, and response envelopes in `cloudflare/api-worker.ts`. Endpoint
+    contracts and side-effect ordering are unchanged. This continues the scoped
+    strategy: only pure boundary/projection/policy logic is extracted when it
+    improves direct testability and verifier coverage.
+  - Added direct primitive tests for tenant-scoped row projection, cross-tenant
+    rejection, future `createdAt`, deleted/non-deleted lifecycle timestamp
+    mismatches, deletion-before-creation rejection, checksum validation,
+    metadata secret rejection, invalid storage provider/status values, and
+    unsafe/negative byte-size inputs.
+  - Updated `verify:cloudflare-api-worker` so the Worker must import the media
+    asset primitive module and must not re-embed the extracted media asset row
+    helpers. Verification passed: focused media asset primitive + Worker media
+    asset route tests 31/31 across 2 files with 954 unrelated tests skipped,
+    `npm run verify:cloudflare-api-worker` passed 28/28 with 22 Worker test
+    files and 1073/1073 tests, full `npm test` passed 453/453 files and
+    3732/3732 tests, and `npm run typecheck`, `npm run lint`, `npm audit
+    --audit-level=moderate`, and `git diff --check` passed. No Cloudflare
+    remote resource, Clerk resource, KMS resource, object-storage bucket,
+    fal.ai remote job, provider secret, Datadog/Sentry/PostHog remote project,
+    or managed PostgreSQL smoke was touched by this local-safe monolith-refactor
+    slice. Code commit: `eb76958`.
+
 - 2026-07-02 Worker AI job primitive module split
   - Extracted Worker AI generation job PostgreSQL row projection, job status
     and cost/latency normalization, terminal-state timestamp invariants,
