@@ -76,6 +76,14 @@ import {
   type WorkerAiModelConfigStatus as EnterpriseAiModelConfigStatus
 } from "./api-worker/aiModelConfigPrimitives";
 import {
+  aiJobFromRow,
+  submitAiJobInputFromRequest as submitAiJobInputFromRequestPrimitive,
+  workerDefaultProviderForModality,
+  type WorkerAiJob as EnterpriseAiJob,
+  type WorkerAiJobRow as AiJobRow,
+  type WorkerSubmitAiJobInput as SubmitEnterpriseAiJobInput
+} from "./api-worker/aiJobPrimitives";
+import {
   aiOperationsEvidenceFromRow,
   aiOperationsEvidenceRowFromQueryRow,
   buildAiOperationsEvidenceExport,
@@ -129,8 +137,7 @@ import {
 import { createWorkerSignedMediaAssetAccess } from "./api-worker/mediaAssetAccess";
 import {
   aiOutboxEventFromRow,
-  assertNoOutboxSecretFields,
-  isOutboxSecretFieldName
+  assertNoOutboxSecretFields
 } from "./api-worker/aiOutboxEventPrimitives";
 import {
   aiProviderCredentialFromRow,
@@ -915,7 +922,6 @@ type AiSafetyRiskLevel = "low" | "medium" | "high";
 type AiSafetyFlagSeverity = "info" | "warning" | "critical";
 type AiSafetyModelProvider = "demo" | "openai" | "fal" | "google" | "fallback";
 type EnterpriseAiProviderKey = "openai" | "fal" | "google";
-type EnterpriseAiJobStatus = "queued" | "running" | "succeeded" | "failed" | "cancelled";
 type EnterpriseOutboxEventStatus = "pending" | "processing" | "sent" | "failed";
 type AiOutboxDispatchResultOutcome = "sent" | "retrying" | "failed";
 type EnterpriseAiJobModality =
@@ -2018,39 +2024,6 @@ type EnterpriseAiModelPolicyRollbackResult = {
   };
 };
 
-type EnterpriseAiJob = {
-  completedAt?: string;
-  costCents?: number;
-  createdAt: string;
-  errorMessage?: string;
-  externalGatewayRequestId?: string;
-  externalRequestId?: string;
-  id: string;
-  input: Record<string, unknown>;
-  latencyMs?: number;
-  metadata: Record<string, unknown>;
-  modality: EnterpriseAiJobModality;
-  modelId: string;
-  output?: unknown;
-  promptHash?: string;
-  providerKey: EnterpriseAiProviderKey;
-  requestedByUserId?: string;
-  status: EnterpriseAiJobStatus;
-  tenantId: string;
-  updatedAt: string;
-};
-
-type SubmitEnterpriseAiJobInput = {
-  input: Record<string, unknown>;
-  metadata?: Record<string, unknown>;
-  modality: EnterpriseAiJobModality;
-  modelId: string;
-  priority?: "low" | "normal";
-  providerKey?: EnterpriseAiProviderKey;
-  startTimeoutSeconds?: number;
-  webhookUrl?: string;
-};
-
 type SubmitEnterpriseAiJobResult = {
   job: EnterpriseAiJob;
   submitted: boolean;
@@ -3021,27 +2994,6 @@ type AiSafetyEvaluationRow = QueryResultRow & {
   requester_external_key: string | null;
   requester_name: string | null;
   requested_by_user_id: string | null;
-};
-
-type AiJobRow = QueryResultRow & {
-  completed_at: Date | string | null;
-  cost_cents: unknown;
-  created_at: Date | string | null;
-  error_message: string | null;
-  external_gateway_request_id: string | null;
-  external_request_id: string | null;
-  id: string | null;
-  input: unknown;
-  latency_ms: unknown;
-  metadata: unknown;
-  model_id: string | null;
-  output: unknown;
-  prompt_hash: string | null;
-  provider_key: string | null;
-  requested_by_external_key: string | null;
-  status: string | null;
-  tenant_external_key: string | null;
-  updated_at: Date | string | null;
 };
 
 type MediaAssetRow = QueryResultRow & {
@@ -4796,13 +4748,6 @@ const enterpriseAiProviderKeys = new Set<EnterpriseAiProviderKey>([
   "openai",
   "fal",
   "google"
-]);
-const enterpriseAiJobStatuses = new Set<EnterpriseAiJobStatus>([
-  "queued",
-  "running",
-  "succeeded",
-  "failed",
-  "cancelled"
 ]);
 const enterpriseOutboxEventStatuses = new Set<EnterpriseOutboxEventStatus>([
   "pending",
@@ -53998,303 +53943,22 @@ function aiModelConfigQueryModality(value: string | null): EnterpriseAiJobModali
   return candidate as EnterpriseAiJobModality;
 }
 
-function aiJobPayloadError(): Error {
-  return new Error("invalid_ai_job_payload");
-}
-
-function aiJobStatus(value: unknown): EnterpriseAiJobStatus {
-  const candidate = nonEmptyString(value);
-
-  if (!candidate || !enterpriseAiJobStatuses.has(candidate as EnterpriseAiJobStatus)) {
-    throw aiJobPayloadError();
-  }
-
-  return candidate as EnterpriseAiJobStatus;
-}
-
-function aiJobOptionalPositiveNumber(value: unknown): number | undefined {
-  const parsed = decimalCents(value);
-
-  if (parsed === undefined) {
-    return undefined;
-  }
-
-  if (parsed < 0) {
-    throw aiJobPayloadError();
-  }
-
-  return parsed;
-}
-
-function aiJobOptionalNonNegativeInteger(value: unknown): number | undefined {
-  if (value === null || value === undefined) {
-    return undefined;
-  }
-
-  const parsed = Number(value);
-
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    throw aiJobPayloadError();
-  }
-
-  return Math.round(parsed);
-}
-
 function aiProviderObservabilityWindowHours(params: URLSearchParams): number {
   return boundedIntegerQueryParam(params, "windowHours", 1, 720) ?? 24;
 }
 
-const aiJobSubmissionAllowedKeys = new Set([
-  "input",
-  "metadata",
-  "modality",
-  "modelId",
-  "priority",
-  "providerKey",
-  "startTimeoutSeconds",
-  "webhookUrl"
-]);
-const aiJobPayloadBinaryFieldPattern =
-  /(^|[_-])(b64[_-]?json|b64|base64|base64[_-]?content|image[_-]?base64|audio[_-]?base64|video[_-]?base64|model3d[_-]?base64|binary|bytes|byte[_-]?array|raw[_-]?data)([_-]|$)/i;
-const aiJobPayloadInlineDataUrlPattern = /^data:[^;,\s]+;base64,/i;
-const aiJobPayloadMaxDepth = 6;
-const aiJobPayloadMaxEntries = 200;
 const workerIdempotencyKeyPattern = /^[A-Za-z0-9._:-]+$/;
+
+function aiJobPayloadError(): Error {
+  return new Error("invalid_ai_job_payload");
+}
 
 function aiJobSubmissionInputError(): WorkerAuthorizationError {
   return new WorkerAuthorizationError(400, "invalid_request_body");
 }
 
-function normalizedFieldName(value: string): string {
-  return value.replace(/([a-z0-9])([A-Z])/g, "$1_$2").toLowerCase();
-}
-
-function assertAiJobSubmissionPayloadValue(
-  value: unknown,
-  state: { entries: number; seen: WeakSet<object> },
-  path: (string | number)[] = []
-): void {
-  if (path.length > aiJobPayloadMaxDepth) {
-    throw aiJobSubmissionInputError();
-  }
-
-  if (typeof value === "string") {
-    if (aiJobPayloadInlineDataUrlPattern.test(value.trim())) {
-      throw aiJobSubmissionInputError();
-    }
-
-    return;
-  }
-
-  if (value === null || typeof value !== "object") {
-    return;
-  }
-
-  if (state.seen.has(value)) {
-    throw aiJobSubmissionInputError();
-  }
-
-  state.seen.add(value);
-
-  if (Array.isArray(value)) {
-    for (const [index, item] of value.entries()) {
-      state.entries += 1;
-
-      if (state.entries > aiJobPayloadMaxEntries) {
-        throw aiJobSubmissionInputError();
-      }
-
-      assertAiJobSubmissionPayloadValue(item, state, [...path, index]);
-    }
-
-    return;
-  }
-
-  for (const [key, nestedValue] of Object.entries(value)) {
-    state.entries += 1;
-
-    if (state.entries > aiJobPayloadMaxEntries) {
-      throw aiJobSubmissionInputError();
-    }
-
-    const normalized = normalizedFieldName(key);
-
-    if (
-      isOutboxSecretFieldName(normalized) ||
-      aiJobPayloadBinaryFieldPattern.test(normalized)
-    ) {
-      throw aiJobSubmissionInputError();
-    }
-
-    assertAiJobSubmissionPayloadValue(nestedValue, state, [...path, key]);
-  }
-}
-
-function aiJobSubmissionPayloadObject(value: unknown): Record<string, unknown> {
-  if (!isRecord(value)) {
-    throw aiJobSubmissionInputError();
-  }
-
-  assertAiJobSubmissionPayloadValue(value, {
-    entries: 0,
-    seen: new WeakSet<object>()
-  });
-
-  return value;
-}
-
-function aiJobSubmissionProviderKey(value: unknown): EnterpriseAiProviderKey | undefined {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-
-  const candidate = nonEmptyString(value);
-
-  if (!candidate || !enterpriseAiProviderKeys.has(candidate as EnterpriseAiProviderKey)) {
-    throw aiJobSubmissionInputError();
-  }
-
-  return candidate as EnterpriseAiProviderKey;
-}
-
-function aiJobSubmissionModality(value: unknown): EnterpriseAiJobModality {
-  const candidate = nonEmptyString(value);
-
-  if (!candidate || !enterpriseAiJobModalities.has(candidate as EnterpriseAiJobModality)) {
-    throw aiJobSubmissionInputError();
-  }
-
-  return candidate as EnterpriseAiJobModality;
-}
-
-function workerDefaultProviderForModality(
-  modality: EnterpriseAiJobModality
-): EnterpriseAiProviderKey {
-  if (modality === "image" || modality === "embedding") {
-    return "openai";
-  }
-
-  if (modality === "video" || modality === "audio" || modality === "model3d") {
-    return "fal";
-  }
-
-  return "google";
-}
-
-function optionalAiJobPriority(value: unknown): "low" | "normal" | undefined {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-
-  if (value === "low" || value === "normal") {
-    return value;
-  }
-
-  throw aiJobSubmissionInputError();
-}
-
-function optionalAiJobStartTimeoutSeconds(value: unknown): number | undefined {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-
-  if (
-    typeof value !== "number" ||
-    !Number.isInteger(value) ||
-    value < 1 ||
-    value > 600
-  ) {
-    throw aiJobSubmissionInputError();
-  }
-
-  return value;
-}
-
-function optionalHttpsWebhookUrl(value: unknown): string | undefined {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-
-  const candidate = nonEmptyString(value);
-
-  if (!candidate || candidate.length > 2000) {
-    throw aiJobSubmissionInputError();
-  }
-
-  try {
-    const parsed = new URL(candidate);
-
-    if (parsed.protocol !== "https:") {
-      throw aiJobSubmissionInputError();
-    }
-
-    return parsed.toString();
-  } catch (error) {
-    if (error instanceof WorkerAuthorizationError) {
-      throw error;
-    }
-
-    throw aiJobSubmissionInputError();
-  }
-}
-
 async function submitAiJobInputFromRequest(request: Request): Promise<SubmitEnterpriseAiJobInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 32_768) {
-    throw aiJobSubmissionInputError();
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (!contentType.includes("application/json")) {
-    throw aiJobSubmissionInputError();
-  }
-
-  const rawBody = await request.text();
-
-  if (!rawBody.trim() || rawBody.length > 32_768) {
-    throw aiJobSubmissionInputError();
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = JSON.parse(rawBody) as unknown;
-  } catch {
-    throw aiJobSubmissionInputError();
-  }
-
-  if (!isRecord(parsed) || Object.keys(parsed).some((key) => !aiJobSubmissionAllowedKeys.has(key))) {
-    throw aiJobSubmissionInputError();
-  }
-
-  const modality = aiJobSubmissionModality(parsed.modality);
-  const providerKey = aiJobSubmissionProviderKey(parsed.providerKey);
-  const modelId = nonEmptyString(parsed.modelId);
-
-  if (!modelId || modelId.length > 240) {
-    throw aiJobSubmissionInputError();
-  }
-
-  return {
-    input: aiJobSubmissionPayloadObject(parsed.input),
-    ...(parsed.metadata !== undefined
-      ? { metadata: aiJobSubmissionPayloadObject(parsed.metadata) }
-      : {}),
-    modality,
-    modelId,
-    ...(optionalAiJobPriority(parsed.priority)
-      ? { priority: optionalAiJobPriority(parsed.priority) }
-      : {}),
-    ...(providerKey ? { providerKey } : {}),
-    ...(optionalAiJobStartTimeoutSeconds(parsed.startTimeoutSeconds)
-      ? { startTimeoutSeconds: optionalAiJobStartTimeoutSeconds(parsed.startTimeoutSeconds) }
-      : {}),
-    ...(optionalHttpsWebhookUrl(parsed.webhookUrl)
-      ? { webhookUrl: optionalHttpsWebhookUrl(parsed.webhookUrl) }
-      : {})
-  };
+  return submitAiJobInputFromRequestPrimitive(request, aiJobSubmissionInputError);
 }
 
 const generateResourceRoutePath = "/api/generate-resource";
@@ -54997,75 +54661,6 @@ async function evaluateWorkerAiJobGovernance(input: {
     credentialId,
     estimatedCostCents,
     modelConfigId
-  };
-}
-
-function aiJobFromRow(row: AiJobRow, tenantExternalKey: string): EnterpriseAiJob {
-  const id = nonEmptyString(row.id);
-  const tenantId = nonEmptyString(row.tenant_external_key);
-  const providerKey = aiModelConfigProviderKey(row.provider_key);
-  const modelId = nonEmptyString(row.model_id);
-  const metadata = aiModelConfigPolicyObject(row.metadata);
-  const modality = aiModelConfigModality(metadata.modality ?? "multimodal");
-  const input = aiModelConfigPolicyObject(row.input);
-  const createdAt = isoTimestamp(row.created_at);
-  const updatedAt = isoTimestamp(row.updated_at);
-  const completedAt = isoTimestamp(row.completed_at);
-  const createdAtMs = createdAt ? timestampMs(createdAt) : undefined;
-  const updatedAtMs = updatedAt ? timestampMs(updatedAt) : undefined;
-  const completedAtMs = completedAt ? timestampMs(completedAt) : undefined;
-  const costCents = aiJobOptionalPositiveNumber(row.cost_cents);
-  const errorMessage = nonEmptyString(row.error_message);
-  const externalGatewayRequestId = nonEmptyString(row.external_gateway_request_id);
-  const externalRequestId = nonEmptyString(row.external_request_id);
-  const latencyMs = aiJobOptionalNonNegativeInteger(row.latency_ms);
-  const promptHash = nonEmptyString(row.prompt_hash);
-  const requestedByUserId = nonEmptyString(row.requested_by_external_key);
-  const status = aiJobStatus(row.status);
-
-  assertNoOutboxSecretFields(input, aiJobPayloadError);
-  assertNoOutboxSecretFields(metadata, aiJobPayloadError);
-
-  if (row.output !== null && row.output !== undefined) {
-    assertNoOutboxSecretFields(row.output, aiJobPayloadError);
-  }
-
-  if (
-    !id ||
-    tenantId !== tenantExternalKey ||
-    !modelId ||
-    !createdAt ||
-    !updatedAt ||
-    createdAtMs === undefined ||
-    updatedAtMs === undefined ||
-    createdAtMs > Date.now() + 300_000 ||
-    updatedAtMs < createdAtMs ||
-    (completedAtMs !== undefined && completedAtMs < createdAtMs) ||
-    (["succeeded", "failed", "cancelled"].includes(status) && !completedAt)
-  ) {
-    throw aiJobPayloadError();
-  }
-
-  return {
-    ...(completedAt ? { completedAt } : {}),
-    ...(costCents !== undefined ? { costCents } : {}),
-    createdAt,
-    ...(errorMessage ? { errorMessage } : {}),
-    ...(externalGatewayRequestId ? { externalGatewayRequestId } : {}),
-    ...(externalRequestId ? { externalRequestId } : {}),
-    id,
-    input,
-    ...(latencyMs !== undefined ? { latencyMs } : {}),
-    metadata,
-    modality,
-    modelId,
-    ...(row.output !== null && row.output !== undefined ? { output: row.output } : {}),
-    ...(promptHash ? { promptHash } : {}),
-    providerKey,
-    ...(requestedByUserId ? { requestedByUserId } : {}),
-    status,
-    tenantId,
-    updatedAt
   };
 }
 

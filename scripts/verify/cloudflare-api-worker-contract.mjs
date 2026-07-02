@@ -187,6 +187,18 @@ const apiWorkerAiModelConfigPrimitivesTestPath = path.join(
   "api-worker",
   "aiModelConfigPrimitives.test.ts"
 );
+const apiWorkerAiJobPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiJobPrimitives.ts"
+);
+const apiWorkerAiJobPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiJobPrimitives.test.ts"
+);
 const apiWorkerAiOperationsEvidencePrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -265,6 +277,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiProviderCredentialPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiBudgetPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiModelConfigPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "aiJobPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiOperationsEvidencePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderObservabilityPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "approvalSubmissionPrimitives.test.ts"),
@@ -3171,8 +3184,7 @@ function checkApiWorkerAiOutboxEventPrimitivesBoundary(
   const requiredWorkerFragments = [
     "./api-worker/aiOutboxEventPrimitives",
     "assertNoOutboxSecretFields(",
-    "aiOutboxEventFromRow(",
-    "isOutboxSecretFieldName(normalized)"
+    "aiOutboxEventFromRow("
   ];
   const forbiddenWorkerFragments = [
     "function aiOutboxEventPayloadError(",
@@ -3479,6 +3491,109 @@ function checkApiWorkerAiModelConfigPrimitivesBoundary(
   return passed("cloudflare-api-worker-ai-model-config-primitives-boundary", {
     module: path.relative(rootDir, apiWorkerAiModelConfigPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerAiModelConfigPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerAiJobPrimitivesBoundary(
+  apiWorkerSource,
+  aiJobPrimitivesSource,
+  aiJobPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiJobPrimitives",
+    "submitAiJobInputFromRequestPrimitive(request, aiJobSubmissionInputError)",
+    "workerDefaultProviderForModality(input.jobInput.modality)",
+    "aiJobFromRow(row as AiJobRow, input.tenantExternalKey)"
+  ];
+  const forbiddenWorkerFragments = [
+    "function aiJobStatus(",
+    "function aiJobOptionalPositiveNumber(",
+    "function aiJobOptionalNonNegativeInteger(",
+    "const aiJobSubmissionAllowedKeys = new Set(",
+    "const aiJobPayloadBinaryFieldPattern",
+    "const aiJobPayloadInlineDataUrlPattern",
+    "const aiJobPayloadMaxDepth",
+    "const aiJobPayloadMaxEntries",
+    "function normalizedFieldName(",
+    "function assertAiJobSubmissionPayloadValue(",
+    "function aiJobSubmissionPayloadObject(",
+    "function aiJobSubmissionProviderKey(",
+    "function aiJobSubmissionModality(",
+    "function workerDefaultProviderForModality(",
+    "function optionalAiJobPriority(",
+    "function optionalAiJobStartTimeoutSeconds(",
+    "function optionalHttpsWebhookUrl(",
+    "function aiJobFromRow("
+  ];
+  const requiredAiJobPrimitivesFragments = [
+    "export type WorkerAiJob",
+    "export type WorkerSubmitAiJobInput",
+    "export type WorkerAiJobRow",
+    "export const workerAiJobStatuses",
+    "export const workerAiJobSubmissionAllowedKeys",
+    "export function aiJobStatus",
+    "export function aiJobOptionalPositiveNumber",
+    "export function aiJobOptionalNonNegativeInteger",
+    "export function normalizedAiJobFieldName",
+    "export function assertAiJobSubmissionPayloadValue",
+    "export function aiJobSubmissionPayloadObject",
+    "export function aiJobSubmissionProviderKey",
+    "export function aiJobSubmissionModality",
+    "export function workerDefaultProviderForModality",
+    "export function optionalAiJobPriority",
+    "export function optionalAiJobStartTimeoutSeconds",
+    "export function optionalHttpsWebhookUrl",
+    "export async function submitAiJobInputFromRequest",
+    "export function aiJobFromRow",
+    "invalid_ai_job_payload",
+    "invalid_request_body",
+    "isOutboxSecretFieldName(normalized)",
+    "aiJobPayloadInlineDataUrlPattern.test(value.trim())",
+    "createdAtMs > now.getTime() + 300_000",
+    "tenantId !== tenantExternalKey"
+  ];
+  const requiredAiJobPrimitivesTestFragments = [
+    "Worker AI job primitives",
+    "projects tenant-scoped PostgreSQL AI job rows without leaking secrets",
+    "fails closed for tenant, temporal, terminal-state, secret, and numeric corruption",
+    "parses bounded AI job submissions and preserves caller-owned errors",
+    "rejects malformed request bodies before route, idempotency, budget, or provider work",
+    "bounds recursive payload inspection for cycles and breadth",
+    "tenant_other",
+    "imageBase64",
+    "data:image/png;base64",
+    "invalid_request_body"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingAiJobPrimitivesFragments = requiredAiJobPrimitivesFragments.filter(
+    (fragment) => !aiJobPrimitivesSource.includes(fragment)
+  );
+  const missingAiJobPrimitivesTestFragments = requiredAiJobPrimitivesTestFragments.filter(
+    (fragment) => !aiJobPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingAiJobPrimitivesFragments.length ||
+    missingAiJobPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-job-primitives-boundary", {
+      missingAiJobPrimitivesFragments,
+      missingAiJobPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-job-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerAiJobPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAiJobPrimitivesTestPath)
   });
 }
 
@@ -5001,6 +5116,8 @@ async function main() {
     apiWorkerAiBudgetPrimitivesTestSource,
     apiWorkerAiModelConfigPrimitivesSource,
     apiWorkerAiModelConfigPrimitivesTestSource,
+    apiWorkerAiJobPrimitivesSource,
+    apiWorkerAiJobPrimitivesTestSource,
     apiWorkerAiOperationsEvidencePrimitivesSource,
     apiWorkerAiOperationsEvidencePrimitivesTestSource,
     apiWorkerAiProviderObservabilityPrimitivesSource,
@@ -5047,6 +5164,8 @@ async function main() {
       fs.readFile(apiWorkerAiBudgetPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiModelConfigPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiModelConfigPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiJobPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAiJobPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiOperationsEvidencePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiOperationsEvidencePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiProviderObservabilityPrimitivesPath, "utf8"),
@@ -5134,6 +5253,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerAiModelConfigPrimitivesSource,
       apiWorkerAiModelConfigPrimitivesTestSource
+    ),
+    checkApiWorkerAiJobPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerAiJobPrimitivesSource,
+      apiWorkerAiJobPrimitivesTestSource
     ),
     checkApiWorkerAiOperationsEvidencePrimitivesBoundary(
       apiWorkerSource,
