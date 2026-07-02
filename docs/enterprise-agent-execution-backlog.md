@@ -7,6 +7,29 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker organization unit transaction helper expansion
+  - Extended measured `withWorkerPostgresTransaction` usage to 132 Worker
+    PostgreSQL wrappers by moving organization-unit create/update writes off
+    their copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle blocks
+    while preserving the existing plain transaction boundary.
+  - Preserved route-local body validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `workspace.manage` authorization, generated organization-unit external key
+    and UUID derivation, duplicate-key rejection, parent organization-unit
+    resolution, admin-user authority checks, update row locking, live capacity
+    usage checks, organization-unit insert/update persistence, sealed
+    `organization_unit.created` and `organization_unit.updated` audit appends,
+    protected SQL ordering, rollback-on-persistence failure behavior, and
+    client close behavior while centralizing transaction plumbing.
+  - Verification: focused Worker organization-unit tests passed 20/20, full
+    `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit --audit-level=moderate`,
+    and `git diff --check` passed. The current measured non-helper Worker
+    PostgreSQL transaction lifecycle count is 6. No Cloudflare remote resource,
+    Clerk resource, KMS resource, or managed PostgreSQL smoke was touched by
+    this local-safe refactor. Code commit: `1d65923`.
+
 - 2026-07-02 Worker fal.ai webhook transaction helper expansion
   - Extended measured `withWorkerPostgresTransaction` usage to 130 Worker
     PostgreSQL wrappers by moving fal.ai webhook write-model processing off its
