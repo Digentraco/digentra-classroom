@@ -32,6 +32,39 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `fdc8c8c` continued the Cloudflare Worker monolith
+  refactor by extracting AI generation job PostgreSQL row projection, job
+  status and cost/latency normalization, terminal-state timestamp invariants,
+  tenant-row authority, submit-request body parsing, recursive input/metadata
+  secret and inline-binary rejection, HTTPS webhook URL validation, provider
+  default mapping, and bounded payload traversal into
+  `cloudflare/api-worker/aiJobPrimitives.ts`. The AI job
+  submission/list/detail routes, idempotency, budget reservation/commit/release,
+  provider credential lookup, PostgreSQL SQL, tenant RLS, transaction helper
+  use, session authority, route quota, outbox writes, and response envelopes
+  intentionally remain in `cloudflare/api-worker.ts`, preserving endpoint
+  contracts. This slice keeps the refactor boundary scoped: pure
+  boundary/projection/policy logic is extracted only when it improves direct
+  testability and verifier coverage; route orchestration and side-effect order
+  stay in the Worker entrypoint. Direct tests now cover tenant-scoped row
+  projection, cross-tenant rejection, future/invalid temporal ordering,
+  terminal-state `completedAt` enforcement, output/input/metadata secret
+  rejection, invalid job status and numeric values, bounded submit request
+  parsing, malformed content type, unknown body keys, secret-named fields,
+  base64/binary/data-URL rejection, HTTPS-only webhook URLs, cycle/breadth
+  guards, and provider default mapping. `verify:cloudflare-api-worker` now
+  enforces that the Worker imports the AI job primitive module and does not
+  re-embed the extracted job row/request parser helpers. Verification passed:
+  focused AI job primitive + Worker AI jobs route tests 25/25 across 2 files
+  with 962 unrelated tests skipped, Worker contract 27/27 with 21 Worker test
+  files and 1070/1070 tests, full `npm test` 452/452 files and 3729/3729
+  tests, `npm run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`,
+  and `git diff --check`. No Cloudflare remote resource, Clerk resource, KMS
+  resource, object-storage bucket, fal.ai remote job, provider secret,
+  Datadog/Sentry/PostHog remote project, or managed PostgreSQL smoke was
+  touched, so this is local/static refactor evidence rather than live provider
+  evidence.
+
 - 2026-07-02: Commit `3f8dda7` continued the Cloudflare Worker monolith
   refactor by extracting AI provider observability model/job keying, policy
   normalization, quantile/average/ratio math, SLA status classification,

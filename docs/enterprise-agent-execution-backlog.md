@@ -7,6 +7,41 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker AI job primitive module split
+  - Extracted Worker AI generation job PostgreSQL row projection, job status
+    and cost/latency normalization, terminal-state timestamp invariants,
+    tenant-row authority, submit-request body parsing, recursive
+    input/metadata secret and inline-binary rejection, HTTPS webhook URL
+    validation, provider default mapping, and bounded payload traversal from
+    `cloudflare/api-worker.ts` into
+    `cloudflare/api-worker/aiJobPrimitives.ts`.
+  - Kept the AI job submission/list/detail routes, idempotency, budget
+    reservation/commit/release, provider credential lookup, PostgreSQL SQL,
+    tenant RLS, transaction helper use, session authority, route quota,
+    outbox writes, and response envelopes in `cloudflare/api-worker.ts`.
+    Endpoint contracts are unchanged. This slice does not mean every Worker
+    function will become a primitive; only pure boundary/projection/policy
+    logic is being extracted when it improves direct testability and verifier
+    coverage.
+  - Added direct primitive tests for tenant-scoped row projection, cross-tenant
+    rejection, future/invalid temporal ordering, terminal-state `completedAt`
+    enforcement, output/input/metadata secret rejection, invalid job status and
+    numeric values, bounded submit request parsing, malformed content type,
+    unknown body keys, secret-named fields, base64/binary/data-URL rejection,
+    HTTPS-only webhook URLs, cycle/breadth guards, and provider default mapping.
+  - Updated `verify:cloudflare-api-worker` so the Worker must import the AI job
+    primitive module and must not re-embed the extracted job row/request
+    parser helpers. Verification passed: focused AI job primitive + Worker AI
+    jobs route tests 25/25 across 2 files with 962 unrelated tests skipped,
+    `npm run verify:cloudflare-api-worker` passed 27/27 with 21 Worker test
+    files and 1070/1070 tests, full `npm test` passed 452/452 files and
+    3729/3729 tests, and `npm run typecheck`, `npm run lint`, `npm audit
+    --audit-level=moderate`, and `git diff --check` passed. No Cloudflare
+    remote resource, Clerk resource, KMS resource, object-storage bucket,
+    fal.ai remote job, provider secret, Datadog/Sentry/PostHog remote project,
+    or managed PostgreSQL smoke was touched by this local-safe monolith-refactor
+    slice. Code commit: `fdc8c8c`.
+
 - 2026-07-02 Worker AI provider observability primitive module split
   - Extracted Worker AI provider observability model/job keying, policy
     normalization, quantile/average/ratio math, SLA status classification,
