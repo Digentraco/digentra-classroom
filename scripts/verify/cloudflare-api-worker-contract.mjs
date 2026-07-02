@@ -199,6 +199,18 @@ const apiWorkerAiOperationsEvidencePrimitivesTestPath = path.join(
   "api-worker",
   "aiOperationsEvidencePrimitives.test.ts"
 );
+const apiWorkerAiProviderObservabilityPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiProviderObservabilityPrimitives.ts"
+);
+const apiWorkerAiProviderObservabilityPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiProviderObservabilityPrimitives.test.ts"
+);
 const apiWorkerApprovalSubmissionPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -254,6 +266,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiBudgetPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiModelConfigPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiOperationsEvidencePrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "aiProviderObservabilityPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "approvalSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts")
 ];
@@ -3563,6 +3576,97 @@ function checkApiWorkerAiOperationsEvidencePrimitivesBoundary(
   });
 }
 
+function checkApiWorkerAiProviderObservabilityPrimitivesBoundary(
+  apiWorkerSource,
+  aiProviderObservabilityPrimitivesSource,
+  aiProviderObservabilityPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiProviderObservabilityPrimitives",
+    "buildAiProviderObservabilityReport({",
+    "jobs: jobsResult.rows.map((row) =>",
+    "modelConfigs: configsResult.rows.map((row) =>"
+  ];
+  const forbiddenWorkerFragments = [
+    "function modelObservabilityKey(",
+    "function modelObservabilityKeyParts(",
+    "function numericPolicyValue(",
+    "function policyForObservedModel(",
+    "function observedQuantile(",
+    "function observedAverage(",
+    "function roundedRatio(",
+    "function providerSlaStatus(",
+    "function expectedCostCentsForObservedJob(",
+    "function costAnomalyForObservedJob(",
+    "function buildAiProviderObservabilityReport(",
+    "const defaultProviderObservabilityPolicy",
+    "const enterpriseAiProviderSlaStatuses"
+  ];
+  const requiredAiProviderObservabilityPrimitivesFragments = [
+    "export type WorkerAiProviderObservabilityReport",
+    "export type WorkerAiObservedJob",
+    "export const workerAiProviderSlaStatuses",
+    "export const defaultProviderObservabilityPolicy",
+    "export function modelObservabilityKey",
+    "export function modelObservabilityKeyParts",
+    "export function numericPolicyValue",
+    "export function policyForObservedModel",
+    "export function observedQuantile",
+    "export function observedAverage",
+    "export function roundedRatio",
+    "export function providerSlaStatus",
+    "export function expectedCostCentsForObservedJob",
+    "export function costAnomalyForObservedJob",
+    "export function buildAiProviderObservabilityReport",
+    "invalid_ai_provider_observability_payload",
+    "Review model cost policy, provider billing evidence",
+    "SLA breach before approving additional production traffic"
+  ];
+  const requiredAiProviderObservabilityPrimitivesTestFragments = [
+    "Worker AI provider observability primitives",
+    "builds deterministic SLA metrics and critical cost anomalies",
+    "classifies insufficient, degraded, breached, and on-track SLA states",
+    "normalizes policies, ratios, quantiles, averages, keys, and expected costs",
+    "orders model metrics and anomalies deterministically",
+    "costAnomalyForObservedJob({",
+    "job_openai_critical",
+    "job_google_warning"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingAiProviderObservabilityPrimitivesFragments =
+    requiredAiProviderObservabilityPrimitivesFragments.filter(
+      (fragment) => !aiProviderObservabilityPrimitivesSource.includes(fragment)
+    );
+  const missingAiProviderObservabilityPrimitivesTestFragments =
+    requiredAiProviderObservabilityPrimitivesTestFragments.filter(
+      (fragment) => !aiProviderObservabilityPrimitivesTestSource.includes(fragment)
+    );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingAiProviderObservabilityPrimitivesFragments.length ||
+    missingAiProviderObservabilityPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-provider-observability-primitives-boundary", {
+      missingAiProviderObservabilityPrimitivesFragments,
+      missingAiProviderObservabilityPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-provider-observability-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerAiProviderObservabilityPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAiProviderObservabilityPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerApprovalSubmissionPrimitivesBoundary(
   apiWorkerSource,
   approvalSubmissionPrimitivesSource,
@@ -4899,6 +5003,8 @@ async function main() {
     apiWorkerAiModelConfigPrimitivesTestSource,
     apiWorkerAiOperationsEvidencePrimitivesSource,
     apiWorkerAiOperationsEvidencePrimitivesTestSource,
+    apiWorkerAiProviderObservabilityPrimitivesSource,
+    apiWorkerAiProviderObservabilityPrimitivesTestSource,
     apiWorkerApprovalSubmissionPrimitivesSource,
     apiWorkerApprovalSubmissionPrimitivesTestSource,
     apiWorkerFalWebhookPayloadPrimitivesSource,
@@ -4943,6 +5049,8 @@ async function main() {
       fs.readFile(apiWorkerAiModelConfigPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiOperationsEvidencePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiOperationsEvidencePrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiProviderObservabilityPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAiProviderObservabilityPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerApprovalSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerApprovalSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesPath, "utf8"),
@@ -5031,6 +5139,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerAiOperationsEvidencePrimitivesSource,
       apiWorkerAiOperationsEvidencePrimitivesTestSource
+    ),
+    checkApiWorkerAiProviderObservabilityPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerAiProviderObservabilityPrimitivesSource,
+      apiWorkerAiProviderObservabilityPrimitivesTestSource
     ),
     checkApiWorkerApprovalSubmissionPrimitivesBoundary(
       apiWorkerSource,

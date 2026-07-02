@@ -91,6 +91,10 @@ import {
   type WorkerAiOperationsEvidenceStatus as AiOperationsEvidenceStatus
 } from "./api-worker/aiOperationsEvidencePrimitives";
 import {
+  buildAiProviderObservabilityReport,
+  type WorkerAiProviderObservabilityReport as EnterpriseAiProviderObservabilityReport
+} from "./api-worker/aiProviderObservabilityPrimitives";
+import {
   verifyWorkerSsoJwt,
   workerSsoEmailFromPayload,
   workerSsoJwtBearerToken,
@@ -987,11 +991,6 @@ type PolicyDecision = {
   ruleIds: string[];
   tenantId: string;
 };
-type EnterpriseAiProviderSlaStatus =
-  | "on_track"
-  | "degraded"
-  | "breached"
-  | "insufficient_data";
 type EnterpriseProcurementReadinessStatus = "ready" | "needs_attention" | "blocked";
 type EnterpriseTrustControlStatus = "met" | "needs_attention" | "blocked";
 type TrustEvidenceControlCategory =
@@ -2140,49 +2139,6 @@ type ProcessEnterpriseAiWebhookResult = {
   webhookEvent: EnterpriseWebhookEvent;
 };
 
-type EnterpriseAiProviderSlaMetric = {
-  averageCostCents: number;
-  averageLatencyMs: number;
-  completedJobs: number;
-  failedJobs: number;
-  failureRate: number;
-  failureRateThreshold: number;
-  jobCount: number;
-  latencySlaMs: number;
-  minimumSampleSize: number;
-  modality: EnterpriseAiJobModality;
-  modelId: string;
-  p95LatencyMs: number;
-  providerKey: EnterpriseAiProviderKey;
-  status: EnterpriseAiProviderSlaStatus;
-  succeededJobs: number;
-  totalCostCents: number;
-  windowHours: number;
-};
-
-type EnterpriseAiCostAnomaly = {
-  actualCostCents: number;
-  detectedAt: string;
-  expectedCostCents: number;
-  jobId: string;
-  modality: EnterpriseAiJobModality;
-  modelId: string;
-  providerKey: EnterpriseAiProviderKey;
-  ratio: number;
-  recommendedAction: string;
-  severity: "warning" | "critical";
-};
-
-type EnterpriseAiProviderObservabilityReport = {
-  costAnomalies: EnterpriseAiCostAnomaly[];
-  generatedAt: string;
-  periodEnd: string;
-  periodStart: string;
-  recommendations: string[];
-  slaMetrics: EnterpriseAiProviderSlaMetric[];
-  windowHours: number;
-};
-
 type WorkerOrganizationPlanUsage = {
   organizationUnitId: string;
   organizationUnitName: string;
@@ -2795,13 +2751,6 @@ type WorkerRenewalEvidencePacket = {
   tenantHealth: WorkerTenantHealthScore;
   tenantId: string;
   usageSummary: WorkerUsageReport["summary"];
-};
-
-type ProviderObservabilityPolicy = {
-  costAnomalyMultiplier: number;
-  failureRateThreshold: number;
-  latencySlaMs: number;
-  minimumSampleSize: number;
 };
 
 type AiSafetyFlag = {
@@ -4874,12 +4823,6 @@ const enterpriseAiJobModalities = new Set<EnterpriseAiJobModality>([
   "model3d",
   "multimodal",
   "embedding"
-]);
-const enterpriseAiProviderSlaStatuses = new Set<EnterpriseAiProviderSlaStatus>([
-  "on_track",
-  "degraded",
-  "breached",
-  "insufficient_data"
 ]);
 const enterpriseTenantSsoStatuses = new Set<EnterpriseTenantSsoStatus>([
   "not_connected",
@@ -54055,13 +53998,6 @@ function aiModelConfigQueryModality(value: string | null): EnterpriseAiJobModali
   return candidate as EnterpriseAiJobModality;
 }
 
-const defaultProviderObservabilityPolicy: ProviderObservabilityPolicy = {
-  costAnomalyMultiplier: 2,
-  failureRateThreshold: 0.1,
-  latencySlaMs: 60_000,
-  minimumSampleSize: 5
-};
-
 function aiJobPayloadError(): Error {
   return new Error("invalid_ai_job_payload");
 }
@@ -55724,316 +55660,6 @@ function aiOutboxEventLimit(limit: number | undefined): number {
   return Number.isFinite(limit)
     ? Math.min(Math.max(Math.trunc(limit as number), 1), 100)
     : 25;
-}
-
-function modelObservabilityKey(input: {
-  modality: EnterpriseAiJobModality;
-  modelId: string;
-  providerKey: EnterpriseAiProviderKey;
-}): string {
-  return JSON.stringify([input.providerKey, input.modelId, input.modality]);
-}
-
-function modelObservabilityKeyParts(key: string): [
-  EnterpriseAiProviderKey,
-  string,
-  EnterpriseAiJobModality
-] {
-  const parsed = JSON.parse(key) as unknown;
-
-  if (!Array.isArray(parsed) || parsed.length !== 3) {
-    throw aiJobPayloadError();
-  }
-
-  const providerKey = aiModelConfigProviderKey(parsed[0]);
-  const modelId = nonEmptyString(parsed[1]);
-  const modality = aiModelConfigModality(parsed[2]);
-
-  if (!modelId) {
-    throw aiJobPayloadError();
-  }
-
-  return [providerKey, modelId, modality];
-}
-
-function numericPolicyValue(
-  policy: Record<string, unknown>,
-  key: string,
-  fallback: number
-): number {
-  const value = policy[key];
-
-  if (typeof value === "number" && Number.isFinite(value) && value > 0) {
-    return value;
-  }
-
-  if (typeof value === "string" && value.trim()) {
-    const parsed = Number(value);
-
-    if (Number.isFinite(parsed) && parsed > 0) {
-      return parsed;
-    }
-  }
-
-  return fallback;
-}
-
-function policyForObservedModel(
-  config: EnterpriseAiModelConfig | undefined
-): ProviderObservabilityPolicy {
-  if (!config) {
-    return defaultProviderObservabilityPolicy;
-  }
-
-  return {
-    costAnomalyMultiplier: numericPolicyValue(
-      config.costPolicy,
-      "costAnomalyMultiplier",
-      defaultProviderObservabilityPolicy.costAnomalyMultiplier
-    ),
-    failureRateThreshold: numericPolicyValue(
-      config.safetyPolicy,
-      "providerFailureRateThreshold",
-      defaultProviderObservabilityPolicy.failureRateThreshold
-    ),
-    latencySlaMs: numericPolicyValue(
-      config.safetyPolicy,
-      "providerLatencySlaMs",
-      defaultProviderObservabilityPolicy.latencySlaMs
-    ),
-    minimumSampleSize: Math.max(
-      1,
-      Math.trunc(
-        numericPolicyValue(
-          config.safetyPolicy,
-          "providerMinimumSampleSize",
-          defaultProviderObservabilityPolicy.minimumSampleSize
-        )
-      )
-    )
-  };
-}
-
-function observedQuantile(values: number[], percentile: number): number {
-  if (!values.length) {
-    return 0;
-  }
-
-  const sorted = [...values].sort((left, right) => left - right);
-  const index = Math.max(0, Math.ceil(sorted.length * percentile) - 1);
-
-  return sorted[index] ?? 0;
-}
-
-function observedAverage(values: number[]): number {
-  if (!values.length) {
-    return 0;
-  }
-
-  return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
-}
-
-function roundedRatio(value: number): number {
-  return Math.round(value * 10_000) / 10_000;
-}
-
-function providerSlaStatus(input: {
-  completedJobs: number;
-  failureRate: number;
-  p95LatencyMs: number;
-  policy: ProviderObservabilityPolicy;
-}): EnterpriseAiProviderSlaStatus {
-  const status = input.completedJobs < input.policy.minimumSampleSize
-    ? "insufficient_data"
-    : input.failureRate >= input.policy.failureRateThreshold ||
-        input.p95LatencyMs > input.policy.latencySlaMs
-      ? "breached"
-      : input.failureRate >= input.policy.failureRateThreshold * 0.8 ||
-          input.p95LatencyMs > input.policy.latencySlaMs * 0.8
-        ? "degraded"
-        : "on_track";
-
-  if (!enterpriseAiProviderSlaStatuses.has(status)) {
-    throw aiJobPayloadError();
-  }
-
-  return status;
-}
-
-function expectedCostCentsForObservedJob(
-  job: EnterpriseAiJob,
-  config: EnterpriseAiModelConfig | undefined
-): number | undefined {
-  const aiBudget = job.metadata.aiBudget;
-
-  if (isRecord(aiBudget)) {
-    const estimated = numericPolicyValue(aiBudget, "estimatedCostCents", 0);
-
-    if (estimated > 0) {
-      return estimated;
-    }
-  }
-
-  if (!config) {
-    return undefined;
-  }
-
-  const estimated =
-    numericPolicyValue(config.costPolicy, "estimatedCostCents", 0) ||
-    numericPolicyValue(config.costPolicy, "costCentsPerRun", 0);
-
-  return estimated > 0 ? estimated : undefined;
-}
-
-function costAnomalyForObservedJob(input: {
-  config: EnterpriseAiModelConfig | undefined;
-  generatedAt: string;
-  job: EnterpriseAiJob;
-  policy: ProviderObservabilityPolicy;
-}): EnterpriseAiCostAnomaly | undefined {
-  const actualCostCents = input.job.costCents;
-
-  if (actualCostCents === undefined || actualCostCents <= 0) {
-    return undefined;
-  }
-
-  const expectedCostCents = expectedCostCentsForObservedJob(input.job, input.config);
-
-  if (!expectedCostCents || actualCostCents <= expectedCostCents) {
-    return undefined;
-  }
-
-  const ratio = actualCostCents / expectedCostCents;
-
-  if (ratio < input.policy.costAnomalyMultiplier) {
-    return undefined;
-  }
-
-  return {
-    actualCostCents,
-    detectedAt: input.generatedAt,
-    expectedCostCents,
-    jobId: input.job.id,
-    modality: input.job.modality,
-    modelId: input.job.modelId,
-    providerKey: input.job.providerKey,
-    ratio: roundedRatio(ratio),
-    recommendedAction:
-      "Review model cost policy, provider billing evidence, and rollback or disable the model if variance is unexplained.",
-    severity: ratio >= input.policy.costAnomalyMultiplier * 2 ? "critical" : "warning"
-  };
-}
-
-function buildAiProviderObservabilityReport(input: {
-  generatedAt?: string;
-  jobs: EnterpriseAiJob[];
-  modelConfigs: EnterpriseAiModelConfig[];
-  periodEnd: string;
-  periodStart: string;
-  windowHours: number;
-}): EnterpriseAiProviderObservabilityReport {
-  const generatedAt = input.generatedAt ?? new Date().toISOString();
-  const configsByModel = new Map(
-    input.modelConfigs.map((config) => [modelObservabilityKey(config), config])
-  );
-  const jobsByModel = new Map<string, EnterpriseAiJob[]>();
-
-  for (const job of input.jobs) {
-    const key = modelObservabilityKey(job);
-    jobsByModel.set(key, [...(jobsByModel.get(key) ?? []), job]);
-  }
-
-  const slaMetrics: EnterpriseAiProviderSlaMetric[] = [];
-  const costAnomalies: EnterpriseAiCostAnomaly[] = [];
-
-  for (const [key, jobs] of jobsByModel) {
-    const config = configsByModel.get(key);
-    const policy = policyForObservedModel(config);
-    const completedJobs = jobs.filter((job) =>
-      ["succeeded", "failed", "cancelled"].includes(job.status)
-    );
-    const succeededJobs = completedJobs.filter((job) => job.status === "succeeded").length;
-    const failedJobs = completedJobs.length - succeededJobs;
-    const latencies = completedJobs
-      .map((job) => job.latencyMs)
-      .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
-    const costs = completedJobs
-      .map((job) => job.costCents)
-      .filter((value): value is number => typeof value === "number" && Number.isFinite(value));
-    const [providerKey, modelId, modality] = modelObservabilityKeyParts(key);
-    const p95LatencyMs = observedQuantile(latencies, 0.95);
-    const failureRate = completedJobs.length ? failedJobs / completedJobs.length : 0;
-
-    slaMetrics.push({
-      averageCostCents: observedAverage(costs),
-      averageLatencyMs: observedAverage(latencies),
-      completedJobs: completedJobs.length,
-      failedJobs,
-      failureRate: roundedRatio(failureRate),
-      failureRateThreshold: policy.failureRateThreshold,
-      jobCount: jobs.length,
-      latencySlaMs: policy.latencySlaMs,
-      minimumSampleSize: policy.minimumSampleSize,
-      modality,
-      modelId,
-      p95LatencyMs,
-      providerKey,
-      status: providerSlaStatus({
-        completedJobs: completedJobs.length,
-        failureRate,
-        p95LatencyMs,
-        policy
-      }),
-      succeededJobs,
-      totalCostCents: costs.reduce((sum, value) => sum + value, 0),
-      windowHours: input.windowHours
-    });
-
-    for (const job of jobs) {
-      const anomaly = costAnomalyForObservedJob({
-        config,
-        generatedAt,
-        job,
-        policy
-      });
-
-      if (anomaly) {
-        costAnomalies.push(anomaly);
-      }
-    }
-  }
-
-  slaMetrics.sort((left, right) =>
-    left.providerKey.localeCompare(right.providerKey) ||
-    left.modelId.localeCompare(right.modelId) ||
-    left.modality.localeCompare(right.modality)
-  );
-  costAnomalies.sort((left, right) =>
-    right.severity.localeCompare(left.severity) ||
-    right.ratio - left.ratio ||
-    left.providerKey.localeCompare(right.providerKey)
-  );
-
-  return {
-    costAnomalies,
-    generatedAt,
-    periodEnd: input.periodEnd,
-    periodStart: input.periodStart,
-    recommendations: [
-      ...slaMetrics
-        .filter((metric) => metric.status === "breached")
-        .map((metric) =>
-          `Review ${metric.providerKey}/${metric.modelId} SLA breach before approving additional production traffic.`
-        ),
-      ...costAnomalies
-        .slice(0, 5)
-        .map((anomaly) =>
-          `Investigate ${anomaly.providerKey}/${anomaly.modelId} job ${anomaly.jobId} cost variance (${anomaly.ratio}x expected).`
-        )
-    ],
-    slaMetrics,
-    windowHours: input.windowHours
-  };
 }
 
 function aiOperationsEvidenceLimit(limit: number | undefined): number {
