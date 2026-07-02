@@ -24471,118 +24471,91 @@ async function recordTemplateUseInPostgres(input: {
 }): Promise<WorkerTemplateLibraryItem> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "resource.generate",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const templateResult = await client.query(templateGovernanceTemplateForUpdateSql, [
-      tenantUuid,
-      input.templateId
-    ]);
-    const templateRow = templateResult.rows[0];
-
-    if (!templateRow) {
-      throw new WorkerAuthorizationError(404, "template_not_found");
-    }
-
-    const currentTemplate = templateLineageTemplateFromRow(
-      templateRow,
-      input.tenantExternalKey
-    );
-
-    assertTemplateUsableByAuthority({
-      authority,
-      template: currentTemplate
-    });
-
-    const nowIso = input.now.toISOString();
-    const storedTemplate = templateUseStoredTemplate({
-      authority,
-      currentTemplate,
-      now: nowIso
-    });
-    const updateResult = await client.query(templateUseTemplateUpdateSql, [
-      tenantUuid,
-      input.templateId,
-      storedTemplate,
-      nowIso
-    ]);
-
-    if (!updateResult.rows[0]) {
-      throw new WorkerAuthorizationError(404, "template_not_found");
-    }
-
-    const updatedTemplate = templateLineageTemplateFromRow(
-      {
-        ...templateRow,
-        template: storedTemplate,
-        updated_at: nowIso
-      },
-      input.tenantExternalKey
-    );
-
-    await appendWorkerAuditLogEntry({
-      action: "template.used",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: updatedTemplate.id,
-      entityType: "template",
-      metadata: templateUseAuditMetadata({
-        requestBody: input.requestBody,
-        template: updatedTemplate
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return updatedTemplate;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "template_use_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "template_use_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "template_use_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "resource.generate",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "template_use_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+      const templateResult = await client.query(templateGovernanceTemplateForUpdateSql, [
+        tenantUuid,
+        input.templateId
+      ]);
+      const templateRow = templateResult.rows[0];
+
+      if (!templateRow) {
+        throw new WorkerAuthorizationError(404, "template_not_found");
+      }
+
+      const currentTemplate = templateLineageTemplateFromRow(
+        templateRow,
+        input.tenantExternalKey
       );
-    });
-  }
+
+      assertTemplateUsableByAuthority({
+        authority,
+        template: currentTemplate
+      });
+
+      const nowIso = input.now.toISOString();
+      const storedTemplate = templateUseStoredTemplate({
+        authority,
+        currentTemplate,
+        now: nowIso
+      });
+      const updateResult = await client.query(templateUseTemplateUpdateSql, [
+        tenantUuid,
+        input.templateId,
+        storedTemplate,
+        nowIso
+      ]);
+
+      if (!updateResult.rows[0]) {
+        throw new WorkerAuthorizationError(404, "template_not_found");
+      }
+
+      const updatedTemplate = templateLineageTemplateFromRow(
+        {
+          ...templateRow,
+          template: storedTemplate,
+          updated_at: nowIso
+        },
+        input.tenantExternalKey
+      );
+
+      await appendWorkerAuditLogEntry({
+        action: "template.used",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: updatedTemplate.id,
+        entityType: "template",
+        metadata: templateUseAuditMetadata({
+          requestBody: input.requestBody,
+          template: updatedTemplate
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return updatedTemplate;
+    }
+  });
 }
 
 async function createAssignmentInPostgres(input: {
