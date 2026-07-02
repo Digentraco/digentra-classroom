@@ -109,6 +109,38 @@ describe("production runtime detection", () => {
     );
   });
 
+  it("accepts Clerk's official webhook signing secret alias when the canonical key is not set", () => {
+    const classification = classifyProductionRuntime(productionEnv({
+      CLERK_WEBHOOK_SECRET: "",
+      CLERK_WEBHOOK_SIGNING_SECRET: "whsec_clerk_webhook_alias_1234567890"
+    }));
+
+    expect(classification.isReady).toBe(true);
+    expect(classification.failures).toEqual([]);
+    expect(
+      classification.requirements.find(
+        (requirement) => requirement.name === "clerk_webhook_secret-configured"
+      )
+    ).toMatchObject({
+      pass: true,
+      details: {
+        canonicalConfigured: false,
+        signingSecretAliasConfigured: true
+      }
+    });
+  });
+
+  it("fails closed when Clerk webhook secret aliases disagree", () => {
+    const classification = classifyProductionRuntime(productionEnv({
+      CLERK_WEBHOOK_SIGNING_SECRET: "whsec_different_clerk_webhook_1234567890"
+    }));
+
+    expect(classification.isReady).toBe(false);
+    expect(classification.failureMessages).toContain(
+      "CLERK_WEBHOOK_SECRET and CLERK_WEBHOOK_SIGNING_SECRET must match when both are set."
+    );
+  });
+
   it("fails closed when production runtime drifts into demo, file, or missing provider posture", () => {
     const classification = classifyProductionRuntime(productionEnv({
       ALLOW_DEMO_GENERATION: "true",

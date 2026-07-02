@@ -14,6 +14,7 @@ export interface ProductionRuntimeEnvironment {
   CLERK_JWT_ISSUER?: string;
   CLERK_SECRET_KEY?: string;
   CLERK_WEBHOOK_SECRET?: string;
+  CLERK_WEBHOOK_SIGNING_SECRET?: string;
   CLOUDFLARE_ENV?: string;
   CORS_ALLOWED_ORIGINS?: string;
   DATABASE_PRODUCT_DATABASE_NAME?: string;
@@ -82,6 +83,24 @@ export function productionEnvValue(
   key: keyof ProductionRuntimeEnvironment
 ): string {
   return env[key]?.trim() ?? "";
+}
+
+export function productionClerkWebhookSecretValue(
+  env: ProductionRuntimeEnvironment
+): string {
+  return (
+    productionEnvValue(env, "CLERK_WEBHOOK_SECRET") ||
+    productionEnvValue(env, "CLERK_WEBHOOK_SIGNING_SECRET")
+  );
+}
+
+export function productionClerkWebhookSecretConflict(
+  env: ProductionRuntimeEnvironment
+): boolean {
+  const canonical = productionEnvValue(env, "CLERK_WEBHOOK_SECRET");
+  const signingSecret = productionEnvValue(env, "CLERK_WEBHOOK_SIGNING_SECRET");
+
+  return Boolean(canonical && signingSecret && canonical !== signingSecret);
 }
 
 export function isProductionPlaceholderValue(value: string): boolean {
@@ -179,6 +198,41 @@ function requiredValueRequirement(input: {
         : `${String(input.key)} must be at least ${minLength} characters in production.`,
     name: `${String(input.key).toLowerCase()}-configured`,
     pass: configured,
+    required: input.required
+  });
+}
+
+function clerkWebhookSecretRequirement(input: {
+  env: ProductionRuntimeEnvironment;
+  required: boolean;
+}): ProductionRuntimeRequirement {
+  const minLength = 24;
+  const value = productionClerkWebhookSecretValue(input.env);
+  const configured = isConfiguredProductionValue(value, minLength);
+  const conflict = productionClerkWebhookSecretConflict(input.env);
+  const missing = !value;
+  const placeholder = Boolean(value) && isProductionPlaceholderValue(value);
+
+  return requirement({
+    category: "auth",
+    details: {
+      canonicalConfigured: Boolean(productionEnvValue(input.env, "CLERK_WEBHOOK_SECRET")),
+      configured,
+      conflict,
+      minLength,
+      signingSecretAliasConfigured: Boolean(
+        productionEnvValue(input.env, "CLERK_WEBHOOK_SIGNING_SECRET")
+      )
+    },
+    message: conflict
+      ? "CLERK_WEBHOOK_SECRET and CLERK_WEBHOOK_SIGNING_SECRET must match when both are set."
+      : missing
+        ? "CLERK_WEBHOOK_SECRET or CLERK_WEBHOOK_SIGNING_SECRET is required in production."
+        : placeholder
+          ? "CLERK_WEBHOOK_SECRET must be set from a real production secret or value."
+          : "CLERK_WEBHOOK_SECRET must be at least 24 characters in production.",
+    name: "clerk_webhook_secret-configured",
+    pass: configured && !conflict,
     required: input.required
   });
 }
@@ -411,13 +465,7 @@ export function classifyProductionRuntime(
       minLength: 24,
       required
     }),
-    requiredValueRequirement({
-      category: "auth",
-      env,
-      key: "CLERK_WEBHOOK_SECRET",
-      minLength: 24,
-      required
-    }),
+    clerkWebhookSecretRequirement({ env, required }),
     enabledRequirement({
       category: "auth",
       env,

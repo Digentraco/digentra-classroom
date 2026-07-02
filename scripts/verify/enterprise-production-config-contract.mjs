@@ -486,6 +486,17 @@ function isWebhookSigningSecret(value, options) {
   return /^whsec_[^\s"']{16,}$/.test(trimmed);
 }
 
+function clerkWebhookSecretValue(env) {
+  return (env.CLERK_WEBHOOK_SECRET?.trim() || env.CLERK_WEBHOOK_SIGNING_SECRET?.trim() || "");
+}
+
+function clerkWebhookSecretConflict(env) {
+  const canonical = env.CLERK_WEBHOOK_SECRET?.trim() ?? "";
+  const signingSecret = env.CLERK_WEBHOOK_SIGNING_SECRET?.trim() ?? "";
+
+  return Boolean(canonical && signingSecret && canonical !== signingSecret);
+}
+
 function isPostgresUrl(value) {
   try {
     const parsed = new URL(value);
@@ -865,7 +876,9 @@ function validateNoPublicSecrets(results, env, sourceName) {
 }
 
 function validateProductionPolicy(results, env, options) {
-  const missing = productionRequiredKeys.filter((key) => !nonEmpty(env, key));
+  const missing = productionRequiredKeys.filter((key) =>
+    key === "CLERK_WEBHOOK_SECRET" ? !clerkWebhookSecretValue(env) : !nonEmpty(env, key)
+  );
 
   pushResult(
     results,
@@ -1421,7 +1434,8 @@ function validateProductionPolicy(results, env, options) {
       isProductAudience(env.CLERK_JWT_AUDIENCE ?? "") &&
       env.CLERK_JWT_AUDIENCE === env.ENTERPRISE_SESSION_TOKEN_AUDIENCE &&
       isClerkSecretKey(env.CLERK_SECRET_KEY ?? "", options) &&
-      isWebhookSigningSecret(env.CLERK_WEBHOOK_SECRET ?? "", options) &&
+      isWebhookSigningSecret(clerkWebhookSecretValue(env), options) &&
+      !clerkWebhookSecretConflict(env) &&
       isClerkPublishableKey(env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY ?? "", options),
     {
       keys: [
@@ -1742,13 +1756,20 @@ function validateProductionPolicy(results, env, options) {
   );
 
   for (const key of secretKeys) {
+    const secretValue = key === "CLERK_WEBHOOK_SECRET" ? clerkWebhookSecretValue(env) : env[key];
+    const hasInvalidConflict = key === "CLERK_WEBHOOK_SECRET" && clerkWebhookSecretConflict(env);
+
     pushResult(
       results,
       `${options.sourceName}-${key.toLowerCase()}-secret`,
       `${options.sourceName} keeps ${key} server-side and configured`,
-      nonEmpty(env, key) && (options.allowPlaceholders || !isPlaceholder(env[key])),
+      Boolean(secretValue?.trim()) &&
+        !hasInvalidConflict &&
+        (options.allowPlaceholders || !isPlaceholder(secretValue)),
       {
         key,
+        aliasKey: key === "CLERK_WEBHOOK_SECRET" ? "CLERK_WEBHOOK_SIGNING_SECRET" : undefined,
+        conflict: hasInvalidConflict,
         placeholderAllowed: options.allowPlaceholders
       }
     );

@@ -32,6 +32,27 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: This slice hardened the Clerk production auth config
+  boundary by treating Clerk as the explicit external identity provider in
+  runtime readiness, requiring issuer/JWKS/audience/secret/webhook evidence in
+  the protected production config path, and accepting Clerk's official
+  `CLERK_WEBHOOK_SIGNING_SECRET` alias only when it does not conflict with the
+  canonical `CLERK_WEBHOOK_SECRET`. The `cloudflare-production` protected
+  workflow now maps Clerk secret-manager values and Clerk public vars into the
+  current-env gate before deployment, while readiness details remain
+  boolean-only and do not expose raw Clerk keys, tokens, JWKS URLs, or webhook
+  material. Verification passed: focused Clerk production runtime/readiness
+  and workflow policy tests 16/16 across 3 files, `verify:enterprise-production-config`
+  94/94, `npm run typecheck`, `npm run lint`,
+  `verify:enterprise-observability-privacy` 21/21, and `git diff --check`.
+  `verify:enterprise-production-config:env` still fails until the live protected
+  environment supplies all production secrets, managed PostgreSQL/TLS/role
+  evidence, Clerk webhook signing secret from a real Clerk webhook endpoint,
+  SSO/JWKS live evidence, AI outbox/worker config, Cloudflare live evidence,
+  and KMS/auth-custody manifests. Local Clerk `pk_live`/`sk_live` material was
+  pulled and stored only in ignored local env/GitHub secret-manager surfaces;
+  no raw secret values were committed or written to evidence.
+
 - 2026-07-02: Commit `637e11d` continued the Cloudflare Worker monolith
   refactor by extracting FAL webhook event PostgreSQL row projection, provider
   normalization, status normalization, header/payload object validation,

@@ -58,6 +58,7 @@ describe("enterprise runtime readiness checks", () => {
     const checks = buildEnterpriseRuntimeReadinessChecks(config, productionEnv);
 
     expect(checks.map((check) => check.name)).toEqual([
+      "clerk-external-identity",
       "auth-session-authority",
       "sso-jwt-authority",
       "ai-provider-runtime",
@@ -85,6 +86,22 @@ describe("enterprise runtime readiness checks", () => {
         expect.objectContaining({ name: "metrics-access", status: "fail" })
       ])
     );
+  });
+
+  it("fails closed when Clerk webhook secret aliases disagree", () => {
+    const env = {
+      ...productionEnv,
+      CLERK_WEBHOOK_SIGNING_SECRET: "whsec_different_clerk_webhook_1234567890"
+    };
+    const config = loadRuntimeConfig(productionEnv);
+    const checks = buildEnterpriseRuntimeReadinessChecks(config, env);
+
+    expect(checks).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ name: "clerk-external-identity", status: "fail" })
+      ])
+    );
+    expect(JSON.stringify(checks)).toContain("\"webhookSecretConflict\":true");
   });
 
   it("redacts secret values from readiness details", () => {

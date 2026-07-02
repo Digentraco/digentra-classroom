@@ -2,6 +2,8 @@ import type { RuntimeConfig } from "../config/runtimeConfig";
 import {
   classifyProductionRuntime,
   isConfiguredProductionValue,
+  productionClerkWebhookSecretConflict,
+  productionClerkWebhookSecretValue,
   isProductionBooleanEnabled,
   isProductionHttpsUrl,
   normalizedProductionEnvValue,
@@ -65,8 +67,35 @@ export function buildEnterpriseRuntimeReadinessChecks(
   const hasSsoKeyMaterial =
     isConfiguredProductionValue(env.ENTERPRISE_SSO_JWT_PUBLIC_KEY) ||
     isConfiguredProductionValue(env.ENTERPRISE_SSO_JWKS_JSON);
+  const clerkWebhookSecret = productionClerkWebhookSecretValue(env);
 
   return [
+    checkFromRequirements({
+      details: {
+        audienceConfigured: isConfiguredProductionValue(env.CLERK_JWT_AUDIENCE),
+        issuerHttps: isProductionHttpsUrl(env.CLERK_JWT_ISSUER),
+        jwksHttps: isProductionHttpsUrl(env.CLERK_JWKS_URL),
+        secretConfigured: isConfiguredProductionValue(env.CLERK_SECRET_KEY, 24),
+        webhookSecretAliasConfigured: isConfiguredProductionValue(
+          env.CLERK_WEBHOOK_SIGNING_SECRET,
+          24
+        ),
+        webhookSecretConfigured: isConfiguredProductionValue(clerkWebhookSecret, 24),
+        webhookSecretConflict: productionClerkWebhookSecretConflict(env)
+      },
+      name: "clerk-external-identity",
+      requirementNames: [
+        "enterprise_auth_provider-clerk",
+        "clerk_jwt_issuer-https",
+        "clerk_jwks_url-https",
+        "clerk_jwt_audience-configured",
+        "clerk_jwt_audience-product-bound",
+        "clerk_secret_key-configured",
+        "clerk_webhook_secret-configured"
+      ],
+      requirements,
+      required
+    }),
     checkFromRequirements({
       details: {
         audienceConfigured: isConfiguredProductionValue(env.ENTERPRISE_SESSION_TOKEN_AUDIENCE),
