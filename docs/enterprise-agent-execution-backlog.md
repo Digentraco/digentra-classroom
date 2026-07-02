@@ -7,6 +7,38 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker access review transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 101
+    verifier-enforced Worker PostgreSQL wrappers by moving access review
+    creation, completion, and readiness hardening writes off copied
+    `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle blocks while
+    preserving the existing plain `BEGIN` transaction boundary.
+  - Preserved route-local body validation, rate-limit boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `security.manage`
+    authorization, Worker app rate-limit enforcement, access review candidate
+    and completion `FOR UPDATE` locks, privileged-role/session/user/invitation
+    evidence reads, create/complete persistence assertions, sealed
+    `access.review.created` and `access.review.completed` audit appends,
+    policy-readiness evidence reads, protected SQL ordering, rollback-on-write,
+    rollback-on-audit-persistence-failure, rollback-on-evidence-read-failure
+    behavior, and client close behavior while centralizing only transaction
+    plumbing.
+  - Added focused audit-insert failure coverage for access review creation and
+    completion so rollback is proven when the access review insert/update
+    succeeds but sealed audit append fails.
+  - `verify:cloudflare-api-worker` now requires all 101 helper-covered
+    functions to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including access review creation, completion, and readiness hardening.
+  - Verification: focused Worker access review tests passed 15/15, full
+    `cloudflare/api-worker.test.ts` passed 945/945, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 37. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `86ac6a2`.
+
 - 2026-07-02 Worker invitation revocation transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 98
     verifier-enforced Worker PostgreSQL wrappers by moving invitation revocation
