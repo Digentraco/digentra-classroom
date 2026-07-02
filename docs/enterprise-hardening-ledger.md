@@ -32,6 +32,28 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `af9d71f` centralized the Cloudflare API Worker tenant
+  launch sign-off PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  boundary. The route keeps its own boundary validation, tenant-header
+  boundary, session proof extraction, tenant RLS `set_config`,
+  `implementation.manage` authorization, tenant profile row locking, launch
+  readiness/evidence reads, already-signed-off no-op commit behavior,
+  blocked/warning/critical-risk pre-persistence rejection rollback behavior,
+  customer success handoff row locking, adoption lifecycle persistence, sealed
+  `tenant.launch.signed_off` audit append, protected SQL ordering,
+  rollback-on-sign-off-audit-persistence failure behavior, and client close
+  behavior; only copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+  plumbing moved into the shared helper. The measured Worker transaction
+  helper usage count is now 121 and the current measured non-helper Worker
+  PostgreSQL transaction lifecycle count is 17. Verification passed: focused
+  Worker tenant launch sign-off tests 4/4, full `cloudflare/api-worker.test.ts`
+  962/962, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm
+  run lint`, `npm run verify:enterprise-route-auth`, `npm audit`, and `git
+  diff --check`. No Cloudflare remote resource, Clerk resource, KMS resource,
+  or managed PostgreSQL smoke was touched, so this is local/static regression
+  evidence rather than live provider evidence.
+
 - 2026-07-02: Commit `50fe5f5` centralized the Cloudflare API Worker tenant
   launch activation PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`

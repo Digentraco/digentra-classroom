@@ -7,6 +7,29 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker tenant launch sign-off transaction helper expansion
+  - Extended measured `withWorkerPostgresTransaction` usage to 121 Worker
+    PostgreSQL wrappers by moving tenant launch sign-off off its copied
+    `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle block while
+    preserving the existing plain transaction boundary.
+  - Preserved route-local boundary validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `implementation.manage` authorization, tenant profile row locking, launch
+    readiness/evidence reads, already-signed-off no-op commit behavior,
+    blocked/warning/critical-risk pre-persistence rejection rollback behavior,
+    customer success handoff row locking, adoption lifecycle persistence,
+    sealed `tenant.launch.signed_off` audit append, protected SQL ordering,
+    rollback-on-sign-off-audit-persistence failure behavior, and client close
+    behavior while centralizing transaction plumbing.
+  - Verification: focused Worker tenant launch sign-off tests passed 4/4,
+    full `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit`, and `git diff
+    --check` passed. The current measured non-helper Worker PostgreSQL
+    transaction lifecycle count is 17. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe refactor. Code commit: `af9d71f`.
+
 - 2026-07-02 Worker tenant launch activation transaction helper expansion
   - Extended measured `withWorkerPostgresTransaction` usage to 120 Worker
     PostgreSQL wrappers by moving tenant launch activation off its copied
