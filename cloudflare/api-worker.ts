@@ -24571,245 +24571,220 @@ async function createAssignmentInPostgres(input: {
 }): Promise<WorkerAssignmentCreationResult> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
+  const assignment = await withWorkerPostgresTransaction({
+    clientEndError: "assignment_creation_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "assignment_creation_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "assignment.create",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "assignment.create",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const tenantPolicyResult = await client.query(approvalSubmissionTenantPolicySql, [
-      tenantUuid
-    ]);
-    const securityPolicy = templateAssignmentSecurityPolicy(
-      tenantPolicyResult.rows[0]?.settings
-    );
-    const classroomResult = await client.query(templateAssignmentClassroomForUpdateSql, [
-      tenantUuid,
-      input.requestBody.classroomId
-    ]);
-    const classroomRow = classroomResult.rows[0];
-
-    if (!classroomRow) {
-      throw assignmentCreationPayloadError(404, "classroom_not_found");
-    }
-
-    const classroom = templateAssignmentClassroomFromRow(classroomRow);
-
-    assertAssignmentCreationClassroomScope({
-      authority,
-      classroom
-    });
-
-    let approval: WorkerApprovalRequest | undefined;
-
-    if (input.requestBody.approvalId) {
-      const approvalResult = await client.query(approvalRequestForStatusForUpdateSql, [
-        tenantUuid,
-        input.requestBody.approvalId
+      const tenantPolicyResult = await client.query(approvalSubmissionTenantPolicySql, [
+        tenantUuid
       ]);
-      const approvalRow = approvalResult.rows[0];
+      const securityPolicy = templateAssignmentSecurityPolicy(
+        tenantPolicyResult.rows[0]?.settings
+      );
+      const classroomResult = await client.query(templateAssignmentClassroomForUpdateSql, [
+        tenantUuid,
+        input.requestBody.classroomId
+      ]);
+      const classroomRow = classroomResult.rows[0];
 
-      if (!approvalRow) {
-        throw assignmentCreationPayloadError(404, "assignment_approval_not_found");
+      if (!classroomRow) {
+        throw assignmentCreationPayloadError(404, "classroom_not_found");
       }
 
-      approval = await approvalRequestFromOperationalRow({
-        approvalId: input.requestBody.approvalId,
-        row: approvalRow as OperationalRecordDigestRow,
+      const classroom = templateAssignmentClassroomFromRow(classroomRow);
+
+      assertAssignmentCreationClassroomScope({
+        authority,
+        classroom
+      });
+
+      let approval: WorkerApprovalRequest | undefined;
+
+      if (input.requestBody.approvalId) {
+        const approvalResult = await client.query(approvalRequestForStatusForUpdateSql, [
+          tenantUuid,
+          input.requestBody.approvalId
+        ]);
+        const approvalRow = approvalResult.rows[0];
+
+        if (!approvalRow) {
+          throw assignmentCreationPayloadError(404, "assignment_approval_not_found");
+        }
+
+        approval = await approvalRequestFromOperationalRow({
+          approvalId: input.requestBody.approvalId,
+          row: approvalRow as OperationalRecordDigestRow,
+          tenantExternalKey: input.tenantExternalKey
+        });
+        assertAssignmentCreationApprovalMatches({
+          approval,
+          requestBody: input.requestBody
+        });
+      }
+
+      const nowIso = input.now.toISOString();
+      const assignmentId = `assign_${input.now.getTime()}_${crypto.randomUUID().slice(0, 8)}`;
+      const approvalStatus = approval?.status ?? "pending";
+      const policyDecision = buildWorkerAssignmentCreationPolicyDecision({
+        approvalStatus,
+        authority,
+        classroom,
+        now: input.now,
+        requestId: input.requestId,
+        resource: input.requestBody.resource,
+        securityPolicy,
         tenantExternalKey: input.tenantExternalKey
       });
-      assertAssignmentCreationApprovalMatches({
-        approval,
-        requestBody: input.requestBody
+
+      await insertWorkerPolicyDecision({
+        authority,
+        client,
+        decision: policyDecision,
+        tenantUuid
       });
-    }
 
-    const nowIso = input.now.toISOString();
-    const assignmentId = `assign_${input.now.getTime()}_${crypto.randomUUID().slice(0, 8)}`;
-    const approvalStatus = approval?.status ?? "pending";
-    const policyDecision = buildWorkerAssignmentCreationPolicyDecision({
-      approvalStatus,
-      authority,
-      classroom,
-      now: input.now,
-      requestId: input.requestId,
-      resource: input.requestBody.resource,
-      securityPolicy,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    await insertWorkerPolicyDecision({
-      authority,
-      client,
-      decision: policyDecision,
-      tenantUuid
-    });
-
-    if (!policyDecision.allowed) {
-      throw assignmentCreationPayloadError(
-        409,
-        policyDecision.requiresApproval
-          ? "assignment_creation_requires_approval"
-          : "assignment_creation_policy_denied"
-      );
-    }
-
-    const assignment = buildWorkerAssignmentCreation({
-      approvalId: approval?.id,
-      approvalStatus,
-      assignmentId,
-      classroom,
-      now: nowIso,
-      policyDecisionId: policyDecision.id,
-      requestBody: input.requestBody,
-      securityPolicy,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    const resourceInput = templateAssignmentResourceInput(input.requestBody.resource);
-    const resourceContent = templateAssignmentResourceContent({
-      assignmentId,
-      resource: input.requestBody.resource
-    });
-    const resourceGovernance = isRecord(input.requestBody.resource.governance)
-      ? input.requestBody.resource.governance
-      : {};
-    const resourceDatabaseId = await workerLegacyIdToUuid(
-      "enterprise_resource",
-      input.requestBody.resource.id
-    );
-    const resourceInsertResult = await client.query(templateAssignmentResourceInsertSql, [
-      resourceDatabaseId,
-      tenantUuid,
-      input.requestBody.resource.id,
-      authority.userUuid,
-      null,
-      input.requestBody.resource.title,
-      resourceInput.resourceType,
-      resourceInput.subject,
-      input.requestBody.resource.gradeLevel,
-      resourceInput,
-      resourceContent,
-      resourceGovernance,
-      nowIso
-    ]);
-
-    if (!resourceInsertResult.rows[0]) {
-      throw new Error("assignment_creation_resource_insert_failed");
-    }
-
-    const assignmentSettings = {
-      ...(assignment.approvalId ? { approvalId: assignment.approvalId } : {}),
-      approvalStatus: assignment.approvalStatus,
-      classroomId: assignment.classroomId,
-      deliveryReadiness: assignment.deliveryReadiness,
-      legacyAssignment: assignment,
-      lms: {
-        status: "not_synced"
-      },
-      policyDecisionId: assignment.policyDecisionId,
-      standardIds: assignment.standardIds,
-      studentCompletionRate: assignment.studentCompletionRate,
-      studentVisible: assignment.studentVisible
-    };
-    const assignmentInsertResult = await client.query(templateAssignmentInsertSql, [
-      await workerLegacyIdToUuid("enterprise_assignment", assignment.id),
-      tenantUuid,
-      assignment.id,
-      resourceDatabaseId,
-      authority.userUuid,
-      classroom.organizationUnitUuid ?? null,
-      assignment.title,
-      assignment.status,
-      assignment.deliveryStatus,
-      assignment.dueAt,
-      assignmentSettings,
-      nowIso
-    ]);
-
-    if (!assignmentInsertResult.rows[0]) {
-      throw new Error("assignment_creation_insert_failed");
-    }
-
-    await appendWorkerAuditLogEntry({
-      action: "assignment.created",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: assignment.id,
-      entityType: "assignment",
-      metadata: {
-        approvalId: approval?.id ?? null,
-        classroomId: assignment.classroomId,
-        deliveryStatus: assignment.deliveryStatus,
-        policyDecisionId: policyDecision.id,
-        resourceId: input.requestBody.resource.id,
-        resourceType: input.requestBody.resourceType
-      },
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    const blockers = Array.isArray(assignment.deliveryReadiness.blockers)
-      ? assignment.deliveryReadiness.blockers.filter((blocker): blocker is string =>
-          typeof blocker === "string"
-        )
-      : [];
-    const warnings = Array.isArray(assignment.deliveryReadiness.warnings)
-      ? assignment.deliveryReadiness.warnings.filter((warning): warning is string =>
-          typeof warning === "string"
-        )
-      : [];
-
-    return {
-      assignment,
-      blockers,
-      status: blockers.length ? "needs_review" : "created",
-      warnings
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "assignment_creation_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
+      if (!policyDecision.allowed) {
+        throw assignmentCreationPayloadError(
+          409,
+          policyDecision.requiresApproval
+            ? "assignment_creation_requires_approval"
+            : "assignment_creation_policy_denied"
         );
-      });
-    }
+      }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "assignment_creation_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+      const createdAssignment = buildWorkerAssignmentCreation({
+        approvalId: approval?.id,
+        approvalStatus,
+        assignmentId,
+        classroom,
+        now: nowIso,
+        policyDecisionId: policyDecision.id,
+        requestBody: input.requestBody,
+        securityPolicy,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      const resourceInput = templateAssignmentResourceInput(input.requestBody.resource);
+      const resourceContent = templateAssignmentResourceContent({
+        assignmentId,
+        resource: input.requestBody.resource
+      });
+      const resourceGovernance = isRecord(input.requestBody.resource.governance)
+        ? input.requestBody.resource.governance
+        : {};
+      const resourceDatabaseId = await workerLegacyIdToUuid(
+        "enterprise_resource",
+        input.requestBody.resource.id
       );
-    });
-  }
+      const resourceInsertResult = await client.query(templateAssignmentResourceInsertSql, [
+        resourceDatabaseId,
+        tenantUuid,
+        input.requestBody.resource.id,
+        authority.userUuid,
+        null,
+        input.requestBody.resource.title,
+        resourceInput.resourceType,
+        resourceInput.subject,
+        input.requestBody.resource.gradeLevel,
+        resourceInput,
+        resourceContent,
+        resourceGovernance,
+        nowIso
+      ]);
+
+      if (!resourceInsertResult.rows[0]) {
+        throw new Error("assignment_creation_resource_insert_failed");
+      }
+
+      const assignmentSettings = {
+        ...(createdAssignment.approvalId ? { approvalId: createdAssignment.approvalId } : {}),
+        approvalStatus: createdAssignment.approvalStatus,
+        classroomId: createdAssignment.classroomId,
+        deliveryReadiness: createdAssignment.deliveryReadiness,
+        legacyAssignment: createdAssignment,
+        lms: {
+          status: "not_synced"
+        },
+        policyDecisionId: createdAssignment.policyDecisionId,
+        standardIds: createdAssignment.standardIds,
+        studentCompletionRate: createdAssignment.studentCompletionRate,
+        studentVisible: createdAssignment.studentVisible
+      };
+      const assignmentInsertResult = await client.query(templateAssignmentInsertSql, [
+        await workerLegacyIdToUuid("enterprise_assignment", createdAssignment.id),
+        tenantUuid,
+        createdAssignment.id,
+        resourceDatabaseId,
+        authority.userUuid,
+        classroom.organizationUnitUuid ?? null,
+        createdAssignment.title,
+        createdAssignment.status,
+        createdAssignment.deliveryStatus,
+        createdAssignment.dueAt,
+        assignmentSettings,
+        nowIso
+      ]);
+
+      if (!assignmentInsertResult.rows[0]) {
+        throw new Error("assignment_creation_insert_failed");
+      }
+
+      await appendWorkerAuditLogEntry({
+        action: "assignment.created",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: createdAssignment.id,
+        entityType: "assignment",
+        metadata: {
+          approvalId: approval?.id ?? null,
+          classroomId: createdAssignment.classroomId,
+          deliveryStatus: createdAssignment.deliveryStatus,
+          policyDecisionId: policyDecision.id,
+          resourceId: input.requestBody.resource.id,
+          resourceType: input.requestBody.resourceType
+        },
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return createdAssignment;
+    }
+  });
+
+  const blockers = Array.isArray(assignment.deliveryReadiness.blockers)
+    ? assignment.deliveryReadiness.blockers.filter((blocker): blocker is string =>
+        typeof blocker === "string"
+      )
+    : [];
+  const warnings = Array.isArray(assignment.deliveryReadiness.warnings)
+    ? assignment.deliveryReadiness.warnings.filter((warning): warning is string =>
+        typeof warning === "string"
+      )
+    : [];
+
+  return {
+    assignment,
+    blockers,
+    status: blockers.length ? "needs_review" : "created",
+    warnings
+  };
 }
 
 async function createTemplateAssignmentInPostgres(input: {
