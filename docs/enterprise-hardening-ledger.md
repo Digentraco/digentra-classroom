@@ -16958,3 +16958,26 @@ context compaction.
   refactor. Order 5 remains open for remaining Worker monolith/module split,
   broader write-transaction helper coverage, generate-resource transaction
   cleanup, and live Hyperdrive/session parity evidence.
+- 2026-07-02: Extended local-safe Worker incident transaction wrapper coverage
+  for Order 5 monolith reduction. Commit `b65c8e4` centralizes enterprise
+  incident create/update PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` and corrects the Cloudflare API Worker
+  contract helper list so AI safety hardening, IdP directory hardening,
+  incident create, and incident update are all verifier-enforced helper users.
+  The currently enforced helper-covered Worker PostgreSQL wrapper count is 53.
+  Route-level session proof extraction, PostgreSQL `app.tenant_id` RLS context,
+  `implementation.manage` authorization, owner resolution, incident row locks,
+  payload digest verification, notification/work-order persistence, sealed
+  operational records, sealed audit append, queue hydration, secret-field
+  assertions, and protected SQL ordering remain in the route functions. The
+  Cloudflare API Worker contract rejects reintroduced local transaction
+  lifecycle copies in all 53 helper-covered function bodies. Verification
+  before ledger logging: focused incident Worker tests passed 12/12, full
+  `cloudflare/api-worker.test.ts` passed 936/936, `npm run
+  verify:cloudflare-api-worker` passed 9/9, `npm run typecheck`,
+  `npm run lint`, `npm run verify:enterprise-route-auth`, and
+  `git diff --check` passed. No Cloudflare remote resource, Clerk resource, KMS
+  resource, or managed PostgreSQL smoke was touched by this local-safe refactor.
+  Order 5 remains open for remaining Worker monolith/module split, broader
+  write-transaction helper coverage, generate-resource transaction cleanup, and
+  live Hyperdrive/session parity evidence.
