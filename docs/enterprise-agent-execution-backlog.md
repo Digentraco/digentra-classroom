@@ -7,6 +7,27 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker SSO JWT primitive module split
+  - Extracted Worker SSO JWT/JWKS primitives from `cloudflare/api-worker.ts`
+    into `cloudflare/api-worker/ssoJwtPrimitives.ts`: bounded JWT proof
+    extraction from Authorization and `X-Digentra-SSO-JWT`, JWKS parsing,
+    allowed algorithm selection, WebCrypto RSA-PKCS1/RSA-PSS signature
+    verification, issuer/audience/subject/exp/nbf/iat/tenant-claim validation,
+    claim normalization, and email/name extraction.
+  - Kept request-body parsing, production SSO requirement policy, route-level
+    session creation, PostgreSQL writes, and `WorkerAuthorizationError`
+    ownership in `cloudflare/api-worker.ts` through caller-owned error
+    factories. Extended `verify:cloudflare-api-worker` to enforce the SSO JWT
+    primitive boundary and include `cloudflare/api-worker/ssoJwtPrimitives.test.ts`
+    in the Worker behavior gate.
+  - Verification: `cloudflare/api-worker/ssoJwtPrimitives.test.ts` passed 4/4
+    with real WebCrypto RS256 signing plus JWKS verification, `npm run
+    verify:cloudflare-api-worker` passed 16/16 with 10 Worker test files and
+    1019/1019 tests, and `npm run typecheck`, `npm run lint`, `npm audit
+    --audit-level=moderate`, and `git diff --check` passed. No Cloudflare remote
+    resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+    touched by this local-safe monolith-refactor slice. Code commit: `e56417a`.
+
 - 2026-07-02 Worker session primitive module split
   - Extracted Worker session/cookie/token primitives from
     `cloudflare/api-worker.ts` into
