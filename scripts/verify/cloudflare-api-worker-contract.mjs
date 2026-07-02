@@ -2662,6 +2662,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "updateTemplateGovernanceInPostgres",
     "recordTemplateUseInPostgres",
     "createAssignmentInPostgres",
+    "createTemplateAssignmentInPostgres",
     "readReviewTaskQueueFromPostgres"
   ];
   const enterpriseCurriculumWriteRateLimitedFunctions = [
