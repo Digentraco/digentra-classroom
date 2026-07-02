@@ -40556,100 +40556,74 @@ async function updateRosterImportIssueStatusInPostgres(input: {
 }): Promise<WorkerRosterImportIssueQueueItem> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "roster.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const issueResult = await client.query(rosterImportIssueForStatusForUpdateSql, [
-      tenantUuid,
-      input.issueId
-    ]);
-    const existingIssue = issueResult.rows[0]
-      ? await rosterImportIssueFromOperationalRow({
-          row: issueResult.rows[0] as RosterImportIssueOperationalRow,
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-
-    if (!existingIssue) {
-      throw new WorkerAuthorizationError(404, "roster_import_issue_not_found");
-    }
-
-    const occurredAt = input.now.toISOString();
-    const issue = applyWorkerRosterImportIssueStatusUpdate({
-      actorName: authority.userName,
-      issue: existingIssue,
-      now: occurredAt,
-      request: input.requestBody
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerRosterImportIssueRecordWrite({
-        issue,
-        occurredAt
-      }),
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "roster.import_issue.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: issue.id,
-      entityType: "roster_import",
-      metadata: rosterImportIssueAuditMetadata(input.requestBody),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return issue;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "roster_import_issue_status_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "roster_import_issue_status_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "roster_import_issue_status_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "roster.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "roster_import_issue_status_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const issueResult = await client.query(rosterImportIssueForStatusForUpdateSql, [
+        tenantUuid,
+        input.issueId
+      ]);
+      const existingIssue = issueResult.rows[0]
+        ? await rosterImportIssueFromOperationalRow({
+            row: issueResult.rows[0] as RosterImportIssueOperationalRow,
+            tenantExternalKey: input.tenantExternalKey
+          })
+        : undefined;
+
+      if (!existingIssue) {
+        throw new WorkerAuthorizationError(404, "roster_import_issue_not_found");
+      }
+
+      const occurredAt = input.now.toISOString();
+      const issue = applyWorkerRosterImportIssueStatusUpdate({
+        actorName: authority.userName,
+        issue: existingIssue,
+        now: occurredAt,
+        request: input.requestBody
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerRosterImportIssueRecordWrite({
+          issue,
+          occurredAt
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "roster.import_issue.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: issue.id,
+        entityType: "roster_import",
+        metadata: rosterImportIssueAuditMetadata(input.requestBody),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return issue;
+    }
+  });
 }
 
 async function upsertRosterSyncJobInPostgres(input: {
