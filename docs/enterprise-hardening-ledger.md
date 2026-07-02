@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `50fe5f5` centralized the Cloudflare API Worker tenant
+  launch activation PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  boundary. `commitTenantLaunchGateAuditAndReject` now uses the existing
+  `WorkerPostgresCommittedTransactionError` contract instead of performing its
+  own inline `COMMIT`, so the shared helper performs the single commit after
+  sealed blocked-gate audit persistence and then returns the original 409
+  authorization error. The route keeps its own boundary validation,
+  tenant-header boundary, session proof extraction, tenant RLS `set_config`,
+  `implementation.manage` authorization, tenant profile row locking, launch
+  readiness/evidence reads, blocked/warning/critical-risk gate audit
+  persistence, active-tenant no-op commit behavior, tenant activation update,
+  sealed `tenant.launch.activated` audit append, protected SQL ordering,
+  rollback-on-activation-persistence failure behavior, and client close
+  behavior; only copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+  plumbing moved into the shared helper. The measured Worker transaction
+  helper usage count is now 120 and the current measured non-helper Worker
+  PostgreSQL transaction lifecycle count is 18. Verification passed: focused
+  Worker tenant launch activation tests 3/3, full `cloudflare/api-worker.test.ts`
+  962/962, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm
+  run lint`, `npm run verify:enterprise-route-auth`, `npm audit`, and `git
+  diff --check`. No Cloudflare remote resource, Clerk resource, KMS resource,
+  or managed PostgreSQL smoke was touched, so this is local/static regression
+  evidence rather than live provider evidence.
+
 - 2026-07-02: Commit `ce3f577` centralized the Cloudflare API Worker renewal
   readiness hardening PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the existing `BEGIN

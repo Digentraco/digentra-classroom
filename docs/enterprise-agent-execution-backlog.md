@@ -7,6 +7,32 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker tenant launch activation transaction helper expansion
+  - Extended measured `withWorkerPostgresTransaction` usage to 120 Worker
+    PostgreSQL wrappers by moving tenant launch activation off its copied
+    `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle block while
+    preserving the existing plain transaction boundary.
+  - Converted `commitTenantLaunchGateAuditAndReject` from an inline `COMMIT`
+    helper to the existing `WorkerPostgresCommittedTransactionError` contract
+    so the shared helper performs the single commit after sealed blocked-gate
+    audit persistence and then surfaces the original 409 authorization error.
+  - Preserved route-local boundary validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `implementation.manage` authorization, tenant profile row locking,
+    launch readiness/evidence reads, blocked/warning/critical-risk gate audit
+    persistence, active-tenant no-op commit behavior, tenant activation
+    update, sealed `tenant.launch.activated` audit append, protected SQL
+    ordering, rollback-on-activation-persistence failure behavior, and client
+    close behavior while centralizing transaction plumbing.
+  - Verification: focused Worker tenant launch activation tests passed 3/3,
+    full `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit`, and `git diff
+    --check` passed. The current measured non-helper Worker PostgreSQL
+    transaction lifecycle count is 18. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe refactor. Code commit: `50fe5f5`.
+
 - 2026-07-02 Worker renewal readiness transaction helper expansion
   - Extended measured `withWorkerPostgresTransaction` usage to 119 Worker
     PostgreSQL wrappers by moving renewal readiness hardening off its copied
