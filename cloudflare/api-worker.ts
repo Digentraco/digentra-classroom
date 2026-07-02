@@ -45488,66 +45488,37 @@ async function createAccessReviewInPostgres(input: {
 }): Promise<WorkerAccessReview> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
+  return withWorkerPostgresTransaction({
+    clientEndError: "access_review_creation_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "access_review_creation_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const review = await createAccessReviewInTransaction({
-      authority,
-      client,
-      now: input.now,
-      request: input.request,
-      requestBody: input.requestBody,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return review;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "access_review_creation_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+      return createAccessReviewInTransaction({
+        authority,
+        client,
+        now: input.now,
+        request: input.request,
+        requestBody: input.requestBody,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
     }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "access_review_creation_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 async function completeAccessReviewInPostgres(input: {
@@ -45564,67 +45535,38 @@ async function completeAccessReviewInPostgres(input: {
 }): Promise<WorkerAccessReview> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
+  return withWorkerPostgresTransaction({
+    clientEndError: "access_review_completion_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "access_review_completion_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const persistedReview = await completeAccessReviewInTransaction({
-      authority,
-      client,
-      now: input.now,
-      request: input.request,
-      requestBody: input.requestBody,
-      requestId: input.requestId,
-      reviewId: input.reviewId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return persistedReview;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "access_review_completion_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+      return completeAccessReviewInTransaction({
+        authority,
+        client,
+        now: input.now,
+        request: input.request,
+        requestBody: input.requestBody,
+        requestId: input.requestId,
+        reviewId: input.reviewId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
     }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "access_review_completion_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 function defaultWorkerAccessReviewReadinessCompletionNote(
@@ -45659,116 +45601,89 @@ async function hardenAccessReviewReadinessInPostgres(input: {
 }) {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const candidateResult = await client.query(accessReviewReadinessCandidateForUpdateSql, [
-      tenantUuid
-    ]);
-    const candidateReview = candidateResult.rows[0]
-      ? workerAccessReviewFromRow({
-          row: candidateResult.rows[0],
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-    let review = candidateReview;
-    let createdReview = false;
-    let completedReview = false;
-
-    if (!review) {
-      review = await createAccessReviewInTransaction({
-        authority,
+  return withWorkerPostgresTransaction({
+    clientEndError: "access_review_hardening_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "access_review_hardening_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
         client,
+        config: input.config,
         now: input.now,
+        permission: "security.manage",
         request: input.request,
-        requestBody: {
-          ...(input.requestBody.periodEnd ? { periodEnd: input.requestBody.periodEnd } : {}),
-          ...(input.requestBody.periodStart ? { periodStart: input.requestBody.periodStart } : {})
-        },
-        requestId: input.requestId,
+        sessionProof,
         tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
-      createdReview = true;
-    }
 
-    if (review.status === "open") {
-      review = await completeAccessReviewInTransaction({
-        authority,
-        client,
-        now: input.now,
-        request: input.request,
-        requestBody: accessReviewReadinessCompletionInput({
-          authority,
-          requestBody: input.requestBody,
-          review
-        }),
-        requestId: input.requestId,
-        reviewId: review.id,
-        tenantExternalKey: input.tenantExternalKey,
+      const candidateResult = await client.query(accessReviewReadinessCandidateForUpdateSql, [
         tenantUuid
-      });
-      completedReview = true;
-    }
-
-    const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
-      authority,
-      client,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      ...evidencePackets,
-      completedReview,
-      createdReview,
-      review
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "access_review_hardening_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
+      ]);
+      const candidateReview = candidateResult.rows[0]
+        ? workerAccessReviewFromRow({
+            row: candidateResult.rows[0],
+            tenantExternalKey: input.tenantExternalKey
           })
-        );
-      });
-    }
+        : undefined;
+      let review = candidateReview;
+      let createdReview = false;
+      let completedReview = false;
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "access_review_hardening_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      if (!review) {
+        review = await createAccessReviewInTransaction({
+          authority,
+          client,
+          now: input.now,
+          request: input.request,
+          requestBody: {
+            ...(input.requestBody.periodEnd ? { periodEnd: input.requestBody.periodEnd } : {}),
+            ...(input.requestBody.periodStart ? { periodStart: input.requestBody.periodStart } : {})
+          },
+          requestId: input.requestId,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        });
+        createdReview = true;
+      }
+
+      if (review.status === "open") {
+        review = await completeAccessReviewInTransaction({
+          authority,
+          client,
+          now: input.now,
+          request: input.request,
+          requestBody: accessReviewReadinessCompletionInput({
+            authority,
+            requestBody: input.requestBody,
+            review
+          }),
+          requestId: input.requestId,
+          reviewId: review.id,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        });
+        completedReview = true;
+      }
+
+      const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
+        authority,
+        client,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return {
+        ...evidencePackets,
+        completedReview,
+        createdReview,
+        review
+      };
+    }
+  });
 }
 
 function userRoleAccountText(value: unknown, authorityName: string): string {

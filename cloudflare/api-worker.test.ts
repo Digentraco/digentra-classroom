@@ -5792,7 +5792,9 @@ function fakePostgresClient(input: {
   failAuditLogSelect?: boolean;
   failAuditLogIntegritySelect?: boolean;
   failAccessibilitySelect?: boolean;
+  failAccessReviewCreateAuditInsert?: boolean;
   failAccessReviewComplete?: boolean;
+  failAccessReviewCompleteAuditInsert?: boolean;
   failAccessReviewInsert?: boolean;
   failAnalyticsSelect?: boolean;
   failBrandingUpdate?: boolean;
@@ -7085,6 +7087,22 @@ function fakePostgresClient(input: {
         values?.[5] === "invitation.revoked"
       ) {
         throw new Error("simulated invitation revoke audit insert failure");
+      }
+
+      if (
+        input.failAccessReviewCreateAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "access.review.created"
+      ) {
+        throw new Error("simulated access review create audit insert failure");
+      }
+
+      if (
+        input.failAccessReviewCompleteAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "access.review.completed"
+      ) {
+        throw new Error("simulated access review complete audit insert failure");
       }
 
       if (
@@ -41815,6 +41833,54 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("rolls back Worker access review creation when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      accessReviewCountsRows: [accessReviewCountsRow()],
+      accessReviewPrivilegedRolePermissionRows: [
+        accessReviewPrivilegedRolePermissionRow()
+      ],
+      accessReviewSessionRows: [],
+      accessReviewUserRows: [snapshotRootUserRow()],
+      failAccessReviewCreateAuditInsert: true,
+      latestAuditHashRows: [{ hash: "previous_access_review_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T18:47:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/reviews", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_access_review_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      accessReviewCreationWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "access_review_creation_unavailable",
+      requestId: "req_access_review_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_access_reviews"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("keeps Worker access review completion disabled by default in production config", async () => {
     const createPostgresClient = vi.fn();
     const worker = createApiWorkerApp({
@@ -42110,6 +42176,51 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker access review completion when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      accessReviewCompletionRows: [snapshotAccessReviewCoreRow()],
+      failAccessReviewCompleteAuditInsert: true,
+      latestAuditHashRows: [{ hash: "previous_access_review_completion_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:22:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/access-control/reviews/access_review_q2/complete", {
+        body: JSON.stringify({
+          completionNote: "Quarterly privileged access reviewed and attested."
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_access_review_complete_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      accessReviewCompletionWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "access_review_completion_unavailable",
+      requestId: "req_access_review_complete_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("UPDATE enterprise_access_reviews"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(true);
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
