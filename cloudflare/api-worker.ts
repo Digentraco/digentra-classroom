@@ -5,6 +5,12 @@ import type { Context } from "hono";
 import { Client } from "pg";
 import type { QueryResultRow } from "pg";
 import {
+  WorkerPostgresCommittedTransactionError,
+  withWorkerConnectedPostgresTransaction,
+  withWorkerPostgresTransaction,
+  type PostgresClientLike
+} from "./api-worker/postgresTransaction";
+import {
   aiOutboxDispatchDeadLetterQueueName,
   enqueueAiOutboxDispatchQueueMessages,
   aiOutboxDispatchQueueMessageFromBody,
@@ -423,16 +429,6 @@ type ApiWorkerDependencies = {
     input: WorkerGenerateResourceTextInput
   ): Promise<WorkerGenerateResourceTextResult>;
   now?(): Date;
-};
-
-type PostgresQueryResult = {
-  rows: QueryResultRow[];
-};
-
-type PostgresClientLike = {
-  connect(): Promise<unknown>;
-  end(): Promise<void>;
-  query(text: string, values?: readonly unknown[]): Promise<PostgresQueryResult>;
 };
 
 type ServiceHealthStatus = "operational" | "degraded" | "down" | "maintenance";
@@ -10003,13 +9999,6 @@ class WorkerAuthorizationError extends Error {
   }
 }
 
-class WorkerPostgresCommittedTransactionError extends Error {
-  constructor(public readonly cause: unknown) {
-    super("worker_postgres_committed_transaction_error");
-    this.name = "WorkerPostgresCommittedTransactionError";
-  }
-}
-
 const defaultApiWorkerDependencies: ApiWorkerDependencies = {
   createPostgresClient(connectionString: string): PostgresClientLike {
     return new Client({
@@ -19033,6 +19022,7 @@ async function runIdpDirectorySyncInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "idp_directory_sync_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -19089,6 +19079,7 @@ async function upsertIdpDirectorySyncJobInPostgres(input: {
       )
     : undefined;
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "idp_directory_sync_job_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -19197,6 +19188,7 @@ async function runIdpDirectorySyncJobInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "idp_directory_sync_job_run_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -19369,6 +19361,7 @@ async function runIdpDirectoryWebhookInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "idp_directory_webhook_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -19626,6 +19619,7 @@ async function runIdpDirectoryEventRetryInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "idp_directory_event_retry_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -24140,6 +24134,7 @@ async function publishTemplateFromApprovalInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "template_publish_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -24286,6 +24281,7 @@ async function updateTemplateGovernanceInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "template_governance_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -24401,6 +24397,7 @@ async function recordTemplateUseInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "template_use_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -24501,6 +24498,7 @@ async function createAssignmentInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   const assignment = await withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "assignment_creation_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -24731,6 +24729,7 @@ async function createTemplateAssignmentInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "template_assignment_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -25108,6 +25107,7 @@ async function createTemplateVersionInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "template_version_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -25281,6 +25281,7 @@ async function rollbackTemplateVersionInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "template_rollback_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -35869,6 +35870,7 @@ async function upsertAssignmentRubricInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "assignment_rubric_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -37333,6 +37335,7 @@ async function createAssignmentSubmissionInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "assignment_submission_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -37508,6 +37511,7 @@ async function reviewAssignmentSubmissionInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "assignment_submission_review_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -37668,6 +37672,7 @@ async function updateAssignmentDeliveryInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "assignment_delivery_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -38008,6 +38013,7 @@ async function syncAssignmentToLmsInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "assignment_lms_sync_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -38175,6 +38181,7 @@ async function retryLmsSyncRunInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "lms_sync_retry_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -38900,6 +38907,7 @@ async function hardenLmsReadinessInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "lms_readiness_hardening_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -40391,6 +40399,7 @@ async function revokeEnterpriseSessionInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "session_revoke_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -40487,6 +40496,7 @@ async function updateRosterImportIssueStatusInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "roster_import_issue_status_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -40570,6 +40580,7 @@ async function upsertRosterSyncJobInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "roster_sync_job_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -40658,6 +40669,7 @@ async function runRosterSyncJobInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "roster_sync_job_run_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -41150,6 +41162,7 @@ async function runRosterImportInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "roster_import_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -41356,6 +41369,7 @@ async function updateAdminNotificationStatusInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "admin_notification_status_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -41439,6 +41453,7 @@ async function updateImplementationChecklistItemInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "implementation_checklist_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -41521,6 +41536,7 @@ async function createDataRetentionRunInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "data_retention_run_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -41620,6 +41636,7 @@ async function createDataExportInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "data_export_create_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -41713,6 +41730,7 @@ async function createReportExportInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "report_export_create_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -41810,6 +41828,7 @@ async function createDataSubjectRequestInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "data_subject_request_create_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -41888,6 +41907,7 @@ async function updateDataSubjectRequestStatusInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "data_subject_request_status_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -41979,6 +41999,7 @@ async function hardenDataGovernanceReadinessInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "data_governance_hardening_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -44024,6 +44045,7 @@ async function createEnterpriseSsoSessionInPostgres(input: {
 }> {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "sso_session_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -44379,6 +44401,7 @@ async function createEnterpriseInvitationInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "invitation_create_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -44608,6 +44631,7 @@ async function acceptEnterpriseInvitationInPostgres(input: {
 }> {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "invitation_accept_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -44920,6 +44944,7 @@ async function createTeacherSeatInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "teacher_seat_create_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -45064,6 +45089,7 @@ async function createClassroomInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "classroom_create_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -45172,6 +45198,7 @@ async function createStudentInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "student_create_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -45340,6 +45367,7 @@ async function revokeEnterpriseInvitationInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "invitation_revoke_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -45442,6 +45470,7 @@ async function createAccessReviewInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "access_review_creation_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -45489,6 +45518,7 @@ async function completeAccessReviewInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "access_review_completion_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -45555,6 +45585,7 @@ async function hardenAccessReviewReadinessInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "access_review_hardening_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -45925,6 +45956,7 @@ async function updateUserRolesInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "user_roles_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -46040,6 +46072,7 @@ async function deprovisionEnterpriseUserInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "user_deprovision_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -46228,6 +46261,7 @@ async function updateRolePermissionsInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "role_permissions_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -47122,6 +47156,7 @@ async function reviewTenantHealthInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "tenant_health_review_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -47225,6 +47260,7 @@ async function updateCustomerSuccessMilestoneInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "customer_success_milestone_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -47390,6 +47426,7 @@ async function updateCompliancePolicyRuleInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "compliance_policy_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -47499,6 +47536,7 @@ async function updatePolicyViolationStatusInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "policy_violation_status_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -47597,6 +47635,7 @@ async function createPolicyViolationWorkOrdersInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "policy_violation_work_order_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -48051,6 +48090,7 @@ async function hardenLaunchReadinessInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "launch_readiness_hardening_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -48913,6 +48953,7 @@ async function hardenLaunchApprovalInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "launch_approval_hardening_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -49091,6 +49132,7 @@ async function hardenAdoptionReadinessInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "adoption_readiness_hardening_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -49739,6 +49781,7 @@ async function hardenRenewalReadinessInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "renewal_readiness_hardening_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -49914,6 +49957,7 @@ async function hardenPolicyReadinessInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "policy_readiness_hardening_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -50250,6 +50294,7 @@ async function createLaunchApprovalWorkOrdersInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "launch_approval_work_order_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -50487,6 +50532,7 @@ async function activateTenantLaunchInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "tenant_launch_activation_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -50689,6 +50735,7 @@ async function signOffTenantLaunchInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "tenant_launch_sign_off_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -50858,6 +50905,7 @@ async function applyDistrictLaunchUnitActionInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "district_launch_unit_action_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -51093,6 +51141,7 @@ async function createCurriculumStandardInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "curriculum_standard_create_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -51178,6 +51227,7 @@ async function updateCurriculumStandardInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "curriculum_standard_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -51284,6 +51334,7 @@ async function createSessionPolicyExceptionApprovalInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "session_policy_exception_approval_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -51428,6 +51479,7 @@ async function updateSessionPolicyExceptionStatusInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "session_policy_exception_status_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -51719,6 +51771,7 @@ async function createApprovalSubmissionInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "approval_submission_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -51857,6 +51910,7 @@ async function updateApprovalStatusInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "approval_status_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -52936,6 +52990,7 @@ async function readCurriculumCoverageFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "curriculum_coverage_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -52995,6 +53050,7 @@ async function readRiskRegisterFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "risk_register_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -53065,6 +53121,7 @@ async function createRiskRemediationPlanInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "risk_remediation_plan_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -53198,6 +53255,7 @@ async function readProgressAnalyticsFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "progress_analytics_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -53265,6 +53323,7 @@ async function readStudentAssignmentsFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "student_assignments_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -53361,6 +53420,7 @@ async function readTemplateLineageFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "template_lineage_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -57773,6 +57833,7 @@ async function processFalAiWebhookInPostgres(input: {
 }): Promise<ProcessEnterpriseAiWebhookResult> {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_fal_webhook_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -58919,130 +58980,6 @@ function buildAiOperationsEvidenceExport(input: {
   };
 }
 
-async function withWorkerPostgresTransaction<T>(input: {
-  beginStatement?: "BEGIN" | "BEGIN ISOLATION LEVEL SERIALIZABLE";
-  clientEndError: string;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  run(client: PostgresClientLike): Promise<T>;
-  rollbackError: string;
-}): Promise<T> {
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query(input.beginStatement ?? "BEGIN");
-    inTransaction = true;
-    const result = await input.run(client);
-    await client.query("COMMIT");
-    inTransaction = false;
-    return result;
-  } catch (error) {
-    if (error instanceof WorkerPostgresCommittedTransactionError) {
-      try {
-        await client.query("COMMIT");
-        inTransaction = false;
-      } catch (commitError) {
-        if (inTransaction) {
-          await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-            console.error(
-              JSON.stringify({
-                error: input.rollbackError,
-                errorType: safeErrorType(rollbackError),
-                service: serviceName
-              })
-            );
-          });
-        }
-
-        throw commitError;
-      }
-
-      throw error.cause;
-    }
-
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: input.rollbackError,
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
-    }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: input.clientEndError,
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
-}
-
-async function withWorkerConnectedPostgresTransaction<T>(input: {
-  beginStatement?: "BEGIN" | "BEGIN ISOLATION LEVEL SERIALIZABLE";
-  client: PostgresClientLike;
-  rollbackError: string;
-  run(client: PostgresClientLike): Promise<T>;
-}): Promise<T> {
-  let transactionOpen = false;
-
-  try {
-    await input.client.query(input.beginStatement ?? "BEGIN");
-    transactionOpen = true;
-    const result = await input.run(input.client);
-    await input.client.query("COMMIT");
-    transactionOpen = false;
-    return result;
-  } catch (error) {
-    if (error instanceof WorkerPostgresCommittedTransactionError) {
-      try {
-        await input.client.query("COMMIT");
-        transactionOpen = false;
-      } catch (commitError) {
-        if (transactionOpen) {
-          await input.client.query("ROLLBACK").catch((rollbackError: unknown) => {
-            console.error(
-              JSON.stringify({
-                error: input.rollbackError,
-                errorType: safeErrorType(rollbackError),
-                service: serviceName
-              })
-            );
-          });
-        }
-
-        throw commitError;
-      }
-
-      throw error.cause;
-    }
-
-    if (transactionOpen) {
-      await input.client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: input.rollbackError,
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
-    }
-
-    throw error;
-  }
-}
-
 async function readServiceHealthSummaryFromPostgres(input: {
   audience: string;
   config: ApiWorkerConfig;
@@ -59055,6 +58992,7 @@ async function readServiceHealthSummaryFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   const rows = await withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "service_health_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -59098,6 +59036,7 @@ async function readContinuitySummaryFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   const rows = await withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "continuity_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -59149,6 +59088,7 @@ async function readSupportSlaSummaryFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   const rows = await withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "support_sla_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -59190,6 +59130,7 @@ async function readAccessibilitySummaryFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   const rows = await withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "accessibility_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -59233,6 +59174,7 @@ async function readLegalPrivacySummaryFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   const rows = await withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "legal_privacy_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -59276,6 +59218,7 @@ async function readAuditLogFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "audit_log_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -59312,6 +59255,7 @@ async function readAuditLogIntegrityFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "audit_log_integrity_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -59349,6 +59293,7 @@ async function readProcurementReadinessFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "procurement_readiness_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -59479,6 +59424,7 @@ async function readSsoReadinessFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "sso_readiness_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -59571,6 +59517,7 @@ async function readIdpDirectoryReadinessFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "idp_directory_readiness_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -59615,6 +59562,7 @@ async function readTrustEvidenceFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "trust_evidence_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -59745,6 +59693,7 @@ async function readLmsSyncQueueFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "lms_sync_queue_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -59788,6 +59737,7 @@ async function readLaunchWorkOrderQueueFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "launch_work_order_queue_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -59840,6 +59790,7 @@ async function updateLaunchWorkOrderInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "launch_work_order_update_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -60407,6 +60358,7 @@ async function upsertSsoClaimMappingInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "sso_claim_mapping_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -60625,6 +60577,7 @@ async function hardenSsoReadinessInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "sso_hardening_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -60898,6 +60851,7 @@ async function evaluateSsoClaimsInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "sso_claims_evaluation_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -60998,6 +60952,7 @@ async function updateTenantPlanInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "tenant_plan_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -61166,6 +61121,7 @@ async function createOrganizationUnitInPostgres(input: {
   const unitExternalKey = workerOrganizationUnitExternalKey(input.now);
   const unitUuid = await workerLegacyIdToUuid("enterprise_organization_unit", unitExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "organization_unit_create_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -61261,6 +61217,7 @@ async function updateOrganizationUnitInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "organization_unit_update_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -61371,6 +61328,7 @@ async function updateTenantSecurityPolicyInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "tenant_security_policy_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -61449,6 +61407,7 @@ async function updateSsoConfigurationInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "sso_configuration_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -61521,6 +61480,7 @@ async function updateSchoolBrandingInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "branding_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -61584,6 +61544,7 @@ async function updateWorkspaceModeInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "workspace_mode_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -61678,6 +61639,7 @@ async function updateTenantExportPolicyInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "tenant_export_policy_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -61745,6 +61707,7 @@ async function updateLaunchOperationsPolicyInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "launch_operations_policy_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -61817,6 +61780,7 @@ async function reviewLaunchWorkOrderSlaInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "launch_work_order_sla_review_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -61966,6 +61930,7 @@ async function runLaunchSlaMonitorInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "launch_sla_monitor_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -62171,6 +62136,7 @@ async function readEnterpriseIncidentQueueFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "incident_queue_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -62222,6 +62188,7 @@ async function createEnterpriseIncidentInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "incident_create_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -62381,6 +62348,7 @@ async function updateEnterpriseIncidentInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "incident_update_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -62546,6 +62514,7 @@ async function readReviewTaskQueueFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "review_task_queue_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -62589,6 +62558,7 @@ async function readAiSafetyEvaluationSummaryFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_safety_evaluations_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -62636,6 +62606,7 @@ async function hardenAiSafetyReadinessInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "ai_safety_hardening_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -62750,6 +62721,7 @@ async function hardenIdpDirectoryReadinessInPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
     clientEndError: "idp_directory_hardening_write_model_client_end_failed",
     connectionString: input.connectionString,
@@ -62896,6 +62868,7 @@ async function readAiEvaluationRegressionReportFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_evaluation_regressions_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -62938,6 +62911,7 @@ async function readAiPolicyDecisionsFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_policy_decisions_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -62980,6 +62954,7 @@ async function readAiProviderCredentialsFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_provider_credentials_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -63025,6 +63000,7 @@ async function readAiOperationsEvidenceFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_operations_evidence_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -63101,6 +63077,7 @@ async function submitAiGenerationJobToPostgres(input: {
   });
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_job_submission_write_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -63327,6 +63304,7 @@ async function initializeGenerateResourceInPostgres(input: {
   });
 
   return withWorkerConnectedPostgresTransaction({
+    serviceName,
     client: input.client,
     rollbackError: "generate_resource_initialization_rollback_failed",
     run: async (client) => {
@@ -63526,6 +63504,7 @@ async function markGenerateResourceJobFailed(input: {
   };
 
   await withWorkerConnectedPostgresTransaction({
+    serviceName,
     client: input.client,
     rollbackError: "generate_resource_write_model_rollback_failed",
     run: async (client) => {
@@ -63590,6 +63569,7 @@ async function completeGenerateResourceInPostgres(input: {
   }
 
   await withWorkerConnectedPostgresTransaction({
+    serviceName,
     client: input.client,
     rollbackError: "generate_resource_write_model_rollback_failed",
     run: async (client) => {
@@ -63788,6 +63768,7 @@ async function readAiGenerationJobsFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_jobs_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -63830,6 +63811,7 @@ async function readAiGenerationJobFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_job_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -63876,6 +63858,7 @@ async function readAiMediaAssetsFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_media_assets_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -63918,6 +63901,7 @@ async function readAiMediaAssetForAccessFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_media_asset_access_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -63973,6 +63957,7 @@ async function mutateAiMediaAssetLifecycleInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_media_asset_lifecycle_write_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64076,6 +64061,7 @@ async function readAiOutboxEventsFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_outbox_events_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64120,6 +64106,7 @@ async function claimAiOutboxEventsInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_outbox_claim_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64166,6 +64153,7 @@ async function recordAiOutboxDispatchResultInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_outbox_dispatch_result_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64223,6 +64211,7 @@ async function retryAiOutboxEventInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_outbox_retry_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64267,6 +64256,7 @@ async function recordAiOutboxDispatchResultFromQueueInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_outbox_dispatch_queue_consumer_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64311,6 +64301,7 @@ async function readAnalyticsFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "analytics_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64353,6 +64344,7 @@ async function readImplementationReadinessFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "implementation_readiness_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64393,6 +64385,7 @@ async function readLaunchEvidenceFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "launch_evidence_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64485,6 +64478,7 @@ async function readDistrictLaunchConsoleFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "district_launch_console_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64569,6 +64563,7 @@ async function readRenewalEvidenceFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "renewal_evidence_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64726,6 +64721,7 @@ async function readGeneratedResourcesFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "generated_resources_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64769,6 +64765,7 @@ async function readUsageReportFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "usage_report_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64848,6 +64845,7 @@ async function readAiBudgetFromPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   const period = currentAiBudgetPeriod();
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_budget_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64895,6 +64893,7 @@ async function readAiModelConfigsFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_model_configs_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -64939,6 +64938,7 @@ async function upsertAiModelConfigInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_model_config_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -65007,6 +65007,7 @@ async function rollbackAiModelConfigPolicyInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_model_config_policy_rollback_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -65117,6 +65118,7 @@ async function upsertAiProviderCredentialInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
 
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_provider_credential_write_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,
@@ -65258,6 +65260,7 @@ async function readAiProviderObservabilityFromPostgres(input: {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   return withWorkerPostgresTransaction({
+    serviceName,
     clientEndError: "ai_provider_observability_read_model_client_end_failed",
     connectionString: input.connectionString,
     createPostgresClient: input.createPostgresClient,

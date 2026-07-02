@@ -19,6 +19,18 @@ const enterpriseApiContractPath = path.join(
   "enterpriseApiContract.ts"
 );
 const apiWorkerQueuePath = path.join(rootDir, "cloudflare", "api-worker", "aiOutboxQueue.ts");
+const apiWorkerPostgresTransactionPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "postgresTransaction.ts"
+);
+const apiWorkerPostgresTransactionTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "postgresTransaction.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -34,7 +46,8 @@ const apiWorkerQueueTestPath = path.join(
 );
 const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker.test.ts"),
-  path.join("cloudflare", "api-worker", "aiOutboxQueue.test.ts")
+  path.join("cloudflare", "api-worker", "aiOutboxQueue.test.ts"),
+  path.join("cloudflare", "api-worker", "postgresTransaction.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -2535,7 +2548,12 @@ function topLevelFunctionSource(source, functionName) {
   return source.slice(start, end);
 }
 
-function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSource) {
+function checkApiWorkerRateLimitRouteBoundary(
+  apiWorkerSource,
+  apiWorkerTestSource,
+  postgresTransactionSource,
+  postgresTransactionTestSource
+) {
   const aiRateLimitedFunctions = [
     "readAiSafetyEvaluationSummaryFromPostgres",
     "readAiEvaluationRegressionReportFromPostgres",
@@ -2836,7 +2854,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "function requiredWorkerSessionProof(request: Request): string",
     "async function authorizeWorkerSessionForRoute(input:",
     "async function authorizeWorkerSessionForAnyRoute(input:",
-    "async function withWorkerPostgresTransaction<T>(input:",
+    "./api-worker/postgresTransaction",
     "readAiOperationsEvidenceFromPostgres",
     "submitAiGenerationJobToPostgres",
     "claimAiOutboxEventsInPostgres",
@@ -2912,6 +2930,26 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "config: input.config",
     "now: input.now",
     "tenantExternalKey: input.tenantExternalKey"
+  ];
+  const requiredPostgresTransactionFragments = [
+    "export class WorkerPostgresCommittedTransactionError extends Error",
+    "export async function withWorkerPostgresTransaction<T>(input:",
+    "export async function withWorkerConnectedPostgresTransaction<T>(input:",
+    "await client.query(input.beginStatement ?? \"BEGIN\")",
+    "await input.client.query(input.beginStatement ?? \"BEGIN\")",
+    "await client.query(\"COMMIT\")",
+    "await input.client.query(\"COMMIT\")",
+    "await client.query(\"ROLLBACK\")",
+    "await input.client.query(\"ROLLBACK\")",
+    "await client.end().catch",
+    "serviceName: string"
+  ];
+  const requiredPostgresTransactionTestFragments = [
+    "Postgres transaction helper",
+    "commits and closes standalone Worker PostgreSQL transactions",
+    "rolls back and closes standalone Worker PostgreSQL transactions",
+    "commits before rethrowing committed transaction causes",
+    "runs connected-client transactions without opening or closing the client"
   ];
   const requiredTestFragments = [
     "rate-limits AI operations evidence reads before tenant evidence SQL runs",
@@ -3057,6 +3095,12 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
   );
+  const missingPostgresTransactionFragments = requiredPostgresTransactionFragments.filter(
+    (fragment) => !postgresTransactionSource.includes(fragment)
+  );
+  const missingPostgresTransactionTestFragments = requiredPostgresTransactionTestFragments.filter(
+    (fragment) => !postgresTransactionTestSource.includes(fragment)
+  );
   const missingTestFragments = requiredTestFragments.filter(
     (fragment) => !apiWorkerTestSource.includes(fragment)
   );
@@ -3064,12 +3108,16 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
   if (
     missingRateLimitedFunctions.length ||
     missingTransactionHelperFunctions.length ||
+    missingPostgresTransactionFragments.length ||
+    missingPostgresTransactionTestFragments.length ||
     unsafeTransactionLifecycleFunctions.length ||
     missingWorkerFragments.length ||
     missingTestFragments.length
   ) {
     return failed("cloudflare-api-worker-rate-limit-route-boundary", {
       missingRateLimitedFunctions,
+      missingPostgresTransactionFragments,
+      missingPostgresTransactionTestFragments,
       missingTransactionHelperFunctions,
       missingTestFragments,
       missingWorkerFragments,
@@ -3296,6 +3344,8 @@ async function main() {
     apiWorkerSource,
     enterpriseApiContractSource,
     apiWorkerQueueSource,
+    apiWorkerPostgresTransactionSource,
+    apiWorkerPostgresTransactionTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
@@ -3306,6 +3356,8 @@ async function main() {
       fs.readFile(apiWorkerPath, "utf8"),
       fs.readFile(enterpriseApiContractPath, "utf8"),
       fs.readFile(apiWorkerQueuePath, "utf8"),
+      fs.readFile(apiWorkerPostgresTransactionPath, "utf8"),
+      fs.readFile(apiWorkerPostgresTransactionTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
@@ -3322,7 +3374,12 @@ async function main() {
     checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSource, serverApiSources),
     checkApiWorkerQueueBoundary(apiWorkerSource, apiWorkerQueueSource, apiWorkerQueueTestSource),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
-    checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSource),
+    checkApiWorkerRateLimitRouteBoundary(
+      apiWorkerSource,
+      apiWorkerTestSource,
+      apiWorkerPostgresTransactionSource,
+      apiWorkerPostgresTransactionTestSource
+    ),
     checkApiWorkerBehaviorTests(behaviorReport),
     checkPackageScripts(packageJson)
   ];
