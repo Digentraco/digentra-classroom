@@ -76,6 +76,21 @@ import {
   type WorkerAiModelConfigStatus as EnterpriseAiModelConfigStatus
 } from "./api-worker/aiModelConfigPrimitives";
 import {
+  aiOperationsEvidenceFromRow,
+  aiOperationsEvidenceRowFromQueryRow,
+  buildAiOperationsEvidenceExport,
+  workerAiOperationsEvidenceCategorySet as aiOperationsEvidenceCategorySet,
+  workerAiOperationsEvidenceExportProfiles as aiOperationsEvidenceExportProfiles,
+  workerAiOperationsEvidenceRecordTypeByCategory as aiOperationsEvidenceRecordTypeByCategory,
+  workerAiOperationsEvidenceRecordTypes as aiOperationsEvidenceRecordTypes,
+  workerAiOperationsEvidenceStatuses as aiOperationsEvidenceStatuses,
+  type WorkerAiOperationsEvidenceCategory as AiOperationsEvidenceCategory,
+  type WorkerAiOperationsEvidenceExportProfile as AiOperationsEvidenceExportProfile,
+  type WorkerAiOperationsEvidenceFilter as AiOperationsEvidenceFilter,
+  type WorkerAiOperationsEvidenceRecord as AiOperationsEvidenceRecord,
+  type WorkerAiOperationsEvidenceStatus as AiOperationsEvidenceStatus
+} from "./api-worker/aiOperationsEvidencePrimitives";
+import {
   verifyWorkerSsoJwt,
   workerSsoEmailFromPayload,
   workerSsoJwtBearerToken,
@@ -972,17 +987,6 @@ type PolicyDecision = {
   ruleIds: string[];
   tenantId: string;
 };
-type AiOperationsEvidenceCategory =
-  | "ai_evaluation_regression"
-  | "ai_provider_failover"
-  | "ai_provider_observability";
-type AiOperationsEvidenceRecordType =
-  | "ai_evaluation_regression_evidence"
-  | "ai_provider_failover_evidence"
-  | "ai_provider_observability_evidence";
-type AiOperationsEvidenceStatus = "failed" | "passed";
-type AiOperationsEvidenceSeverity = "critical" | "info";
-type AiOperationsEvidenceExportProfile = "incident_review" | "procurement";
 type EnterpriseAiProviderSlaStatus =
   | "on_track"
   | "degraded"
@@ -3679,60 +3683,6 @@ type UsageOperationalRecordRow = OperationalRecordDigestRow & {
   updated_at: Date | string | null;
 };
 
-type AiOperationsEvidenceRow = OperationalRecordDigestRow & {
-  record_type: string;
-};
-
-type AiOperationsEvidenceRecord = {
-  category: AiOperationsEvidenceCategory;
-  checks: {
-    failed: string[];
-    passed: number;
-    total: number;
-  };
-  completedAt: string;
-  evidence: string[];
-  generatedAt: string;
-  id: string;
-  incidentUse: string;
-  recommendations: string[];
-  releaseGate: string;
-  severity: AiOperationsEvidenceSeverity;
-  sourceAction: "ai_operations_evidence_archive";
-  sourceEntityId: string;
-  sourceEntityType: "enterprise_readiness_report";
-  sourceReport: {
-    path: string;
-    sha256: string;
-  };
-  status: AiOperationsEvidenceStatus;
-  tenantId: string;
-  title: string;
-};
-
-type AiOperationsEvidenceFilter = {
-  category?: AiOperationsEvidenceCategory;
-  exportProfile?: AiOperationsEvidenceExportProfile;
-  limit?: number;
-  releaseGate?: string;
-  status?: AiOperationsEvidenceStatus;
-};
-
-type AiOperationsEvidenceExportBundle = {
-  checklist: string[];
-  filters: AiOperationsEvidenceFilter;
-  generatedAt: string;
-  includedRecordIds: string[];
-  profile: AiOperationsEvidenceExportProfile;
-  summary: {
-    byCategory: Record<AiOperationsEvidenceCategory, number>;
-    critical: number;
-    failed: number;
-    passed: number;
-    total: number;
-  };
-};
-
 type WorkerSessionAuthorityRow = QueryResultRow & {
   expires_at: Date | string | null;
   external_key: string | null;
@@ -5048,41 +4998,6 @@ const retentionRunStatuses = new Set<RetentionRunStatus>([
   "running",
   "completed",
   "failed"
-]);
-const aiOperationsEvidenceCategories = [
-  "ai_evaluation_regression",
-  "ai_provider_failover",
-  "ai_provider_observability"
-] as const satisfies readonly AiOperationsEvidenceCategory[];
-const aiOperationsEvidenceCategorySet = new Set<AiOperationsEvidenceCategory>(
-  aiOperationsEvidenceCategories
-);
-const aiOperationsEvidenceRecordTypes = [
-  "ai_evaluation_regression_evidence",
-  "ai_provider_failover_evidence",
-  "ai_provider_observability_evidence"
-] as const satisfies readonly AiOperationsEvidenceRecordType[];
-const aiOperationsEvidenceRecordTypeByCategory = {
-  ai_evaluation_regression: "ai_evaluation_regression_evidence",
-  ai_provider_failover: "ai_provider_failover_evidence",
-  ai_provider_observability: "ai_provider_observability_evidence"
-} as const satisfies Record<AiOperationsEvidenceCategory, AiOperationsEvidenceRecordType>;
-const aiOperationsEvidenceCategoryByRecordType = {
-  ai_evaluation_regression_evidence: "ai_evaluation_regression",
-  ai_provider_failover_evidence: "ai_provider_failover",
-  ai_provider_observability_evidence: "ai_provider_observability"
-} as const satisfies Record<AiOperationsEvidenceRecordType, AiOperationsEvidenceCategory>;
-const aiOperationsEvidenceStatuses = new Set<AiOperationsEvidenceStatus>([
-  "failed",
-  "passed"
-]);
-const aiOperationsEvidenceSeverities = new Set<AiOperationsEvidenceSeverity>([
-  "critical",
-  "info"
-]);
-const aiOperationsEvidenceExportProfiles = new Set<AiOperationsEvidenceExportProfile>([
-  "incident_review",
-  "procurement"
 ]);
 const continuityRecordTypes = ["continuity_backup", "restore_drill"] as const;
 const riskRegisterOperationalRecordTypes = [
@@ -56125,224 +56040,6 @@ function aiOperationsEvidenceLimit(limit: number | undefined): number {
   return Number.isFinite(limit)
     ? Math.min(Math.max(Math.trunc(limit as number), 1), 100)
     : 50;
-}
-
-function aiOperationsEvidenceRowFromQueryRow(row: QueryResultRow): AiOperationsEvidenceRow {
-  return {
-    external_key: nonEmptyString(row.external_key) ?? "unknown_ai_operations_evidence",
-    payload: row.payload,
-    payload_integrity_version: nonEmptyString(row.payload_integrity_version) ?? null,
-    payload_sha256: nonEmptyString(row.payload_sha256) ?? null,
-    record_type: nonEmptyString(row.record_type) ?? "unknown_ai_operations_evidence_type"
-  };
-}
-
-function aiOperationsEvidenceCategory(value: unknown): AiOperationsEvidenceCategory | undefined {
-  const candidate = nonEmptyString(value);
-
-  return candidate && aiOperationsEvidenceCategorySet.has(candidate as AiOperationsEvidenceCategory)
-    ? (candidate as AiOperationsEvidenceCategory)
-    : undefined;
-}
-
-function aiOperationsEvidenceRecordType(
-  value: unknown
-): AiOperationsEvidenceRecordType | undefined {
-  const candidate = nonEmptyString(value);
-
-  return candidate &&
-    (aiOperationsEvidenceRecordTypes as readonly string[]).includes(candidate)
-    ? (candidate as AiOperationsEvidenceRecordType)
-    : undefined;
-}
-
-function aiOperationsEvidenceStatus(value: unknown): AiOperationsEvidenceStatus | undefined {
-  const candidate = nonEmptyString(value);
-
-  return candidate && aiOperationsEvidenceStatuses.has(candidate as AiOperationsEvidenceStatus)
-    ? (candidate as AiOperationsEvidenceStatus)
-    : undefined;
-}
-
-function aiOperationsEvidenceSeverity(value: unknown): AiOperationsEvidenceSeverity | undefined {
-  const candidate = nonEmptyString(value);
-
-  return candidate && aiOperationsEvidenceSeverities.has(candidate as AiOperationsEvidenceSeverity)
-    ? (candidate as AiOperationsEvidenceSeverity)
-    : undefined;
-}
-
-function aiOperationsEvidenceChecks(value: unknown): AiOperationsEvidenceRecord["checks"] | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-
-  const passed = optionalNonNegativeInteger(value.passed);
-  const total = optionalNonNegativeInteger(value.total);
-  const failed = stringArray(value.failed);
-
-  if (passed === undefined || total === undefined) {
-    return undefined;
-  }
-
-  return {
-    failed,
-    passed,
-    total
-  };
-}
-
-function aiOperationsEvidenceSourceReport(
-  value: unknown
-): AiOperationsEvidenceRecord["sourceReport"] | undefined {
-  if (!isRecord(value)) {
-    return undefined;
-  }
-
-  const path = nonEmptyString(value.path);
-  const sha256 = nonEmptyString(value.sha256);
-
-  return path && sha256
-    ? {
-        path,
-        sha256
-      }
-    : undefined;
-}
-
-async function aiOperationsEvidenceFromRow(
-  row: AiOperationsEvidenceRow,
-  tenantExternalKey: string
-): Promise<AiOperationsEvidenceRecord> {
-  await assertOperationalRecordPayloadDigest(row);
-
-  const payload = isRecord(row.payload) ? row.payload : undefined;
-  const recordType = aiOperationsEvidenceRecordType(row.record_type);
-  const category = aiOperationsEvidenceCategory(payload?.category);
-  const checks = aiOperationsEvidenceChecks(payload?.checks);
-  const severity = aiOperationsEvidenceSeverity(payload?.severity);
-  const sourceReport = aiOperationsEvidenceSourceReport(payload?.sourceReport);
-  const status = aiOperationsEvidenceStatus(payload?.status);
-  const completedAt = isoTimestamp(payload?.completedAt);
-  const generatedAt = isoTimestamp(payload?.generatedAt);
-  const id = nonEmptyString(payload?.id);
-  const incidentUse = nonEmptyString(payload?.incidentUse);
-  const releaseGate = nonEmptyString(payload?.releaseGate);
-  const sourceEntityId = nonEmptyString(payload?.sourceEntityId);
-  const tenantId = nonEmptyString(payload?.tenantId);
-  const title = nonEmptyString(payload?.title);
-
-  if (
-    !payload ||
-    !recordType ||
-    !category ||
-    aiOperationsEvidenceCategoryByRecordType[recordType] !== category ||
-    !checks ||
-    !completedAt ||
-    !generatedAt ||
-    !id ||
-    !incidentUse ||
-    !releaseGate ||
-    !severity ||
-    !sourceEntityId ||
-    !sourceReport ||
-    !status ||
-    tenantId !== tenantExternalKey ||
-    !title ||
-    payload.sourceAction !== "ai_operations_evidence_archive" ||
-    payload.sourceEntityType !== "enterprise_readiness_report"
-  ) {
-    throw new Error("invalid_ai_operations_evidence_payload");
-  }
-
-  return {
-    category,
-    checks,
-    completedAt,
-    evidence: stringArray(payload.evidence),
-    generatedAt,
-    id,
-    incidentUse,
-    recommendations: stringArray(payload.recommendations),
-    releaseGate,
-    severity,
-    sourceAction: "ai_operations_evidence_archive",
-    sourceEntityId,
-    sourceEntityType: "enterprise_readiness_report",
-    sourceReport,
-    status,
-    tenantId,
-    title
-  };
-}
-
-function emptyAiOperationsEvidenceCategorySummary(): Record<AiOperationsEvidenceCategory, number> {
-  return {
-    ai_evaluation_regression: 0,
-    ai_provider_failover: 0,
-    ai_provider_observability: 0
-  };
-}
-
-function aiOperationsEvidenceChecklistForProfile(input: {
-  evidence: AiOperationsEvidenceRecord[];
-  profile: AiOperationsEvidenceExportProfile;
-}): string[] {
-  const failedRecords = input.evidence.filter((record) => record.status === "failed");
-  const common = [
-    "Attach source report checksums and release gate names to the evidence packet.",
-    "Regenerate the archive after every AI readiness gate run before production promotion."
-  ];
-
-  if (input.profile === "incident_review") {
-    return [
-      "Review failed or critical AI operations evidence before reopening provider traffic.",
-      "Link incident tickets to failed check names and the affected release gate.",
-      ...common,
-      failedRecords.length
-        ? `Escalate ${failedRecords.length} failed AI evidence record(s) for incident commander review.`
-        : "No failed AI evidence records are included in this incident-review export."
-    ];
-  }
-
-  return [
-    "Include only tenant-scoped records approved for procurement and trust review.",
-    "Confirm every included AI evidence record is passed before marking procurement ready.",
-    ...common,
-    failedRecords.length
-      ? `Procurement packet is not ready: ${failedRecords.length} failed evidence record(s) included.`
-      : "Procurement packet can cite the included passed evidence records."
-  ];
-}
-
-function buildAiOperationsEvidenceExport(input: {
-  evidence: AiOperationsEvidenceRecord[];
-  filters: AiOperationsEvidenceFilter;
-  profile: AiOperationsEvidenceExportProfile;
-}): AiOperationsEvidenceExportBundle {
-  const byCategory = emptyAiOperationsEvidenceCategorySummary();
-
-  for (const record of input.evidence) {
-    byCategory[record.category] += 1;
-  }
-
-  return {
-    checklist: aiOperationsEvidenceChecklistForProfile({
-      evidence: input.evidence,
-      profile: input.profile
-    }),
-    filters: input.filters,
-    generatedAt: new Date().toISOString(),
-    includedRecordIds: input.evidence.map((record) => record.id),
-    profile: input.profile,
-    summary: {
-      byCategory,
-      critical: input.evidence.filter((record) => record.severity === "critical").length,
-      failed: input.evidence.filter((record) => record.status === "failed").length,
-      passed: input.evidence.filter((record) => record.status === "passed").length,
-      total: input.evidence.length
-    }
-  };
 }
 
 async function readServiceHealthSummaryFromPostgres(input: {

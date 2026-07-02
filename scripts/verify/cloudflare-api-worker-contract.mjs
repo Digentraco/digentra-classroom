@@ -187,6 +187,18 @@ const apiWorkerAiModelConfigPrimitivesTestPath = path.join(
   "api-worker",
   "aiModelConfigPrimitives.test.ts"
 );
+const apiWorkerAiOperationsEvidencePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiOperationsEvidencePrimitives.ts"
+);
+const apiWorkerAiOperationsEvidencePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiOperationsEvidencePrimitives.test.ts"
+);
 const apiWorkerApprovalSubmissionPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -241,6 +253,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiProviderCredentialPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiBudgetPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiModelConfigPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "aiOperationsEvidencePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "approvalSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts")
 ];
@@ -1938,7 +1951,6 @@ function checkApiWorkerSource(source) {
     "FROM enterprise_organization_units unit",
     "settings.launchOperationsPolicy",
     "user_organization_unit_external_key",
-    "ai_provider_failover_evidence",
     "record_type = 'lms_sync_run'",
     "record_type = 'service_health_check'",
     "record_type = 'sso_claim_mapping'",
@@ -3457,6 +3469,100 @@ function checkApiWorkerAiModelConfigPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerAiOperationsEvidencePrimitivesBoundary(
+  apiWorkerSource,
+  aiOperationsEvidencePrimitivesSource,
+  aiOperationsEvidencePrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiOperationsEvidencePrimitives",
+    "aiOperationsEvidenceRowFromQueryRow(row)",
+    "aiOperationsEvidenceFromRow(",
+    "buildAiOperationsEvidenceExport({",
+    "aiOperationsEvidenceRecordTypeByCategory[input.filters.category]",
+    "...aiOperationsEvidenceRecordTypes"
+  ];
+  const forbiddenWorkerFragments = [
+    "function aiOperationsEvidenceCategory(",
+    "function aiOperationsEvidenceRecordType(",
+    "function aiOperationsEvidenceStatus(",
+    "function aiOperationsEvidenceSeverity(",
+    "function aiOperationsEvidenceChecks(",
+    "function aiOperationsEvidenceSourceReport(",
+    "async function aiOperationsEvidenceFromRow(",
+    "function emptyAiOperationsEvidenceCategorySummary(",
+    "function aiOperationsEvidenceChecklistForProfile(",
+    "function buildAiOperationsEvidenceExport(",
+    "const aiOperationsEvidenceRecordTypes = [",
+    "const aiOperationsEvidenceRecordTypeByCategory = {"
+  ];
+  const requiredAiOperationsEvidencePrimitivesFragments = [
+    "export type WorkerAiOperationsEvidenceRecord",
+    "export type WorkerAiOperationsEvidenceRow",
+    "export const workerAiOperationsEvidenceRecordTypes",
+    "ai_provider_failover_evidence",
+    "export const workerAiOperationsEvidenceRecordTypeByCategory",
+    "export const workerAiOperationsEvidenceCategoryByRecordType",
+    "export const workerAiOperationsEvidenceStatuses",
+    "export const workerAiOperationsEvidenceExportProfiles",
+    "export function aiOperationsEvidenceRowFromQueryRow",
+    "export function aiOperationsEvidenceCategory",
+    "export function aiOperationsEvidenceChecks",
+    "export function aiOperationsEvidenceSourceReport",
+    "export async function aiOperationsEvidenceFromRow",
+    "export function buildAiOperationsEvidenceExport",
+    "operational_record_payload_digest_mismatch",
+    "tenantId !== tenantExternalKey",
+    "payload.sourceAction !== \"ai_operations_evidence_archive\"",
+    "payload.sourceEntityType !== \"enterprise_readiness_report\""
+  ];
+  const requiredAiOperationsEvidencePrimitivesTestFragments = [
+    "Worker AI operations evidence primitives",
+    "projects digest-sealed tenant evidence rows",
+    "fails closed for digest, tenant, category, source, and temporal corruption",
+    "normalizes query rows and validates enum-like evidence fields",
+    "builds incident and procurement export summaries without mutating evidence",
+    "operational_record_payload_digest_mismatch",
+    "tenant_other",
+    "manual_upload",
+    "incident commander",
+    "procurement"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingAiOperationsEvidencePrimitivesFragments =
+    requiredAiOperationsEvidencePrimitivesFragments.filter(
+      (fragment) => !aiOperationsEvidencePrimitivesSource.includes(fragment)
+    );
+  const missingAiOperationsEvidencePrimitivesTestFragments =
+    requiredAiOperationsEvidencePrimitivesTestFragments.filter(
+      (fragment) => !aiOperationsEvidencePrimitivesTestSource.includes(fragment)
+    );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingAiOperationsEvidencePrimitivesFragments.length ||
+    missingAiOperationsEvidencePrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-operations-evidence-primitives-boundary", {
+      missingAiOperationsEvidencePrimitivesFragments,
+      missingAiOperationsEvidencePrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-operations-evidence-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerAiOperationsEvidencePrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAiOperationsEvidencePrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerApprovalSubmissionPrimitivesBoundary(
   apiWorkerSource,
   approvalSubmissionPrimitivesSource,
@@ -4791,6 +4897,8 @@ async function main() {
     apiWorkerAiBudgetPrimitivesTestSource,
     apiWorkerAiModelConfigPrimitivesSource,
     apiWorkerAiModelConfigPrimitivesTestSource,
+    apiWorkerAiOperationsEvidencePrimitivesSource,
+    apiWorkerAiOperationsEvidencePrimitivesTestSource,
     apiWorkerApprovalSubmissionPrimitivesSource,
     apiWorkerApprovalSubmissionPrimitivesTestSource,
     apiWorkerFalWebhookPayloadPrimitivesSource,
@@ -4833,6 +4941,8 @@ async function main() {
       fs.readFile(apiWorkerAiBudgetPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiModelConfigPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiModelConfigPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiOperationsEvidencePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAiOperationsEvidencePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerApprovalSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerApprovalSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesPath, "utf8"),
@@ -4916,6 +5026,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerAiModelConfigPrimitivesSource,
       apiWorkerAiModelConfigPrimitivesTestSource
+    ),
+    checkApiWorkerAiOperationsEvidencePrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerAiOperationsEvidencePrimitivesSource,
+      apiWorkerAiOperationsEvidencePrimitivesTestSource
     ),
     checkApiWorkerApprovalSubmissionPrimitivesBoundary(
       apiWorkerSource,
