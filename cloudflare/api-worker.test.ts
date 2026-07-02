@@ -5848,6 +5848,7 @@ function fakePostgresClient(input: {
   failInvitationCreateUserUpsert?: boolean;
   failClassroomCreateAuditInsert?: boolean;
   failClassroomCreateInsert?: boolean;
+  failStudentCreateAuditInsert?: boolean;
   failStudentCreateInsert?: boolean;
   failTeacherSeatCreateAuditInsert?: boolean;
   failTeacherSeatCreateInsert?: boolean;
@@ -7067,6 +7068,14 @@ function fakePostgresClient(input: {
         values?.[5] === "classroom.created"
       ) {
         throw new Error("simulated classroom create audit insert failure");
+      }
+
+      if (
+        input.failStudentCreateAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "student.created"
+      ) {
+        throw new Error("simulated student create audit insert failure");
       }
 
       if (
@@ -41155,6 +41164,55 @@ describe("Cloudflare API Worker", () => {
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker student creation when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failStudentCreateAuditInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      usageReportPlanUsageRows: [snapshotPlanUsageOperationalRow()]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-26T08:40:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/students", {
+        body: JSON.stringify({
+          classroomId: "class_004",
+          gradeLevel: "Grade 4",
+          name: "New Student",
+          organizationUnitId: "org_school_northview_elementary"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_student_create_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      studentCreateWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "student_create_unavailable",
+      requestId: "req_student_create_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("student_user_insert"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_user_roles"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("student_classroom_count_update"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
