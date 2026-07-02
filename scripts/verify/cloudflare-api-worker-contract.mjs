@@ -2648,6 +2648,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "hardenIdpDirectoryReadinessInPostgres",
     "createEnterpriseIncidentInPostgres",
     "updateEnterpriseIncidentInPostgres",
+    "updateTenantSecurityPolicyInPostgres",
     "updateTenantExportPolicyInPostgres",
     "updateLaunchOperationsPolicyInPostgres",
     "updateLaunchWorkOrderInPostgres",
