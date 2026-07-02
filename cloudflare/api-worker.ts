@@ -46086,205 +46086,178 @@ async function deprovisionEnterpriseUserInPostgres(input: {
 }): Promise<WorkerDeprovisionResult> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
+  return withWorkerPostgresTransaction({
+    clientEndError: "user_deprovision_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "user_deprovision_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const targetResult = await client.query(userDeprovisionTargetForUpdateSql, [
-      tenantUuid,
-      input.userId
-    ]);
-    const target = targetResult.rows[0]
-      ? userDeprovisionTargetFromRow({
-          row: targetResult.rows[0],
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-
-    if (!target) {
-      throw userDeprovisionError(404, "user_deprovision_target_not_found");
-    }
-
-    assertUserDeprovisionTargetAllowed({
-      actor: authority,
-      now: input.now,
-      request: input.requestBody,
-      target
-    });
-
-    const assignmentResult = await client.query(
-      input.requestBody.userType === "teacher"
-        ? userDeprovisionTeacherAffectedAssignmentsSql
-        : userDeprovisionStudentAffectedAssignmentsSql,
-      input.requestBody.userType === "teacher"
-        ? [tenantUuid, target.userUuid]
-        : [tenantUuid, target.classroomId ?? ""]
-    );
-    const affectedAssignmentIds = assignmentIdsFromRows(assignmentResult.rows);
-    const sessionResult = await client.query(userDeprovisionActiveSessionsForUpdateSql, [
-      tenantUuid,
-      target.userUuid,
-      input.tenantExternalKey
-    ]);
-    const activeSessions = sessionResult.rows.map((row) =>
-      enterpriseSessionFromRow(row as EnterpriseSessionRow, input.tenantExternalKey)
-    );
-    const revokedSessionIds = activeSessions.map((session) => session.id);
-    const nowIso = input.now.toISOString();
-    const metadataPatch = userDeprovisionMetadataPatch({
-      authority,
-      reason: input.requestBody.reason,
-      userType: input.requestBody.userType
-    });
-    const notification = await deprovisionNotificationRecord({
-      affectedAssignmentIds,
-      authority,
-      now: input.now,
-      revokedSessionIds,
-      target,
-      userType: input.requestBody.userType
-    });
-    const updateResult = await client.query(userDeprovisionUpdateSql, [
-      tenantUuid,
-      target.id,
-      nowIso,
-      metadataPatch
-    ]);
-
-    assertUserDeprovisionPersisted({
-      metadataPatch,
-      nowIso,
-      row: updateResult.rows[0],
-      userId: target.id
-    });
-
-    if (revokedSessionIds.length) {
-      const revokeMetadata = {
-        revokedByExternalKey: authority.userExternalKey,
-        revokedByName: authority.userName,
-        revokedVia: "user-deprovisioning"
-      };
-
-      assertNoOutboxSecretFields(
-        revokeMetadata,
-        () => userDeprovisionError(409, "session_revoke_metadata_invalid")
-      );
-
-      const revokeResult = await client.query(userDeprovisionSessionsRevokeSql, [
+      const targetResult = await client.query(userDeprovisionTargetForUpdateSql, [
         tenantUuid,
-        revokedSessionIds,
-        nowIso,
-        revokeMetadata,
+        input.userId
+      ]);
+      const target = targetResult.rows[0]
+        ? userDeprovisionTargetFromRow({
+            row: targetResult.rows[0],
+            tenantExternalKey: input.tenantExternalKey
+          })
+        : undefined;
+
+      if (!target) {
+        throw userDeprovisionError(404, "user_deprovision_target_not_found");
+      }
+
+      assertUserDeprovisionTargetAllowed({
+        actor: authority,
+        now: input.now,
+        request: input.requestBody,
+        target
+      });
+
+      const assignmentResult = await client.query(
+        input.requestBody.userType === "teacher"
+          ? userDeprovisionTeacherAffectedAssignmentsSql
+          : userDeprovisionStudentAffectedAssignmentsSql,
+        input.requestBody.userType === "teacher"
+          ? [tenantUuid, target.userUuid]
+          : [tenantUuid, target.classroomId ?? ""]
+      );
+      const affectedAssignmentIds = assignmentIdsFromRows(assignmentResult.rows);
+      const sessionResult = await client.query(userDeprovisionActiveSessionsForUpdateSql, [
+        tenantUuid,
+        target.userUuid,
         input.tenantExternalKey
       ]);
-      const persistedSessionIds = revokeResult.rows.map((row) =>
-        enterpriseSessionFromRow(row as EnterpriseSessionRow, input.tenantExternalKey).id
+      const activeSessions = sessionResult.rows.map((row) =>
+        enterpriseSessionFromRow(row as EnterpriseSessionRow, input.tenantExternalKey)
       );
-
-      if (
-        persistedSessionIds.length !== revokedSessionIds.length ||
-        revokedSessionIds.some((sessionId) => !persistedSessionIds.includes(sessionId))
-      ) {
-        throw userDeprovisionError(409, "deprovision_sessions_not_revoked");
-      }
-    }
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: notification,
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: input.requestBody.userType === "teacher" ? "teacher.deprovisioned" : "student.deprovisioned",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: target.id,
-      entityType: input.requestBody.userType,
-      metadata: deprovisionedAuditMetadata({
-        affectedAssignmentIds,
-        notificationId: notification.externalKey,
+      const revokedSessionIds = activeSessions.map((session) => session.id);
+      const nowIso = input.now.toISOString();
+      const metadataPatch = userDeprovisionMetadataPatch({
+        authority,
         reason: input.requestBody.reason,
+        userType: input.requestBody.userType
+      });
+      const notification = await deprovisionNotificationRecord({
+        affectedAssignmentIds,
+        authority,
+        now: input.now,
         revokedSessionIds,
         target,
         userType: input.requestBody.userType
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
+      });
+      const updateResult = await client.query(userDeprovisionUpdateSql, [
+        tenantUuid,
+        target.id,
+        nowIso,
+        metadataPatch
+      ]);
 
-    for (const session of activeSessions) {
+      assertUserDeprovisionPersisted({
+        metadataPatch,
+        nowIso,
+        row: updateResult.rows[0],
+        userId: target.id
+      });
+
+      if (revokedSessionIds.length) {
+        const revokeMetadata = {
+          revokedByExternalKey: authority.userExternalKey,
+          revokedByName: authority.userName,
+          revokedVia: "user-deprovisioning"
+        };
+
+        assertNoOutboxSecretFields(
+          revokeMetadata,
+          () => userDeprovisionError(409, "session_revoke_metadata_invalid")
+        );
+
+        const revokeResult = await client.query(userDeprovisionSessionsRevokeSql, [
+          tenantUuid,
+          revokedSessionIds,
+          nowIso,
+          revokeMetadata,
+          input.tenantExternalKey
+        ]);
+        const persistedSessionIds = revokeResult.rows.map((row) =>
+          enterpriseSessionFromRow(row as EnterpriseSessionRow, input.tenantExternalKey).id
+        );
+
+        if (
+          persistedSessionIds.length !== revokedSessionIds.length ||
+          revokedSessionIds.some((sessionId) => !persistedSessionIds.includes(sessionId))
+        ) {
+          throw userDeprovisionError(409, "deprovision_sessions_not_revoked");
+        }
+      }
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: notification,
+        tenantUuid
+      });
       await appendWorkerAuditLogEntry({
-        action: "session.revoked",
+        action: input.requestBody.userType === "teacher" ? "teacher.deprovisioned" : "student.deprovisioned",
         authority,
         client,
         createdAt: input.now,
-        entityId: session.id,
-        entityType: "session",
-        metadata: deprovisionedSessionAuditMetadata({
-          session,
-          userId: target.id
+        entityId: target.id,
+        entityType: input.requestBody.userType,
+        metadata: deprovisionedAuditMetadata({
+          affectedAssignmentIds,
+          notificationId: notification.externalKey,
+          reason: input.requestBody.reason,
+          revokedSessionIds,
+          target,
+          userType: input.requestBody.userType
         }),
         request: input.request,
         requestId: input.requestId,
         tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
+
+      for (const session of activeSessions) {
+        await appendWorkerAuditLogEntry({
+          action: "session.revoked",
+          authority,
+          client,
+          createdAt: input.now,
+          entityId: session.id,
+          entityType: "session",
+          metadata: deprovisionedSessionAuditMetadata({
+            session,
+            userId: target.id
+          }),
+          request: input.request,
+          requestId: input.requestId,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        });
+      }
+
+      return {
+        affectedAssignmentIds,
+        notificationId: notification.externalKey,
+        revokedSessionIds,
+        userId: target.id,
+        userType: input.requestBody.userType
+      };
     }
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      affectedAssignmentIds,
-      notificationId: notification.externalKey,
-      revokedSessionIds,
-      userId: target.id,
-      userType: input.requestBody.userType
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "user_deprovision_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
-    }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "user_deprovision_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 async function updateRolePermissionsInPostgres(input: {

@@ -2697,6 +2697,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "completeAccessReviewInPostgres",
     "hardenAccessReviewReadinessInPostgres",
     "updateUserRolesInPostgres",
+    "deprovisionEnterpriseUserInPostgres",
     "updateRolePermissionsInPostgres",
     "readReviewTaskQueueFromPostgres"
   ];

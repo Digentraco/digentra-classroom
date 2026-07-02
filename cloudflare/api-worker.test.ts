@@ -5842,6 +5842,8 @@ function fakePostgresClient(input: {
   failOrganizationUnitUpdate?: boolean;
   failSsoConfigurationUpdate?: boolean;
   failTenantSecurityPolicyUpdate?: boolean;
+  failUserDeprovisionAuditInsert?: boolean;
+  failUserDeprovisionSessionAuditInsert?: boolean;
   failUserDeprovisionSessionRevoke?: boolean;
   failUserDeprovisionUpdate?: boolean;
   failInvitationAcceptSessionInsert?: boolean;
@@ -6965,6 +6967,22 @@ function fakePostgresClient(input: {
         values?.[5] === "rbac.user_roles.updated"
       ) {
         throw new Error("simulated user roles audit insert failure");
+      }
+
+      if (
+        input.failUserDeprovisionAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        (values?.[5] === "teacher.deprovisioned" || values?.[5] === "student.deprovisioned")
+      ) {
+        throw new Error("simulated user deprovision audit insert failure");
+      }
+
+      if (
+        input.failUserDeprovisionSessionAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "session.revoked"
+      ) {
+        throw new Error("simulated user deprovision session audit insert failure");
       }
 
       if (
@@ -38057,6 +38075,142 @@ describe("Cloudflare API Worker", () => {
     expect(sql).toContain("ROLLBACK");
     expect(sql).not.toContain("COMMIT");
     expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker user deprovisioning when deprovision audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const teacherSessionProof = createWorkerSessionProof({
+      sessionId: "session_teacher_deprovision",
+      userId: "teacher_northview_001"
+    });
+    const fakeClient = fakePostgresClient({
+      failUserDeprovisionAuditInsert: true,
+      latestAuditHashRows: [{ hash: "previous_user_deprovision_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      userDeprovisionAssignmentRows: [{ external_key: "assignment_open_1" }],
+      userDeprovisionSessionRows: [
+        snapshotSessionRow(teacherSessionProof, {
+          device_trust_attested_at: new Date("2026-06-25T09:00:30.000Z"),
+          device_trust_level: "managed",
+          tenant_external_key: "tenant_northview",
+          user_external_key: "teacher_northview_001",
+          user_id: legacyIdToUuid("enterprise_user", "teacher_northview_001"),
+          user_name: "Ava Teacher"
+        })
+      ],
+      userDeprovisionTargetRows: [userDeprovisionTargetRow()]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T20:16:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/users/teacher_northview_001/deprovision", {
+        body: JSON.stringify({
+          reason: "Teacher left the district.",
+          userType: "teacher"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_user_deprovision_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      userDeprovisionWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+    const auditCalls = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "user_deprovision_unavailable",
+      requestId: "req_user_deprovision_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("UPDATE enterprise_users"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("UPDATE enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(true);
+    expect(auditCalls).toHaveLength(1);
+    expect(auditCalls[0]?.values?.[5]).toBe("teacher.deprovisioned");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker user deprovisioning when revoked session audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const teacherSessionProof = createWorkerSessionProof({
+      sessionId: "session_teacher_deprovision",
+      userId: "teacher_northview_001"
+    });
+    const fakeClient = fakePostgresClient({
+      failUserDeprovisionSessionAuditInsert: true,
+      latestAuditHashRows: [{ hash: "previous_user_deprovision_audit_hash" }],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })],
+      userDeprovisionAssignmentRows: [{ external_key: "assignment_open_1" }],
+      userDeprovisionSessionRows: [
+        snapshotSessionRow(teacherSessionProof, {
+          device_trust_attested_at: new Date("2026-06-25T09:00:30.000Z"),
+          device_trust_level: "managed",
+          tenant_external_key: "tenant_northview",
+          user_external_key: "teacher_northview_001",
+          user_id: legacyIdToUuid("enterprise_user", "teacher_northview_001"),
+          user_name: "Ava Teacher"
+        })
+      ],
+      userDeprovisionTargetRows: [userDeprovisionTargetRow()]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T20:17:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/users/teacher_northview_001/deprovision", {
+        body: JSON.stringify({
+          reason: "Teacher left the district.",
+          userType: "teacher"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_user_deprovision_session_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      userDeprovisionWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+    const auditCalls = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "user_deprovision_unavailable",
+      requestId: "req_user_deprovision_session_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("UPDATE enterprise_users"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("UPDATE enterprise_sessions sessions"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(true);
+    expect(auditCalls.map((call) => call.values?.[5])).toEqual([
+      "teacher.deprovisioned",
+      "session.revoked"
+    ]);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
