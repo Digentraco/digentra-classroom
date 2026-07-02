@@ -37737,187 +37737,161 @@ async function updateAssignmentDeliveryInPostgres(input: {
 }): Promise<WorkerAssignmentDeliveryResult> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "assignment.create",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const assignmentResult = await client.query(assignmentDeliveryAssignmentForUpdateSql, [
-      tenantUuid,
-      input.assignmentId
-    ]);
-    const assignmentRow = assignmentResult.rows[0];
-
-    if (!assignmentRow) {
-      throw assignmentDeliveryPayloadError(404, "assignment_not_found");
-    }
-
-    const assignment = assignmentDeliveryAssignmentFromRow({
-      row: assignmentRow,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    const classroomResult = await client.query(templateAssignmentClassroomForUpdateSql, [
-      tenantUuid,
-      assignment.classroomId
-    ]);
-    const classroomRow = classroomResult.rows[0];
-
-    if (!classroomRow) {
-      throw assignmentDeliveryPayloadError(404, "classroom_not_found");
-    }
-
-    const classroom = templateAssignmentClassroomFromRow(classroomRow);
-    assertAssignmentDeliveryActorScope({
-      authority,
-      classroom
-    });
-
-    const securityPolicyResult = await client.query(approvalSubmissionTenantPolicySql, [
-      tenantUuid
-    ]);
-    const securityPolicy = templateAssignmentSecurityPolicy(
-      securityPolicyResult.rows[0]?.settings
-    );
-    const connectedLmsResult = await client.query(templateAssignmentConnectedLmsIntegrationSql, [
-      tenantUuid
-    ]);
-    const connectedLmsIntegration = connectedLmsResult.rows[0]
-      ? templateAssignmentLmsIntegrationFromRow(connectedLmsResult.rows[0])
-      : undefined;
-    const policyDecision = input.requestBody.action === "publish"
-      ? assignmentDeliveryPolicyDecision({
-          assignment,
-          authority,
-          classroom,
-          now: input.now,
-          securityPolicy,
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-
-    if (policyDecision) {
-      await insertWorkerPolicyDecision({
-        authority,
+  return withWorkerPostgresTransaction({
+    clientEndError: "assignment_delivery_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "assignment_delivery_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
         client,
-        decision: policyDecision,
+        config: input.config,
+        now: input.now,
+        permission: "assignment.create",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
 
-      if (!policyDecision.allowed) {
-        throw assignmentDeliveryPayloadError(
-          409,
-          policyDecision.requiresApproval
-            ? "assignment_delivery_requires_approval"
-            : "assignment_delivery_policy_denied"
-        );
+      const assignmentResult = await client.query(assignmentDeliveryAssignmentForUpdateSql, [
+        tenantUuid,
+        input.assignmentId
+      ]);
+      const assignmentRow = assignmentResult.rows[0];
+
+      if (!assignmentRow) {
+        throw assignmentDeliveryPayloadError(404, "assignment_not_found");
       }
-    }
 
-    const updatedAssignment = assignmentDeliveryApplyAction({
-      action: input.requestBody.action,
-      assignment,
-      classroom,
-      connectedLmsIntegration,
-      note: input.requestBody.note,
-      now: input.now.toISOString(),
-      policyDecisionId: policyDecision?.id,
-      securityPolicy
-    });
-
-    assertAssignmentDeliveryActionAllowed({
-      action: input.requestBody.action,
-      assignment,
-      readiness: updatedAssignment.deliveryReadiness as WorkerAssignmentDeliveryReadiness
-    });
-
-    const updateResult = await client.query(assignmentDeliveryUpdateSql, [
-      tenantUuid,
-      input.assignmentId,
-      updatedAssignment.status,
-      updatedAssignment.deliveryStatus,
-      assignmentDeliverySettings({
-        assignment: updatedAssignment,
-        row: assignmentRow
-      }),
-      input.now.toISOString()
-    ]);
-
-    if (!updateResult.rows[0]) {
-      throw new Error("assignment_delivery_update_failed");
-    }
-
-    await appendWorkerAuditLogEntry({
-      action: input.requestBody.action === "remind"
-        ? "assignment.reminder.sent"
-        : "assignment.delivery.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: input.assignmentId,
-      entityType: "assignment",
-      metadata: assignmentDeliveryAuditMetadata({
-        action: input.requestBody.action,
-        deliveryStatus: updatedAssignment.deliveryStatus,
-        note: input.requestBody.note,
-        policyDecisionId: policyDecision?.id,
-        studentVisible: updatedAssignment.studentVisible
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      assignment: updatedAssignment,
-      blockers: (updatedAssignment.deliveryReadiness as WorkerAssignmentDeliveryReadiness).blockers,
-      deliveryStatus: updatedAssignment.deliveryStatus,
-      studentVisible: updatedAssignment.studentVisible,
-      warnings: (updatedAssignment.deliveryReadiness as WorkerAssignmentDeliveryReadiness).warnings
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "assignment_delivery_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+      const assignment = assignmentDeliveryAssignmentFromRow({
+        row: assignmentRow,
+        tenantExternalKey: input.tenantExternalKey
       });
-    }
+      const classroomResult = await client.query(templateAssignmentClassroomForUpdateSql, [
+        tenantUuid,
+        assignment.classroomId
+      ]);
+      const classroomRow = classroomResult.rows[0];
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "assignment_delivery_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+      if (!classroomRow) {
+        throw assignmentDeliveryPayloadError(404, "classroom_not_found");
+      }
+
+      const classroom = templateAssignmentClassroomFromRow(classroomRow);
+      assertAssignmentDeliveryActorScope({
+        authority,
+        classroom
+      });
+
+      const securityPolicyResult = await client.query(approvalSubmissionTenantPolicySql, [
+        tenantUuid
+      ]);
+      const securityPolicy = templateAssignmentSecurityPolicy(
+        securityPolicyResult.rows[0]?.settings
       );
-    });
-  }
+      const connectedLmsResult = await client.query(templateAssignmentConnectedLmsIntegrationSql, [
+        tenantUuid
+      ]);
+      const connectedLmsIntegration = connectedLmsResult.rows[0]
+        ? templateAssignmentLmsIntegrationFromRow(connectedLmsResult.rows[0])
+        : undefined;
+      const policyDecision = input.requestBody.action === "publish"
+        ? assignmentDeliveryPolicyDecision({
+            assignment,
+            authority,
+            classroom,
+            now: input.now,
+            securityPolicy,
+            tenantExternalKey: input.tenantExternalKey
+          })
+        : undefined;
+
+      if (policyDecision) {
+        await insertWorkerPolicyDecision({
+          authority,
+          client,
+          decision: policyDecision,
+          tenantUuid
+        });
+
+        if (!policyDecision.allowed) {
+          throw assignmentDeliveryPayloadError(
+            409,
+            policyDecision.requiresApproval
+              ? "assignment_delivery_requires_approval"
+              : "assignment_delivery_policy_denied"
+          );
+        }
+      }
+
+      const updatedAssignment = assignmentDeliveryApplyAction({
+        action: input.requestBody.action,
+        assignment,
+        classroom,
+        connectedLmsIntegration,
+        note: input.requestBody.note,
+        now: input.now.toISOString(),
+        policyDecisionId: policyDecision?.id,
+        securityPolicy
+      });
+
+      assertAssignmentDeliveryActionAllowed({
+        action: input.requestBody.action,
+        assignment,
+        readiness: updatedAssignment.deliveryReadiness as WorkerAssignmentDeliveryReadiness
+      });
+
+      const updateResult = await client.query(assignmentDeliveryUpdateSql, [
+        tenantUuid,
+        input.assignmentId,
+        updatedAssignment.status,
+        updatedAssignment.deliveryStatus,
+        assignmentDeliverySettings({
+          assignment: updatedAssignment,
+          row: assignmentRow
+        }),
+        input.now.toISOString()
+      ]);
+
+      if (!updateResult.rows[0]) {
+        throw new Error("assignment_delivery_update_failed");
+      }
+
+      await appendWorkerAuditLogEntry({
+        action: input.requestBody.action === "remind"
+          ? "assignment.reminder.sent"
+          : "assignment.delivery.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: input.assignmentId,
+        entityType: "assignment",
+        metadata: assignmentDeliveryAuditMetadata({
+          action: input.requestBody.action,
+          deliveryStatus: updatedAssignment.deliveryStatus,
+          note: input.requestBody.note,
+          policyDecisionId: policyDecision?.id,
+          studentVisible: updatedAssignment.studentVisible
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return {
+        assignment: updatedAssignment,
+        blockers: (updatedAssignment.deliveryReadiness as WorkerAssignmentDeliveryReadiness).blockers,
+        deliveryStatus: updatedAssignment.deliveryStatus,
+        studentVisible: updatedAssignment.studentVisible,
+        warnings: (updatedAssignment.deliveryReadiness as WorkerAssignmentDeliveryReadiness).warnings
+      };
+    }
+  });
 }
 
 function workerHasTenantWideAssignmentLmsSyncRole(authority: WorkerSessionAuthority): boolean {
