@@ -57772,208 +57772,178 @@ async function processFalAiWebhookInPostgres(input: {
   tenantExternalKey: string;
 }): Promise<ProcessEnterpriseAiWebhookResult> {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
+  return withWorkerPostgresTransaction({
+    clientEndError: "ai_fal_webhook_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "ai_fal_webhook_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const safeHeaders = sanitizeFalWebhookHeadersForPersistence(input.headers);
+      const safeWebhookPayload = sanitizeFalWebhookPayloadForPersistence(input.payload);
+      const externalRequestId = falWebhookExternalRequestId(input.payload);
+      const externalEventId =
+        nonEmptyString(input.payload.eventId) ??
+        nonEmptyString(input.payload.event_id) ??
+        nonEmptyString(input.payload.id) ??
+        `fal_${externalRequestId}_${(await sha256Hex(JSON.stringify(safeWebhookPayload ?? null))).slice(0, 16)}`;
+      const eventType =
+        nonEmptyString(input.payload.eventType) ??
+        nonEmptyString(input.payload.event_type) ??
+        nonEmptyString(input.payload.type) ??
+        "fal.queue.result";
+      const webhookRegistration = await insertFalWebhookEvent({
+        client,
+        eventType,
+        externalEventId,
+        headers: safeHeaders,
+        payload: safeWebhookPayload,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      const job = await readFalAiJobByExternalRequestId({
+        client,
+        externalRequestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-    const safeHeaders = sanitizeFalWebhookHeadersForPersistence(input.headers);
-    const safeWebhookPayload = sanitizeFalWebhookPayloadForPersistence(input.payload);
-    const externalRequestId = falWebhookExternalRequestId(input.payload);
-    const externalEventId =
-      nonEmptyString(input.payload.eventId) ??
-      nonEmptyString(input.payload.event_id) ??
-      nonEmptyString(input.payload.id) ??
-      `fal_${externalRequestId}_${(await sha256Hex(JSON.stringify(safeWebhookPayload ?? null))).slice(0, 16)}`;
-    const eventType =
-      nonEmptyString(input.payload.eventType) ??
-      nonEmptyString(input.payload.event_type) ??
-      nonEmptyString(input.payload.type) ??
-      "fal.queue.result";
-    const webhookRegistration = await insertFalWebhookEvent({
-      client,
-      eventType,
-      externalEventId,
-      headers: safeHeaders,
-      payload: safeWebhookPayload,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    const job = await readFalAiJobByExternalRequestId({
-      client,
-      externalRequestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
+      if (webhookRegistration.replayed) {
+        return {
+          job,
+          mediaAssets: [],
+          outboxEvents: [],
+          webhookEvent: webhookRegistration.event
+        };
+      }
 
-    if (webhookRegistration.replayed) {
-      await client.query("COMMIT");
-      inTransaction = false;
+      const status = falWebhookStatus(input.payload);
+      const data = falWebhookData(input.payload);
+      const costCents = sanitizeAiProviderCostCentsForWebhook(
+        optionalWorkerNumber(input.payload.costCents) ?? optionalWorkerNumber(input.payload.cost_cents)
+      );
+      const latencyMs = sanitizeAiProviderLatencyMsForWebhook(
+        optionalWorkerNumber(input.payload.latencyMs) ?? optionalWorkerNumber(input.payload.latency_ms)
+      );
+      const errorRecord = isRecord(input.payload.error) ? input.payload.error : {};
+      const rawErrorMessage =
+        nonEmptyString(input.payload.error) ??
+        nonEmptyString(input.payload.errorMessage) ??
+        nonEmptyString(errorRecord.message);
+      const errorMessage = rawErrorMessage
+        ? redactWorkerAiProviderErrorMessage(rawErrorMessage)
+        : undefined;
 
-      return {
-        job,
-        mediaAssets: [],
-        outboxEvents: [],
-        webhookEvent: webhookRegistration.event
-      };
-    }
+      assertNoOutboxSecretFields(data, aiJobPayloadError);
 
-    const status = falWebhookStatus(input.payload);
-    const data = falWebhookData(input.payload);
-    const costCents = sanitizeAiProviderCostCentsForWebhook(
-      optionalWorkerNumber(input.payload.costCents) ?? optionalWorkerNumber(input.payload.cost_cents)
-    );
-    const latencyMs = sanitizeAiProviderLatencyMsForWebhook(
-      optionalWorkerNumber(input.payload.latencyMs) ?? optionalWorkerNumber(input.payload.latency_ms)
-    );
-    const errorRecord = isRecord(input.payload.error) ? input.payload.error : {};
-    const rawErrorMessage =
-      nonEmptyString(input.payload.error) ??
-      nonEmptyString(input.payload.errorMessage) ??
-      nonEmptyString(errorRecord.message);
-    const errorMessage = rawErrorMessage
-      ? redactWorkerAiProviderErrorMessage(rawErrorMessage)
-      : undefined;
-
-    assertNoOutboxSecretFields(data, aiJobPayloadError);
-
-    const updatedJob = await client.query(falAiGenerationJobUpdateSql, [
-      job.id,
-      status,
-      data,
-      errorMessage ?? null,
-      costCents ?? null,
-      latencyMs ?? null,
-      {
-        providerWebhook: safeWebhookPayload,
-        webhookEventId: webhookRegistration.event.id,
-        webhookProcessedAt: new Date().toISOString()
-      },
-      tenantUuid
-    ]);
-
-    if (!updatedJob.rows[0]) {
-      throw new WorkerAuthorizationError(404, "fal_webhook_job_not_found");
-    }
-
-    if (status === "succeeded") {
-      await client.query(falAiBudgetCommitSql, [
+      const updatedJob = await client.query(falAiGenerationJobUpdateSql, [
         job.id,
+        status,
+        data,
+        errorMessage ?? null,
         costCents ?? null,
+        latencyMs ?? null,
         {
-          committedAt: new Date().toISOString()
+          providerWebhook: safeWebhookPayload,
+          webhookEventId: webhookRegistration.event.id,
+          webhookProcessedAt: new Date().toISOString()
         },
         tenantUuid
       ]);
-    } else if (status === "failed" || status === "cancelled") {
-      await client.query(falAiBudgetReleaseSql, [
-        job.id,
-        {
-          releaseReason: `provider_${status}`,
-          releasedAt: new Date().toISOString()
-        },
-        tenantUuid
-      ]);
-    }
 
-    const completedJob = await readFalAiJobById({
-      client,
-      jobId: job.id,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    const mediaAssets = status === "succeeded"
-      ? await upsertFalWebhookMediaAssets({
+      if (!updatedJob.rows[0]) {
+        throw new WorkerAuthorizationError(404, "fal_webhook_job_not_found");
+      }
+
+      if (status === "succeeded") {
+        await client.query(falAiBudgetCommitSql, [
+          job.id,
+          costCents ?? null,
+          {
+            committedAt: new Date().toISOString()
+          },
+          tenantUuid
+        ]);
+      } else if (status === "failed" || status === "cancelled") {
+        await client.query(falAiBudgetReleaseSql, [
+          job.id,
+          {
+            releaseReason: `provider_${status}`,
+            releasedAt: new Date().toISOString()
+          },
+          tenantUuid
+        ]);
+      }
+
+      const completedJob = await readFalAiJobById({
+        client,
+        jobId: job.id,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      const mediaAssets = status === "succeeded"
+        ? await upsertFalWebhookMediaAssets({
+            client,
+            data,
+            externalRequestId,
+            jobId: job.id,
+            payload: safeWebhookPayload,
+            tenantExternalKey: input.tenantExternalKey,
+            tenantUuid
+          })
+        : [];
+      const outboxEvents: EnterpriseOutboxEvent[] = [
+        await enqueueFalAiOutboxEvent({
+          aggregateId: job.id,
+          aggregateType: "ai_generation_job",
           client,
-          data,
-          externalRequestId,
-          jobId: job.id,
-          payload: safeWebhookPayload,
+          eventType: status === "succeeded" ? "ai.generation.succeeded" : "ai.generation.updated",
+          payload: {
+            externalRequestId,
+            jobId: job.id,
+            providerKey: "fal",
+            status,
+            webhookEventId: webhookRegistration.event.id
+          },
           tenantExternalKey: input.tenantExternalKey,
           tenantUuid
         })
-      : [];
-    const outboxEvents: EnterpriseOutboxEvent[] = [
-      await enqueueFalAiOutboxEvent({
-        aggregateId: job.id,
-        aggregateType: "ai_generation_job",
+      ];
+
+      for (const asset of mediaAssets) {
+        outboxEvents.push(await enqueueFalAiOutboxEvent({
+          aggregateId: asset.id,
+          aggregateType: "media_asset",
+          client,
+          eventType: "ai.media_asset.available",
+          payload: {
+            assetId: asset.id,
+            contentType: asset.contentType,
+            generationJobId: job.id,
+            storageKey: asset.storageKey
+          },
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        }));
+      }
+
+      const webhookEvent = await updateFalWebhookEventStatus({
         client,
-        eventType: status === "succeeded" ? "ai.generation.succeeded" : "ai.generation.updated",
-        payload: {
-          externalRequestId,
-          jobId: job.id,
-          providerKey: "fal",
-          status,
-          webhookEventId: webhookRegistration.event.id
-        },
+        status: "processed",
         tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      })
-    ];
-
-    for (const asset of mediaAssets) {
-      outboxEvents.push(await enqueueFalAiOutboxEvent({
-        aggregateId: asset.id,
-        aggregateType: "media_asset",
-        client,
-        eventType: "ai.media_asset.available",
-        payload: {
-          assetId: asset.id,
-          contentType: asset.contentType,
-          generationJobId: job.id,
-          storageKey: asset.storageKey
-        },
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      }));
-    }
-
-    const webhookEvent = await updateFalWebhookEventStatus({
-      client,
-      status: "processed",
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid,
-      webhookEventId: webhookRegistration.event.id
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      job: completedJob,
-      mediaAssets,
-      outboxEvents,
-      webhookEvent
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "ai_fal_webhook_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+        tenantUuid,
+        webhookEventId: webhookRegistration.event.id
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "ai_fal_webhook_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      return {
+        job: completedJob,
+        mediaAssets,
+        outboxEvents,
+        webhookEvent
+      };
+    }
+  });
 }
 
 const mediaAssetAccessDefaultSeconds = 300;
