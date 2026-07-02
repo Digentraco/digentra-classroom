@@ -32,6 +32,26 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `d55d7e4` centralized the Cloudflare API Worker session
+  revocation PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction`. The route keeps its own path validation,
+  rate-limit boundary, session proof extraction, tenant RLS `set_config`,
+  `security.manage` authorization, active session row lookup, non-active
+  session rejection, secret-field assertions for revoke metadata, session
+  revoke update, post-update revoked-state verification, sealed
+  `session.revoked` audit append, protected SQL ordering, rollback-on-audit
+  failure behavior, and client close behavior; only copied `connect -> BEGIN
+  -> COMMIT/ROLLBACK -> end` plumbing moved into the shared helper. The Worker
+  transaction helper verifier now covers 78 PostgreSQL wrappers and the
+  current measured non-helper Worker PostgreSQL transaction lifecycle count is
+  60. Verification passed: expanded Worker session revoke/revocation focused
+  tests 18/18, full `cloudflare/api-worker.test.ts` 936/936, `npm run
+  verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, `npm run
+  verify:enterprise-route-auth`, and `git diff --check`. No Cloudflare remote
+  resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+  touched, so this is local/static regression evidence rather than live
+  provider evidence.
+
 - 2026-07-02: Commit `68175bd` centralized the Cloudflare API Worker LMS
   readiness hardening PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the serializable transaction

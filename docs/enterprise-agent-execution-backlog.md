@@ -7,6 +7,31 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker session revoke transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 78
+    verifier-enforced Worker PostgreSQL wrappers by moving session revocation
+    writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks.
+  - Preserved route-local path validation, rate-limit boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `security.manage`
+    authorization, active session row lookup, non-active session rejection,
+    secret-field assertions for revoke metadata, session revoke update,
+    post-update revoked-state verification, sealed `session.revoked` audit
+    append, protected SQL ordering, rollback-on-audit-failure behavior, and
+    client close behavior while centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 78 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including session revocation writes.
+  - Verification: expanded Worker session revoke/revocation focused tests
+    passed 18/18, full `cloudflare/api-worker.test.ts` passed 936/936, and
+    `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run
+    lint`, `npm run verify:enterprise-route-auth`, and `git diff --check`
+    passed. The current measured non-helper Worker PostgreSQL transaction
+    lifecycle count is 60. No Cloudflare remote resource, Clerk resource, KMS
+    resource, or managed PostgreSQL smoke was touched by this local-safe
+    refactor. Code commit: `d55d7e4`.
+
 - 2026-07-02 Worker LMS readiness transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 77
     verifier-enforced Worker PostgreSQL wrappers by moving LMS readiness
