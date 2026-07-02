@@ -45017,6 +45017,84 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("rolls back Worker policy readiness hardening when audit persistence fails", async () => {
+    const violationId = "policy_violation_resource_ela";
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failPolicyViolationWorkOrderAuditInsert: true,
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      launchWorkOrderOrganizationUnitUuidRows: [
+        {
+          organization_unit_uuid: legacyIdToUuid(
+            "enterprise_organization_unit",
+            "org_district_northview"
+          )
+        }
+      ],
+      launchWorkOrderRows: [],
+      policyViolationWorkOrderRows: [
+        snapshotPolicyViolationOperationalRow({
+          externalKey: violationId
+        })
+      ],
+      procurementTenantProfileRows: [procurementTenantProfileRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T18:30:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/policy-readiness-hardening", {
+        body: JSON.stringify({}),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_policy_readiness_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      policyReadinessHardeningPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "policy_readiness_hardening_unavailable",
+      requestId: "req_policy_readiness_audit_failure",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "launch_work_order"
+    )).toBe(true);
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "admin_notification"
+    )).toBe(true);
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log") &&
+      call.values?.[5] === "policy.violation.work_orders.created"
+    )).toBe(true);
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("keeps Worker launch readiness hardening disabled by default in production config", async () => {
     const createPostgresClient = vi.fn();
     const worker = createApiWorkerApp({

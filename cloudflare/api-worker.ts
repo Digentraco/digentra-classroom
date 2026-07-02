@@ -50126,13 +50126,13 @@ async function hardenPolicyReadinessInPostgres(input: {
 }) {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
+  return withWorkerPostgresTransaction({
+    clientEndError: "policy_readiness_hardening_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "policy_readiness_hardening_write_model_rollback_failed",
+    run: async (client) => {
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
     const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
@@ -50427,9 +50427,6 @@ async function hardenPolicyReadinessInPostgres(input: {
       tenantUuid
     });
 
-    await client.query("COMMIT");
-    inTransaction = false;
-
     return {
       completedWorkOrderIds,
       createdWorkOrderIds: createdWorkOrders.map((workOrder) => workOrder.id),
@@ -50443,31 +50440,8 @@ async function hardenPolicyReadinessInPostgres(input: {
       }),
       ...evidencePackets
     };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "policy_readiness_hardening_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
     }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "policy_readiness_hardening_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 async function createLaunchApprovalWorkOrdersInPostgres(input: {

@@ -2644,6 +2644,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "updateCompliancePolicyRuleInPostgres",
     "createPolicyViolationWorkOrdersInPostgres",
     "updatePolicyViolationStatusInPostgres",
+    "hardenPolicyReadinessInPostgres",
     "hardenSsoReadinessInPostgres",
     "upsertSsoClaimMappingInPostgres",
     "evaluateSsoClaimsInPostgres",
