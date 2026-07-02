@@ -16493,6 +16493,65 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
   });
 
+  it("rolls back SSO claim mapping writes when operational persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failSsoClaimMappingOperationalUpsert: true,
+      organizationUnitForUpdateRows: [organizationUnitUpdateRow()],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })],
+      ssoClaimsEvaluationMappingRows: []
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T12:15:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/security/sso-claim-mappings", {
+        body: JSON.stringify({
+          assignedRoles: ["teacher"],
+          id: "sso_map_teacher_group",
+          matchType: "group",
+          matchValue: "Teachers",
+          organizationUnitId: "org_school_northview_elementary",
+          status: "enabled"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_sso_claim_mapping_operational_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      ssoClaimMappingPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "sso_claim_mapping_unavailable",
+      requestId: "req_sso_claim_mapping_operational_failure",
+      success: false
+    });
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("INSERT INTO enterprise_operational_records") &&
+          call.values?.[3] === "sso_claim_mapping"
+      )
+    ).toBe(true);
+    expect(
+      fakeClient.calls.some(
+        (call) =>
+          call.text.includes("INSERT INTO enterprise_audit_log") &&
+          call.values?.[5] === "sso.claim_mapping.upserted"
+      )
+    ).toBe(false);
+    expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
+    expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
   it("keeps SSO claims evaluation writes disabled by default", async () => {
     const createPostgresClient = vi.fn(() => fakePostgresClient().client);
     const worker = createApiWorkerApp({ createPostgresClient });

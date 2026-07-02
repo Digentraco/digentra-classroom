@@ -61059,101 +61059,75 @@ async function upsertSsoClaimMappingInPostgres(input: {
 }): Promise<WorkerSsoClaimMapping> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const existingMappings = await readWorkerSsoClaimMappingsForEvaluation({
-      client,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    const organizationUnit = await resolveWorkerSsoClaimMappingOrganizationUnit({
-      client,
-      organizationUnitId: input.requestBody.organizationUnitId,
-      tenantUuid
-    });
-    const nowIso = input.now.toISOString();
-    const mapping = buildWorkerSsoClaimMapping({
-      authority,
-      existing: input.requestBody.id
-        ? existingMappings.find((candidate) => candidate.id === input.requestBody.id)
-        : undefined,
-      now: nowIso,
-      organizationUnit,
-      requestBody: input.requestBody,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      organizationUnitUuid: organizationUnit?.uuid ?? null,
-      record: workerSsoClaimMappingRecordWrite({
-        mapping,
-        occurredAt: nowIso
-      }),
-      tenantUuid
-    });
-
-    await appendWorkerAuditLogEntry({
-      action: "sso.claim_mapping.upserted",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: mapping.id,
-      entityType: "sso_claim_mapping",
-      metadata: ssoClaimMappingUpsertedAuditMetadata(mapping),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return mapping;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "sso_claim_mapping_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "sso_claim_mapping_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "sso_claim_mapping_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "sso_claim_mapping_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const existingMappings = await readWorkerSsoClaimMappingsForEvaluation({
+        client,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      const organizationUnit = await resolveWorkerSsoClaimMappingOrganizationUnit({
+        client,
+        organizationUnitId: input.requestBody.organizationUnitId,
+        tenantUuid
+      });
+      const nowIso = input.now.toISOString();
+      const mapping = buildWorkerSsoClaimMapping({
+        authority,
+        existing: input.requestBody.id
+          ? existingMappings.find((candidate) => candidate.id === input.requestBody.id)
+          : undefined,
+        now: nowIso,
+        organizationUnit,
+        requestBody: input.requestBody,
+        tenantExternalKey: input.tenantExternalKey
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        organizationUnitUuid: organizationUnit?.uuid ?? null,
+        record: workerSsoClaimMappingRecordWrite({
+          mapping,
+          occurredAt: nowIso
+        }),
+        tenantUuid
+      });
+
+      await appendWorkerAuditLogEntry({
+        action: "sso.claim_mapping.upserted",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: mapping.id,
+        entityType: "sso_claim_mapping",
+        metadata: ssoClaimMappingUpsertedAuditMetadata(mapping),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return mapping;
+    }
+  });
 }
 
 function workerSsoConfigurationOrDefault(
