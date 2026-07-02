@@ -5832,6 +5832,7 @@ function fakePostgresClient(input: {
   failUserRolesAuditInsert?: boolean;
   failUserRolesDelete?: boolean;
   failUserRolesInsert?: boolean;
+  failCompliancePolicyAuditInsert?: boolean;
   failCompliancePolicyOperationalUpdate?: boolean;
   failCustomerSuccessMilestoneAuditInsert?: boolean;
   failCustomerSuccessMilestoneOperationalUpdate?: boolean;
@@ -5862,6 +5863,7 @@ function fakePostgresClient(input: {
   failStudentCreateInsert?: boolean;
   failTeacherSeatCreateAuditInsert?: boolean;
   failTeacherSeatCreateInsert?: boolean;
+  failPolicyViolationWorkOrderAuditInsert?: boolean;
   failPolicyViolationWorkOrderOperationalInsert?: boolean;
   failLaunchApprovalWorkOrderOperationalInsert?: boolean;
   failLaunchReadinessChecklistSelect?: boolean;
@@ -5870,6 +5872,7 @@ function fakePostgresClient(input: {
   failTenantLaunchSignOffAuditInsert?: boolean;
   failTenantLaunchSignOffCustomerSuccessPlanUpsert?: boolean;
   failDistrictLaunchUnitActionOperationalInsert?: boolean;
+  failPolicyViolationStatusAuditInsert?: boolean;
   failPolicyViolationStatusOperationalUpdate?: boolean;
   failImplementationChecklistOperationalUpdate?: boolean;
   failRosterImportOperationalUpdate?: boolean;
@@ -6998,6 +7001,14 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failCompliancePolicyAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "policy.rule.updated"
+      ) {
+        throw new Error("simulated compliance policy audit insert failure");
+      }
+
+      if (
         input.failCustomerSuccessMilestoneOperationalUpdate &&
         text.includes("INSERT INTO enterprise_operational_records") &&
         text.includes("payload_sha256")
@@ -7263,11 +7274,33 @@ function fakePostgresClient(input: {
       }
 
       if (
+        input.failPolicyViolationStatusAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        (
+          values?.[5] === "policy.violation.resolved" ||
+          values?.[5] === "policy.violation.acknowledged"
+        )
+      ) {
+        throw new Error("simulated policy violation status audit insert failure");
+      }
+
+      if (
         input.failPolicyViolationWorkOrderOperationalInsert &&
         text.includes("INSERT INTO enterprise_operational_records") &&
         values?.[3] === "launch_work_order"
       ) {
         throw new Error("simulated policy violation work-order operational insert failure");
+      }
+
+      if (
+        input.failPolicyViolationWorkOrderAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        (
+          values?.[5] === "policy.violation.work_orders.created" ||
+          values?.[5] === "launch.work_order.created"
+        )
+      ) {
+        throw new Error("simulated policy violation work-order audit insert failure");
       }
 
       if (
@@ -18508,6 +18541,53 @@ describe("Cloudflare API Worker", () => {
     });
     expect(fakeClient.calls.some((call) => call.text === "ROLLBACK")).toBe(true);
     expect(fakeClient.calls.some((call) => call.text === "COMMIT")).toBe(false);
+  });
+
+  it("rolls back compliance policy writes when audit persistence fails", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failCompliancePolicyAuditInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T11:00:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(
+        "https://api.digentra.example/api/enterprise/compliance/policies/policy_resource_generation_review",
+        {
+          body: JSON.stringify(compliancePolicyRequestBody()),
+          headers: {
+            "Content-Type": "application/json",
+            "X-Digentra-Session-Token": sessionProof.token,
+            "X-Digentra-Tenant-Id": "tenant_northview"
+          },
+          method: "PATCH"
+        }
+      ),
+      compliancePolicyPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toMatchObject({
+      error: "compliance_policy_unavailable",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "compliance_policy"
+    )).toBe(true);
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log") &&
+      call.values?.[5] === "policy.rule.updated"
+    )).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
   it("keeps tenant health review writes disabled by default", async () => {
@@ -44505,6 +44585,85 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 
+  it("rolls back Worker policy violation work-order creation when audit persistence fails", async () => {
+    const violationId = "policy_violation_resource_ela";
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failPolicyViolationWorkOrderAuditInsert: true,
+      launchWorkOrderOrganizationUnitRows: [
+        {
+          external_key: "org_district_northview",
+          name: "Northview District",
+          parent_external_key: null,
+          status: "active",
+          type: "district"
+        }
+      ],
+      launchWorkOrderOrganizationUnitUuidRows: [
+        {
+          organization_unit_uuid: legacyIdToUuid(
+            "enterprise_organization_unit",
+            "org_district_northview"
+          )
+        }
+      ],
+      launchWorkOrderRows: [],
+      policyViolationWorkOrderRows: [
+        snapshotPolicyViolationOperationalRow({
+          externalKey: violationId
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["owner"] })]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({
+      createPostgresClient,
+      now: () => new Date("2026-06-25T17:50:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/compliance/violations/work-orders", {
+        body: JSON.stringify({
+          violationIds: [violationId]
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_policy_violation_work_order_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      policyViolationWorkOrderPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "policy_violation_work_order_unavailable",
+      requestId: "req_policy_violation_work_order_audit_failure",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "launch_work_order"
+    )).toBe(true);
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "admin_notification"
+    )).toBe(true);
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log") &&
+      call.values?.[5] === "policy.violation.work_orders.created"
+    )).toBe(true);
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(createPostgresClient).toHaveBeenCalledTimes(1);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
   it("keeps Worker policy readiness hardening disabled by default in production config", async () => {
     const createPostgresClient = vi.fn();
     const worker = createApiWorkerApp({
@@ -47271,6 +47430,62 @@ describe("Cloudflare API Worker", () => {
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker policy violation status updates when audit persistence fails", async () => {
+    const violationId = "policy_violation_resource_ela";
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      failPolicyViolationStatusAuditInsert: true,
+      policyViolationStatusRows: [
+        snapshotPolicyViolationOperationalRow({
+          externalKey: violationId
+        })
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T17:25:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/compliance/violations/${violationId}/status`, {
+        body: JSON.stringify({
+          resolutionNote: "Reviewed by security owner.",
+          status: "resolved"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_policy_violation_status_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      policyViolationStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "policy_violation_status_unavailable",
+      requestId: "req_policy_violation_status_audit_failure",
+      success: false
+    });
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_operational_records") &&
+      call.values?.[3] === "policy_violation"
+    )).toBe(true);
+    expect(fakeClient.calls.some((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log") &&
+      call.values?.[5] === "policy.violation.resolved"
+    )).toBe(true);
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

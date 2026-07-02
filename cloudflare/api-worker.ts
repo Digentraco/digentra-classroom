@@ -47389,125 +47389,99 @@ async function updateCompliancePolicyRuleInPostgres(input: {
 }): Promise<WorkerCompliancePolicyRule> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
+  return withWorkerPostgresTransaction({
+    clientEndError: "compliance_policy_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "compliance_policy_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-    const ruleResult = await client.query(compliancePolicyRuleForUpdateSql, [
-      tenantUuid,
-      input.policyRuleId
-    ]);
-    const existingRow = ruleResult.rows[0] as UsageOperationalRecordRow | undefined;
+      const ruleResult = await client.query(compliancePolicyRuleForUpdateSql, [
+        tenantUuid,
+        input.policyRuleId
+      ]);
+      const existingRow = ruleResult.rows[0] as UsageOperationalRecordRow | undefined;
 
-    if (!existingRow) {
-      throw new WorkerAuthorizationError(404, "compliance_policy_rule_not_found");
-    }
+      if (!existingRow) {
+        throw new WorkerAuthorizationError(404, "compliance_policy_rule_not_found");
+      }
 
-    const existingRule = await compliancePolicyRuleFromRow({
-      row: existingRow,
-      ruleId: input.policyRuleId,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    const rollbackTarget = findCompliancePolicyRollbackVersion({
-      rule: existingRule,
-      rollbackVersion: input.requestBody.rollbackVersion,
-      updatedAt: input.now.toISOString()
-    }) as WorkerCompliancePolicyRuleVersion | undefined;
+      const existingRule = await compliancePolicyRuleFromRow({
+        row: existingRow,
+        ruleId: input.policyRuleId,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      const rollbackTarget = findCompliancePolicyRollbackVersion({
+        rule: existingRule,
+        rollbackVersion: input.requestBody.rollbackVersion,
+        updatedAt: input.now.toISOString()
+      }) as WorkerCompliancePolicyRuleVersion | undefined;
 
-    if (input.requestBody.rollbackVersion && !rollbackTarget) {
-      throw new WorkerAuthorizationError(409, "compliance_policy_rollback_version_not_found");
-    }
+      if (input.requestBody.rollbackVersion && !rollbackTarget) {
+        throw new WorkerAuthorizationError(409, "compliance_policy_rollback_version_not_found");
+      }
 
-    const scopedOrganizationUnitIds =
-      rollbackTarget?.organizationUnitIds ?? input.requestBody.organizationUnitIds;
+      const scopedOrganizationUnitIds =
+        rollbackTarget?.organizationUnitIds ?? input.requestBody.organizationUnitIds;
 
-    await assertCompliancePolicyOrganizationUnitScope({
-      client,
-      organizationUnitIds: scopedOrganizationUnitIds,
-      tenantUuid
-    });
+      await assertCompliancePolicyOrganizationUnitScope({
+        client,
+        organizationUnitIds: scopedOrganizationUnitIds,
+        tenantUuid
+      });
 
-    const updatedRule = applyCompliancePolicyRuleLifecycleUpdate({
-      actorName: authority.userName,
-      existingRule,
-      organizationUnitIds: input.requestBody.organizationUnitIds,
-      request: input.requestBody,
-      rollbackTarget,
-      updatedAt: input.now.toISOString()
-    }) as WorkerCompliancePolicyRule;
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: compliancePolicyRuleRecordWrite({
-        occurredAt: updatedRule.updatedAt ?? input.now.toISOString(),
-        rule: updatedRule
-      }),
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "policy.rule.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: updatedRule.id,
-      entityType: "policy",
-      metadata: compliancePolicyRuleUpdatedAuditMetadata({
+      const updatedRule = applyCompliancePolicyRuleLifecycleUpdate({
+        actorName: authority.userName,
+        existingRule,
         organizationUnitIds: input.requestBody.organizationUnitIds,
         request: input.requestBody,
         rollbackTarget,
-        updatedRule
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
+        updatedAt: input.now.toISOString()
+      }) as WorkerCompliancePolicyRule;
 
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return updatedRule;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "compliance_policy_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+      await upsertWorkerOperationalRecord({
+        client,
+        record: compliancePolicyRuleRecordWrite({
+          occurredAt: updatedRule.updatedAt ?? input.now.toISOString(),
+          rule: updatedRule
+        }),
+        tenantUuid
       });
-    }
+      await appendWorkerAuditLogEntry({
+        action: "policy.rule.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: updatedRule.id,
+        entityType: "policy",
+        metadata: compliancePolicyRuleUpdatedAuditMetadata({
+          organizationUnitIds: input.requestBody.organizationUnitIds,
+          request: input.requestBody,
+          rollbackTarget,
+          updatedRule
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "compliance_policy_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      return updatedRule;
+    }
+  });
 }
 
 async function updatePolicyViolationStatusInPostgres(input: {
@@ -47524,111 +47498,85 @@ async function updatePolicyViolationStatusInPostgres(input: {
 }): Promise<WorkerPolicyViolation> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
+  return withWorkerPostgresTransaction({
+    clientEndError: "policy_violation_status_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "policy_violation_status_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
 
-    const violationResult = await client.query(policyViolationForStatusForUpdateSql, [
-      tenantUuid,
-      input.policyViolationId
-    ]);
-    const existingRow = violationResult.rows[0] as UsageOperationalRecordRow | undefined;
-    const existingViolation = existingRow
-      ? await policyViolationFromRow(
-          existingRow,
-          input.tenantExternalKey
-        )
-      : undefined;
+      const violationResult = await client.query(policyViolationForStatusForUpdateSql, [
+        tenantUuid,
+        input.policyViolationId
+      ]);
+      const existingRow = violationResult.rows[0] as UsageOperationalRecordRow | undefined;
+      const existingViolation = existingRow
+        ? await policyViolationFromRow(
+            existingRow,
+            input.tenantExternalKey
+          )
+        : undefined;
 
-    if (!existingRow || !existingViolation) {
-      throw new WorkerAuthorizationError(404, "policy_violation_not_found");
-    }
+      if (!existingRow || !existingViolation) {
+        throw new WorkerAuthorizationError(404, "policy_violation_not_found");
+      }
 
-    if (
-      existingRow.external_key !== input.policyViolationId ||
-      existingViolation.id !== input.policyViolationId
-    ) {
-      throw new Error("invalid_policy_violation_authority");
-    }
+      if (
+        existingRow.external_key !== input.policyViolationId ||
+        existingViolation.id !== input.policyViolationId
+      ) {
+        throw new Error("invalid_policy_violation_authority");
+      }
 
-    const occurredAt = input.now.toISOString();
-    const violation = applyWorkerPolicyViolationStatusUpdate({
-      actorName: authority.userName,
-      now: occurredAt,
-      request: input.requestBody,
-      violation: existingViolation
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerPolicyViolationRecordWrite({
-        occurredAt,
-        violation
-      }),
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: policyViolationStatusAuditAction(input.requestBody),
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: violation.id,
-      entityType: "policy_violation",
-      metadata: policyViolationStatusAuditMetadata({
+      const occurredAt = input.now.toISOString();
+      const violation = applyWorkerPolicyViolationStatusUpdate({
+        actorName: authority.userName,
+        now: occurredAt,
         request: input.requestBody,
         violation: existingViolation
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return violation;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "policy_violation_status_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "policy_violation_status_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerPolicyViolationRecordWrite({
+          occurredAt,
+          violation
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: policyViolationStatusAuditAction(input.requestBody),
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: violation.id,
+        entityType: "policy_violation",
+        metadata: policyViolationStatusAuditMetadata({
+          request: input.requestBody,
+          violation: existingViolation
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return violation;
+    }
+  });
 }
 
 async function createPolicyViolationWorkOrdersInPostgres(input: {
@@ -47648,185 +47596,159 @@ async function createPolicyViolationWorkOrdersInPostgres(input: {
 }> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    if (!canManageAllLaunchWorkOrdersForAuthority(authority)) {
-      throw new WorkerAuthorizationError(403, "policy_violation_work_order_scope_denied");
-    }
-
-    const requestedViolationIds = new Set(input.requestBody.violationIds ?? []);
-    const requestedViolationIdList = requestedViolationIds.size
-      ? [...requestedViolationIds]
-      : null;
-    const organizationUnitResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
-      tenantUuid
-    ]);
-    const policyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
-    const violationResult = await client.query(policyViolationsForWorkOrdersForUpdateSql, [
-      tenantUuid,
-      requestedViolationIdList
-    ]);
-    const workOrderResult = await client.query(launchWorkOrderSlaReviewForUpdateSql, [
-      tenantUuid
-    ]);
-    const organizationUnits = organizationUnitResult.rows.map(workerOrganizationUnitFromRow);
-    const existingWorkOrders = workOrderResult.rows.map((row) =>
-      launchWorkOrderFromRow(launchWorkOrderRowFromQueryRow(row), input.tenantExternalKey)
-    );
-    const policyViolations = await Promise.all(
-      violationResult.rows.map((row) =>
-        policyViolationFromRow(row as UsageOperationalRecordRow, input.tenantExternalKey)
-      )
-    );
-    const { skippedViolationIds, violationsToCreate } =
-      selectWorkerPolicyViolationsForWorkOrders({
-        existingWorkOrders,
-        requestedViolationIds,
-        violations: policyViolations
-      });
-    const nowIso = input.now.toISOString();
-    const workOrders = violationsToCreate.map((violation) =>
-      buildWorkerPolicyViolationWorkOrder({
-        authority,
-        note: input.requestBody.note,
-        now: nowIso,
-        organizationUnits,
-        tenantExternalKey: input.tenantExternalKey,
-        violation
-      })
-    );
-    const notifications = workOrders.map((workOrder) =>
-      workerPolicyViolationWorkOrderNotification({
-        now: nowIso,
-        tenantExternalKey: input.tenantExternalKey,
-        workOrder
-      })
-    );
-
-    for (const workOrder of workOrders) {
-      const organizationUnitUuid = await resolveLaunchWorkOrderOrganizationUnitUuid({
+  return withWorkerPostgresTransaction({
+    clientEndError: "policy_violation_work_order_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "policy_violation_work_order_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
         client,
-        organizationUnitId: workOrder.organizationUnitId,
-        tenantUuid
-      });
-
-      await upsertWorkerOperationalRecord({
-        client,
-        organizationUnitUuid,
-        record: workerLaunchWorkOrderRecordWrite({
-          occurredAt: nowIso,
-          workOrder
-        }),
-        tenantUuid
-      });
-    }
-
-    for (const notification of notifications) {
-      await upsertWorkerOperationalRecord({
-        client,
-        record: workerAdminNotificationRecordWrite({
-          notification,
-          occurredAt: nowIso
-        }),
-        tenantUuid
-      });
-    }
-
-    if (workOrders.length) {
-      await appendWorkerAuditLogEntry({
-        action: "policy.violation.work_orders.created",
-        authority,
-        client,
-        createdAt: input.now,
-        entityId: input.tenantExternalKey,
-        entityType: "enterprise",
-        metadata: policyViolationWorkOrdersCreatedAuditMetadata({
-          skippedViolationIds,
-          violationsToCreate,
-          workOrders
-        }),
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
         request: input.request,
-        requestId: input.requestId,
+        sessionProof,
         tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
+
+      if (!canManageAllLaunchWorkOrdersForAuthority(authority)) {
+        throw new WorkerAuthorizationError(403, "policy_violation_work_order_scope_denied");
+      }
+
+      const requestedViolationIds = new Set(input.requestBody.violationIds ?? []);
+      const requestedViolationIdList = requestedViolationIds.size
+        ? [...requestedViolationIds]
+        : null;
+      const organizationUnitResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
+        tenantUuid
+      ]);
+      const policyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
+      const violationResult = await client.query(policyViolationsForWorkOrdersForUpdateSql, [
+        tenantUuid,
+        requestedViolationIdList
+      ]);
+      const workOrderResult = await client.query(launchWorkOrderSlaReviewForUpdateSql, [
+        tenantUuid
+      ]);
+      const organizationUnits = organizationUnitResult.rows.map(workerOrganizationUnitFromRow);
+      const existingWorkOrders = workOrderResult.rows.map((row) =>
+        launchWorkOrderFromRow(launchWorkOrderRowFromQueryRow(row), input.tenantExternalKey)
+      );
+      const policyViolations = await Promise.all(
+        violationResult.rows.map((row) =>
+          policyViolationFromRow(row as UsageOperationalRecordRow, input.tenantExternalKey)
+        )
+      );
+      const { skippedViolationIds, violationsToCreate } =
+        selectWorkerPolicyViolationsForWorkOrders({
+          existingWorkOrders,
+          requestedViolationIds,
+          violations: policyViolations
+        });
+      const nowIso = input.now.toISOString();
+      const workOrders = violationsToCreate.map((violation) =>
+        buildWorkerPolicyViolationWorkOrder({
+          authority,
+          note: input.requestBody.note,
+          now: nowIso,
+          organizationUnits,
+          tenantExternalKey: input.tenantExternalKey,
+          violation
+        })
+      );
+      const notifications = workOrders.map((workOrder) =>
+        workerPolicyViolationWorkOrderNotification({
+          now: nowIso,
+          tenantExternalKey: input.tenantExternalKey,
+          workOrder
+        })
+      );
 
       for (const workOrder of workOrders) {
+        const organizationUnitUuid = await resolveLaunchWorkOrderOrganizationUnitUuid({
+          client,
+          organizationUnitId: workOrder.organizationUnitId,
+          tenantUuid
+        });
+
+        await upsertWorkerOperationalRecord({
+          client,
+          organizationUnitUuid,
+          record: workerLaunchWorkOrderRecordWrite({
+            occurredAt: nowIso,
+            workOrder
+          }),
+          tenantUuid
+        });
+      }
+
+      for (const notification of notifications) {
+        await upsertWorkerOperationalRecord({
+          client,
+          record: workerAdminNotificationRecordWrite({
+            notification,
+            occurredAt: nowIso
+          }),
+          tenantUuid
+        });
+      }
+
+      if (workOrders.length) {
         await appendWorkerAuditLogEntry({
-          action: "launch.work_order.created",
+          action: "policy.violation.work_orders.created",
           authority,
           client,
           createdAt: input.now,
-          entityId: workOrder.id,
-          entityType: "launch_work_order",
-          metadata: policyViolationWorkOrderCreatedAuditMetadata(workOrder),
+          entityId: input.tenantExternalKey,
+          entityType: "enterprise",
+          metadata: policyViolationWorkOrdersCreatedAuditMetadata({
+            skippedViolationIds,
+            violationsToCreate,
+            workOrders
+          }),
           request: input.request,
           requestId: input.requestId,
           tenantExternalKey: input.tenantExternalKey,
           tenantUuid
         });
+
+        for (const workOrder of workOrders) {
+          await appendWorkerAuditLogEntry({
+            action: "launch.work_order.created",
+            authority,
+            client,
+            createdAt: input.now,
+            entityId: workOrder.id,
+            entityType: "launch_work_order",
+            metadata: policyViolationWorkOrderCreatedAuditMetadata(workOrder),
+            request: input.request,
+            requestId: input.requestId,
+            tenantExternalKey: input.tenantExternalKey,
+            tenantUuid
+          });
+        }
       }
-    }
 
-    const queue = buildLaunchWorkOrderQueueSummary({
-      authority,
-      organizationUnits,
-      policy: launchOperationsPolicyFromRow(policyResult.rows[0]),
-      tenantExternalKey: input.tenantExternalKey,
-      workOrders: [...workOrders, ...existingWorkOrders]
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      queue,
-      skippedViolationIds,
-      workOrders
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "policy_violation_work_order_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+      const queue = buildLaunchWorkOrderQueueSummary({
+        authority,
+        organizationUnits,
+        policy: launchOperationsPolicyFromRow(policyResult.rows[0]),
+        tenantExternalKey: input.tenantExternalKey,
+        workOrders: [...workOrders, ...existingWorkOrders]
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "policy_violation_work_order_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      return {
+        queue,
+        skippedViolationIds,
+        workOrders
+      };
+    }
+  });
 }
 
 function defaultWorkerPolicyReadinessNote(authority: WorkerSessionAuthority): string {
