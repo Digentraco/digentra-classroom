@@ -55,6 +55,18 @@ const apiWorkerConfigPrimitivesTestPath = path.join(
   "api-worker",
   "configPrimitives.test.ts"
 );
+const apiWorkerResponsePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "responsePrimitives.ts"
+);
+const apiWorkerResponsePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "responsePrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -73,7 +85,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiOutboxQueue.test.ts"),
   path.join("cloudflare", "api-worker", "postgresTransaction.test.ts"),
   path.join("cloudflare", "api-worker", "requestPrimitives.test.ts"),
-  path.join("cloudflare", "api-worker", "configPrimitives.test.ts")
+  path.join("cloudflare", "api-worker", "configPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "responsePrimitives.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -2052,7 +2065,7 @@ function checkApiWorkerSource(source) {
     "sso_readiness_unavailable",
     "audit_log_unavailable",
     "host_not_allowed",
-    "Strict-Transport-Security"
+    "./api-worker/responsePrimitives"
   ];
   const missingFragments = requiredFragments.filter((fragment) => !source.includes(fragment));
   const unsafeFragments = [
@@ -2415,6 +2428,71 @@ function checkApiWorkerConfigPrimitivesBoundary(
   return passed("cloudflare-api-worker-config-primitives-boundary", {
     module: path.relative(rootDir, apiWorkerConfigPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerConfigPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerResponsePrimitivesBoundary(
+  apiWorkerSource,
+  responsePrimitivesSource,
+  responsePrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/responsePrimitives",
+    "applyEnterpriseHeaders(c.res, config, requestId)",
+    "allowHeaders: defaultCorsHeaders",
+    "safeJson("
+  ];
+  const forbiddenWorkerFragments = [
+    "const defaultCorsHeaders = [",
+    "function applyEnterpriseHeaders(",
+    "function safeJson("
+  ];
+  const requiredResponsePrimitivesFragments = [
+    "export const defaultCorsHeaders",
+    "export function applyEnterpriseHeaders",
+    "export function safeJson",
+    "Strict-Transport-Security",
+    "frame-ancestors",
+    "application/json; charset=utf-8",
+    "X-Digentra-Request-Id"
+  ];
+  const requiredResponsePrimitivesTestFragments = [
+    "Worker response primitives",
+    "keeps the CORS allow-header contract explicit and bounded",
+    "applies enterprise security and trace headers without enabling HSTS outside production",
+    "adds preload HSTS only for production Worker responses",
+    "serializes safe JSON responses with status and content type"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingResponsePrimitivesFragments = requiredResponsePrimitivesFragments.filter(
+    (fragment) => !responsePrimitivesSource.includes(fragment)
+  );
+  const missingResponsePrimitivesTestFragments = requiredResponsePrimitivesTestFragments.filter(
+    (fragment) => !responsePrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingResponsePrimitivesFragments.length ||
+    missingResponsePrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-response-primitives-boundary", {
+      missingResponsePrimitivesFragments,
+      missingResponsePrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-response-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerResponsePrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerResponsePrimitivesTestPath)
   });
 }
 
@@ -3534,6 +3612,8 @@ async function main() {
     apiWorkerRequestPrimitivesTestSource,
     apiWorkerConfigPrimitivesSource,
     apiWorkerConfigPrimitivesTestSource,
+    apiWorkerResponsePrimitivesSource,
+    apiWorkerResponsePrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
@@ -3550,6 +3630,8 @@ async function main() {
       fs.readFile(apiWorkerRequestPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerConfigPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerConfigPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerResponsePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerResponsePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
@@ -3574,6 +3656,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerConfigPrimitivesSource,
       apiWorkerConfigPrimitivesTestSource
+    ),
+    checkApiWorkerResponsePrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerResponsePrimitivesSource,
+      apiWorkerResponsePrimitivesTestSource
     ),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
