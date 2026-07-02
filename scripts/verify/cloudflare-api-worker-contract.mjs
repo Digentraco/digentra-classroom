@@ -163,6 +163,18 @@ const apiWorkerAiProviderCredentialPrimitivesTestPath = path.join(
   "api-worker",
   "aiProviderCredentialPrimitives.test.ts"
 );
+const apiWorkerApprovalSubmissionPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "approvalSubmissionPrimitives.ts"
+);
+const apiWorkerApprovalSubmissionPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "approvalSubmissionPrimitives.test.ts"
+);
 const apiWorkerFalWebhookPayloadPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -203,6 +215,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "mediaAssetAccess.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxEventPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderCredentialPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "approvalSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
@@ -3260,6 +3273,89 @@ function checkApiWorkerAiProviderCredentialPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerApprovalSubmissionPrimitivesBoundary(
+  apiWorkerSource,
+  approvalSubmissionPrimitivesSource,
+  approvalSubmissionPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/approvalSubmissionPrimitives",
+    "approvalSubmissionInputFromRequestPrimitive(request, approvalSubmissionInvalidRequest)",
+    "assertApprovalSubmissionKeysPrimitive(value, allowedKeys, approvalSubmissionInvalidRequest)",
+    "approvalSubmissionTextPrimitive(input, approvalSubmissionInvalidRequest)",
+    "approvalSubmissionIdPrimitive(value, approvalSubmissionInvalidRequest)",
+    "approvalSubmissionOptionalIdPrimitive(value, approvalSubmissionInvalidRequest)"
+  ];
+  const forbiddenWorkerFragments = [
+    "const approvalSubmissionBodyKeys = new Set(",
+    "const approvalSubmissionResourceKeys = new Set(",
+    "const approvalSubmissionResourceInputKeys = new Set(",
+    "function approvalSubmissionSetValue",
+    "function approvalSubmissionRecordArray",
+    "function approvalSubmissionStringList",
+    "function approvalSubmissionResourceInput",
+    "function approvalSubmissionGeneratedResource"
+  ];
+  const requiredApprovalSubmissionPrimitivesFragments = [
+    "export type GeneratedResource",
+    "export type WorkerApprovalSubmissionInput",
+    "export const approvalSubmissionResourceTypes",
+    "export const approvalSubmissionSubjects",
+    "export const approvalSubmissionSafeTextPattern",
+    "export function assertApprovalSubmissionKeys",
+    "export function approvalSubmissionText",
+    "export function approvalSubmissionId",
+    "export function approvalSubmissionOptionalId",
+    "export function approvalSubmissionGeneratedResource",
+    "export async function approvalSubmissionInputFromRequest",
+    "createdAtMs > Date.now() + 300_000",
+    "input.resourceType !== resourceType || input.subject !== subject",
+    "input.requestType === \"template_version\""
+  ];
+  const requiredApprovalSubmissionPrimitivesTestFragments = [
+    "Worker approval submission primitives",
+    "parses bounded approval submission request bodies",
+    "fails closed for invalid keys, content type, timestamps, and resource mismatches",
+    "enforces template-version submission invariants",
+    "keeps approval validators reusable without admitting unsafe text or ids",
+    "preserves caller-owned Worker error factories",
+    "worker_style_invalid_request_body",
+    "bad\\u0000text",
+    "template_version"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingApprovalSubmissionPrimitivesFragments = requiredApprovalSubmissionPrimitivesFragments.filter(
+    (fragment) => !approvalSubmissionPrimitivesSource.includes(fragment)
+  );
+  const missingApprovalSubmissionPrimitivesTestFragments = requiredApprovalSubmissionPrimitivesTestFragments.filter(
+    (fragment) => !approvalSubmissionPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingApprovalSubmissionPrimitivesFragments.length ||
+    missingApprovalSubmissionPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-approval-submission-primitives-boundary", {
+      missingApprovalSubmissionPrimitivesFragments,
+      missingApprovalSubmissionPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-approval-submission-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerApprovalSubmissionPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerApprovalSubmissionPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
   apiWorkerSource,
   falWebhookPayloadPrimitivesSource,
@@ -4507,6 +4603,8 @@ async function main() {
     apiWorkerAiOutboxEventPrimitivesTestSource,
     apiWorkerAiProviderCredentialPrimitivesSource,
     apiWorkerAiProviderCredentialPrimitivesTestSource,
+    apiWorkerApprovalSubmissionPrimitivesSource,
+    apiWorkerApprovalSubmissionPrimitivesTestSource,
     apiWorkerFalWebhookPayloadPrimitivesSource,
     apiWorkerFalWebhookPayloadPrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
@@ -4543,6 +4641,8 @@ async function main() {
       fs.readFile(apiWorkerAiOutboxEventPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiProviderCredentialPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiProviderCredentialPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerApprovalSubmissionPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerApprovalSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
@@ -4614,6 +4714,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerAiProviderCredentialPrimitivesSource,
       apiWorkerAiProviderCredentialPrimitivesTestSource
+    ),
+    checkApiWorkerApprovalSubmissionPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerApprovalSubmissionPrimitivesSource,
+      apiWorkerApprovalSubmissionPrimitivesTestSource
     ),
     checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
       apiWorkerSource,

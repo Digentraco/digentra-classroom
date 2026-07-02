@@ -101,6 +101,18 @@ import {
   type WorkerAiProviderCredentialRow
 } from "./api-worker/aiProviderCredentialPrimitives";
 import {
+  approvalSubmissionId as approvalSubmissionIdPrimitive,
+  approvalSubmissionInputFromRequest as approvalSubmissionInputFromRequestPrimitive,
+  approvalSubmissionOptionalId as approvalSubmissionOptionalIdPrimitive,
+  approvalSubmissionResourceTypes,
+  approvalSubmissionSafeTextPattern,
+  approvalSubmissionSubjects,
+  approvalSubmissionText as approvalSubmissionTextPrimitive,
+  assertApprovalSubmissionKeys as assertApprovalSubmissionKeysPrimitive,
+  type GeneratedResource,
+  type WorkerApprovalSubmissionInput
+} from "./api-worker/approvalSubmissionPrimitives";
+import {
   aiOutboxDispatchDeadLetterQueueName,
   enqueueAiOutboxDispatchQueueMessages,
   aiOutboxDispatchQueueMessageFromBody,
@@ -1483,24 +1495,6 @@ type UsageAnalytics = {
   byResourceType: AnalyticsResourceMixItem[];
   pdfExportsThisMonth: number;
   resourcesGeneratedThisMonth: number;
-};
-
-type GeneratedResource = {
-  answerKey?: Record<string, unknown>[];
-  createdAt: string;
-  governance?: Record<string, unknown>;
-  gradeLevel: string;
-  id: string;
-  input: Record<string, unknown>;
-  questions?: Record<string, unknown>[];
-  resourceType: string;
-  sections: Record<string, unknown>[];
-  studentInstructions?: string;
-  subject: string;
-  subtitle?: string;
-  teacherNote?: string;
-  title: string;
-  vocabulary?: Record<string, unknown>[];
 };
 
 type GeneratedResourceRow = QueryResultRow & {
@@ -3888,21 +3882,6 @@ type WorkerApprovalRequest = {
   title: string;
 };
 
-type WorkerApprovalSubmissionInput = {
-  organizationUnitId?: string;
-  requestType: Exclude<ApprovalRequestType, "session_policy_exception">;
-  resource: GeneratedResource;
-  resourceType: string;
-  reviewerNote?: string;
-  riskFlags: string[];
-  subject: string;
-  templateId?: string;
-  templateTitle?: string;
-  templateVersion?: number;
-  templateVersionId?: string;
-  title: string;
-};
-
 type WorkerApprovalPolicyDecision = PolicyDecision & {
   action: "resource.share";
   entityId: string;
@@ -4724,27 +4703,6 @@ const approvalRequestTypes = new Set<ApprovalRequestType>([
   "resource",
   "template_version",
   "session_policy_exception"
-]);
-const approvalSubmissionRequestTypes = new Set<WorkerApprovalSubmissionInput["requestType"]>([
-  "resource",
-  "template_version"
-]);
-const approvalSubmissionResourceTypes = new Set([
-  "worksheet",
-  "quiz",
-  "flashcards",
-  "vocabulary",
-  "exit_ticket",
-  "infographic"
-]);
-const approvalSubmissionSubjects = new Set([
-  "science",
-  "social_studies",
-  "history",
-  "geography",
-  "english_language_arts",
-  "esl",
-  "general"
 ]);
 const curriculumStandardSubjects = approvalSubmissionSubjects;
 const approvalStatuses = new Set<ApprovalStatus>([
@@ -11050,348 +11008,29 @@ function assertApprovalSubmissionKeys(
   value: Record<string, unknown>,
   allowedKeys: ReadonlySet<string>
 ): void {
-  if (Object.keys(value).some((key) => !allowedKeys.has(key))) {
-    throw approvalSubmissionInvalidRequest();
-  }
+  assertApprovalSubmissionKeysPrimitive(value, allowedKeys, approvalSubmissionInvalidRequest);
 }
-
-const approvalSubmissionIdPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
-const approvalSubmissionSafeTextPattern =
-  /^[^\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+$/;
-const approvalSubmissionBodyKeys = new Set([
-  "organizationUnitId",
-  "requestType",
-  "resource",
-  "resourceType",
-  "reviewerNote",
-  "riskFlags",
-  "subject",
-  "templateId",
-  "templateTitle",
-  "templateVersion",
-  "templateVersionId",
-  "title"
-]);
-const approvalSubmissionResourceKeys = new Set([
-  "answerKey",
-  "createdAt",
-  "governance",
-  "gradeLevel",
-  "id",
-  "input",
-  "questions",
-  "resourceType",
-  "sections",
-  "studentInstructions",
-  "subject",
-  "subtitle",
-  "teacherNote",
-  "title",
-  "vocabulary"
-]);
-const approvalSubmissionResourceInputKeys = new Set([
-  "colorMode",
-  "detailLevel",
-  "difficulty",
-  "gradeLevel",
-  "includeAnswerKey",
-  "questionCount",
-  "resourceType",
-  "subject",
-  "topic",
-  "visualStyle"
-]);
-const approvalSubmissionDifficulties = new Set(["easy", "medium", "hard"]);
-const approvalSubmissionDetailLevels = new Set(["short", "standard", "detailed"]);
-const approvalSubmissionVisualStyles = new Set([
-  "clean",
-  "kid_friendly",
-  "minimal",
-  "illustrated",
-  "low_ink"
-]);
-const approvalSubmissionColorModes = new Set(["color", "black_white", "low_ink"]);
 
 function approvalSubmissionText(input: {
   maxLength: number;
   minLength?: number;
   value: unknown;
 }): string {
-  const value = nonEmptyString(input.value);
-
-  if (
-    !value ||
-    value.length < (input.minLength ?? 1) ||
-    value.length > input.maxLength ||
-    !approvalSubmissionSafeTextPattern.test(value)
-  ) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  return value;
-}
-
-function approvalSubmissionOptionalText(
-  value: unknown,
-  maxLength: number
-): string | undefined {
-  if (value === undefined || value === null || value === "") {
-    return undefined;
-  }
-
-  return approvalSubmissionText({ maxLength, value });
+  return approvalSubmissionTextPrimitive(input, approvalSubmissionInvalidRequest);
 }
 
 function approvalSubmissionId(value: unknown): string {
-  const id = approvalSubmissionText({ maxLength: 160, value });
-
-  if (!approvalSubmissionIdPattern.test(id)) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  return id;
+  return approvalSubmissionIdPrimitive(value, approvalSubmissionInvalidRequest);
 }
 
 function approvalSubmissionOptionalId(value: unknown): string | undefined {
-  if (value === undefined || value === null || value === "") {
-    return undefined;
-  }
-
-  return approvalSubmissionId(value);
-}
-
-function approvalSubmissionSetValue<T extends string>(
-  value: unknown,
-  allowed: ReadonlySet<T>
-): T {
-  const candidate = nonEmptyString(value);
-
-  if (!candidate || !allowed.has(candidate as T)) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  return candidate as T;
-}
-
-function approvalSubmissionRecordArray(
-  value: unknown,
-  maxItems: number
-): Record<string, unknown>[] | undefined {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-
-  if (!Array.isArray(value) || value.length > maxItems) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  return value.map((item) => {
-    if (!isRecord(item)) {
-      throw approvalSubmissionInvalidRequest();
-    }
-
-    return item;
-  });
-}
-
-function approvalSubmissionStringList(value: unknown, maxItems: number): string[] {
-  if (value === undefined || value === null) {
-    return [];
-  }
-
-  if (!Array.isArray(value) || value.length > maxItems) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  return value.map((item) =>
-    approvalSubmissionText({
-      maxLength: 120,
-      value: item
-    })
-  );
-}
-
-function approvalSubmissionResourceInput(value: unknown): Record<string, unknown> {
-  if (!isRecord(value)) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  assertApprovalSubmissionKeys(value, approvalSubmissionResourceInputKeys);
-  const questionCount = value.questionCount;
-
-  if (
-    typeof questionCount !== "number" ||
-    !Number.isInteger(questionCount) ||
-    questionCount < 1 ||
-    questionCount > 30 ||
-    typeof value.includeAnswerKey !== "boolean"
-  ) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  return {
-    colorMode: approvalSubmissionSetValue(value.colorMode, approvalSubmissionColorModes),
-    detailLevel: approvalSubmissionSetValue(value.detailLevel, approvalSubmissionDetailLevels),
-    difficulty: approvalSubmissionSetValue(value.difficulty, approvalSubmissionDifficulties),
-    gradeLevel: approvalSubmissionText({ maxLength: 80, value: value.gradeLevel }),
-    includeAnswerKey: value.includeAnswerKey,
-    questionCount,
-    resourceType: approvalSubmissionSetValue(value.resourceType, approvalSubmissionResourceTypes),
-    subject: approvalSubmissionSetValue(value.subject, approvalSubmissionSubjects),
-    topic: approvalSubmissionText({ maxLength: 1000, minLength: 3, value: value.topic }),
-    visualStyle: approvalSubmissionSetValue(value.visualStyle, approvalSubmissionVisualStyles)
-  };
-}
-
-function approvalSubmissionGeneratedResource(value: unknown): GeneratedResource {
-  if (!isRecord(value)) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  assertApprovalSubmissionKeys(value, approvalSubmissionResourceKeys);
-  const createdAt = isoTimestamp(value.createdAt);
-  const createdAtMs = timestampMs(createdAt);
-
-  if (!createdAt || createdAtMs === undefined || createdAtMs > Date.now() + 300_000) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  const input = approvalSubmissionResourceInput(value.input);
-  const resourceType = approvalSubmissionSetValue(value.resourceType, approvalSubmissionResourceTypes);
-  const subject = approvalSubmissionSetValue(value.subject, approvalSubmissionSubjects);
-
-  if (input.resourceType !== resourceType || input.subject !== subject) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  const governance = value.governance;
-  if (governance !== undefined && governance !== null && !isRecord(governance)) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  return {
-    ...(approvalSubmissionRecordArray(value.answerKey, 80)
-      ? { answerKey: approvalSubmissionRecordArray(value.answerKey, 80) }
-      : {}),
-    createdAt,
-    ...(governance ? { governance } : {}),
-    gradeLevel: approvalSubmissionText({ maxLength: 80, value: value.gradeLevel }),
-    id: approvalSubmissionId(value.id),
-    input,
-    ...(approvalSubmissionRecordArray(value.questions, 80)
-      ? { questions: approvalSubmissionRecordArray(value.questions, 80) }
-      : {}),
-    resourceType,
-    sections: approvalSubmissionRecordArray(value.sections, 100) ?? [],
-    ...(approvalSubmissionOptionalText(value.studentInstructions, 2000)
-      ? { studentInstructions: approvalSubmissionOptionalText(value.studentInstructions, 2000) }
-      : {}),
-    subject,
-    ...(approvalSubmissionOptionalText(value.subtitle, 180)
-      ? { subtitle: approvalSubmissionOptionalText(value.subtitle, 180) }
-      : {}),
-    ...(approvalSubmissionOptionalText(value.teacherNote, 2000)
-      ? { teacherNote: approvalSubmissionOptionalText(value.teacherNote, 2000) }
-      : {}),
-    title: approvalSubmissionText({ maxLength: 180, value: value.title }),
-    ...(approvalSubmissionRecordArray(value.vocabulary, 100)
-      ? { vocabulary: approvalSubmissionRecordArray(value.vocabulary, 100) }
-      : {})
-  };
+  return approvalSubmissionOptionalIdPrimitive(value, approvalSubmissionInvalidRequest);
 }
 
 async function approvalSubmissionInputFromRequest(
   request: Request
 ): Promise<WorkerApprovalSubmissionInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 65_536) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 65_536) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  if (!isRecord(parsed)) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  assertApprovalSubmissionKeys(parsed, approvalSubmissionBodyKeys);
-  const requestType = parsed.requestType === undefined
-    ? "resource"
-    : approvalSubmissionSetValue(parsed.requestType, approvalSubmissionRequestTypes);
-  const resource = approvalSubmissionGeneratedResource(parsed.resource);
-  const resourceType = approvalSubmissionSetValue(
-    parsed.resourceType,
-    approvalSubmissionResourceTypes
-  );
-  const subject = approvalSubmissionSetValue(parsed.subject, approvalSubmissionSubjects);
-  const templateVersion = parsed.templateVersion;
-
-  if (resource.resourceType !== resourceType || resource.subject !== subject) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  if (
-    templateVersion !== undefined &&
-    (typeof templateVersion !== "number" ||
-      !Number.isInteger(templateVersion) ||
-      templateVersion < 1 ||
-      templateVersion > 100_000)
-  ) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  const input: WorkerApprovalSubmissionInput = {
-    ...(approvalSubmissionOptionalId(parsed.organizationUnitId)
-      ? { organizationUnitId: approvalSubmissionOptionalId(parsed.organizationUnitId) }
-      : {}),
-    requestType,
-    resource,
-    resourceType,
-    ...(approvalSubmissionOptionalText(parsed.reviewerNote, 500)
-      ? { reviewerNote: approvalSubmissionOptionalText(parsed.reviewerNote, 500) }
-      : {}),
-    riskFlags: approvalSubmissionStringList(parsed.riskFlags, 12),
-    subject,
-    ...(approvalSubmissionOptionalId(parsed.templateId)
-      ? { templateId: approvalSubmissionOptionalId(parsed.templateId) }
-      : {}),
-    ...(approvalSubmissionOptionalText(parsed.templateTitle, 120)
-      ? { templateTitle: approvalSubmissionOptionalText(parsed.templateTitle, 120) }
-      : {}),
-    ...(templateVersion ? { templateVersion } : {}),
-    ...(approvalSubmissionOptionalId(parsed.templateVersionId)
-      ? { templateVersionId: approvalSubmissionOptionalId(parsed.templateVersionId) }
-      : {}),
-    title: approvalSubmissionText({ maxLength: 120, value: parsed.title })
-  };
-
-  if (
-    input.requestType === "template_version" &&
-    (!input.templateId || !input.templateVersion || !input.templateVersionId)
-  ) {
-    throw approvalSubmissionInvalidRequest();
-  }
-
-  return input;
+  return approvalSubmissionInputFromRequestPrimitive(request, approvalSubmissionInvalidRequest);
 }
 
 async function approvalStatusInputFromRequest(request: Request): Promise<ApprovalStatusInput> {
