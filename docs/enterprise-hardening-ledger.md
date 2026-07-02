@@ -32,6 +32,27 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `cc8320f` centralized the Cloudflare API Worker fal.ai
+  webhook PostgreSQL write-model transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  boundary. The function keeps tenant UUID resolution, tenant RLS
+  `set_config`, sanitized webhook header/payload persistence, external
+  request/event id derivation, provider replay ledger insert/read behavior,
+  replay early-return commit semantics through the helper callback return, AI
+  generation job status updates, budget commit/release, media asset upserts,
+  transactional outbox enqueueing, webhook event processed marking, protected
+  SQL ordering, rollback logging, and client close behavior; only copied
+  `connect -> BEGIN -> COMMIT/ROLLBACK -> end` plumbing moved into the shared
+  helper. The measured Worker transaction helper usage count is now 130 and
+  the current measured non-helper Worker PostgreSQL transaction lifecycle count
+  is 8. Verification passed: focused Worker fal.ai webhook tests 6/6, full
+  `cloudflare/api-worker.test.ts` 962/962, `npm run
+  verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, `npm run
+  verify:enterprise-route-auth`, `npm audit --audit-level=moderate`, and `git
+  diff --check`. No Cloudflare remote resource, Clerk resource, KMS resource,
+  or managed PostgreSQL smoke was touched, so this is local/static regression
+  evidence rather than live provider evidence.
+
 - 2026-07-02: Commit `1cf6f14` centralized the Cloudflare API Worker risk
   remediation plan PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`

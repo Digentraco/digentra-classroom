@@ -7,6 +7,28 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker fal.ai webhook transaction helper expansion
+  - Extended measured `withWorkerPostgresTransaction` usage to 130 Worker
+    PostgreSQL wrappers by moving fal.ai webhook write-model processing off its
+    copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle block while
+    preserving the existing plain transaction boundary.
+  - Preserved tenant UUID resolution, PostgreSQL `app.tenant_id` RLS context,
+    sanitized webhook header/payload persistence, external request/event id
+    derivation, provider replay ledger insert/read behavior, replay
+    early-return commit semantics through the helper callback return, AI
+    generation job status updates, budget commit/release, media asset upserts,
+    transactional outbox enqueueing, webhook event processed marking, protected
+    SQL ordering, rollback logging, and client close behavior while
+    centralizing transaction plumbing.
+  - Verification: focused Worker fal.ai webhook tests passed 6/6, full
+    `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit --audit-level=moderate`,
+    and `git diff --check` passed. The current measured non-helper Worker
+    PostgreSQL transaction lifecycle count is 8. No Cloudflare remote resource,
+    Clerk resource, KMS resource, or managed PostgreSQL smoke was touched by
+    this local-safe refactor. Code commit: `cc8320f`.
+
 - 2026-07-02 Worker risk remediation transaction helper expansion
   - Extended measured `withWorkerPostgresTransaction` usage to 129 Worker
     PostgreSQL wrappers by moving risk remediation plan writes off their copied
