@@ -32,6 +32,23 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `1383e2e` continued the post-BEGIN Cloudflare Worker
+  monolith refactor by extracting pure response/security-header primitives into
+  `cloudflare/api-worker/responsePrimitives.ts`. The module now owns the
+  explicit CORS allow-header contract, enterprise response security headers,
+  production-only preload HSTS, edge trace headers, and safe JSON response
+  construction. Lifecycle-specific finalization and request observation remain
+  in `cloudflare/api-worker.ts` because they depend on Hono execution context
+  and `ctx.waitUntil`. `verify:cloudflare-api-worker` now enforces the
+  response-primitive boundary and includes
+  `cloudflare/api-worker/responsePrimitives.test.ts` in the behavior gate.
+  Verification passed: primitive tests 4/4, Worker behavior report 1003/1003
+  across 6 files, `npm run verify:cloudflare-api-worker`, `npm run typecheck`,
+  `npm run lint`, `npm audit --audit-level=moderate`, and `git diff --check`.
+  No Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched, so this is local/static refactor evidence rather
+  than live provider evidence.
+
 - 2026-07-02: Commit `7b11338` continued the post-BEGIN Cloudflare Worker
   monolith refactor by extracting pure config/env primitives into
   `cloudflare/api-worker/configPrimitives.ts`. The module now owns boolean

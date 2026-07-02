@@ -7,6 +7,26 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker response primitive module split
+  - Extracted Worker response/security-header primitives from
+    `cloudflare/api-worker.ts` into
+    `cloudflare/api-worker/responsePrimitives.ts`: explicit CORS allow-header
+    contract, enterprise response security headers, production-only preload
+    HSTS, edge trace headers, and safe JSON response construction.
+  - Kept lifecycle-specific response finalization and request observation in
+    the Worker entrypoint because those depend on Hono execution context and
+    `ctx.waitUntil`. Extended `verify:cloudflare-api-worker` to enforce the
+    response primitive boundary and include
+    `cloudflare/api-worker/responsePrimitives.test.ts` in the Worker behavior
+    gate.
+  - Verification: `cloudflare/api-worker/responsePrimitives.test.ts` passed
+    4/4, `npm run verify:cloudflare-api-worker` passed 12/12 with 6 Worker test
+    files and 1003/1003 tests, and `npm run typecheck`, `npm run lint`, `npm
+    audit --audit-level=moderate`, and `git diff --check` passed. No Cloudflare
+    remote resource, Clerk resource, KMS resource, or managed PostgreSQL smoke
+    was touched by this local-safe monolith-refactor slice. Code commit:
+    `1383e2e`.
+
 - 2026-07-02 Worker config primitive module split
   - Extracted Worker config/env primitives from `cloudflare/api-worker.ts` into
     `cloudflare/api-worker/configPrimitives.ts`: boolean feature flag parsing,
