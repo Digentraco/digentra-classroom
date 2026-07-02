@@ -7,6 +7,36 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker invitation creation transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 94
+    verifier-enforced Worker PostgreSQL wrappers by moving invitation creation
+    writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks while preserving the existing plain `BEGIN` transaction boundary.
+  - Preserved route-local body validation, rate-limit boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `security.manage`
+    authorization, Worker app rate-limit enforcement, advisory email lock,
+    tenant-profile email-domain guard, organization-unit `FOR UPDATE` lock,
+    pending-invitation and existing-staff `FOR UPDATE` locks, plan-usage seat
+    capacity checks, staff upsert, role replacement, invitation persistence,
+    sealed `invitation.created` audit append, protected SQL ordering,
+    rollback-on-invitation/audit-persistence-failure behavior, and client close
+    behavior while centralizing only transaction plumbing.
+  - Added focused audit-insert failure coverage for invitation creation so
+    rollback is proven when staff, role, and invitation persistence succeeds
+    but sealed audit append fails.
+  - `verify:cloudflare-api-worker` now requires all 94 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including invitation creation.
+  - Verification: focused Worker invitation creation tests passed 8/8, full
+    `cloudflare/api-worker.test.ts` passed 939/939, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 44. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `ad27bdf`.
+
 - 2026-07-02 Worker data-governance readiness transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 93
     verifier-enforced Worker PostgreSQL wrappers by moving data-governance

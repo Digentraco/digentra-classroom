@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `ad27bdf` centralized the Cloudflare API Worker
+  invitation creation PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  transaction boundary. The route keeps its own body validation, rate-limit
+  boundary, session proof extraction, tenant RLS `set_config`,
+  `security.manage` authorization, Worker app rate-limit enforcement, advisory
+  email locking, tenant-profile email-domain guard, organization-unit
+  `FOR UPDATE` lock, pending-invitation and existing-staff `FOR UPDATE` locks,
+  plan-usage seat-capacity checks, staff upsert, role replacement, invitation
+  persistence, sealed `invitation.created` audit append, protected SQL
+  ordering, rollback-on-invitation/audit-persistence-failure behavior, and
+  client close behavior; only copied `connect -> BEGIN -> COMMIT/ROLLBACK ->
+  end` plumbing moved into the shared helper. Focused audit-insert failure
+  coverage now proves rollback when staff, role, and invitation persistence
+  succeeds but the sealed audit append fails. The Worker transaction helper
+  verifier now covers 94 PostgreSQL wrappers and the current measured
+  non-helper Worker PostgreSQL transaction lifecycle count is 44. Verification
+  passed: focused Worker invitation creation tests 8/8, full
+  `cloudflare/api-worker.test.ts` 939/939, `npm run
+  verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, `npm run
+  verify:enterprise-route-auth`, and `git diff --check`. No Cloudflare remote
+  resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+  touched, so this is local/static regression evidence rather than live
+  provider evidence.
+
 - 2026-07-02: Commit `2254251` centralized the Cloudflare API Worker
   data-governance readiness hardening PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the existing `BEGIN
