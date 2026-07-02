@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  base64UrlJsonPayload,
   base64UrlToBytes,
   bytesToBase64Url,
   canonicalOperationalRecordPayload,
@@ -50,5 +51,13 @@ describe("Worker crypto primitives", () => {
     expect(encoded).not.toContain("/");
     expect(encoded).not.toContain("=");
     expect([...base64UrlToBytes(encoded)]).toEqual([...bytes]);
+  });
+
+  it("decodes base64url JSON payloads for JWT and session envelopes", () => {
+    const encoded = bytesToBase64Url(
+      new TextEncoder().encode(JSON.stringify({ alg: "RS256", typ: "JWT" }))
+    );
+
+    expect(base64UrlJsonPayload(encoded)).toEqual({ alg: "RS256", typ: "JWT" });
   });
 });

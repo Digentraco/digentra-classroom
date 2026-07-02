@@ -83,3 +83,7 @@ export function base64UrlToBytes(value: string): Uint8Array {
 
   return bytes;
 }
+
+export function base64UrlJsonPayload(value: string): unknown {
+  return JSON.parse(new TextDecoder().decode(base64UrlToBytes(value))) as unknown;
+}

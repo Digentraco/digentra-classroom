@@ -91,6 +91,18 @@ const apiWorkerSecretPrimitivesTestPath = path.join(
   "api-worker",
   "secretPrimitives.test.ts"
 );
+const apiWorkerSessionPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "sessionPrimitives.ts"
+);
+const apiWorkerSessionPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "sessionPrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -112,7 +124,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "configPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "responsePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "cryptoPrimitives.test.ts"),
-  path.join("cloudflare", "api-worker", "secretPrimitives.test.ts")
+  path.join("cloudflare", "api-worker", "secretPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "sessionPrimitives.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -2531,7 +2544,7 @@ function checkApiWorkerCryptoPrimitivesBoundary(
     "./api-worker/cryptoPrimitives",
     "sha256Hex(",
     "timingSafeTokenMatch(",
-    "bytesToBase64Url(",
+    "base64UrlJsonPayload(",
     "base64UrlToBytes(",
     "canonicalOperationalRecordPayload("
   ];
@@ -2541,6 +2554,7 @@ function checkApiWorkerCryptoPrimitivesBoundary(
     "async function timingSafeTokenMatch(",
     "function bytesToBase64Url(",
     "function base64UrlToBytes(",
+    "function base64UrlJsonPayload(",
     "async function sha256Hex("
   ];
   const requiredCryptoPrimitivesFragments = [
@@ -2550,6 +2564,7 @@ function checkApiWorkerCryptoPrimitivesBoundary(
     "export async function timingSafeTokenMatch",
     "export function bytesToBase64Url",
     "export function base64UrlToBytes",
+    "export function base64UrlJsonPayload",
     "crypto.subtle.digest(\"SHA-256\"",
     "timingSafeEqual"
   ];
@@ -2558,7 +2573,8 @@ function checkApiWorkerCryptoPrimitivesBoundary(
     "creates deterministic SHA-256 hex digests",
     "canonicalizes operational record payloads with stable key ordering",
     "compares tokens through digest-based constant-work equality",
-    "round-trips base64url byte encodings without padding"
+    "round-trips base64url byte encodings without padding",
+    "decodes base64url JSON payloads for JWT and session envelopes"
   ];
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
@@ -2658,6 +2674,94 @@ function checkApiWorkerSecretPrimitivesBoundary(
   return passed("cloudflare-api-worker-secret-primitives-boundary", {
     module: path.relative(rootDir, apiWorkerSecretPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerSecretPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerSessionPrimitivesBoundary(
+  apiWorkerSource,
+  sessionPrimitivesSource,
+  sessionPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/sessionPrimitives",
+    "requestSessionProof(",
+    "workerSessionTokenPayload(",
+    "workerSessionTokenHash(",
+    "issueWorkerDatabaseSessionProof(",
+    "enterpriseSessionTokenCookieHeader(",
+    "requestWithEnterpriseSessionProof(",
+    "new WorkerAuthorizationError(401, \"enterprise_session_invalid\")"
+  ];
+  const forbiddenWorkerFragments = [
+    "const enterpriseSessionTokenCookieName",
+    "const enterpriseSessionTokenIdPattern",
+    "const enterpriseSessionProofPattern",
+    "function decodeCookieValue(",
+    "function enterpriseSessionTokenFromCookie(",
+    "function sanitizedEnterpriseSessionProof(",
+    "function requestSessionProof(",
+    "function base64UrlJsonPayload(",
+    "function workerSessionTokenPayload(",
+    "async function workerSessionTokenHash(",
+    "function workerJsonBase64Url(",
+    "function randomBase64Url(",
+    "async function issueWorkerDatabaseSessionProof(",
+    "function enterpriseSessionTokenCookieHeader(",
+    "function requestWithEnterpriseSessionProof("
+  ];
+  const requiredSessionPrimitivesFragments = [
+    "export type WorkerSessionTokenPayload",
+    "export const enterpriseSessionTokenCookieName",
+    "export function decodeCookieValue",
+    "export function enterpriseSessionTokenFromCookie",
+    "export function sanitizedEnterpriseSessionProof",
+    "export function requestSessionProof",
+    "export function workerSessionTokenPayload",
+    "export async function workerSessionTokenHash",
+    "export async function issueWorkerDatabaseSessionProof",
+    "export function enterpriseSessionTokenCookieHeader",
+    "export function requestWithEnterpriseSessionProof",
+    "createInvalidSessionError",
+    "__Host-digentra-enterprise-session-token",
+    "SameSite=Strict"
+  ];
+  const requiredSessionPrimitivesTestFragments = [
+    "Worker session primitives",
+    "extracts session proofs from native header, web cookie, and bearer fallback",
+    "fails closed for malformed session proofs using caller-owned errors",
+    "issues parseable database session proofs and hashes the exact token",
+    "builds host-only strict web session cookies and internal proof requests"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingSessionPrimitivesFragments = requiredSessionPrimitivesFragments.filter(
+    (fragment) => !sessionPrimitivesSource.includes(fragment)
+  );
+  const missingSessionPrimitivesTestFragments = requiredSessionPrimitivesTestFragments.filter(
+    (fragment) => !sessionPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingSessionPrimitivesFragments.length ||
+    missingSessionPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-session-primitives-boundary", {
+      missingSessionPrimitivesFragments,
+      missingSessionPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-session-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerSessionPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerSessionPrimitivesTestPath)
   });
 }
 
@@ -3783,6 +3887,8 @@ async function main() {
     apiWorkerCryptoPrimitivesTestSource,
     apiWorkerSecretPrimitivesSource,
     apiWorkerSecretPrimitivesTestSource,
+    apiWorkerSessionPrimitivesSource,
+    apiWorkerSessionPrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
@@ -3805,6 +3911,8 @@ async function main() {
       fs.readFile(apiWorkerCryptoPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSecretPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerSecretPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerSessionPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerSessionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
@@ -3844,6 +3952,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerSecretPrimitivesSource,
       apiWorkerSecretPrimitivesTestSource
+    ),
+    checkApiWorkerSessionPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerSessionPrimitivesSource,
+      apiWorkerSessionPrimitivesTestSource
     ),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
