@@ -32,6 +32,34 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `a408ae1` centralized the Cloudflare API Worker
+  invitation acceptance PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  transaction boundary. The shared helper now has an explicit committed
+  domain-error sentinel so the invitation-expiry path can persist
+  `enterprise_invitation_expire_update`, `COMMIT`, close the client, and still
+  return `invitation_expired` as the expected 409 instead of rolling back. The
+  route keeps its own body validation, tenant-header boundary, invitation `FOR
+  UPDATE` lock, pending/temporal/code checks, email advisory lock, tenant
+  email-domain/SSO enforcement checks, staff and organization-unit row locks,
+  staff upsert, role replacement, session token hash authority, session insert
+  persistence checks, invitation accepted persistence checks, sealed
+  `session.created` and `invitation.accepted` audit appends, protected SQL
+  ordering, rollback-on-write/audit-persistence failure behavior, and client
+  close behavior; only copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+  plumbing moved into the shared helper. Focused audit-insert failure coverage
+  now proves rollback when staff/session/invitation writes succeed but either
+  invitation-acceptance session audit append or invitation accepted audit
+  append fails. The Worker transaction helper verifier now covers 105
+  PostgreSQL wrappers and the current measured non-helper Worker PostgreSQL
+  transaction lifecycle count is 33. Verification passed: focused Worker
+  invitation acceptance tests 6/6, full `cloudflare/api-worker.test.ts`
+  951/951, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm
+  run lint`, `npm run verify:enterprise-route-auth`, and `git diff --check`.
+  No Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched, so this is local/static regression evidence
+  rather than live provider evidence.
+
 - 2026-07-02: Commit `df81b67` centralized the Cloudflare API Worker
   enterprise user deprovision PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
