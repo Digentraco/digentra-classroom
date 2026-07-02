@@ -32,6 +32,24 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `f4cc85e` extended local-safe Worker auth-negative
+  evidence to data export creation. `POST
+  /api/enterprise/data-governance/exports` now has behavior tests proving
+  revoked PostgreSQL sessions and spoofed tenant/user/role headers return `401
+  enterprise_session_invalid` before role-permission lookup, student or
+  organization-unit scope reads, export record-count reads, export operational
+  writes, or audit-log writes. The spoofed tenant test verifies the Worker sets
+  the attacker-requested tenant RLS context for the lookup and still rejects the
+  mismatched PostgreSQL session authority, so request headers cannot override
+  session/tenant truth. Both negative paths roll back, never commit, and close
+  the PostgreSQL client. Verification passed: focused Worker data export
+  creation tests 10/10, full `cloudflare/api-worker.test.ts` 970/970, `npm run
+  verify:cloudflare-api-worker`, `npm run verify:enterprise-route-auth`, `npm
+  run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`, and `git
+  diff --check`. No Cloudflare remote resource, Clerk resource, KMS resource, or
+  managed PostgreSQL smoke was touched, so this is local/static regression
+  evidence rather than live provider evidence.
+
 - 2026-07-02: Commit `fcb31e0` extended local-safe Worker auth-negative
   evidence to approval submissions. `POST /api/enterprise/approvals` now has
   behavior tests proving revoked PostgreSQL sessions and spoofed tenant/user/role
