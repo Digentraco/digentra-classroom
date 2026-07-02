@@ -32,6 +32,25 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `bee5167` started the post-BEGIN Cloudflare Worker
+  monolith refactor by extracting the shared Worker PostgreSQL transaction
+  helper into `cloudflare/api-worker/postgresTransaction.ts`. The extracted
+  module owns `PostgresClientLike`,
+  `WorkerPostgresCommittedTransactionError`,
+  `withWorkerPostgresTransaction`, and
+  `withWorkerConnectedPostgresTransaction`; all existing Worker call sites now
+  pass `serviceName` explicitly so rollback/client-close logs preserve the prior
+  structured error contract. Direct helper tests cover commit/end, rollback/end,
+  committed-transaction replay semantics, and connected-client serializable
+  transactions. `verify:cloudflare-api-worker` now reads the helper module and
+  includes `cloudflare/api-worker/postgresTransaction.test.ts` in the behavior
+  gate. Verification passed: helper tests 4/4, Worker behavior report 990/990
+  across 3 files, `npm run verify:cloudflare-api-worker`, `npm run typecheck`,
+  `npm run lint`, `npm audit --audit-level=moderate`, and `git diff --check`.
+  No Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched, so this is local/static refactor evidence rather
+  than live provider evidence.
+
 - 2026-07-02: Commit `419b993` extended local-safe Worker auth-negative
   evidence to invitation creation. `POST /api/enterprise/invitations` now has
   behavior tests proving revoked PostgreSQL sessions and spoofed tenant/user/role

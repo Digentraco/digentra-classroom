@@ -7,6 +7,24 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker PostgreSQL transaction helper module split
+  - Extracted the shared Worker PostgreSQL transaction lifecycle from
+    `cloudflare/api-worker.ts` into
+    `cloudflare/api-worker/postgresTransaction.ts` so future Cloudflare route
+    modules can import one tested `BEGIN -> COMMIT/ROLLBACK` boundary instead
+    of keeping the helper inside the monolith.
+  - Added direct helper tests for standalone commit/end, standalone rollback/end,
+    committed-transaction replay semantics, and connected-client serializable
+    transactions. Updated `verify:cloudflare-api-worker` to read the new helper
+    module and include the helper test file in its Worker behavior report.
+  - Verification: `cloudflare/api-worker/postgresTransaction.test.ts` passed
+    4/4, `npm run verify:cloudflare-api-worker` passed 9/9 with 3 Worker test
+    files and 990/990 tests, and `npm run typecheck`, `npm run lint`, `npm
+    audit --audit-level=moderate`, and `git diff --check` passed. No Cloudflare
+    remote resource, Clerk resource, KMS resource, or managed PostgreSQL smoke
+    was touched by this local-safe monolith-refactor slice. Code commit:
+    `bee5167`.
+
 - 2026-07-02 Worker invitation revoke auth-negative coverage
   - Added behavior tests proving `POST
     /api/enterprise/invitations/:id/revoke` rejects revoked PostgreSQL sessions
