@@ -7,6 +7,31 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker template assignment transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 68
+    verifier-enforced Worker PostgreSQL wrappers by moving template assignment
+    writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks.
+  - Preserved route-local session proof extraction, PostgreSQL `app.tenant_id`
+    RLS context, `assignment.create` authorization, tenant policy read,
+    template and classroom row locking, template assignability and classroom
+    scope checks, curriculum standard validation, LMS integration guard,
+    policy decision persistence, resource and assignment inserts, template
+    usage update, sealed audit append, secret-field assertions, and protected
+    SQL ordering while centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 68 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including template assignment.
+  - Verification: focused Worker template assignment tests passed 7/7, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 70. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `82565ad`.
+
 - 2026-07-02 Worker assignment creation transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 67
     verifier-enforced Worker PostgreSQL wrappers by moving assignment creation
