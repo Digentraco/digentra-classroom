@@ -61110,112 +61110,85 @@ async function createOrganizationUnitInPostgres(input: {
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
   const unitExternalKey = workerOrganizationUnitExternalKey(input.now);
   const unitUuid = await workerLegacyIdToUuid("enterprise_organization_unit", unitExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "workspace.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const duplicateResult = await client.query(organizationUnitDuplicateExternalKeySql, [
-      tenantUuid,
-      unitExternalKey
-    ]);
-
-    if (duplicateResult.rows.length > 0) {
-      throw new WorkerAuthorizationError(409, "organization_unit_external_key_conflict");
-    }
-
-    const parent = await resolveOrganizationUnitParent({
-      client,
-      requestBody: input.requestBody,
-      tenantUuid,
-      unitExternalKey
-    });
-
-    await assertOrganizationUnitAdminUsers({
-      adminUserIds: input.requestBody.adminUserIds,
-      client,
-      tenantUuid
-    });
-
-    const insertResult = await client.query(organizationUnitInsertSql, [
-      tenantUuid,
-      unitUuid,
-      parent?.uuid ?? null,
-      unitExternalKey,
-      input.requestBody.name,
-      input.requestBody.type,
-      input.requestBody.status,
-      input.requestBody.domain ?? null,
-      JSON.stringify(input.requestBody.gradeBands),
-      JSON.stringify(input.requestBody.adminUserIds),
-      input.requestBody.teacherSeatLimit,
-      input.requestBody.studentLimit,
-      input.now.toISOString()
-    ]);
-    const organizationUnit = organizationUnitMutationFromRow({
-      parentExternalKey: parent?.externalKey,
-      row: insertResult.rows[0],
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    await appendWorkerAuditLogEntry({
-      action: "organization_unit.created",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: organizationUnit.id,
-      entityType: "organization_unit",
-      metadata: organizationUnitCreatedAuditMetadata(organizationUnit),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return organizationUnit;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "organization_unit_create_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "organization_unit_create_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "organization_unit_create_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "workspace.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "organization_unit_create_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const duplicateResult = await client.query(organizationUnitDuplicateExternalKeySql, [
+        tenantUuid,
+        unitExternalKey
+      ]);
+
+      if (duplicateResult.rows.length > 0) {
+        throw new WorkerAuthorizationError(409, "organization_unit_external_key_conflict");
+      }
+
+      const parent = await resolveOrganizationUnitParent({
+        client,
+        requestBody: input.requestBody,
+        tenantUuid,
+        unitExternalKey
+      });
+
+      await assertOrganizationUnitAdminUsers({
+        adminUserIds: input.requestBody.adminUserIds,
+        client,
+        tenantUuid
+      });
+
+      const insertResult = await client.query(organizationUnitInsertSql, [
+        tenantUuid,
+        unitUuid,
+        parent?.uuid ?? null,
+        unitExternalKey,
+        input.requestBody.name,
+        input.requestBody.type,
+        input.requestBody.status,
+        input.requestBody.domain ?? null,
+        JSON.stringify(input.requestBody.gradeBands),
+        JSON.stringify(input.requestBody.adminUserIds),
+        input.requestBody.teacherSeatLimit,
+        input.requestBody.studentLimit,
+        input.now.toISOString()
+      ]);
+      const organizationUnit = organizationUnitMutationFromRow({
+        parentExternalKey: parent?.externalKey,
+        row: insertResult.rows[0],
+        tenantExternalKey: input.tenantExternalKey
+      });
+
+      await appendWorkerAuditLogEntry({
+        action: "organization_unit.created",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: organizationUnit.id,
+        entityType: "organization_unit",
+        metadata: organizationUnitCreatedAuditMetadata(organizationUnit),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return organizationUnit;
+    }
+  });
 }
 
 async function updateOrganizationUnitInPostgres(input: {
@@ -61232,128 +61205,101 @@ async function updateOrganizationUnitInPostgres(input: {
 }): Promise<WorkerOrganizationUnitMutationResult> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "workspace.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const unitResult = await client.query(organizationUnitForUpdateSql, [
-      tenantUuid,
-      input.unitExternalKey
-    ]);
-    const existingUnitUuid = nonEmptyString(unitResult.rows[0]?.organization_unit_uuid);
-
-    if (!existingUnitUuid) {
-      throw new WorkerAuthorizationError(404, "organization_unit_not_found");
-    }
-
-    const parent = await resolveOrganizationUnitParent({
-      client,
-      requestBody: input.requestBody,
-      tenantUuid,
-      unitExternalKey: input.unitExternalKey
-    });
-
-    await assertOrganizationUnitAdminUsers({
-      adminUserIds: input.requestBody.adminUserIds,
-      client,
-      tenantUuid
-    });
-
-    const usageResult = await client.query(organizationUnitUsageSql, [
-      tenantUuid,
-      existingUnitUuid
-    ]);
-    const usage = organizationUnitUsageFromRow(usageResult.rows[0]);
-
-    assertOrganizationUnitCapacity({
-      requestBody: input.requestBody,
-      usage
-    });
-
-    const updateResult = await client.query(organizationUnitUpdateSql, [
-      tenantUuid,
-      input.unitExternalKey,
-      parent?.uuid ?? null,
-      input.requestBody.name,
-      input.requestBody.type,
-      input.requestBody.status,
-      input.requestBody.domain ?? null,
-      JSON.stringify(input.requestBody.gradeBands),
-      JSON.stringify(input.requestBody.adminUserIds),
-      input.requestBody.teacherSeatLimit,
-      input.requestBody.studentLimit,
-      input.now.toISOString()
-    ]);
-
-    if (updateResult.rows.length === 0) {
-      throw new WorkerAuthorizationError(404, "organization_unit_not_found");
-    }
-
-    const organizationUnit = organizationUnitMutationFromRow({
-      parentExternalKey: parent?.externalKey,
-      row: updateResult.rows[0],
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    await appendWorkerAuditLogEntry({
-      action: "organization_unit.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: organizationUnit.id,
-      entityType: "organization_unit",
-      metadata: organizationUnitUpdatedAuditMetadata(organizationUnit),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return organizationUnit;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "organization_unit_update_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "organization_unit_update_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "organization_unit_update_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "workspace.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "organization_unit_update_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const unitResult = await client.query(organizationUnitForUpdateSql, [
+        tenantUuid,
+        input.unitExternalKey
+      ]);
+      const existingUnitUuid = nonEmptyString(unitResult.rows[0]?.organization_unit_uuid);
+
+      if (!existingUnitUuid) {
+        throw new WorkerAuthorizationError(404, "organization_unit_not_found");
+      }
+
+      const parent = await resolveOrganizationUnitParent({
+        client,
+        requestBody: input.requestBody,
+        tenantUuid,
+        unitExternalKey: input.unitExternalKey
+      });
+
+      await assertOrganizationUnitAdminUsers({
+        adminUserIds: input.requestBody.adminUserIds,
+        client,
+        tenantUuid
+      });
+
+      const usageResult = await client.query(organizationUnitUsageSql, [
+        tenantUuid,
+        existingUnitUuid
+      ]);
+      const usage = organizationUnitUsageFromRow(usageResult.rows[0]);
+
+      assertOrganizationUnitCapacity({
+        requestBody: input.requestBody,
+        usage
+      });
+
+      const updateResult = await client.query(organizationUnitUpdateSql, [
+        tenantUuid,
+        input.unitExternalKey,
+        parent?.uuid ?? null,
+        input.requestBody.name,
+        input.requestBody.type,
+        input.requestBody.status,
+        input.requestBody.domain ?? null,
+        JSON.stringify(input.requestBody.gradeBands),
+        JSON.stringify(input.requestBody.adminUserIds),
+        input.requestBody.teacherSeatLimit,
+        input.requestBody.studentLimit,
+        input.now.toISOString()
+      ]);
+
+      if (updateResult.rows.length === 0) {
+        throw new WorkerAuthorizationError(404, "organization_unit_not_found");
+      }
+
+      const organizationUnit = organizationUnitMutationFromRow({
+        parentExternalKey: parent?.externalKey,
+        row: updateResult.rows[0],
+        tenantExternalKey: input.tenantExternalKey
+      });
+
+      await appendWorkerAuditLogEntry({
+        action: "organization_unit.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: organizationUnit.id,
+        entityType: "organization_unit",
+        metadata: organizationUnitUpdatedAuditMetadata(organizationUnit),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return organizationUnit;
+    }
+  });
 }
 
 async function updateTenantSecurityPolicyInPostgres(input: {
