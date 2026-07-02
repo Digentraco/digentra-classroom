@@ -67,7 +67,6 @@ import {
 import {
   aiModelConfigFromRow,
   aiModelConfigModality,
-  aiModelConfigPolicyObject,
   aiModelConfigProviderKey,
   aiModelConfigStatus,
   workerAiModelConfigStatuses,
@@ -135,6 +134,11 @@ import {
   workerSignedWebhookTimestampPattern
 } from "./api-worker/falWebhookPayloadPrimitives";
 import { createWorkerSignedMediaAssetAccess } from "./api-worker/mediaAssetAccess";
+import {
+  mediaAssetFromRow,
+  type WorkerMediaAsset as EnterpriseMediaAsset,
+  type WorkerMediaAssetRow as MediaAssetRow
+} from "./api-worker/mediaAssetPrimitives";
 import {
   aiOutboxEventFromRow,
   assertNoOutboxSecretFields
@@ -932,8 +936,6 @@ type EnterpriseAiJobModality =
   | "model3d"
   | "multimodal"
   | "embedding";
-type EnterpriseMediaAssetStorageProvider = "r2" | "s3" | "local";
-type EnterpriseMediaAssetStatus = "available" | "quarantined" | "deleted";
 type EnterpriseAiProviderCredentialStatus = "active" | "disabled" | "rotating";
 type EnterpriseAiProviderCredentialType = "env" | "encrypted_secret" | "external_vault";
 type EnterpriseAiProviderCredentialResponse = {
@@ -2051,22 +2053,6 @@ type WorkerIdempotencyClaim =
       status: "replayed";
     };
 
-type EnterpriseMediaAsset = {
-  byteSize?: number;
-  checksum?: string;
-  contentType: string;
-  createdAt: string;
-  createdByUserId?: string;
-  deletedAt?: string;
-  generationJobId?: string;
-  id: string;
-  metadata: Record<string, unknown>;
-  status: EnterpriseMediaAssetStatus;
-  storageKey: string;
-  storageProvider: EnterpriseMediaAssetStorageProvider;
-  tenantId: string;
-};
-
 type EnterpriseMediaAssetLifecycleInput = {
   reason?: string;
 };
@@ -2994,22 +2980,6 @@ type AiSafetyEvaluationRow = QueryResultRow & {
   requester_external_key: string | null;
   requester_name: string | null;
   requested_by_user_id: string | null;
-};
-
-type MediaAssetRow = QueryResultRow & {
-  byte_size: unknown;
-  checksum: unknown;
-  content_type: unknown;
-  created_at: Date | string | null;
-  created_by_external_key: string | null;
-  deleted_at: Date | string | null;
-  generation_job_id: string | null;
-  id: string | null;
-  metadata: unknown;
-  status: unknown;
-  storage_key: unknown;
-  storage_provider: unknown;
-  tenant_external_key: string | null;
 };
 
 type AiOutboxEventRow = QueryResultRow & {
@@ -54666,105 +54636,6 @@ async function evaluateWorkerAiJobGovernance(input: {
 
 function mediaAssetPayloadError(): Error {
   return new Error("invalid_ai_media_asset_payload");
-}
-
-function mediaAssetStorageProvider(value: unknown): EnterpriseMediaAssetStorageProvider {
-  const candidate = nonEmptyString(value);
-
-  if (candidate === "r2" || candidate === "s3" || candidate === "local") {
-    return candidate;
-  }
-
-  throw mediaAssetPayloadError();
-}
-
-function mediaAssetStatus(value: unknown): EnterpriseMediaAssetStatus {
-  const candidate = nonEmptyString(value);
-
-  if (candidate === "available" || candidate === "quarantined" || candidate === "deleted") {
-    return candidate;
-  }
-
-  throw mediaAssetPayloadError();
-}
-
-function mediaAssetOptionalByteSize(value: unknown): number | undefined {
-  if (value === null || value === undefined) {
-    return undefined;
-  }
-
-  const parsed = typeof value === "number"
-    ? value
-    : typeof value === "string" && value.trim()
-      ? Number(value)
-      : Number.NaN;
-
-  if (!Number.isFinite(parsed) || parsed < 0) {
-    throw mediaAssetPayloadError();
-  }
-
-  const rounded = Math.round(parsed);
-
-  if (!Number.isSafeInteger(rounded)) {
-    throw mediaAssetPayloadError();
-  }
-
-  return rounded;
-}
-
-function mediaAssetFromRow(
-  row: MediaAssetRow,
-  tenantExternalKey: string
-): EnterpriseMediaAsset {
-  const id = nonEmptyString(row.id);
-  const tenantId = nonEmptyString(row.tenant_external_key);
-  const createdByUserId = nonEmptyString(row.created_by_external_key);
-  const generationJobId = nonEmptyString(row.generation_job_id);
-  const storageProvider = mediaAssetStorageProvider(row.storage_provider);
-  const storageKey = nonEmptyString(row.storage_key);
-  const contentType = nonEmptyString(row.content_type);
-  const byteSize = mediaAssetOptionalByteSize(row.byte_size);
-  const checksum = nonEmptyString(row.checksum);
-  const status = mediaAssetStatus(row.status);
-  const metadata = aiModelConfigPolicyObject(row.metadata);
-  const createdAt = isoTimestamp(row.created_at);
-  const deletedAt = isoTimestamp(row.deleted_at);
-  const createdAtMs = createdAt ? timestampMs(createdAt) : undefined;
-  const deletedAtMs = deletedAt ? timestampMs(deletedAt) : undefined;
-
-  assertNoOutboxSecretFields(metadata, mediaAssetPayloadError);
-
-  if (
-    !id ||
-    tenantId !== tenantExternalKey ||
-    !storageKey ||
-    !contentType ||
-    !createdAt ||
-    createdAtMs === undefined ||
-    createdAtMs > Date.now() + 300_000 ||
-    (checksum !== undefined && !/^[a-f0-9]{64}$/i.test(checksum)) ||
-    (deletedAtMs !== undefined && deletedAtMs < createdAtMs) ||
-    (status === "deleted" && !deletedAt) ||
-    (status !== "deleted" && deletedAt)
-  ) {
-    throw mediaAssetPayloadError();
-  }
-
-  return {
-    ...(byteSize !== undefined ? { byteSize } : {}),
-    ...(checksum ? { checksum } : {}),
-    contentType,
-    createdAt,
-    ...(createdByUserId ? { createdByUserId } : {}),
-    ...(deletedAt ? { deletedAt } : {}),
-    ...(generationJobId ? { generationJobId } : {}),
-    id,
-    metadata,
-    status,
-    storageKey,
-    storageProvider,
-    tenantId
-  };
 }
 
 function webhookEventPayloadError(): Error {

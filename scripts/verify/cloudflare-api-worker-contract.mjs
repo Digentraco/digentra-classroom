@@ -139,6 +139,18 @@ const apiWorkerMediaAssetAccessTestPath = path.join(
   "api-worker",
   "mediaAssetAccess.test.ts"
 );
+const apiWorkerMediaAssetPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "mediaAssetPrimitives.ts"
+);
+const apiWorkerMediaAssetPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "mediaAssetPrimitives.test.ts"
+);
 const apiWorkerAiOutboxEventPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -273,6 +285,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "ssoJwtPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "webhookPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "mediaAssetAccess.test.ts"),
+  path.join("cloudflare", "api-worker", "mediaAssetPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxEventPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderCredentialPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiBudgetPrimitives.test.ts"),
@@ -3176,6 +3189,86 @@ function checkApiWorkerMediaAssetAccessBoundary(
   });
 }
 
+function checkApiWorkerMediaAssetPrimitivesBoundary(
+  apiWorkerSource,
+  mediaAssetPrimitivesSource,
+  mediaAssetPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/mediaAssetPrimitives",
+    "mediaAssetFromRow(row as MediaAssetRow, input.tenantExternalKey)",
+    "mediaAssetFromRow(result.rows[0] as MediaAssetRow, input.tenantExternalKey)",
+    "type WorkerMediaAsset as EnterpriseMediaAsset",
+    "type WorkerMediaAssetRow as MediaAssetRow"
+  ];
+  const forbiddenWorkerFragments = [
+    "type EnterpriseMediaAssetStorageProvider",
+    "type EnterpriseMediaAssetStatus",
+    "type EnterpriseMediaAsset =",
+    "type MediaAssetRow = QueryResultRow",
+    "function mediaAssetStorageProvider(",
+    "function mediaAssetStatus(",
+    "function mediaAssetOptionalByteSize(",
+    "function mediaAssetFromRow("
+  ];
+  const requiredMediaAssetPrimitivesFragments = [
+    "export type WorkerMediaAssetStorageProvider",
+    "export type WorkerMediaAssetStatus",
+    "export type WorkerMediaAsset",
+    "export type WorkerMediaAssetRow",
+    "export function mediaAssetStorageProvider",
+    "export function mediaAssetStatus",
+    "export function mediaAssetOptionalByteSize",
+    "export function mediaAssetFromRow",
+    "invalid_ai_media_asset_payload",
+    "tenantId !== tenantExternalKey",
+    "createdAtMs > now.getTime() + 300_000",
+    "status === \"deleted\" && !deletedAt",
+    "status !== \"deleted\" && deletedAt",
+    "assertNoOutboxSecretFields(metadata, mediaAssetPayloadError)"
+  ];
+  const requiredMediaAssetPrimitivesTestFragments = [
+    "Worker media asset primitives",
+    "projects tenant-scoped PostgreSQL media asset rows without leaking secrets",
+    "fails closed for tenant, temporal, lifecycle, checksum, secret, and enum corruption",
+    "normalizes byte sizes while rejecting unsafe or negative values",
+    "providerApiKey",
+    "tenant_other",
+    "invalid_ai_media_asset_payload"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingMediaAssetPrimitivesFragments = requiredMediaAssetPrimitivesFragments.filter(
+    (fragment) => !mediaAssetPrimitivesSource.includes(fragment)
+  );
+  const missingMediaAssetPrimitivesTestFragments = requiredMediaAssetPrimitivesTestFragments.filter(
+    (fragment) => !mediaAssetPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingMediaAssetPrimitivesFragments.length ||
+    missingMediaAssetPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-media-asset-primitives-boundary", {
+      missingMediaAssetPrimitivesFragments,
+      missingMediaAssetPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-media-asset-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerMediaAssetPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerMediaAssetPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerAiOutboxEventPrimitivesBoundary(
   apiWorkerSource,
   aiOutboxEventPrimitivesSource,
@@ -5108,6 +5201,8 @@ async function main() {
     apiWorkerWebhookPrimitivesTestSource,
     apiWorkerMediaAssetAccessSource,
     apiWorkerMediaAssetAccessTestSource,
+    apiWorkerMediaAssetPrimitivesSource,
+    apiWorkerMediaAssetPrimitivesTestSource,
     apiWorkerAiOutboxEventPrimitivesSource,
     apiWorkerAiOutboxEventPrimitivesTestSource,
     apiWorkerAiProviderCredentialPrimitivesSource,
@@ -5156,6 +5251,8 @@ async function main() {
       fs.readFile(apiWorkerWebhookPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerMediaAssetAccessPath, "utf8"),
       fs.readFile(apiWorkerMediaAssetAccessTestPath, "utf8"),
+      fs.readFile(apiWorkerMediaAssetPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerMediaAssetPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxEventPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxEventPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiProviderCredentialPrimitivesPath, "utf8"),
@@ -5233,6 +5330,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerMediaAssetAccessSource,
       apiWorkerMediaAssetAccessTestSource
+    ),
+    checkApiWorkerMediaAssetPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerMediaAssetPrimitivesSource,
+      apiWorkerMediaAssetPrimitivesTestSource
     ),
     checkApiWorkerAiOutboxEventPrimitivesBoundary(
       apiWorkerSource,
