@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `1937ed1` centralized the Cloudflare API Worker SSO
+  configuration, school branding, and workspace mode PostgreSQL transaction
+  lifecycles through `withWorkerPostgresTransaction` while preserving the
+  existing plain `BEGIN` boundary. The routes keep body validation,
+  tenant-header boundary, session proof extraction, tenant RLS `set_config`,
+  `security.manage`, `branding.manage`, and `workspace.manage`
+  authorization, SSO configuration row locking, branding settings
+  persistence, workspace user row locking, tenant mismatch rejection, metadata
+  mode projection, sealed `sso.updated`, `branding.updated`, and
+  `workspace.mode.updated` audit appends, protected SQL ordering,
+  rollback-on-persistence failure behavior, and client close behavior; only
+  copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` plumbing moved into the
+  shared helper. The measured Worker transaction helper usage count is now 135
+  and the current measured non-helper Worker PostgreSQL transaction lifecycle
+  count is 3, including the shared helper's own transaction-state marker and
+  the remaining two generate-resource transaction phases. Verification passed:
+  focused Worker settings tests 15/15, full `cloudflare/api-worker.test.ts`
+  962/962, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm
+  run lint`, `npm run verify:enterprise-route-auth`, `npm audit
+  --audit-level=moderate`, and `git diff --check`. No Cloudflare remote
+  resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+  touched, so this is local/static regression evidence rather than live
+  provider evidence.
+
 - 2026-07-02: Commit `1d65923` centralized the Cloudflare API Worker
   organization-unit create/update PostgreSQL transaction lifecycles through
   `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`

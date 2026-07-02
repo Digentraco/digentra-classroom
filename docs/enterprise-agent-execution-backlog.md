@@ -7,6 +7,32 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker tenant settings transaction helper expansion
+  - Extended measured `withWorkerPostgresTransaction` usage to 135 Worker
+    PostgreSQL wrappers by moving SSO configuration, school branding, and
+    workspace mode writes off their copied
+    `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle blocks while
+    preserving the existing plain transaction boundary.
+  - Preserved route-local body validation, tenant-header boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `security.manage`, `branding.manage`, and `workspace.manage`
+    authorization, SSO configuration row locking, branding settings
+    persistence, workspace user row locking, tenant mismatch rejection,
+    metadata mode projection, sealed `sso.updated`, `branding.updated`, and
+    `workspace.mode.updated` audit appends, protected SQL ordering,
+    rollback-on-persistence failure behavior, and client close behavior while
+    centralizing transaction plumbing.
+  - Verification: focused Worker settings tests passed 15/15, full
+    `cloudflare/api-worker.test.ts` passed 962/962, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit --audit-level=moderate`,
+    and `git diff --check` passed. The current measured non-helper Worker
+    PostgreSQL transaction lifecycle count is 3, including the shared helper's
+    own transaction-state marker and the remaining two generate-resource
+    transaction phases. No Cloudflare remote resource, Clerk resource, KMS
+    resource, or managed PostgreSQL smoke was touched by this local-safe
+    refactor. Code commit: `1937ed1`.
+
 - 2026-07-02 Worker organization unit transaction helper expansion
   - Extended measured `withWorkerPostgresTransaction` usage to 132 Worker
     PostgreSQL wrappers by moving organization-unit create/update writes off
