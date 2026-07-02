@@ -38244,218 +38244,192 @@ async function retryLmsSyncRunInPostgres(input: {
 }): Promise<WorkerAssignmentLmsSyncResult> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "assignment.lms_sync",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const runResult = await client.query(lmsSyncRunForRetryForUpdateSql, [
-      tenantUuid,
-      input.runId
-    ]);
-    const runRow = runResult.rows[0]
-      ? lmsSyncRunOperationalRowFromQueryRow(runResult.rows[0])
-      : undefined;
-
-    if (!runRow) {
-      throw assignmentLmsSyncPayloadError(404, "lms_sync_run_not_found");
-    }
-
-    const run = await retryableWorkerLmsSyncRunFromOperationalRow({
-      row: runRow,
-      runId: input.runId,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    const assignmentResult = await client.query(assignmentLmsSyncAssignmentForUpdateSql, [
-      tenantUuid,
-      run.assignmentId
-    ]);
-    const assignmentRow = assignmentResult.rows[0];
-
-    if (!assignmentRow) {
-      throw assignmentLmsSyncPayloadError(404, "assignment_not_found");
-    }
-
-    const assignment = assignmentDeliveryAssignmentFromRow({
-      row: assignmentRow,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    const classroomResult = await client.query(templateAssignmentClassroomForUpdateSql, [
-      tenantUuid,
-      assignment.classroomId
-    ]);
-    const classroomRow = classroomResult.rows[0];
-
-    if (!classroomRow) {
-      throw assignmentLmsSyncPayloadError(404, "classroom_not_found");
-    }
-
-    const classroom = templateAssignmentClassroomFromRow(classroomRow);
-    assertAssignmentLmsSyncActorScope({
-      authority,
-      classroom
-    });
-
-    const integrationId = input.requestBody.integrationId ?? run.integrationId;
-    const requestedLmsResult = await client.query(assignmentLmsSyncRequestedIntegrationSql, [
-      tenantUuid,
-      integrationId
-    ]);
-    const requestedLmsRow = requestedLmsResult.rows[0];
-
-    if (!requestedLmsRow) {
-      throw assignmentLmsSyncPayloadError(404, "lms_integration_not_found");
-    }
-
-    const integration = templateAssignmentLmsIntegrationFromRow(requestedLmsRow);
-
-    if (integration.status !== "connected") {
-      throw assignmentLmsSyncPayloadError(409, "lms_integration_not_connected");
-    }
-
-    const securityPolicyResult = await client.query(approvalSubmissionTenantPolicySql, [
-      tenantUuid
-    ]);
-    const securityPolicy = templateAssignmentSecurityPolicy(
-      securityPolicyResult.rows[0]?.settings
-    );
-    const nowIso = input.now.toISOString();
-    const externalUrl = templateAssignmentLmsExternalUrl(run.assignmentId, integration)
-      ?? `https://classroom.example.digentra.local/assignments/${run.assignmentId}`;
-    const updatedAssignment = applyAssignmentLmsSync({
-      assignment,
-      classroom,
-      externalUrl,
-      integration,
-      now: nowIso,
-      securityPolicy
-    });
-    const updateResult = await client.query(assignmentLmsSyncUpdateSql, [
-      tenantUuid,
-      run.assignmentId,
-      updatedAssignment.status,
-      updatedAssignment.deliveryStatus,
-      assignmentLmsSyncSettings({
-        assignment: updatedAssignment,
-        row: assignmentRow
-      }),
-      nowIso
-    ]);
-
-    if (!updateResult.rows[0]) {
-      throw new Error("lms_sync_retry_assignment_update_failed");
-    }
-
-    const retriedRun = applyWorkerRetriedLmsSyncRun({
-      assignment: updatedAssignment,
-      authority,
-      externalUrl,
-      integration,
-      now: nowIso,
-      run
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      organizationUnitUuid: classroom.organizationUnitUuid ?? null,
-      record: {
-        completedAt: retriedRun.completedAt ?? null,
-        dueAt: null,
-        externalKey: retriedRun.id,
-        occurredAt: retriedRun.completedAt ?? nowIso,
-        orderIndex: 0,
-        payload: { ...retriedRun },
-        recordType: "lms_sync_run",
-        relatedEntityId: updatedAssignment.id,
-        relatedEntityType: "assignment",
-        severity: null,
-        startedAt: retriedRun.startedAt ?? null,
-        status: retriedRun.status,
-        title: `${updatedAssignment.title} LMS sync`
-      },
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "assignment.lms_sync.retry",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: run.assignmentId,
-      entityType: "assignment",
-      metadata: assignmentLmsSyncRetryAuditMetadata({
-        integration,
-        nextAttempt: retriedRun.attempt,
-        runId: run.id
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "assignment.lms_synced",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: run.assignmentId,
-      entityType: "assignment",
-      metadata: assignmentLmsSyncedAuditMetadata({
-        externalUrl,
-        integration
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      assignment: updatedAssignment,
-      lmsSyncRun: retriedRun
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "lms_sync_retry_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "lms_sync_retry_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "lms_sync_retry_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "assignment.lms_sync",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "lms_sync_retry_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
+      const runResult = await client.query(lmsSyncRunForRetryForUpdateSql, [
+        tenantUuid,
+        input.runId
+      ]);
+      const runRow = runResult.rows[0]
+        ? lmsSyncRunOperationalRowFromQueryRow(runResult.rows[0])
+        : undefined;
+
+      if (!runRow) {
+        throw assignmentLmsSyncPayloadError(404, "lms_sync_run_not_found");
+      }
+
+      const run = await retryableWorkerLmsSyncRunFromOperationalRow({
+        row: runRow,
+        runId: input.runId,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      const assignmentResult = await client.query(assignmentLmsSyncAssignmentForUpdateSql, [
+        tenantUuid,
+        run.assignmentId
+      ]);
+      const assignmentRow = assignmentResult.rows[0];
+
+      if (!assignmentRow) {
+        throw assignmentLmsSyncPayloadError(404, "assignment_not_found");
+      }
+
+      const assignment = assignmentDeliveryAssignmentFromRow({
+        row: assignmentRow,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      const classroomResult = await client.query(templateAssignmentClassroomForUpdateSql, [
+        tenantUuid,
+        assignment.classroomId
+      ]);
+      const classroomRow = classroomResult.rows[0];
+
+      if (!classroomRow) {
+        throw assignmentLmsSyncPayloadError(404, "classroom_not_found");
+      }
+
+      const classroom = templateAssignmentClassroomFromRow(classroomRow);
+      assertAssignmentLmsSyncActorScope({
+        authority,
+        classroom
+      });
+
+      const integrationId = input.requestBody.integrationId ?? run.integrationId;
+      const requestedLmsResult = await client.query(assignmentLmsSyncRequestedIntegrationSql, [
+        tenantUuid,
+        integrationId
+      ]);
+      const requestedLmsRow = requestedLmsResult.rows[0];
+
+      if (!requestedLmsRow) {
+        throw assignmentLmsSyncPayloadError(404, "lms_integration_not_found");
+      }
+
+      const integration = templateAssignmentLmsIntegrationFromRow(requestedLmsRow);
+
+      if (integration.status !== "connected") {
+        throw assignmentLmsSyncPayloadError(409, "lms_integration_not_connected");
+      }
+
+      const securityPolicyResult = await client.query(approvalSubmissionTenantPolicySql, [
+        tenantUuid
+      ]);
+      const securityPolicy = templateAssignmentSecurityPolicy(
+        securityPolicyResult.rows[0]?.settings
       );
-    });
-  }
+      const nowIso = input.now.toISOString();
+      const externalUrl = templateAssignmentLmsExternalUrl(run.assignmentId, integration)
+        ?? `https://classroom.example.digentra.local/assignments/${run.assignmentId}`;
+      const updatedAssignment = applyAssignmentLmsSync({
+        assignment,
+        classroom,
+        externalUrl,
+        integration,
+        now: nowIso,
+        securityPolicy
+      });
+      const updateResult = await client.query(assignmentLmsSyncUpdateSql, [
+        tenantUuid,
+        run.assignmentId,
+        updatedAssignment.status,
+        updatedAssignment.deliveryStatus,
+        assignmentLmsSyncSettings({
+          assignment: updatedAssignment,
+          row: assignmentRow
+        }),
+        nowIso
+      ]);
+
+      if (!updateResult.rows[0]) {
+        throw new Error("lms_sync_retry_assignment_update_failed");
+      }
+
+      const retriedRun = applyWorkerRetriedLmsSyncRun({
+        assignment: updatedAssignment,
+        authority,
+        externalUrl,
+        integration,
+        now: nowIso,
+        run
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        organizationUnitUuid: classroom.organizationUnitUuid ?? null,
+        record: {
+          completedAt: retriedRun.completedAt ?? null,
+          dueAt: null,
+          externalKey: retriedRun.id,
+          occurredAt: retriedRun.completedAt ?? nowIso,
+          orderIndex: 0,
+          payload: { ...retriedRun },
+          recordType: "lms_sync_run",
+          relatedEntityId: updatedAssignment.id,
+          relatedEntityType: "assignment",
+          severity: null,
+          startedAt: retriedRun.startedAt ?? null,
+          status: retriedRun.status,
+          title: `${updatedAssignment.title} LMS sync`
+        },
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "assignment.lms_sync.retry",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: run.assignmentId,
+        entityType: "assignment",
+        metadata: assignmentLmsSyncRetryAuditMetadata({
+          integration,
+          nextAttempt: retriedRun.attempt,
+          runId: run.id
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "assignment.lms_synced",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: run.assignmentId,
+        entityType: "assignment",
+        metadata: assignmentLmsSyncedAuditMetadata({
+          externalUrl,
+          integration
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return {
+        assignment: updatedAssignment,
+        lmsSyncRun: retriedRun
+      };
+    }
+  });
 }
 
 function defaultWorkerLmsReadinessNote(authority: WorkerSessionAuthority): string {
