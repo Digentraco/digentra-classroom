@@ -51092,14 +51092,13 @@ async function createCurriculumStandardInPostgres(input: {
 }): Promise<WorkerCurriculumStandard> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+  return withWorkerPostgresTransaction({
+    clientEndError: "curriculum_standard_create_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "curriculum_standard_create_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
     const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
       client,
@@ -51159,35 +51158,9 @@ async function createCurriculumStandardInPostgres(input: {
       tenantUuid
     });
 
-    await client.query("COMMIT");
-    inTransaction = false;
-
     return standard;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "curriculum_standard_create_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
     }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "curriculum_standard_create_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 async function updateCurriculumStandardInPostgres(input: {
@@ -51204,14 +51177,13 @@ async function updateCurriculumStandardInPostgres(input: {
 }): Promise<WorkerCurriculumStandard> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
-
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+  return withWorkerPostgresTransaction({
+    clientEndError: "curriculum_standard_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "curriculum_standard_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
     const authority = await authorizeWorkerSessionForRoute({
       audience: input.audience,
       client,
@@ -51292,35 +51264,9 @@ async function updateCurriculumStandardInPostgres(input: {
       tenantUuid
     });
 
-    await client.query("COMMIT");
-    inTransaction = false;
-
     return standard;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "curriculum_standard_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
-      });
     }
-
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "curriculum_standard_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+  });
 }
 
 async function createSessionPolicyExceptionApprovalInPostgres(input: {
