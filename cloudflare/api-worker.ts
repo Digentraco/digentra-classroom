@@ -41430,99 +41430,73 @@ async function updateImplementationChecklistItemInPostgres(input: {
 }): Promise<WorkerImplementationChecklistItem> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "implementation.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const itemResult = await client.query(implementationChecklistItemForStatusForUpdateSql, [
-      tenantUuid,
-      input.itemId
-    ]);
-    const existingItem = itemResult.rows[0]
-      ? await implementationChecklistItemFromOperationalRow({
-          row: itemResult.rows[0] as ImplementationChecklistOperationalRow,
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-
-    if (!existingItem) {
-      throw new WorkerAuthorizationError(404, "implementation_checklist_item_not_found");
-    }
-
-    const occurredAt = input.now.toISOString();
-    const item = applyWorkerImplementationChecklistStatusUpdate({
-      item: existingItem,
-      now: occurredAt,
-      request: input.requestBody
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerImplementationChecklistRecordWrite({
-        item,
-        occurredAt
-      }),
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "implementation.step.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: item.id,
-      entityType: "implementation_step",
-      metadata: implementationChecklistAuditMetadata(existingItem, input.requestBody),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return item;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "implementation_checklist_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "implementation_checklist_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "implementation_checklist_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "implementation.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "implementation_checklist_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const itemResult = await client.query(implementationChecklistItemForStatusForUpdateSql, [
+        tenantUuid,
+        input.itemId
+      ]);
+      const existingItem = itemResult.rows[0]
+        ? await implementationChecklistItemFromOperationalRow({
+            row: itemResult.rows[0] as ImplementationChecklistOperationalRow,
+            tenantExternalKey: input.tenantExternalKey
+          })
+        : undefined;
+
+      if (!existingItem) {
+        throw new WorkerAuthorizationError(404, "implementation_checklist_item_not_found");
+      }
+
+      const occurredAt = input.now.toISOString();
+      const item = applyWorkerImplementationChecklistStatusUpdate({
+        item: existingItem,
+        now: occurredAt,
+        request: input.requestBody
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerImplementationChecklistRecordWrite({
+          item,
+          occurredAt
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "implementation.step.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: item.id,
+        entityType: "implementation_step",
+        metadata: implementationChecklistAuditMetadata(existingItem, input.requestBody),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return item;
+    }
+  });
 }
 
 async function createDataRetentionRunInPostgres(input: {
