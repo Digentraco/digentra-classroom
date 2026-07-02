@@ -32,6 +32,30 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `c8259a1` centralized the Cloudflare API Worker session
+  policy exception approval/status PostgreSQL transaction lifecycles through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  boundary. The routes keep their own boundary validation, tenant-header
+  boundary, session proof extraction, tenant RLS `set_config`,
+  `security.manage` authorization, session row locking, active-session guard,
+  duplicate active approval rejection, approval/status row locking,
+  already-reviewed rejection, session policy exception approval, review task,
+  and admin notification operational-record persistence, sealed
+  `review.task.created`, `session.policy_exception.requested`,
+  `review.task.completed`, and `session.policy_exception.reviewed` audit
+  appends, protected SQL ordering, rollback-on-operational/audit persistence
+  failure behavior, and client close behavior; only copied
+  `connect -> BEGIN -> COMMIT/ROLLBACK -> end` plumbing moved into the shared
+  helper. The measured Worker transaction helper usage count is now 126 and
+  the current measured non-helper Worker PostgreSQL transaction lifecycle count
+  is 12. Verification passed: focused Worker session policy exception tests
+  10/10, full `cloudflare/api-worker.test.ts` 962/962, `npm run
+  verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, `npm run
+  verify:enterprise-route-auth`, `npm audit --audit-level=moderate`, and `git
+  diff --check`. No Cloudflare remote resource, Clerk resource, KMS resource,
+  or managed PostgreSQL smoke was touched, so this is local/static regression
+  evidence rather than live provider evidence.
+
 - 2026-07-02: Commit `791dd77` centralized the Cloudflare API Worker curriculum
   standard create/update PostgreSQL transaction lifecycles through
   `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
