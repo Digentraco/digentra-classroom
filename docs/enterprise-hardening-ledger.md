@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `50b2b3a` centralized the Cloudflare API Worker direct
+  roster import PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the serializable transaction
+  boundary and idempotent replay commit semantics. The route keeps its own body
+  validation, rate-limit boundary, session proof extraction, tenant RLS
+  `set_config`, `roster.manage` authorization, direct import payload hashing,
+  idempotency-key row lock, payload-hash conflict guard, sealed
+  `roster.import.idempotent_replay` audit append,
+  organization-unit/staff/classroom/student/assignment reads, plan usage
+  authority, direct import job projection, teacher/classroom/student entity
+  writes, role persistence checks, classroom count updates, operational
+  `roster_import_run`, `roster_import_issue`, and `admin_notification` records,
+  sealed `roster.import.*` audit append, secret-field assertions in entity
+  write helpers, protected SQL ordering,
+  rollback-on-operational-persistence-failure behavior, and client close
+  behavior; only copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` plumbing
+  moved into the shared helper. The Worker transaction helper verifier now
+  covers 85 PostgreSQL wrappers and the current measured non-helper Worker
+  PostgreSQL transaction lifecycle count is 53. Verification passed: focused
+  Worker roster import tests 5/5, full `cloudflare/api-worker.test.ts`
+  936/936, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm
+  run lint`, `npm run verify:enterprise-route-auth`, and `git diff --check`.
+  No Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched, so this is local/static regression evidence
+  rather than live provider evidence.
+
 - 2026-07-02: Commit `a7e68f2` centralized the Cloudflare API Worker IdP
   directory event retry PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the serializable transaction

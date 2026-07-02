@@ -7,6 +7,37 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker roster import transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 85
+    verifier-enforced Worker PostgreSQL wrappers by moving direct roster import
+    writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks while preserving the serializable transaction boundary and
+    idempotent replay commit semantics.
+  - Preserved route-local body validation, rate-limit boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `roster.manage`
+    authorization, direct import payload hashing, idempotency-key row lock,
+    payload-hash conflict guard, sealed `roster.import.idempotent_replay`
+    audit append, organization-unit/staff/classroom/student/assignment reads,
+    plan usage authority, direct import job projection, teacher/classroom/
+    student entity writes, role persistence checks, classroom count updates,
+    operational `roster_import_run`, `roster_import_issue`, and
+    `admin_notification` records, sealed `roster.import.*` audit append,
+    secret-field assertions in entity write helpers, protected SQL ordering,
+    rollback-on-operational-persistence-failure behavior, and client close
+    behavior while centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 85 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including direct roster import writes.
+  - Verification: focused Worker roster import tests passed 5/5, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 53. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `50b2b3a`.
+
 - 2026-07-02 Worker IdP directory event retry transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 84
     verifier-enforced Worker PostgreSQL wrappers by moving IdP directory event
