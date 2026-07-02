@@ -7,6 +7,38 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker RBAC transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 103
+    verifier-enforced Worker PostgreSQL wrappers by moving RBAC user-role and
+    role-permission writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK ->
+    end` lifecycle blocks while preserving the existing plain `BEGIN`
+    transaction boundary.
+  - Preserved route-local body/path validation, rate-limit boundary, session
+    proof extraction, PostgreSQL `app.tenant_id` RLS context,
+    `security.manage` authorization, Worker app rate-limit enforcement,
+    staff account and role-permission `FOR UPDATE` locks, tenant-owner role
+    removal guard, locked owner/role-permission guard, user-role delete/insert
+    persistence checks, role-permission operational-record digest validation,
+    sealed `rbac.user_roles.updated` and `rbac.role_permissions.updated` audit
+    appends, protected SQL ordering, rollback-on-write/audit-persistence
+    failure behavior, and client close behavior while centralizing only
+    transaction plumbing.
+  - Added focused audit-insert failure coverage for user-role and
+    role-permission updates so rollback is proven when the RBAC write succeeds
+    but sealed audit append fails.
+  - `verify:cloudflare-api-worker` now requires all 103 helper-covered
+    functions to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including RBAC user-role and role-permission updates.
+  - Verification: focused Worker RBAC role tests passed 12/12, full
+    `cloudflare/api-worker.test.ts` passed 947/947, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 35. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `4a8c057`.
+
 - 2026-07-02 Worker access review transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 101
     verifier-enforced Worker PostgreSQL wrappers by moving access review

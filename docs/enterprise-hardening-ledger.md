@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `4a8c057` centralized the Cloudflare API Worker RBAC
+  user-role and role-permission PostgreSQL transaction lifecycles through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  transaction boundary. The routes keep their own body/path validation,
+  rate-limit boundary, session proof extraction, tenant RLS `set_config`,
+  `security.manage` authorization, Worker app rate-limit enforcement, staff
+  account and role-permission `FOR UPDATE` locks, tenant-owner role removal
+  guard, locked owner/role-permission guard, user-role delete/insert
+  persistence checks, role-permission operational-record digest validation,
+  sealed `rbac.user_roles.updated` and `rbac.role_permissions.updated` audit
+  appends, protected SQL ordering, rollback-on-write/audit-persistence failure
+  behavior, and client close behavior; only copied `connect -> BEGIN ->
+  COMMIT/ROLLBACK -> end` plumbing moved into the shared helper. Focused
+  audit-insert failure coverage now proves rollback when user-role or
+  role-permission persistence succeeds but the sealed audit append fails. The
+  Worker transaction helper verifier now covers 103 PostgreSQL wrappers and
+  the current measured non-helper Worker PostgreSQL transaction lifecycle count
+  is 35. Verification passed: focused Worker RBAC role tests 12/12, full
+  `cloudflare/api-worker.test.ts` 947/947, `npm run
+  verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, `npm run
+  verify:enterprise-route-auth`, and `git diff --check`. No Cloudflare remote
+  resource, Clerk resource, KMS resource, or managed PostgreSQL smoke was
+  touched, so this is local/static regression evidence rather than live
+  provider evidence.
+
 - 2026-07-02: Commit `86ac6a2` centralized the Cloudflare API Worker access
   review creation, completion, and readiness hardening PostgreSQL transaction
   lifecycles through `withWorkerPostgresTransaction` while preserving the
