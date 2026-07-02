@@ -32,6 +32,32 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `25ac455` centralized the Cloudflare API Worker SSO
+  readiness hardening PostgreSQL transaction lifecycle through
+  `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`
+  transaction boundary. The route keeps its own body validation,
+  tenant-header boundary, session proof extraction, tenant RLS `set_config`,
+  `security.manage` authorization, SSO configuration `FOR UPDATE` lock,
+  organization-unit resolution, existing claim-mapping evaluation read, tenant
+  SSO settings update, generated claim-mapping operational-record payload
+  digest validation, sealed `sso.updated` and `sso.claim_mapping.upserted`
+  audit appends, readiness summary reads, protected SQL ordering,
+  rollback-on-operational/audit/readback failure behavior, and client close
+  behavior; only copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` plumbing
+  moved into the shared helper. Focused claim-mapping operational persistence
+  failure coverage now proves rollback before the sealed SSO hardening audit
+  appends are attempted. Existing audit-insert failure coverage still proves
+  rollback after SSO/mapping writes succeed but sealed audit append fails. The
+  Worker transaction helper verifier now covers 108 PostgreSQL wrappers and
+  the current measured non-helper Worker PostgreSQL transaction lifecycle count
+  is 30. Verification passed: focused Worker SSO readiness hardening tests
+  5/5, full `cloudflare/api-worker.test.ts` 955/955, `npm run
+  verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`, `npm run
+  verify:enterprise-route-auth`, `npm audit`, and `git diff --check`. No
+  Cloudflare remote resource, Clerk resource, KMS resource, or managed
+  PostgreSQL smoke was touched, so this is local/static regression evidence
+  rather than live provider evidence.
+
 - 2026-07-02: Commit `4a40c74` centralized the Cloudflare API Worker SSO
   claim mapping upsert PostgreSQL transaction lifecycle through
   `withWorkerPostgresTransaction` while preserving the existing plain `BEGIN`

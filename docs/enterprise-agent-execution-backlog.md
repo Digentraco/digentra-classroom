@@ -7,6 +7,38 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker SSO readiness hardening transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 108
+    verifier-enforced Worker PostgreSQL wrappers by moving SSO readiness
+    hardening off its copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+    lifecycle block while preserving the existing plain `BEGIN` transaction
+    boundary.
+  - Preserved route-local body validation, tenant-header boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `security.manage`
+    authorization, SSO configuration `FOR UPDATE` lock, organization-unit
+    resolution, existing claim-mapping evaluation read, tenant SSO settings
+    update, generated claim-mapping operational-record payload digest
+    validation, sealed `sso.updated` and `sso.claim_mapping.upserted` audit
+    appends, readiness summary reads, protected SQL ordering,
+    rollback-on-operational/audit/readback failure behavior, and client close
+    behavior while centralizing only transaction plumbing.
+  - Added focused claim-mapping operational persistence failure coverage so
+    rollback is proven before the sealed SSO hardening audit appends are
+    attempted. Existing audit-insert failure coverage still proves rollback
+    after SSO/mapping writes succeed but sealed audit append fails.
+  - `verify:cloudflare-api-worker` now requires all 108 helper-covered
+    functions to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including SSO readiness hardening.
+  - Verification: focused Worker SSO readiness hardening tests passed 5/5,
+    full `cloudflare/api-worker.test.ts` passed 955/955, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, `npm audit`, and `git diff
+    --check` passed. The current measured non-helper Worker PostgreSQL
+    transaction lifecycle count is 30. No Cloudflare remote resource, Clerk
+    resource, KMS resource, or managed PostgreSQL smoke was touched by this
+    local-safe refactor. Code commit: `25ac455`.
+
 - 2026-07-02 Worker SSO claim mapping transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 107
     verifier-enforced Worker PostgreSQL wrappers by moving SSO claim mapping
