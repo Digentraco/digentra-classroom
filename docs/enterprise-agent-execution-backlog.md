@@ -7,6 +7,34 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker data subject request create transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 91
+    verifier-enforced Worker PostgreSQL wrappers by moving data subject request
+    creation writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+    lifecycle blocks while preserving the existing plain `BEGIN` transaction
+    boundary.
+  - Preserved route-local body validation, rate-limit boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `data.manage`
+    authorization, Worker app rate-limit enforcement, active student user
+    `FOR UPDATE` locking, persisted student-role authority checks,
+    operational `data_subject_request` persistence with payload digest, sealed
+    `data.subject_request.created` audit append, protected SQL ordering,
+    rollback-on-operational/audit-persistence-failure behavior, and client
+    close behavior while centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 91 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including data subject request creation.
+  - Verification: focused Worker data subject request creation tests passed
+    8/8, broader Worker data subject request tests passed 14/14, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 47. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `5564251`.
+
 - 2026-07-02 Worker data retention transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 90
     verifier-enforced Worker PostgreSQL wrappers by moving data retention run
