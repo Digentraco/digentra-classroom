@@ -7,6 +7,42 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker SSO session transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 106
+    verifier-enforced Worker PostgreSQL wrappers by moving SSO session creation
+    off its copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle block
+    while preserving the existing plain `BEGIN` transaction boundary.
+  - Reused the helper's committed-domain-error sentinel so blocked SSO paths
+    (`sso_provider_not_connected`, `sso_claim_mapping_denied`, and
+    `sso_staff_deprovisioned`) still append sealed `session.blocked` audit
+    evidence, `COMMIT`, close the client, and return the expected
+    409/403/409 domain error instead of rolling back.
+  - Preserved route-local JWT/body resolution, tenant-header boundary, email
+    advisory lock, tenant profile row lock, SSO connection and email-domain
+    checks, claim-mapping evaluation, deprovisioned-staff guard,
+    organization-unit resolution, plan usage seat authority, staff upsert, role
+    replacement, session token hash authority, session insert persistence
+    checks, sealed `session.created` and `sso.claims.evaluated` audit appends,
+    protected SQL ordering, rollback-on-write/audit-persistence failure
+    behavior, and client close behavior while centralizing only transaction
+    plumbing.
+  - Added focused audit-insert failure coverage for `session.created` and
+    `sso.claims.evaluated` audit persistence so rollback is proven after the
+    staff upsert, role replacement, and session insert have succeeded but
+    sealed audit append fails.
+  - `verify:cloudflare-api-worker` now requires all 106 helper-covered
+    functions to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including SSO session creation.
+  - Verification: focused Worker SSO session tests passed 8/8, full
+    `cloudflare/api-worker.test.ts` passed 953/953, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 32. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `8cea891`.
+
 - 2026-07-02 Worker invitation acceptance transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 105
     verifier-enforced Worker PostgreSQL wrappers by moving invitation
