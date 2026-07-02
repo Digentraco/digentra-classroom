@@ -97,6 +97,10 @@ import {
   isOutboxSecretFieldName
 } from "./api-worker/aiOutboxEventPrimitives";
 import {
+  aiProviderCredentialFromRow,
+  type WorkerAiProviderCredentialRow
+} from "./api-worker/aiProviderCredentialPrimitives";
+import {
   aiOutboxDispatchDeadLetterQueueName,
   enqueueAiOutboxDispatchQueueMessages,
   aiOutboxDispatchQueueMessageFromBody,
@@ -54685,152 +54689,6 @@ function aiModelConfigFromRow(
   };
 }
 
-function aiProviderCredentialPayloadError(): Error {
-  return new Error("invalid_ai_provider_credential_payload");
-}
-
-function aiProviderCredentialStatus(value: unknown): EnterpriseAiProviderCredentialStatus {
-  const candidate = nonEmptyString(value);
-  const statuses = new Set<EnterpriseAiProviderCredentialStatus>([
-    "active",
-    "disabled",
-    "rotating"
-  ]);
-
-  if (!candidate || !statuses.has(candidate as EnterpriseAiProviderCredentialStatus)) {
-    throw aiProviderCredentialPayloadError();
-  }
-
-  return candidate as EnterpriseAiProviderCredentialStatus;
-}
-
-function aiProviderCredentialType(value: unknown): EnterpriseAiProviderCredentialType {
-  const candidate = nonEmptyString(value);
-  const types = new Set<EnterpriseAiProviderCredentialType>([
-    "encrypted_secret",
-    "env",
-    "external_vault"
-  ]);
-
-  if (!candidate || !types.has(candidate as EnterpriseAiProviderCredentialType)) {
-    throw aiProviderCredentialPayloadError();
-  }
-
-  return candidate as EnterpriseAiProviderCredentialType;
-}
-
-function aiProviderCredentialModalities(value: unknown): EnterpriseAiJobModality[] {
-  if (!Array.isArray(value)) {
-    throw aiProviderCredentialPayloadError();
-  }
-
-  const modalities = value.map((item) => {
-    const candidate = nonEmptyString(item);
-
-    if (!candidate || !enterpriseAiJobModalities.has(candidate as EnterpriseAiJobModality)) {
-      throw aiProviderCredentialPayloadError();
-    }
-
-    return candidate as EnterpriseAiJobModality;
-  });
-
-  return [...new Set(modalities)];
-}
-
-function safeAiProviderCredentialMetadata(metadata: unknown): Record<string, unknown> {
-  if (!isRecord(metadata)) {
-    throw aiProviderCredentialPayloadError();
-  }
-
-  const credentialRotation = isRecord(metadata.credentialRotation)
-    ? metadata.credentialRotation
-    : undefined;
-
-  if (!credentialRotation) {
-    return {};
-  }
-
-  return {
-    credentialRotation: {
-      rotatedAt: nonEmptyString(credentialRotation.rotatedAt),
-      rotatedFromCredentialId: nonEmptyString(credentialRotation.rotatedFromCredentialId),
-      rotatedToCredentialId: nonEmptyString(credentialRotation.rotatedToCredentialId),
-      rotationDueAt: nonEmptyString(credentialRotation.rotationDueAt),
-      rotationReason: nonEmptyString(credentialRotation.rotationReason)
-    }
-  };
-}
-
-async function aiProviderCredentialSecretPreview(secretRef: string): Promise<string> {
-  const scheme = secretRef.includes("://")
-    ? secretRef.split("://")[0]?.toLowerCase() || "secret"
-    : "env";
-
-  return `${scheme}:configured:${(await sha256Hex(secretRef)).slice(0, 12)}`;
-}
-
-async function aiProviderCredentialFromRow(
-  row: QueryResultRow,
-  tenantExternalKey: string
-): Promise<EnterpriseAiProviderCredentialResponse> {
-  const id = nonEmptyString(row.id);
-  const tenantId = nonEmptyString(row.tenant_external_key);
-  const displayName = nonEmptyString(row.display_name);
-  const secretRef = nonEmptyString(row.secret_ref);
-  const status = aiProviderCredentialStatus(row.status);
-  const disabledAt = isoTimestamp(row.disabled_at);
-  const rotatedFromCredentialId = nonEmptyString(row.rotated_from_credential_id);
-  const rotationReason = nonEmptyString(row.rotation_reason);
-  const rotationDueAt = isoTimestamp(row.rotation_due_at);
-  const rotatedAt = isoTimestamp(row.rotated_at);
-  const createdAt = isoTimestamp(row.created_at);
-  const updatedAt = isoTimestamp(row.updated_at);
-  const lastUsedAt = isoTimestamp(row.last_used_at);
-
-  if (
-    !id ||
-    tenantId !== tenantExternalKey ||
-    !displayName ||
-    !secretRef ||
-    !createdAt ||
-    !updatedAt
-  ) {
-    throw aiProviderCredentialPayloadError();
-  }
-
-  if (
-    (status === "disabled" && !disabledAt) ||
-    (status !== "disabled" && disabledAt)
-  ) {
-    throw aiProviderCredentialPayloadError();
-  }
-
-  if (rotatedFromCredentialId && (!rotatedAt || !rotationReason)) {
-    throw aiProviderCredentialPayloadError();
-  }
-
-  return {
-    allowedModalities: aiProviderCredentialModalities(row.allowed_modalities),
-    createdAt,
-    credentialType: aiProviderCredentialType(row.credential_type),
-    ...(disabledAt ? { disabledAt } : {}),
-    displayName,
-    ...(nonEmptyString(row.external_key) ? { externalKey: nonEmptyString(row.external_key) } : {}),
-    id,
-    ...(lastUsedAt ? { lastUsedAt } : {}),
-    metadata: safeAiProviderCredentialMetadata(row.metadata),
-    providerKey: aiModelConfigProviderKey(row.provider_key),
-    ...(rotatedAt ? { rotatedAt } : {}),
-    ...(rotatedFromCredentialId ? { rotatedFromCredentialId } : {}),
-    ...(rotationDueAt ? { rotationDueAt } : {}),
-    ...(rotationReason ? { rotationReason } : {}),
-    secretRef: await aiProviderCredentialSecretPreview(secretRef),
-    status,
-    tenantId,
-    updatedAt
-  };
-}
-
 const defaultProviderObservabilityPolicy: ProviderObservabilityPolicy = {
   costAnomalyMultiplier: 2,
   failureRateThreshold: 0.1,
@@ -61029,7 +60887,10 @@ async function readAiProviderCredentialsFromPostgres(input: {
 
       for (const row of result.rows) {
         providerCredentials.push(
-          await aiProviderCredentialFromRow(row, input.tenantExternalKey)
+          await aiProviderCredentialFromRow(
+            row as WorkerAiProviderCredentialRow,
+            input.tenantExternalKey
+          )
         );
       }
 
@@ -63224,7 +63085,7 @@ async function upsertAiProviderCredentialInPostgres(input: {
         }
 
         previousCredential = await aiProviderCredentialFromRow(
-          previousResult.rows[0],
+          previousResult.rows[0] as WorkerAiProviderCredentialRow,
           input.tenantExternalKey
         );
 
@@ -63274,7 +63135,10 @@ async function upsertAiProviderCredentialInPostgres(input: {
         throw new WorkerAuthorizationError(404, "ai_provider_credential_not_found");
       }
 
-      const credential = await aiProviderCredentialFromRow(row, input.tenantExternalKey);
+      const credential = await aiProviderCredentialFromRow(
+        row as WorkerAiProviderCredentialRow,
+        input.tenantExternalKey
+      );
 
       if (previousCredential) {
         await client.query(aiProviderCredentialDisablePreviousSql, [

@@ -151,6 +151,18 @@ const apiWorkerAiOutboxEventPrimitivesTestPath = path.join(
   "api-worker",
   "aiOutboxEventPrimitives.test.ts"
 );
+const apiWorkerAiProviderCredentialPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiProviderCredentialPrimitives.ts"
+);
+const apiWorkerAiProviderCredentialPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiProviderCredentialPrimitives.test.ts"
+);
 const apiWorkerFalWebhookPayloadPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -190,6 +202,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "webhookPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "mediaAssetAccess.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxEventPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "aiProviderCredentialPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
@@ -3166,6 +3179,87 @@ function checkApiWorkerAiOutboxEventPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerAiProviderCredentialPrimitivesBoundary(
+  apiWorkerSource,
+  aiProviderCredentialPrimitivesSource,
+  aiProviderCredentialPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiProviderCredentialPrimitives",
+    "aiProviderCredentialFromRow(",
+    "row as WorkerAiProviderCredentialRow",
+    "previousResult.rows[0] as WorkerAiProviderCredentialRow"
+  ];
+  const forbiddenWorkerFragments = [
+    "function aiProviderCredentialPayloadError(",
+    "function aiProviderCredentialStatus(",
+    "function aiProviderCredentialType(",
+    "function aiProviderCredentialModalities(",
+    "function safeAiProviderCredentialMetadata(",
+    "async function aiProviderCredentialSecretPreview(",
+    "async function aiProviderCredentialFromRow("
+  ];
+  const requiredAiProviderCredentialPrimitivesFragments = [
+    "export type WorkerAiProviderCredentialResponse",
+    "export type WorkerAiProviderCredentialRow",
+    "export function aiProviderCredentialProviderKey",
+    "export function aiProviderCredentialStatus",
+    "export function aiProviderCredentialType",
+    "export function aiProviderCredentialModalities",
+    "export function safeAiProviderCredentialMetadata",
+    "export async function aiProviderCredentialSecretPreview",
+    "export async function aiProviderCredentialFromRow",
+    "sha256Hex(secretRef)",
+    "tenantId !== tenantExternalKey",
+    "status === \"disabled\" && !disabledAt",
+    "status !== \"disabled\" && disabledAt",
+    "rotatedFromCredentialId && (!rotatedAt || !rotationReason)"
+  ];
+  const requiredAiProviderCredentialPrimitivesTestFragments = [
+    "Worker AI provider credential primitives",
+    "projects PostgreSQL credential rows without exposing raw secret refs",
+    "normalizes secret preview schemes without leaking configured locations",
+    "fails closed for tenant, lifecycle, rotation, timestamp, and field corruption",
+    "validates provider keys, statuses, types, modalities, and safe metadata directly",
+    "must-not-leak",
+    "tenant_other",
+    "plaintext",
+    "anthropic",
+    "AWS-KMS://alias/digentra-ai"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingAiProviderCredentialPrimitivesFragments = requiredAiProviderCredentialPrimitivesFragments.filter(
+    (fragment) => !aiProviderCredentialPrimitivesSource.includes(fragment)
+  );
+  const missingAiProviderCredentialPrimitivesTestFragments = requiredAiProviderCredentialPrimitivesTestFragments.filter(
+    (fragment) => !aiProviderCredentialPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingAiProviderCredentialPrimitivesFragments.length ||
+    missingAiProviderCredentialPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-provider-credential-primitives-boundary", {
+      missingAiProviderCredentialPrimitivesFragments,
+      missingAiProviderCredentialPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-provider-credential-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerAiProviderCredentialPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAiProviderCredentialPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
   apiWorkerSource,
   falWebhookPayloadPrimitivesSource,
@@ -4411,6 +4505,8 @@ async function main() {
     apiWorkerMediaAssetAccessTestSource,
     apiWorkerAiOutboxEventPrimitivesSource,
     apiWorkerAiOutboxEventPrimitivesTestSource,
+    apiWorkerAiProviderCredentialPrimitivesSource,
+    apiWorkerAiProviderCredentialPrimitivesTestSource,
     apiWorkerFalWebhookPayloadPrimitivesSource,
     apiWorkerFalWebhookPayloadPrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
@@ -4445,6 +4541,8 @@ async function main() {
       fs.readFile(apiWorkerMediaAssetAccessTestPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxEventPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxEventPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiProviderCredentialPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAiProviderCredentialPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
@@ -4511,6 +4609,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerAiOutboxEventPrimitivesSource,
       apiWorkerAiOutboxEventPrimitivesTestSource
+    ),
+    checkApiWorkerAiProviderCredentialPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerAiProviderCredentialPrimitivesSource,
+      apiWorkerAiProviderCredentialPrimitivesTestSource
     ),
     checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
       apiWorkerSource,
