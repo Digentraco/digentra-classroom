@@ -65,6 +65,17 @@ import {
   decimalCents
 } from "./api-worker/aiBudgetPrimitives";
 import {
+  aiModelConfigFromRow,
+  aiModelConfigModality,
+  aiModelConfigPolicyObject,
+  aiModelConfigProviderKey,
+  aiModelConfigStatus,
+  workerAiModelConfigStatuses,
+  type WorkerAiModelConfig as EnterpriseAiModelConfig,
+  type WorkerAiModelConfigRow as AiModelConfigRow,
+  type WorkerAiModelConfigStatus as EnterpriseAiModelConfigStatus
+} from "./api-worker/aiModelConfigPrimitives";
+import {
   verifyWorkerSsoJwt,
   workerSsoEmailFromPayload,
   workerSsoJwtBearerToken,
@@ -898,7 +909,6 @@ type EnterpriseAiJobModality =
   | "embedding";
 type EnterpriseMediaAssetStorageProvider = "r2" | "s3" | "local";
 type EnterpriseMediaAssetStatus = "available" | "quarantined" | "deleted";
-type EnterpriseAiModelConfigStatus = "sandbox" | "approved" | "disabled";
 type EnterpriseAiProviderCredentialStatus = "active" | "disabled" | "rotating";
 type EnterpriseAiProviderCredentialType = "env" | "encrypted_secret" | "external_vault";
 type EnterpriseAiProviderCredentialResponse = {
@@ -1974,21 +1984,6 @@ type CurriculumCoverageSubmissionRow = QueryResultRow & {
   feedback: unknown;
 };
 
-type EnterpriseAiModelConfig = {
-  capabilities: Record<string, unknown>;
-  costPolicy: Record<string, unknown>;
-  createdAt: string;
-  displayName: string;
-  id: string;
-  modality: EnterpriseAiJobModality;
-  modelId: string;
-  providerKey: EnterpriseAiProviderKey;
-  safetyPolicy: Record<string, unknown>;
-  status: EnterpriseAiModelConfigStatus;
-  tenantId?: string;
-  updatedAt: string;
-};
-
 type AiModelConfigWriteInput = {
   capabilities?: Record<string, unknown>;
   costPolicy?: Record<string, unknown>;
@@ -3059,21 +3054,6 @@ type WorkerOrganizationUnitRow = QueryResultRow & {
 
 type LaunchOperationsPolicyRow = QueryResultRow & {
   settings: unknown;
-};
-
-type AiModelConfigRow = QueryResultRow & {
-  capabilities: unknown;
-  cost_policy: unknown;
-  created_at: Date | string | null;
-  display_name: unknown;
-  id: unknown;
-  modality: unknown;
-  model_id: unknown;
-  provider_key: unknown;
-  safety_policy: unknown;
-  status: unknown;
-  tenant_external_key: unknown;
-  updated_at: Date | string | null;
 };
 
 type AiSafetyEvaluationRow = QueryResultRow & {
@@ -4944,11 +4924,6 @@ const enterpriseAiJobModalities = new Set<EnterpriseAiJobModality>([
   "model3d",
   "multimodal",
   "embedding"
-]);
-const enterpriseAiModelConfigStatuses = new Set<EnterpriseAiModelConfigStatus>([
-  "sandbox",
-  "approved",
-  "disabled"
 ]);
 const enterpriseAiProviderSlaStatuses = new Set<EnterpriseAiProviderSlaStatus>([
   "on_track",
@@ -20799,7 +20774,7 @@ function aiModelConfigWriteStatus(value: unknown): EnterpriseAiModelConfigStatus
 
   if (
     !candidate ||
-    !enterpriseAiModelConfigStatuses.has(candidate as EnterpriseAiModelConfigStatus)
+    !workerAiModelConfigStatuses.has(candidate as EnterpriseAiModelConfigStatus)
   ) {
     throw new WorkerAuthorizationError(400, "invalid_request_body");
   }
@@ -54137,51 +54112,6 @@ function currentAiBudgetPeriod(now = new Date()): { end: string; start: string }
   };
 }
 
-function aiModelConfigPayloadError(): Error {
-  return new Error("invalid_ai_model_config_payload");
-}
-
-function aiModelConfigProviderKey(value: unknown): EnterpriseAiProviderKey {
-  const candidate = nonEmptyString(value);
-
-  if (!candidate || !enterpriseAiProviderKeys.has(candidate as EnterpriseAiProviderKey)) {
-    throw aiModelConfigPayloadError();
-  }
-
-  return candidate as EnterpriseAiProviderKey;
-}
-
-function aiModelConfigModality(value: unknown): EnterpriseAiJobModality {
-  const candidate = nonEmptyString(value);
-
-  if (!candidate || !enterpriseAiJobModalities.has(candidate as EnterpriseAiJobModality)) {
-    throw aiModelConfigPayloadError();
-  }
-
-  return candidate as EnterpriseAiJobModality;
-}
-
-function aiModelConfigStatus(value: unknown): EnterpriseAiModelConfigStatus {
-  const candidate = nonEmptyString(value);
-
-  if (
-    !candidate ||
-    !enterpriseAiModelConfigStatuses.has(candidate as EnterpriseAiModelConfigStatus)
-  ) {
-    throw aiModelConfigPayloadError();
-  }
-
-  return candidate as EnterpriseAiModelConfigStatus;
-}
-
-function aiModelConfigPolicyObject(value: unknown): Record<string, unknown> {
-  if (!isRecord(value)) {
-    throw aiModelConfigPayloadError();
-  }
-
-  return value;
-}
-
 function aiModelConfigQueryProviderKey(value: string | null): EnterpriseAiProviderKey | undefined {
   const candidate = nonEmptyString(value ?? undefined);
 
@@ -54208,44 +54138,6 @@ function aiModelConfigQueryModality(value: string | null): EnterpriseAiJobModali
   }
 
   return candidate as EnterpriseAiJobModality;
-}
-
-function aiModelConfigFromRow(
-  row: AiModelConfigRow,
-  tenantExternalKey: string
-): EnterpriseAiModelConfig {
-  const id = nonEmptyString(row.id);
-  const modelId = nonEmptyString(row.model_id);
-  const displayName = nonEmptyString(row.display_name);
-  const tenantId = nonEmptyString(row.tenant_external_key);
-  const createdAt = isoTimestamp(row.created_at);
-  const updatedAt = isoTimestamp(row.updated_at);
-
-  if (
-    !id ||
-    !modelId ||
-    !displayName ||
-    !createdAt ||
-    !updatedAt ||
-    (tenantId !== undefined && tenantId !== tenantExternalKey)
-  ) {
-    throw aiModelConfigPayloadError();
-  }
-
-  return {
-    capabilities: aiModelConfigPolicyObject(row.capabilities),
-    costPolicy: aiModelConfigPolicyObject(row.cost_policy),
-    createdAt,
-    displayName,
-    id,
-    modality: aiModelConfigModality(row.modality),
-    modelId,
-    providerKey: aiModelConfigProviderKey(row.provider_key),
-    safetyPolicy: aiModelConfigPolicyObject(row.safety_policy),
-    status: aiModelConfigStatus(row.status),
-    ...(tenantId ? { tenantId } : {}),
-    updatedAt
-  };
 }
 
 const defaultProviderObservabilityPolicy: ProviderObservabilityPolicy = {

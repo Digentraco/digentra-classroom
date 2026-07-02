@@ -175,6 +175,18 @@ const apiWorkerAiBudgetPrimitivesTestPath = path.join(
   "api-worker",
   "aiBudgetPrimitives.test.ts"
 );
+const apiWorkerAiModelConfigPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiModelConfigPrimitives.ts"
+);
+const apiWorkerAiModelConfigPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiModelConfigPrimitives.test.ts"
+);
 const apiWorkerApprovalSubmissionPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -228,6 +240,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiOutboxEventPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderCredentialPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiBudgetPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "aiModelConfigPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "approvalSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts")
 ];
@@ -3365,6 +3378,85 @@ function checkApiWorkerAiBudgetPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerAiModelConfigPrimitivesBoundary(
+  apiWorkerSource,
+  aiModelConfigPrimitivesSource,
+  aiModelConfigPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiModelConfigPrimitives",
+    "aiModelConfigFromRow(",
+    "row as AiModelConfigRow",
+    "workerAiModelConfigStatuses.has"
+  ];
+  const forbiddenWorkerFragments = [
+    "function aiModelConfigPayloadError(",
+    "function aiModelConfigProviderKey(",
+    "function aiModelConfigModality(",
+    "function aiModelConfigStatus(",
+    "function aiModelConfigPolicyObject(",
+    "function aiModelConfigFromRow(",
+    "const enterpriseAiModelConfigStatuses"
+  ];
+  const requiredAiModelConfigPrimitivesFragments = [
+    "export type WorkerAiModelConfig",
+    "export type WorkerAiModelConfigRow",
+    "export const workerAiModelConfigStatuses",
+    "export function aiModelConfigProviderKey",
+    "export function aiModelConfigModality",
+    "export function aiModelConfigStatus",
+    "export function aiModelConfigPolicyObject",
+    "export function aiModelConfigFromRow",
+    "tenantId !== tenantExternalKey",
+    "capabilities: aiModelConfigPolicyObject(row.capabilities)",
+    "costPolicy: aiModelConfigPolicyObject(row.cost_policy)",
+    "safetyPolicy: aiModelConfigPolicyObject(row.safety_policy)"
+  ];
+  const requiredAiModelConfigPrimitivesTestFragments = [
+    "Worker AI model config primitives",
+    "projects tenant-scoped PostgreSQL model config rows",
+    "allows global fallback rows without inventing tenant authority",
+    "fails closed for cross-tenant, missing, malformed, and corrupt row fields",
+    "validates provider, modality, status, and policy objects directly",
+    "tenant_other",
+    "anthropic",
+    "model3d",
+    "deleted",
+    "invalid_ai_model_config_payload"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingAiModelConfigPrimitivesFragments = requiredAiModelConfigPrimitivesFragments.filter(
+    (fragment) => !aiModelConfigPrimitivesSource.includes(fragment)
+  );
+  const missingAiModelConfigPrimitivesTestFragments = requiredAiModelConfigPrimitivesTestFragments.filter(
+    (fragment) => !aiModelConfigPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingAiModelConfigPrimitivesFragments.length ||
+    missingAiModelConfigPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-model-config-primitives-boundary", {
+      missingAiModelConfigPrimitivesFragments,
+      missingAiModelConfigPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-model-config-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerAiModelConfigPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAiModelConfigPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerApprovalSubmissionPrimitivesBoundary(
   apiWorkerSource,
   approvalSubmissionPrimitivesSource,
@@ -4697,6 +4789,8 @@ async function main() {
     apiWorkerAiProviderCredentialPrimitivesTestSource,
     apiWorkerAiBudgetPrimitivesSource,
     apiWorkerAiBudgetPrimitivesTestSource,
+    apiWorkerAiModelConfigPrimitivesSource,
+    apiWorkerAiModelConfigPrimitivesTestSource,
     apiWorkerApprovalSubmissionPrimitivesSource,
     apiWorkerApprovalSubmissionPrimitivesTestSource,
     apiWorkerFalWebhookPayloadPrimitivesSource,
@@ -4737,6 +4831,8 @@ async function main() {
       fs.readFile(apiWorkerAiProviderCredentialPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiBudgetPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiBudgetPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiModelConfigPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAiModelConfigPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerApprovalSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerApprovalSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesPath, "utf8"),
@@ -4815,6 +4911,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerAiBudgetPrimitivesSource,
       apiWorkerAiBudgetPrimitivesTestSource
+    ),
+    checkApiWorkerAiModelConfigPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerAiModelConfigPrimitivesSource,
+      apiWorkerAiModelConfigPrimitivesTestSource
     ),
     checkApiWorkerApprovalSubmissionPrimitivesBoundary(
       apiWorkerSource,
