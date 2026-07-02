@@ -7,6 +7,33 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker LMS sync retry transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 76
+    verifier-enforced Worker PostgreSQL wrappers by moving LMS sync retry
+    writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end` lifecycle
+    blocks.
+  - Preserved route-local request validation, session proof extraction,
+    PostgreSQL `app.tenant_id` RLS context, `assignment.lms_sync`
+    authorization, retry run row locking, operational payload digest
+    validation, retryability guards, assignment/classroom row locking,
+    teacher/classroom scope checks, LMS integration lookup and connected-state
+    guard, tenant security policy read, assignment LMS state persistence,
+    retried `lms_sync_run` operational record persistence, dual sealed audit
+    append, secret-field assertions, and protected SQL ordering while
+    centralizing only transaction plumbing.
+  - `verify:cloudflare-api-worker` now requires all 76 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including LMS sync retry writes.
+  - Verification: focused Worker LMS sync retry tests passed 5/5, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 62. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `97cca29`.
+
 - 2026-07-02 Worker assignment LMS sync transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 75
     verifier-enforced Worker PostgreSQL wrappers by moving assignment LMS sync
