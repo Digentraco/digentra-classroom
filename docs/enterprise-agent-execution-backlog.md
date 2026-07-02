@@ -7,6 +7,25 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker crypto primitive module split
+  - Extracted Worker crypto/digest primitives from `cloudflare/api-worker.ts`
+    into `cloudflare/api-worker/cryptoPrimitives.ts`: SHA-256 hex digesting,
+    digest-based timing-safe token comparison, base64url byte encode/decode,
+    canonical operational-record payload serialization, and operational-record
+    payload digest generation.
+  - Kept WorkerAuthorizationError-dependent secret validation and decrypt error
+    mapping in the Worker entrypoint for now so HTTP/domain error semantics stay
+    unchanged. Extended `verify:cloudflare-api-worker` to enforce the crypto
+    primitive boundary and include `cloudflare/api-worker/cryptoPrimitives.test.ts`
+    in the Worker behavior gate.
+  - Verification: `cloudflare/api-worker/cryptoPrimitives.test.ts` passed 4/4,
+    `npm run verify:cloudflare-api-worker` passed 13/13 with 7 Worker test
+    files and 1007/1007 tests, and `npm run typecheck`, `npm run lint`, `npm
+    audit --audit-level=moderate`, and `git diff --check` passed. No Cloudflare
+    remote resource, Clerk resource, KMS resource, or managed PostgreSQL smoke
+    was touched by this local-safe monolith-refactor slice. Code commit:
+    `efb8e63`.
+
 - 2026-07-02 Worker response primitive module split
   - Extracted Worker response/security-header primitives from
     `cloudflare/api-worker.ts` into
