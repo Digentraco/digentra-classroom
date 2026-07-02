@@ -5847,6 +5847,8 @@ function fakePostgresClient(input: {
   failUserDeprovisionSessionRevoke?: boolean;
   failUserDeprovisionUpdate?: boolean;
   failInvitationAcceptSessionInsert?: boolean;
+  failInvitationAcceptSessionAuditInsert?: boolean;
+  failInvitationAcceptAuditInsert?: boolean;
   failInvitationAcceptUpdate?: boolean;
   failInvitationAcceptUserUpsert?: boolean;
   failInvitationCreateAuditInsert?: boolean;
@@ -7063,6 +7065,22 @@ function fakePostgresClient(input: {
         values?.[5] === "sso.claim_mapping.upserted"
       ) {
         throw new Error("simulated SSO claim mapping audit insert failure");
+      }
+
+      if (
+        input.failInvitationAcceptSessionAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "session.created"
+      ) {
+        throw new Error("simulated invitation accept session audit insert failure");
+      }
+
+      if (
+        input.failInvitationAcceptAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "invitation.accepted"
+      ) {
+        throw new Error("simulated invitation accept audit insert failure");
       }
 
       if (
@@ -39793,6 +39811,134 @@ describe("Cloudflare API Worker", () => {
     expect(sql).not.toContain("COMMIT");
     expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_update"))).toBe(false);
     expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_audit_log"))).toBe(false);
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker invitation acceptance when session audit persistence fails", async () => {
+    const fakeClient = fakePostgresClient({
+      failInvitationAcceptSessionAuditInsert: true,
+      invitationAcceptRows: [
+        snapshotInvitationCoreRow({
+          email: "teacher@northview.edu",
+          roles: ["teacher"],
+          token_preview: "INVITEC7F2"
+        })
+      ],
+      invitationAcceptStaffRows: [
+        invitationExistingStaffRow({
+          email: "teacher@northview.edu",
+          status: "invited"
+        })
+      ],
+      latestAuditHashRows: [{ hash: "previous_invitation_accept_hash" }],
+      procurementTenantProfileRows: [procurementTenantProfileRow()]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:46:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
+        body: JSON.stringify({
+          acceptanceCode: "INVITEC7F2",
+          deviceName: "Managed MacBook Pro",
+          invitationId: "invitation_teacher_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_invitation_accept_session_audit_failure",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationAcceptWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+    const auditCalls = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "invitation_accept_unavailable",
+      requestId: "req_invitation_accept_session_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_user_upsert"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_session_insert"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_update"))).toBe(true);
+    expect(auditCalls).toHaveLength(1);
+    expect(auditCalls[0]?.values?.[5]).toBe("session.created");
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker invitation acceptance when invitation audit persistence fails", async () => {
+    const fakeClient = fakePostgresClient({
+      failInvitationAcceptAuditInsert: true,
+      invitationAcceptRows: [
+        snapshotInvitationCoreRow({
+          email: "teacher@northview.edu",
+          roles: ["teacher"],
+          token_preview: "INVITEC7F2"
+        })
+      ],
+      invitationAcceptStaffRows: [
+        invitationExistingStaffRow({
+          email: "teacher@northview.edu",
+          status: "invited"
+        })
+      ],
+      latestAuditHashRows: [{ hash: "previous_invitation_accept_hash" }],
+      procurementTenantProfileRows: [procurementTenantProfileRow()]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T19:47:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/auth/accept-invitation", {
+        body: JSON.stringify({
+          acceptanceCode: "INVITEC7F2",
+          deviceName: "Managed MacBook Pro",
+          invitationId: "invitation_teacher_001"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_invitation_accept_audit_failure",
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      invitationAcceptWritePreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+    const auditCalls = fakeClient.calls.filter((call) =>
+      call.text.includes("INSERT INTO enterprise_audit_log")
+    );
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "invitation_accept_unavailable",
+      requestId: "req_invitation_accept_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_user_upsert"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_session_insert"))).toBe(true);
+    expect(sql.some((statement) => statement.includes("enterprise_invitation_accept_update"))).toBe(true);
+    expect(auditCalls.map((call) => call.values?.[5])).toEqual([
+      "session.created",
+      "invitation.accepted"
+    ]);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

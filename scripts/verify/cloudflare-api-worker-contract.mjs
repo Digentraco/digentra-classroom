@@ -2689,6 +2689,7 @@ function checkApiWorkerRateLimitRouteBoundary(apiWorkerSource, apiWorkerTestSour
     "updateDataSubjectRequestStatusInPostgres",
     "hardenDataGovernanceReadinessInPostgres",
     "createEnterpriseInvitationInPostgres",
+    "acceptEnterpriseInvitationInPostgres",
     "createTeacherSeatInPostgres",
     "createClassroomInPostgres",
     "createStudentInPostgres",
