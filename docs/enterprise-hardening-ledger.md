@@ -32,6 +32,38 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `95ce3c8` continued the Cloudflare Worker monolith
+  refactor by extracting approval submission request parsing, generated-resource
+  validation, safe-text/id validation, allowed resource/subject sets,
+  content-type/body-size guards, future `createdAt` rejection, resource/input
+  subject and resource-type consistency, risk-flag limits, and
+  `template_version` required-field invariants into
+  `cloudflare/api-worker/approvalSubmissionPrimitives.ts`. The approval
+  submission route, approval policy decision, PostgreSQL write model, tenant
+  RLS, route quota/auth helper, audit behavior, transaction helper use, and
+  `WorkerAuthorizationError` ownership intentionally remain in
+  `cloudflare/api-worker.ts` through caller-owned error factories, preserving
+  endpoint contracts and response envelopes. Direct tests now cover bounded
+  valid request bodies, invalid extra keys, invalid content type, future
+  generated-resource timestamps, resource/input mismatch rejection,
+  template-version invariant enforcement, reusable safe text/id validators,
+  control-character rejection, and Worker-style error factory preservation.
+  `verify:cloudflare-api-worker` now enforces that the Worker imports the
+  approval submission primitive module and does not re-embed the extracted
+  body-key/resource parser helpers. Verification passed: focused approval
+  submission + AI provider credential primitive tests 9/9, Worker behavior
+  report 1046/1046 across 16 files, `npm run verify:cloudflare-api-worker`,
+  `npm run typecheck`, `npm run lint`, `npm audit --audit-level=moderate`, and
+  `git diff --check`. No Cloudflare remote resource, Clerk resource, KMS
+  resource, object-storage bucket, fal.ai remote job, provider secret, or
+  managed PostgreSQL smoke was touched, so this is local/static refactor
+  evidence rather than live provider evidence. The X.com credit-abuse incident
+  reviewed by the user is tracked as a separate follow-up production gate:
+  provider calls must be preceded by server-side quota reservation, tenant/user
+  spend ledgers, hard provider caps, signed webhook reconciliation, anomaly
+  alerting, and no client/public database permission capable of granting
+  credits.
+
 - 2026-07-02: Commit `c8ec277` continued the Cloudflare Worker monolith
   refactor by extracting AI provider credential response projection, provider
   key, credential status/type, allowed modality validation, rotation metadata

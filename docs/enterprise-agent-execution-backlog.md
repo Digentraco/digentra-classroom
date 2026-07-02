@@ -7,6 +7,39 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker approval submission primitive module split
+  - Extracted Worker approval submission request parsing, generated-resource
+    validation, safe-text/id validation, allowed resource/subject sets,
+    content-type/body-size guards, future `createdAt` rejection, resource/input
+    subject and resource-type consistency, risk-flag limits, and
+    `template_version` required-field invariants from `cloudflare/api-worker.ts`
+    into `cloudflare/api-worker/approvalSubmissionPrimitives.ts`.
+  - Kept the approval submission route, approval policy decision, PostgreSQL
+    write model, tenant RLS, route quota/auth helper, audit behavior,
+    transaction helper use, and `WorkerAuthorizationError` ownership in
+    `cloudflare/api-worker.ts` through caller-owned error factories. Endpoint
+    contracts and response envelopes are unchanged.
+  - Added direct primitive tests for bounded valid request bodies, invalid
+    extra keys, invalid content type, future generated-resource timestamps,
+    resource/input mismatch rejection, template-version invariant enforcement,
+    reusable safe text/id validators, control-character rejection, and
+    Worker-style error factory preservation.
+  - Updated `verify:cloudflare-api-worker` so the Worker must import the
+    approval submission primitive module and must not re-embed the extracted
+    body-key/resource parser helpers. Verification passed: focused approval
+    submission + AI provider credential primitive tests 9/9,
+    `npm run verify:cloudflare-api-worker` passed 22/22 with 16 Worker test
+    files and 1046/1046 tests, and `npm run typecheck`, `npm run lint`, `npm
+    audit --audit-level=moderate`, and `git diff --check` passed. No
+    Cloudflare remote resource, Clerk resource, KMS resource, object-storage
+    bucket, fal.ai remote job, provider secret, or managed PostgreSQL smoke was
+    touched by this local-safe monolith-refactor slice. Code commit: `95ce3c8`.
+  - Follow-up carried forward from the user X.com incident review: AI
+    cost/credit abuse must remain a separate production gate, with server-side
+    quota reservation before provider calls, tenant/user spend ledgers, provider
+    hard caps, signed webhook reconciliation, anomaly alerting, and no client
+    or public DB permission capable of granting credits.
+
 - 2026-07-02 Worker AI provider credential primitive module split
   - Extracted Worker AI provider credential response projection, provider key,
     credential status/type, allowed modality validation, rotation metadata
