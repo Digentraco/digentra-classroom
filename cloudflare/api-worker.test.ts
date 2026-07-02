@@ -5822,6 +5822,7 @@ function fakePostgresClient(input: {
   failIdpDirectorySyncUserUpsert?: boolean;
   failDataSubjectRequestCreateAuditInsert?: boolean;
   failDataSubjectRequestCreateOperationalInsert?: boolean;
+  failDataSubjectRequestStatusAuditInsert?: boolean;
   failDataSubjectRequestStatusOperationalUpdate?: boolean;
   failRolePermissionsOperationalUpdate?: boolean;
   failUserRolesDelete?: boolean;
@@ -6923,6 +6924,14 @@ function fakePostgresClient(input: {
         values?.[5] === "data.subject_request.created"
       ) {
         throw new Error("simulated data subject request create audit insert failure");
+      }
+
+      if (
+        input.failDataSubjectRequestStatusAuditInsert &&
+        text.includes("INSERT INTO enterprise_audit_log") &&
+        values?.[5] === "data.subject_request.updated"
+      ) {
+        throw new Error("simulated data subject request status audit insert failure");
       }
 
       if (
@@ -36736,6 +36745,66 @@ describe("Cloudflare API Worker", () => {
     expect(JSON.stringify(body)).not.toContain("postgres://");
     expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
     expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+  });
+
+  it("rolls back Worker data subject request status updates when audit persistence fails", async () => {
+    const requestId = "dsr_export_open";
+    const sessionProof = createWorkerSessionProof();
+    const fakeClient = fakePostgresClient({
+      dataSubjectRequestStatusRows: [
+        snapshotDataSubjectRequestOperationalRow({
+          externalKey: requestId,
+          payload: {
+            createdAt: "2026-06-22T10:00:00.000Z",
+            id: requestId,
+            requestType: "export",
+            requesterName: "Parent Guardian",
+            status: "in_review",
+            studentId: "student_001",
+            studentName: "Jordan Lee",
+            tenantId: "tenant_northview",
+            updatedAt: "2026-06-24T10:00:00.000Z"
+          },
+          status: "in_review"
+        })
+      ],
+      failDataSubjectRequestStatusAuditInsert: true,
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof, roles: ["school_admin"] })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client),
+      now: () => new Date("2026-06-25T17:15:00.000Z")
+    });
+    const response = await worker.fetch(
+      new Request(`https://api.digentra.example/api/enterprise/data-governance/subject-requests/${requestId}`, {
+        body: JSON.stringify({
+          status: "fulfilled"
+        }),
+        headers: {
+          "Content-Type": "application/json",
+          "X-Digentra-Request-Id": "req_data_subject_request_audit_failure",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "PATCH"
+      }),
+      dataSubjectRequestStatusPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text);
+
+    expect(response.status).toBe(503);
+    expect(body).toEqual({
+      error: "data_subject_request_status_unavailable",
+      requestId: "req_data_subject_request_audit_failure",
+      success: false
+    });
+    expect(JSON.stringify(body)).not.toContain("postgres://");
+    expect(sql.some((statement) => statement.includes("INSERT INTO enterprise_operational_records"))).toBe(true);
+    expect(sql).toContain("ROLLBACK");
+    expect(sql).not.toContain("COMMIT");
     expect(fakeClient.end).toHaveBeenCalledOnce();
   });
 

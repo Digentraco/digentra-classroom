@@ -41879,103 +41879,77 @@ async function updateDataSubjectRequestStatusInPostgres(input: {
 }): Promise<WorkerDataSubjectRequest> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "data.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const requestResult = await client.query(dataSubjectRequestForStatusForUpdateSql, [
-      tenantUuid,
-      input.subjectRequestId
-    ]);
-    const existingRequest = requestResult.rows[0]
-      ? await dataSubjectRequestFromOperationalRow({
-          row: requestResult.rows[0] as DataSubjectRequestOperationalRow,
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-
-    if (!existingRequest) {
-      throw new WorkerAuthorizationError(404, "data_subject_request_not_found");
-    }
-
-    const occurredAt = input.now.toISOString();
-    const updatedRequest = applyWorkerDataSubjectRequestStatusUpdate({
-      actorName: authority.userName,
-      now: occurredAt,
-      request: existingRequest,
-      status: input.requestBody.status
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerDataSubjectRequestRecordWrite({
-        occurredAt,
-        request: updatedRequest
-      }),
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "data.subject_request.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: updatedRequest.id,
-      entityType: "data_subject_request",
-      metadata: dataSubjectRequestAuditMetadata({
-        now: occurredAt,
-        status: input.requestBody.status
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return updatedRequest;
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "data_subject_request_status_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+  return withWorkerPostgresTransaction({
+    clientEndError: "data_subject_request_status_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "data_subject_request_status_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
+        client,
+        config: input.config,
+        now: input.now,
+        permission: "data.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "data_subject_request_status_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      const requestResult = await client.query(dataSubjectRequestForStatusForUpdateSql, [
+        tenantUuid,
+        input.subjectRequestId
+      ]);
+      const existingRequest = requestResult.rows[0]
+        ? await dataSubjectRequestFromOperationalRow({
+            row: requestResult.rows[0] as DataSubjectRequestOperationalRow,
+            tenantExternalKey: input.tenantExternalKey
+          })
+        : undefined;
+
+      if (!existingRequest) {
+        throw new WorkerAuthorizationError(404, "data_subject_request_not_found");
+      }
+
+      const occurredAt = input.now.toISOString();
+      const updatedRequest = applyWorkerDataSubjectRequestStatusUpdate({
+        actorName: authority.userName,
+        now: occurredAt,
+        request: existingRequest,
+        status: input.requestBody.status
+      });
+
+      await upsertWorkerOperationalRecord({
+        client,
+        record: workerDataSubjectRequestRecordWrite({
+          occurredAt,
+          request: updatedRequest
+        }),
+        tenantUuid
+      });
+      await appendWorkerAuditLogEntry({
+        action: "data.subject_request.updated",
+        authority,
+        client,
+        createdAt: input.now,
+        entityId: updatedRequest.id,
+        entityType: "data_subject_request",
+        metadata: dataSubjectRequestAuditMetadata({
+          now: occurredAt,
+          status: input.requestBody.status
+        }),
+        request: input.request,
+        requestId: input.requestId,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      return updatedRequest;
+    }
+  });
 }
 
 async function hardenDataGovernanceReadinessInPostgres(input: {
