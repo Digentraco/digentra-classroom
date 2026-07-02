@@ -32,6 +32,36 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `637e11d` continued the Cloudflare Worker monolith
+  refactor by extracting FAL webhook event PostgreSQL row projection, provider
+  normalization, status normalization, header/payload object validation,
+  recursive secret-field rejection, tenant-row authority, received/processed
+  temporal invariants, and failed-event error-message enforcement into
+  `cloudflare/api-worker/webhookEventPrimitives.ts`. The FAL webhook route,
+  signed webhook verification, request payload parsing, PostgreSQL
+  replay/idempotency ledger, budget commit, job/media mutations, outbox writes,
+  tenant RLS, transaction helper use, and response envelopes intentionally
+  remain in `cloudflare/api-worker.ts`, preserving endpoint contracts and
+  side-effect ordering. Direct tests now cover tenant-scoped row projection,
+  cross-tenant rejection, non-FAL and malformed provider rejection, future
+  `receivedAt`, processed-before-received rejection, received/processed status
+  timestamp mismatches, failed-without-error rejection, authorization/header
+  secret rejection, webhook-secret payload rejection, object-shape validation,
+  and invalid status rejection. `verify:cloudflare-api-worker` now enforces
+  that the Worker imports the webhook event primitive module and does not
+  re-embed the extracted webhook event row helpers. Verification passed:
+  focused webhook event primitive + Worker FAL webhook route tests 11/11 across
+  2 files with 974 unrelated tests skipped, Worker contract 29/29 with 23
+  Worker test files and 1076/1076 tests, full `npm test` 454/454 files and
+  3735/3735 tests, `npm run typecheck`, `npm run lint`, `npm audit
+  --audit-level=moderate`, and `git diff --check`. The Worker route tests use
+  a fake PostgreSQL client for deterministic SQL ordering, rollback, and leak
+  regression proof; this is local-safe regression evidence and not live
+  production evidence. No Cloudflare remote resource, Clerk resource, KMS
+  resource, object-storage bucket, fal.ai remote job, provider secret,
+  Datadog/Sentry/PostHog remote project, or managed PostgreSQL smoke was
+  touched.
+
 - 2026-07-02: Commit `eb76958` continued the Cloudflare Worker monolith
   refactor by extracting AI media asset PostgreSQL row projection, storage
   provider and lifecycle status normalization, byte-size normalization,
