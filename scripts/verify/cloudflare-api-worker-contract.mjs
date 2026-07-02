@@ -43,6 +43,18 @@ const apiWorkerRequestPrimitivesTestPath = path.join(
   "api-worker",
   "requestPrimitives.test.ts"
 );
+const apiWorkerConfigPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "configPrimitives.ts"
+);
+const apiWorkerConfigPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "configPrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -60,7 +72,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxQueue.test.ts"),
   path.join("cloudflare", "api-worker", "postgresTransaction.test.ts"),
-  path.join("cloudflare", "api-worker", "requestPrimitives.test.ts")
+  path.join("cloudflare", "api-worker", "requestPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "configPrimitives.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -2327,6 +2340,84 @@ function checkApiWorkerRequestPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerConfigPrimitivesBoundary(
+  apiWorkerSource,
+  configPrimitivesSource,
+  configPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/configPrimitives",
+    "generateResourceTextModelFromEnv(env)",
+    "sessionTokenAudienceFor(env, isProduction)",
+    "workerAppRateLimitStoreFor(env, isProduction)"
+  ];
+  const forbiddenWorkerFragments = [
+    "const enterpriseSessionTokenAudiencePattern =",
+    "function generateResourceTextProviderFromEnv(",
+    "function generateResourceTextModelFromEnv(",
+    "function boolEnabled(value:",
+    "function boundedIntegerEnv(",
+    "function parseList(value:",
+    "function headerValue(value:",
+    "function sessionTokenAudienceFor(",
+    "function workerAppRateLimitStoreFor("
+  ];
+  const requiredConfigPrimitivesFragments = [
+    "export const enterpriseSessionTokenAudiencePattern",
+    "export function generateResourceTextProviderFromEnv",
+    "export function generateResourceTextModelFromEnv",
+    "export function boolEnabled",
+    "export function boundedIntegerEnv",
+    "export function parseList",
+    "export function headerValue",
+    "export function sessionTokenAudienceFor",
+    "export function workerAppRateLimitStoreFor",
+    "gemini-3.5-flash",
+    "gpt-5.4",
+    "WORKER_APP_RATE_LIMIT_STORE must be postgres in production.",
+    "ENTERPRISE_SESSION_TOKEN_AUDIENCE is required for production API Workers."
+  ];
+  const requiredConfigPrimitivesTestFragments = [
+    "Worker config primitives",
+    "normalizes boolean, list, and header values deterministically",
+    "bounds numeric env values instead of accepting malformed runtime config",
+    "requires explicit session token audiences in production",
+    "fails closed for production Worker app rate limiting",
+    "selects safe text-generation provider defaults and rejects invalid model ids"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingConfigPrimitivesFragments = requiredConfigPrimitivesFragments.filter(
+    (fragment) => !configPrimitivesSource.includes(fragment)
+  );
+  const missingConfigPrimitivesTestFragments = requiredConfigPrimitivesTestFragments.filter(
+    (fragment) => !configPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingConfigPrimitivesFragments.length ||
+    missingConfigPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-config-primitives-boundary", {
+      missingConfigPrimitivesFragments,
+      missingConfigPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-config-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerConfigPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerConfigPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
   const requiredWorkerFragments = [
     "./api-worker/snapshotReadModel",
@@ -2338,7 +2429,7 @@ function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
     "enforceWorkerAppRateLimit",
     "workerAppRateLimitCounterSql",
     "worker_rate_limit_exceeded",
-    "WORKER_APP_RATE_LIMIT_STORE must be postgres in production.",
+    "workerAppRateLimitStoreFor(env, isProduction)",
     "createAuthorizationError",
     "sessionTokenHash: workerSessionTokenHash",
     "tenantExternalKeyToUuid: workerLegacyIdToUuid"
@@ -3441,6 +3532,8 @@ async function main() {
     apiWorkerPostgresTransactionTestSource,
     apiWorkerRequestPrimitivesSource,
     apiWorkerRequestPrimitivesTestSource,
+    apiWorkerConfigPrimitivesSource,
+    apiWorkerConfigPrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
@@ -3455,6 +3548,8 @@ async function main() {
       fs.readFile(apiWorkerPostgresTransactionTestPath, "utf8"),
       fs.readFile(apiWorkerRequestPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerRequestPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerConfigPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerConfigPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
@@ -3474,6 +3569,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerRequestPrimitivesSource,
       apiWorkerRequestPrimitivesTestSource
+    ),
+    checkApiWorkerConfigPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerConfigPrimitivesSource,
+      apiWorkerConfigPrimitivesTestSource
     ),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(

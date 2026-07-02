@@ -24,6 +24,16 @@ import {
   workerPathParamPattern
 } from "./api-worker/requestPrimitives";
 import {
+  boolEnabled,
+  boundedIntegerEnv,
+  generateResourceTextModelFromEnv,
+  generateResourceTextProviderFromEnv,
+  headerValue,
+  parseList,
+  sessionTokenAudienceFor,
+  workerAppRateLimitStoreFor
+} from "./api-worker/configPrimitives";
+import {
   aiOutboxDispatchDeadLetterQueueName,
   enqueueAiOutboxDispatchQueueMessages,
   aiOutboxDispatchQueueMessageFromBody,
@@ -4399,14 +4409,12 @@ type WorkerOperationalRecordWrite = {
 
 const serviceName = "digentra-classroom-api";
 const securityPolicyFallback = "digentra-cloudflare-enterprise-security-2026-06-19";
-const defaultSessionTokenAudience = "digentra-classroom-api";
 const operationalRecordPayloadIntegrityVersion = "canonical-json-sha256-v1";
 const aiJobSubmissionOperationKey = "enterprise.ai.jobs.submit";
 const aiJobSubmissionRoutePath = "/api/enterprise/ai/jobs";
 const aiOutboxClaimRoutePath = "/api/enterprise/ai/outbox-events/claim";
 const aiOutboxDispatchResultRoutePath = "/api/enterprise/ai/outbox-events/:id/dispatch-result";
 const enterpriseSessionTokenCookieName = "__Host-digentra-enterprise-session-token";
-const enterpriseSessionTokenAudiencePattern = /^[A-Za-z0-9][A-Za-z0-9_.:-]{2,120}$/;
 const enterpriseSessionTokenIdPattern = /^[A-Za-z0-9_-]{32,128}$/;
 const enterpriseSessionProofMaxLength = 1024;
 const enterpriseSessionProofPattern = /^dst1\.[A-Za-z0-9_-]{16,768}\.[A-Za-z0-9_-]{32,128}$/;
@@ -10018,119 +10026,6 @@ const defaultApiWorkerDependencies: ApiWorkerDependencies = {
     });
   }
 };
-
-function generateResourceTextProviderFromEnv(
-  env: ApiWorkerBindings
-): Extract<EnterpriseAiProviderKey, "google" | "openai"> {
-  return env.WORKER_GENERATE_RESOURCE_TEXT_PROVIDER?.trim() === "openai"
-    ? "openai"
-    : "google";
-}
-
-function generateResourceTextModelFromEnv(env: ApiWorkerBindings): string {
-  const configured = env.WORKER_GENERATE_RESOURCE_TEXT_MODEL?.trim();
-
-  if (configured) {
-    if (configured.length > 240 || /[\u0000-\u001F\u007F]/.test(configured)) {
-      throw new Error("WORKER_GENERATE_RESOURCE_TEXT_MODEL is invalid.");
-    }
-
-    return configured;
-  }
-
-  return generateResourceTextProviderFromEnv(env) === "google"
-    ? "gemini-3.5-flash"
-    : "gpt-5.4";
-}
-
-function boolEnabled(value: string | undefined, fallback: boolean): boolean {
-  if (!value?.trim()) {
-    return fallback;
-  }
-
-  return ["1", "true", "yes", "on", "required"].includes(value.trim().toLowerCase());
-}
-
-function boundedIntegerEnv(
-  env: ApiWorkerBindings,
-  key: keyof ApiWorkerBindings,
-  fallback: number,
-  min: number,
-  max: number
-): number {
-  const value = env[key];
-
-  if (typeof value !== "string" || !value.trim()) {
-    return fallback;
-  }
-
-  const parsed = Number(value);
-
-  if (!Number.isInteger(parsed) || parsed < min || parsed > max) {
-    throw new Error(`${key} must be an integer between ${min} and ${max}.`);
-  }
-
-  return parsed;
-}
-
-function parseList(value: string | undefined): string[] {
-  return (value ?? "")
-    .split(",")
-    .map((item) => item.trim())
-    .filter(Boolean);
-}
-
-function headerValue(value: string | undefined, fallback: string): string {
-  return value?.trim() || fallback;
-}
-
-function sessionTokenAudienceFor(env: ApiWorkerBindings, isProduction: boolean): string {
-  const audience = env.ENTERPRISE_SESSION_TOKEN_AUDIENCE?.trim();
-
-  if (!audience) {
-    if (isProduction) {
-      throw new Error("ENTERPRISE_SESSION_TOKEN_AUDIENCE is required for production API Workers.");
-    }
-
-    return defaultSessionTokenAudience;
-  }
-
-  if (!enterpriseSessionTokenAudiencePattern.test(audience)) {
-    throw new Error("ENTERPRISE_SESSION_TOKEN_AUDIENCE must be a bounded product audience.");
-  }
-
-  return audience;
-}
-
-function workerAppRateLimitStoreFor(
-  env: ApiWorkerBindings,
-  isProduction: boolean
-): ApiWorkerConfig["workerAppRateLimitStore"] {
-  const store = env.WORKER_APP_RATE_LIMIT_STORE?.trim().toLowerCase();
-  const rateLimitRequired = boolEnabled(env.WORKER_APP_RATE_LIMIT_REQUIRED, false);
-
-  if (!isProduction && !rateLimitRequired) {
-    return "disabled";
-  }
-
-  if (!store) {
-    if (isProduction || rateLimitRequired) {
-      throw new Error("WORKER_APP_RATE_LIMIT_STORE is required for production API Workers.");
-    }
-
-    return "disabled";
-  }
-
-  if (store !== "disabled" && store !== "postgres") {
-    throw new Error("WORKER_APP_RATE_LIMIT_STORE must be disabled or postgres.");
-  }
-
-  if (isProduction && store !== "postgres") {
-    throw new Error("WORKER_APP_RATE_LIMIT_STORE must be postgres in production.");
-  }
-
-  return store;
-}
 
 function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
   const isProduction = env.APP_ENV?.trim() === "production";
