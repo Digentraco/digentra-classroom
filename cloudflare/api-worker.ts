@@ -61277,225 +61277,199 @@ async function hardenSsoReadinessInPostgres(input: {
 }): Promise<WorkerHardenSsoReadinessResult> {
   const sessionProof = requiredWorkerSessionProof(input.request);
   const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const client = input.createPostgresClient(input.connectionString);
-  let inTransaction = false;
 
-  try {
-    await client.connect();
-    await client.query("BEGIN");
-    inTransaction = true;
-    await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const currentResult = await client.query(ssoConfigurationForUpdateSql, [
-      tenantUuid,
-      input.tenantExternalKey
-    ]);
-
-    if (currentResult.rows.length === 0) {
-      throw new WorkerAuthorizationError(404, "sso_configuration_not_found");
-    }
-
-    const currentRow = currentResult.rows[0];
-    const previousSso = workerSsoConfigurationOrDefault(currentRow);
-    const securityPolicy = tenantSecurityPolicyFromRow(currentRow);
-    const organizationUnit = await resolveWorkerSsoReadinessOrganizationUnit({
-      client,
-      organizationUnitId: input.requestBody.organizationUnitId,
-      tenantUuid
-    });
-    const existingMappings = await readWorkerSsoClaimMappingsForEvaluation({
-      client,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    const nowIso = input.now.toISOString();
-    const staffEmailDomain =
-      input.requestBody.staffEmailDomain ??
-      securityPolicy.allowedEmailDomains[0] ??
-      "northview.edu";
-    const adminGroup = input.requestBody.adminGroup ?? "northview-admins";
-    const sso: WorkerSsoConfiguration = {
-      provider: input.requestBody.provider ?? previousSso.provider,
-      status: "connected",
-      enforcedForStaff: true,
-      enforcedForStudents: previousSso.enforcedForStudents
-    };
-    const updateResult = await client.query(ssoConfigurationUpdateSql, [
-      tenantUuid,
-      sso,
-      input.tenantExternalKey
-    ]);
-
-    if (updateResult.rows.length === 0) {
-      throw new WorkerAuthorizationError(404, "sso_configuration_not_found");
-    }
-
-    const persistedSso = ssoConfigurationFromRow(updateResult.rows[0]);
-    const seeds = [
-      {
-        assignedRoles: ["teacher"] as EnterpriseRole[],
-        id: workerSsoHardeningMappingId("sso_map_staff_domain", staffEmailDomain),
-        matchType: "email_domain" as const,
-        matchValue: staffEmailDomain
-      },
-      {
-        assignedRoles: ["school_admin", "teacher"] as EnterpriseRole[],
-        claimKey: "groups",
-        id: workerSsoHardeningMappingId("sso_map_admin_group", adminGroup),
-        matchType: "group" as const,
-        matchValue: adminGroup
-      }
-    ];
-    const nextMappings = [...existingMappings];
-    const changedMappings: WorkerSsoClaimMapping[] = [];
-
-    for (const seed of seeds) {
-      const existing = findWorkerSsoReadinessMapping({
-        claimKey: seed.claimKey,
-        mappings: nextMappings,
-        matchType: seed.matchType,
-        matchValue: seed.matchValue
-      });
-      const assignedRoles = workerSsoAssignedRoles(seed.assignedRoles, false);
-
-      if (
-        !workerSsoReadinessMappingNeedsUpdate({
-          assignedRoles,
-          existing,
-          organizationUnit
-        })
-      ) {
-        continue;
-      }
-
-      const mapping = workerSsoReadinessMappingFromSeed({
-        assignedRoles,
-        claimKey: seed.claimKey,
-        existing,
-        id: seed.id,
-        matchType: seed.matchType,
-        matchValue: seed.matchValue,
-        now: nowIso,
-        organizationUnit,
-        tenantExternalKey: input.tenantExternalKey,
-        updatedByName: authority.userName
-      });
-      const existingIndex = nextMappings.findIndex((candidate) => candidate.id === mapping.id);
-
-      if (existingIndex >= 0) {
-        nextMappings[existingIndex] = mapping;
-      } else {
-        nextMappings.unshift(mapping);
-      }
-
-      await upsertWorkerOperationalRecord({
+  return withWorkerPostgresTransaction({
+    clientEndError: "sso_hardening_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "sso_hardening_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+      const authority = await authorizeWorkerSessionForRoute({
+        audience: input.audience,
         client,
-        organizationUnitUuid: organizationUnit?.uuid ?? null,
-        record: workerSsoClaimMappingRecordWrite({
-          mapping,
-          occurredAt: nowIso
-        }),
+        config: input.config,
+        now: input.now,
+        permission: "security.manage",
+        request: input.request,
+        sessionProof,
+        tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
-      changedMappings.push(mapping);
-    }
 
-    await appendWorkerAuditLogEntry({
-      action: "sso.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: "sso",
-      entityType: "enterprise",
-      metadata: ssoHardeningUpdatedAuditMetadata({
-        previousSso,
-        sso: persistedSso
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
+      const currentResult = await client.query(ssoConfigurationForUpdateSql, [
+        tenantUuid,
+        input.tenantExternalKey
+      ]);
 
-    for (const mapping of changedMappings) {
+      if (currentResult.rows.length === 0) {
+        throw new WorkerAuthorizationError(404, "sso_configuration_not_found");
+      }
+
+      const currentRow = currentResult.rows[0];
+      const previousSso = workerSsoConfigurationOrDefault(currentRow);
+      const securityPolicy = tenantSecurityPolicyFromRow(currentRow);
+      const organizationUnit = await resolveWorkerSsoReadinessOrganizationUnit({
+        client,
+        organizationUnitId: input.requestBody.organizationUnitId,
+        tenantUuid
+      });
+      const existingMappings = await readWorkerSsoClaimMappingsForEvaluation({
+        client,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+      const nowIso = input.now.toISOString();
+      const staffEmailDomain =
+        input.requestBody.staffEmailDomain ??
+        securityPolicy.allowedEmailDomains[0] ??
+        "northview.edu";
+      const adminGroup = input.requestBody.adminGroup ?? "northview-admins";
+      const sso: WorkerSsoConfiguration = {
+        provider: input.requestBody.provider ?? previousSso.provider,
+        status: "connected",
+        enforcedForStaff: true,
+        enforcedForStudents: previousSso.enforcedForStudents
+      };
+      const updateResult = await client.query(ssoConfigurationUpdateSql, [
+        tenantUuid,
+        sso,
+        input.tenantExternalKey
+      ]);
+
+      if (updateResult.rows.length === 0) {
+        throw new WorkerAuthorizationError(404, "sso_configuration_not_found");
+      }
+
+      const persistedSso = ssoConfigurationFromRow(updateResult.rows[0]);
+      const seeds = [
+        {
+          assignedRoles: ["teacher"] as EnterpriseRole[],
+          id: workerSsoHardeningMappingId("sso_map_staff_domain", staffEmailDomain),
+          matchType: "email_domain" as const,
+          matchValue: staffEmailDomain
+        },
+        {
+          assignedRoles: ["school_admin", "teacher"] as EnterpriseRole[],
+          claimKey: "groups",
+          id: workerSsoHardeningMappingId("sso_map_admin_group", adminGroup),
+          matchType: "group" as const,
+          matchValue: adminGroup
+        }
+      ];
+      const nextMappings = [...existingMappings];
+      const changedMappings: WorkerSsoClaimMapping[] = [];
+
+      for (const seed of seeds) {
+        const existing = findWorkerSsoReadinessMapping({
+          claimKey: seed.claimKey,
+          mappings: nextMappings,
+          matchType: seed.matchType,
+          matchValue: seed.matchValue
+        });
+        const assignedRoles = workerSsoAssignedRoles(seed.assignedRoles, false);
+
+        if (
+          !workerSsoReadinessMappingNeedsUpdate({
+            assignedRoles,
+            existing,
+            organizationUnit
+          })
+        ) {
+          continue;
+        }
+
+        const mapping = workerSsoReadinessMappingFromSeed({
+          assignedRoles,
+          claimKey: seed.claimKey,
+          existing,
+          id: seed.id,
+          matchType: seed.matchType,
+          matchValue: seed.matchValue,
+          now: nowIso,
+          organizationUnit,
+          tenantExternalKey: input.tenantExternalKey,
+          updatedByName: authority.userName
+        });
+        const existingIndex = nextMappings.findIndex((candidate) => candidate.id === mapping.id);
+
+        if (existingIndex >= 0) {
+          nextMappings[existingIndex] = mapping;
+        } else {
+          nextMappings.unshift(mapping);
+        }
+
+        await upsertWorkerOperationalRecord({
+          client,
+          organizationUnitUuid: organizationUnit?.uuid ?? null,
+          record: workerSsoClaimMappingRecordWrite({
+            mapping,
+            occurredAt: nowIso
+          }),
+          tenantUuid
+        });
+        changedMappings.push(mapping);
+      }
+
       await appendWorkerAuditLogEntry({
-        action: "sso.claim_mapping.upserted",
+        action: "sso.updated",
         authority,
         client,
         createdAt: input.now,
-        entityId: mapping.id,
-        entityType: "sso_claim_mapping",
-        metadata: ssoClaimMappingHardeningAuditMetadata(mapping),
+        entityId: "sso",
+        entityType: "enterprise",
+        metadata: ssoHardeningUpdatedAuditMetadata({
+          previousSso,
+          sso: persistedSso
+        }),
         request: input.request,
         requestId: input.requestId,
         tenantExternalKey: input.tenantExternalKey,
         tenantUuid
       });
-    }
 
-    const tenantResult = await client.query(procurementTenantProfileSql, [tenantUuid]);
-    const activeStaffSessionsResult = await client.query(ssoReadinessActiveStaffSessionsSql, [
-      tenantUuid
-    ]);
-    const auditSignalsResult = await client.query(ssoReadinessAuditSignalsSql, [tenantUuid]);
-    const ssoReadiness = buildSsoReadinessSummaryFromPostgres({
-      activeStaffSessions: nonNegativeInteger(
-        activeStaffSessionsResult.rows[0]?.active_staff_sessions,
-        0
-      ),
-      auditSignalsRow: auditSignalsResult.rows[0],
-      mappingRows: workerSsoReadinessRowsFromMappings(nextMappings),
-      tenantExternalKey: input.tenantExternalKey,
-      tenantProfile: procurementTenantProfileFromRow(
-        tenantResult.rows[0],
-        input.tenantExternalKey
-      )
-    });
+      for (const mapping of changedMappings) {
+        await appendWorkerAuditLogEntry({
+          action: "sso.claim_mapping.upserted",
+          authority,
+          client,
+          createdAt: input.now,
+          entityId: mapping.id,
+          entityType: "sso_claim_mapping",
+          metadata: ssoClaimMappingHardeningAuditMetadata(mapping),
+          request: input.request,
+          requestId: input.requestId,
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        });
+      }
 
-    await client.query("COMMIT");
-    inTransaction = false;
-
-    return {
-      mappings: changedMappings,
-      sso: persistedSso,
-      ssoReadiness
-    };
-  } catch (error) {
-    if (inTransaction) {
-      await client.query("ROLLBACK").catch((rollbackError: unknown) => {
-        console.error(
-          JSON.stringify({
-            error: "sso_hardening_write_model_rollback_failed",
-            errorType: safeErrorType(rollbackError),
-            service: serviceName
-          })
-        );
+      const tenantResult = await client.query(procurementTenantProfileSql, [tenantUuid]);
+      const activeStaffSessionsResult = await client.query(ssoReadinessActiveStaffSessionsSql, [
+        tenantUuid
+      ]);
+      const auditSignalsResult = await client.query(ssoReadinessAuditSignalsSql, [tenantUuid]);
+      const ssoReadiness = buildSsoReadinessSummaryFromPostgres({
+        activeStaffSessions: nonNegativeInteger(
+          activeStaffSessionsResult.rows[0]?.active_staff_sessions,
+          0
+        ),
+        auditSignalsRow: auditSignalsResult.rows[0],
+        mappingRows: workerSsoReadinessRowsFromMappings(nextMappings),
+        tenantExternalKey: input.tenantExternalKey,
+        tenantProfile: procurementTenantProfileFromRow(
+          tenantResult.rows[0],
+          input.tenantExternalKey
+        )
       });
-    }
 
-    throw error;
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "sso_hardening_write_model_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
+      return {
+        mappings: changedMappings,
+        sso: persistedSso,
+        ssoReadiness
+      };
+    }
+  });
 }
 
 function buildWorkerSsoClaimsEvaluation(input: {
