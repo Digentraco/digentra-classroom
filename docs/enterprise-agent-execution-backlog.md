@@ -7,6 +7,36 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker fal.ai webhook payload primitive module split
+  - Extracted Worker fal.ai webhook payload parsing, persistence sanitization,
+    media-asset derivation, provider error redaction, signed-header regexes,
+    content-type/size/depth/breadth limits, cost/latency normalization, and
+    deterministic storage-key/checksum helpers from `cloudflare/api-worker.ts`
+    into `cloudflare/api-worker/falWebhookPayloadPrimitives.ts`.
+  - Kept the fal.ai webhook route, signature verification, tenant header gate,
+    PostgreSQL webhook ledger, DB-backed job update, media asset upsert,
+    outbox enqueue, transaction helper use, tenant RLS, and
+    `WorkerAuthorizationError` ownership in `cloudflare/api-worker.ts` through
+    caller-owned error factories. Endpoint contracts and response envelopes are
+    unchanged.
+  - Added direct fal payload primitive tests for bounded JSON parsing, invalid
+    content type, oversized `Content-Length`, malformed JSON, depth and
+    breadth rejection, URL credential/query/hash stripping, webhook payload and
+    header allow-list redaction, generated image/audio/3D media rows,
+    deterministic fal storage keys, checksum normalization/fallback, status and
+    request-id normalization, provider cost/latency limits, provider error
+    redaction, and signed webhook header regexes. Hardened the existing webhook
+    signature tests so tampered signatures always differ instead of sometimes
+    replacing the final character with the same value.
+  - Verification: focused fal payload + webhook primitive tests passed 10/10,
+    focused fal payload + webhook + AI outbox primitive tests passed 14/14,
+    `npm run verify:cloudflare-api-worker` passed 20/20 with 14 Worker test
+    files and 1037/1037 tests, and `npm run typecheck`, `npm run lint`, `npm
+    audit --audit-level=moderate`, and `git diff --check` passed. No Cloudflare
+    remote resource, Clerk resource, KMS resource, object-storage bucket, fal.ai
+    remote job, or managed PostgreSQL smoke was touched by this local-safe
+    monolith-refactor slice. Code commit: `9f45287`.
+
 - 2026-07-02 Worker AI outbox event primitive module split
   - Extracted Worker AI outbox event payload and PostgreSQL row parsing
     primitives from `cloudflare/api-worker.ts` into

@@ -32,6 +32,35 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-02: Commit `9f45287` continued the Cloudflare Worker monolith
+  refactor by extracting fal.ai webhook payload parsing, persistence
+  sanitization, media-asset derivation, provider error redaction, signed-header
+  regexes, content-type/size/depth/breadth limits, cost/latency normalization,
+  and deterministic storage-key/checksum helpers into
+  `cloudflare/api-worker/falWebhookPayloadPrimitives.ts`. The fal.ai webhook
+  route, signature verification, tenant header gate, PostgreSQL webhook ledger,
+  DB-backed job update, media asset upsert, outbox enqueue, transaction helper
+  use, tenant RLS, and `WorkerAuthorizationError` ownership intentionally remain
+  in `cloudflare/api-worker.ts` through caller-owned error factories, preserving
+  endpoint contracts and response envelopes. Direct tests now cover bounded JSON
+  parsing, invalid content type, oversized `Content-Length`, malformed JSON,
+  depth and breadth rejection, URL credential/query/hash stripping, webhook
+  payload and header allow-list redaction, generated image/audio/3D media rows,
+  deterministic fal storage keys, checksum normalization/fallback, status and
+  request-id normalization, provider cost/latency limits, provider error
+  redaction, and signed webhook header regexes. The existing webhook signature
+  tests were hardened so tampered signatures always differ instead of sometimes
+  replacing the final character with the same value. `verify:cloudflare-api-worker`
+  now enforces that the Worker imports the fal payload primitive module and does
+  not re-embed the extracted local functions. Verification passed: focused fal
+  payload + webhook primitive tests 10/10, focused fal payload + webhook + AI
+  outbox primitive tests 14/14, Worker behavior report 1037/1037 across 14
+  files, `npm run verify:cloudflare-api-worker`, `npm run typecheck`, `npm run
+  lint`, `npm audit --audit-level=moderate`, and `git diff --check`. No
+  Cloudflare remote resource, Clerk resource, KMS resource, object-storage
+  bucket, fal.ai remote job, or managed PostgreSQL smoke was touched, so this is
+  local/static refactor evidence rather than live provider evidence.
+
 - 2026-07-02: Commit `b49e1bd` continued the post-BEGIN Cloudflare Worker
   monolith refactor by extracting AI outbox event payload and PostgreSQL row
   parsing primitives into `cloudflare/api-worker/aiOutboxEventPrimitives.ts`.
