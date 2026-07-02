@@ -59,6 +59,12 @@ import {
   type WorkerSessionTokenPayload
 } from "./api-worker/sessionPrimitives";
 import {
+  aiBudgetPolicyNumber,
+  assertAiBudgetCommitRecorded,
+  buildAiBudgetSummary,
+  decimalCents
+} from "./api-worker/aiBudgetPrimitives";
+import {
   verifyWorkerSsoJwt,
   workerSsoEmailFromPayload,
   workerSsoJwtBearerToken,
@@ -1966,15 +1972,6 @@ type CurriculumCoverageAssignmentRow = QueryResultRow & {
 type CurriculumCoverageSubmissionRow = QueryResultRow & {
   assignment_external_key: string | null;
   feedback: unknown;
-};
-
-type EnterpriseAiBudgetSummary = {
-  budgetAvailableCents?: number;
-  budgetLimitCents?: number;
-  budgetReservedCents: number;
-  budgetUsedCents: number;
-  periodEnd: string;
-  periodStart: string;
 };
 
 type EnterpriseAiModelConfig = {
@@ -54140,91 +54137,6 @@ function currentAiBudgetPeriod(now = new Date()): { end: string; start: string }
   };
 }
 
-function decimalCents(value: unknown): number | undefined {
-  if (value === null || value === undefined) {
-    return undefined;
-  }
-
-  if (typeof value === "number") {
-    return Number.isFinite(value) ? value : undefined;
-  }
-
-  if (typeof value === "string" && value.trim()) {
-    const parsed = Number(value);
-
-    return Number.isFinite(parsed) ? parsed : undefined;
-  }
-
-  return undefined;
-}
-
-const aiCostPolicyDecimalStoragePattern = /^[0-9]+([.][0-9]{1,4})?$/;
-const aiCostPolicyMaxCents = 99_999_999.9999;
-
-function aiBudgetPolicyNumber(policy: Record<string, unknown>, key: string): number | undefined {
-  if (!Object.prototype.hasOwnProperty.call(policy, key)) {
-    return undefined;
-  }
-
-  const rawValue = policy[key];
-  const value = decimalCents(rawValue);
-
-  if (
-    value === undefined ||
-    value < 0 ||
-    value > aiCostPolicyMaxCents ||
-    (typeof rawValue === "string" && !aiCostPolicyDecimalStoragePattern.test(rawValue))
-  ) {
-    throw new Error("invalid_ai_budget_cost_policy");
-  }
-
-  return value;
-}
-
-function aiBudgetLimitFromRows(rows: QueryResultRow[]): number | undefined {
-  const limits = rows
-    .flatMap((row) => {
-      const policy = isRecord(row.cost_policy) ? row.cost_policy : {};
-
-      return [
-        aiBudgetPolicyNumber(policy, "monthlyBudgetCents"),
-        aiBudgetPolicyNumber(policy, "tenantMonthlyBudgetCents")
-      ];
-    })
-    .filter((value): value is number => value !== undefined);
-
-  return limits.length ? Math.max(...limits) : undefined;
-}
-
-function buildAiBudgetSummary(input: {
-  costPolicyRows: QueryResultRow[];
-  period: { end: string; start: string };
-  usageRows: QueryResultRow[];
-}): EnterpriseAiBudgetSummary {
-  const usageRow = input.usageRows[0] ?? {};
-  const budgetUsedCents = decimalCents(usageRow.used_cents) ?? 0;
-  const budgetReservedCents = decimalCents(usageRow.reserved_cents) ?? 0;
-  const budgetLimitCents = aiBudgetLimitFromRows(input.costPolicyRows);
-  const budgetAvailableCents = budgetLimitCents === undefined
-    ? undefined
-    : Math.max(budgetLimitCents - budgetUsedCents - budgetReservedCents, 0);
-
-  return {
-    budgetAvailableCents,
-    budgetLimitCents,
-    budgetReservedCents,
-    budgetUsedCents,
-    periodEnd: input.period.end,
-    periodStart: input.period.start
-  };
-}
-
-function assertAiBudgetCommitRecorded(result: { rows: QueryResultRow[] }): void {
-  if (!result.rows[0]) {
-    throw new WorkerAuthorizationError(409, "ai_budget_commit_exceeds_reserved_amount");
-  }
-}
-
 function aiModelConfigPayloadError(): Error {
   return new Error("invalid_ai_model_config_payload");
 }
@@ -55916,7 +55828,10 @@ async function processFalAiWebhookInPostgres(input: {
           tenantUuid
         ]);
 
-        assertAiBudgetCommitRecorded(budgetCommit);
+        assertAiBudgetCommitRecorded(
+          budgetCommit,
+          (status, code) => new WorkerAuthorizationError(status, code)
+        );
       } else if (status === "failed" || status === "cancelled") {
         await client.query(falAiBudgetReleaseSql, [
           job.id,
@@ -61163,7 +61078,10 @@ async function completeGenerateResourceInPostgres(input: {
         input.tenantUuid
       ]);
 
-      assertAiBudgetCommitRecorded(budgetCommit);
+      assertAiBudgetCommitRecorded(
+        budgetCommit,
+        (status, code) => new WorkerAuthorizationError(status, code)
+      );
       await client.query(generatedResourceRuntimeInsertSql, [
         await workerLegacyIdToUuid("enterprise_resource", input.resource.id),
         input.tenantUuid,

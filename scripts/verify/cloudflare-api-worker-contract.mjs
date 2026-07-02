@@ -163,6 +163,18 @@ const apiWorkerAiProviderCredentialPrimitivesTestPath = path.join(
   "api-worker",
   "aiProviderCredentialPrimitives.test.ts"
 );
+const apiWorkerAiBudgetPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiBudgetPrimitives.ts"
+);
+const apiWorkerAiBudgetPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiBudgetPrimitives.test.ts"
+);
 const apiWorkerApprovalSubmissionPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -215,6 +227,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "mediaAssetAccess.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxEventPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderCredentialPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "aiBudgetPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "approvalSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts")
 ];
@@ -3273,6 +3286,85 @@ function checkApiWorkerAiProviderCredentialPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerAiBudgetPrimitivesBoundary(
+  apiWorkerSource,
+  aiBudgetPrimitivesSource,
+  aiBudgetPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiBudgetPrimitives",
+    "decimalCents(",
+    "aiBudgetPolicyNumber(",
+    "buildAiBudgetSummary(",
+    "assertAiBudgetCommitRecorded(",
+    "new WorkerAuthorizationError(status, code)"
+  ];
+  const forbiddenWorkerFragments = [
+    "function decimalCents(",
+    "const aiCostPolicyDecimalStoragePattern",
+    "const aiCostPolicyMaxCents",
+    "function aiBudgetPolicyNumber(",
+    "function aiBudgetLimitFromRows(",
+    "function buildAiBudgetSummary(",
+    "function assertAiBudgetCommitRecorded("
+  ];
+  const requiredAiBudgetPrimitivesFragments = [
+    "export type WorkerAiBudgetSummary",
+    "export function decimalCents",
+    "export function aiBudgetPolicyNumber",
+    "export function aiBudgetLimitFromRows",
+    "export function buildAiBudgetSummary",
+    "export function assertAiBudgetCommitRecorded",
+    "aiCostPolicyDecimalStoragePattern",
+    "aiCostPolicyMaxCents",
+    "tenantMonthlyBudgetCents",
+    "monthlyBudgetCents",
+    "ai_budget_commit_exceeds_reserved_amount"
+  ];
+  const requiredAiBudgetPrimitivesTestFragments = [
+    "Worker AI budget primitives",
+    "normalizes decimal cents without accepting non-finite values",
+    "enforces PostgreSQL NUMERIC(12,4) budget cost policy storage",
+    "uses the strongest approved-model tenant budget limit across policy rows",
+    "builds bounded budget summaries from committed and reserved usage",
+    "fails closed when a budget commit update returns no guarded row",
+    "1e5",
+    "12.12345",
+    "409:ai_budget_commit_exceeds_reserved_amount"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingAiBudgetPrimitivesFragments = requiredAiBudgetPrimitivesFragments.filter(
+    (fragment) => !aiBudgetPrimitivesSource.includes(fragment)
+  );
+  const missingAiBudgetPrimitivesTestFragments = requiredAiBudgetPrimitivesTestFragments.filter(
+    (fragment) => !aiBudgetPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingAiBudgetPrimitivesFragments.length ||
+    missingAiBudgetPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-budget-primitives-boundary", {
+      missingAiBudgetPrimitivesFragments,
+      missingAiBudgetPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-budget-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerAiBudgetPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerAiBudgetPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerApprovalSubmissionPrimitivesBoundary(
   apiWorkerSource,
   approvalSubmissionPrimitivesSource,
@@ -4603,6 +4695,8 @@ async function main() {
     apiWorkerAiOutboxEventPrimitivesTestSource,
     apiWorkerAiProviderCredentialPrimitivesSource,
     apiWorkerAiProviderCredentialPrimitivesTestSource,
+    apiWorkerAiBudgetPrimitivesSource,
+    apiWorkerAiBudgetPrimitivesTestSource,
     apiWorkerApprovalSubmissionPrimitivesSource,
     apiWorkerApprovalSubmissionPrimitivesTestSource,
     apiWorkerFalWebhookPayloadPrimitivesSource,
@@ -4641,6 +4735,8 @@ async function main() {
       fs.readFile(apiWorkerAiOutboxEventPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiProviderCredentialPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiProviderCredentialPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiBudgetPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerAiBudgetPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerApprovalSubmissionPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerApprovalSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesPath, "utf8"),
@@ -4714,6 +4810,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerAiProviderCredentialPrimitivesSource,
       apiWorkerAiProviderCredentialPrimitivesTestSource
+    ),
+    checkApiWorkerAiBudgetPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerAiBudgetPrimitivesSource,
+      apiWorkerAiBudgetPrimitivesTestSource
     ),
     checkApiWorkerApprovalSubmissionPrimitivesBoundary(
       apiWorkerSource,
