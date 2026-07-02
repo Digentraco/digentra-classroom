@@ -7,6 +7,35 @@ status and commit the change.
 
 Recent completed slice:
 
+- 2026-07-02 Worker IdP directory event retry transaction helper expansion
+  - Extended `withWorkerPostgresTransaction` coverage to 84
+    verifier-enforced Worker PostgreSQL wrappers by moving IdP directory event
+    retry writes off copied `connect -> BEGIN -> COMMIT/ROLLBACK -> end`
+    lifecycle blocks while preserving the serializable transaction boundary.
+  - Preserved route-local path validation, rate-limit boundary, session proof
+    extraction, PostgreSQL `app.tenant_id` RLS context, `security.manage`
+    authorization, IdP directory event row locking, completed-event rejection,
+    IdP directory sync job row locking, missing/paused-job guards,
+    processing-event persistence, retry audit append when attempts increase,
+    in-transaction directory sync execution, updated `idp_directory_sync_job`
+    persistence, finalized event persistence including dead-letter outcomes,
+    protected SQL ordering, rollback-on-operational-persistence-failure
+    behavior, and client close behavior while centralizing only transaction
+    plumbing.
+  - `verify:cloudflare-api-worker` now requires all 84 helper-covered functions
+    to use the shared helper and rejects reintroduced local
+    `BEGIN`/`ROLLBACK`/`end` lifecycle copies in those function bodies,
+    including IdP directory event retry writes.
+  - Verification: focused Worker IdP directory event retry tests passed 2/2,
+    broader Worker IdP directory event tests passed 7/7, full
+    `cloudflare/api-worker.test.ts` passed 936/936, and `npm run
+    verify:cloudflare-api-worker`, `npm run typecheck`, `npm run lint`,
+    `npm run verify:enterprise-route-auth`, and `git diff --check` passed. The
+    current measured non-helper Worker PostgreSQL transaction lifecycle count
+    is 54. No Cloudflare remote resource, Clerk resource, KMS resource, or
+    managed PostgreSQL smoke was touched by this local-safe refactor. Code
+    commit: `a7e68f2`.
+
 - 2026-07-02 Worker IdP directory webhook transaction helper expansion
   - Extended `withWorkerPostgresTransaction` coverage to 83
     verifier-enforced Worker PostgreSQL wrappers by moving IdP directory
