@@ -1,7 +1,3 @@
-import {
-  aiModelConfigProviderKey,
-  type WorkerAiProviderKey
-} from "./aiModelConfigPrimitives";
 import { assertNoOutboxSecretFields } from "./aiOutboxEventPrimitives";
 import {
   isRecord,
@@ -9,6 +5,7 @@ import {
   nonEmptyString
 } from "./requestPrimitives";
 
+export type WorkerWebhookProviderKey = "clerk" | "fal";
 export type WorkerWebhookEventStatus = "received" | "processed" | "failed" | "ignored";
 
 export type WorkerWebhookEvent = {
@@ -19,7 +16,7 @@ export type WorkerWebhookEvent = {
   id: string;
   payload: Record<string, unknown>;
   processedAt?: string;
-  providerKey: WorkerAiProviderKey;
+  providerKey: WorkerWebhookProviderKey;
   receivedAt: string;
   status: WorkerWebhookEventStatus;
   tenantId?: string;
@@ -75,18 +72,21 @@ export function webhookJsonObject(value: unknown): Record<string, unknown> {
   return value;
 }
 
-function webhookEventProviderKey(value: unknown): WorkerAiProviderKey {
-  try {
-    return aiModelConfigProviderKey(value);
-  } catch {
-    throw webhookEventPayloadError();
+function webhookEventProviderKey(value: unknown): WorkerWebhookProviderKey {
+  const candidate = nonEmptyString(value);
+
+  if (candidate === "fal" || candidate === "clerk") {
+    return candidate;
   }
+
+  throw webhookEventPayloadError();
 }
 
 export function webhookEventFromRow(
   row: WorkerWebhookEventRow,
   tenantExternalKey: string,
-  now: Date = new Date()
+  now: Date = new Date(),
+  allowedProviderKey: WorkerWebhookProviderKey = "fal"
 ): WorkerWebhookEvent {
   const id = nonEmptyString(row.id);
   const tenantId = nonEmptyString(row.tenant_external_key);
@@ -105,7 +105,7 @@ export function webhookEventFromRow(
   if (
     !id ||
     tenantId !== tenantExternalKey ||
-    providerKey !== "fal" ||
+    providerKey !== allowedProviderKey ||
     !eventType ||
     !receivedAt ||
     receivedAtMs === undefined ||

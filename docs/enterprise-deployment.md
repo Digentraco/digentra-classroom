@@ -576,11 +576,31 @@ Production deployments must satisfy `.env.production.example`:
   raw database or secret-manager URLs in Worker public vars
 - `CLERK_JWT_AUDIENCE=digentra-classroom-api` and must match
   `ENTERPRISE_SESSION_TOKEN_AUDIENCE`
-- `CLERK_SECRET_KEY=<set-in-secret-manager>` and
-  `CLERK_WEBHOOK_SECRET=<set-in-secret-manager>` are server-side secrets only
+- `CLERK_SECRET_KEY=<set-in-secret-manager>` is a server-side secret only and
+  must never be copied into Worker bindings.
+- `CLERK_WEBHOOK_SECRET=<set-in-secret-manager>` is scoped only to Clerk/Svix
+  inbound webhook signature verification. When the Clerk webhook receiver runs
+  on the Cloudflare API Worker, it is allowed as a Worker runtime secret; it
+  must not be reused for outbound webhook signing, session custody, provider
+  credentials, or database access.
+- The production Clerk/Svix endpoint targets
+  `https://api.classroom.digentra.co/api/enterprise/clerk/webhook`. The route is
+  public for Svix delivery but requires valid `svix-id`, `svix-timestamp`, and
+  `svix-signature` headers before any PostgreSQL write. Signed Clerk events that
+  do not carry Digentra tenant metadata are accepted as ignored with no database
+  side effect, preventing all-events subscriptions from creating retry storms.
 - `EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY` is the live Clerk publishable key for web
   and native clients; production builds must use `pk_live_...`, never a
   `pk_test_...` key
+- Google Workspace SSO through Clerk requires the Clerk Dashboard Google
+  connection to use the Google Cloud web OAuth client credentials, and native
+  builds must receive the public Google client ids through
+  `EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID`,
+  `EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID`,
+  `EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID`, and, for native iOS handoff,
+  `EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME`. These values are public client
+  identifiers, not server secrets, but production builds must source them from
+  the protected EAS/environment profile instead of checked-in local files.
 - Local operators may use `clerk auth login`, `clerk link`, and
   `clerk env pull` to populate `.env.local`; `.env.local` must stay
   uncommitted and must never be copied into Worker bindings or evidence.
@@ -877,11 +897,14 @@ Production deployments must satisfy `.env.production.example`:
   read-only Wrangler calls to prove the production API Worker, edge Worker,
   AI outbox dispatch Queue, dead-letter Queue, Hyperdrive config, and expected
   Worker secret names exist before promotion. The protected workflow syncs
-  `ENTERPRISE_METRICS_ACCESS_TOKEN` into the API Worker before this gate runs;
-  raw database URLs, migration URLs, backup keys, global provider API keys, and
-  persistent session-token secrets remain forbidden Worker bindings. Missing
-  Worker/Queue/secret resources are launch blockers, not warnings; creating
-  or changing them is a separately approved infrastructure action.
+  `ENTERPRISE_METRICS_ACCESS_TOKEN` into the API Worker before this gate runs.
+  `CLERK_WEBHOOK_SECRET` is also an allowed API Worker runtime secret once the
+  Clerk/Svix inbound webhook route is enabled. Raw database URLs, migration
+  URLs, backup keys, Clerk API secret keys, global provider API keys, outbound
+  webhook signing secrets, and persistent session-token secrets remain
+  forbidden Worker bindings. Missing Worker/Queue/secret resources are launch
+  blockers, not warnings; creating or changing them is a separately approved
+  infrastructure action.
 - `npm run verify:enterprise-integration-allowlist` checks the shared outbound
   integration URL validator, AI job webhook submission, AI outbox webhook
   delivery, safe route error behavior, production env contract, and this

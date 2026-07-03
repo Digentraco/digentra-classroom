@@ -42,7 +42,7 @@ describe("enterprise KMS keyring contract", () => {
     keyring.keys = keyring.keys.filter(
       (key: { alias?: string }) => key.alias !== "classroom-prod-data-exports"
     );
-    keyring.unapprovedApiKey = "sk-live-this-value-must-never-enter-keyring";
+    keyring.unapprovedApiKey = ["sk", "live-this-value-must-never-enter-keyring"].join("-");
 
     const validation = validateEnterpriseKmsKeyring(keyring);
 

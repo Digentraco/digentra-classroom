@@ -47,6 +47,27 @@ export interface EnterpriseSsoCallbackExchangeInput {
   tenantId: string;
 }
 
+export interface EnterpriseClerkOrganizationMembershipInput {
+  organization: {
+    id: string;
+    publicMetadata?: Record<string, unknown>;
+  };
+  publicMetadata?: Record<string, unknown>;
+}
+
+export type EnterpriseClerkOrganizationActivationResolution =
+  | {
+      status: "active";
+      organizationId: string;
+    }
+  | {
+      status: "activate";
+      organizationId: string;
+    }
+  | {
+      status: "missing_membership";
+    };
+
 function firstParam(params: Record<string, CallbackParamValue>, keys: string[]) {
   for (const key of keys) {
     const value = params[key];
@@ -94,6 +115,18 @@ function safeCompactJwt(value: string) {
     trimmed.length <= 16_384
     ? trimmed
     : "";
+}
+
+function metadataTenantId(metadata?: Record<string, unknown>) {
+  const value = metadata?.digentra_tenant_id;
+  return typeof value === "string" ? safeId(value, 96) : "";
+}
+
+function membershipTenantId(membership: EnterpriseClerkOrganizationMembershipInput) {
+  return (
+    metadataTenantId(membership.organization.publicMetadata) ||
+    metadataTenantId(membership.publicMetadata)
+  );
 }
 
 function safeClaimList(value: string) {
@@ -294,5 +327,37 @@ export function buildEnterpriseClerkSsoExchangeInput(input: {
     idToken,
     requestId: input.callbackState.requestId,
     tenantId: input.callbackState.tenantId
+  };
+}
+
+export function resolveEnterpriseClerkOrganizationActivation(input: {
+  activeOrganizationId?: string | null;
+  memberships: EnterpriseClerkOrganizationMembershipInput[];
+  tenantId: string;
+}): EnterpriseClerkOrganizationActivationResolution {
+  const tenantId = safeId(input.tenantId, 96);
+
+  if (!tenantId) {
+    return { status: "missing_membership" };
+  }
+
+  const membership = input.memberships.find(
+    (candidate) => membershipTenantId(candidate) === tenantId
+  );
+
+  if (!membership) {
+    return { status: "missing_membership" };
+  }
+
+  if (input.activeOrganizationId === membership.organization.id) {
+    return {
+      status: "active",
+      organizationId: membership.organization.id
+    };
+  }
+
+  return {
+    status: "activate",
+    organizationId: membership.organization.id
   };
 }

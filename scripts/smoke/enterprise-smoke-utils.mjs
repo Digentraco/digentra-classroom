@@ -271,6 +271,7 @@ export async function request(baseUrl, pathName, options = {}) {
     "/api/generate-resource",
     "/api/enterprise/data-governance/exports",
     "/api/enterprise/data-governance/retention-runs",
+    "/api/enterprise/ai/outbox-events/dispatch",
     "/api/enterprise/invitations",
     "/api/enterprise/reports/exports",
     "/api/enterprise/security/idp-directory-sync",
@@ -280,10 +281,15 @@ export async function request(baseUrl, pathName, options = {}) {
   const idempotentPostPathPatterns = [
     /^\/api\/enterprise\/assignments\/[^/]+\/delivery$/,
     /^\/api\/enterprise\/assignments\/[^/]+\/lms-sync$/,
+    /^\/api\/enterprise\/ai\/media-assets\/[^/]+\/quarantine$/,
+    /^\/api\/enterprise\/ai\/outbox-events\/[^/]+\/retry$/,
     /^\/api\/enterprise\/lms-sync-runs\/[^/]+\/retry$/,
     /^\/api\/enterprise\/security\/idp-directory-sync\/events\/[^/]+\/retry$/,
     /^\/api\/enterprise\/security\/idp-directory-sync\/jobs\/[^/]+\/run$/,
     /^\/api\/enterprise\/roster\/sync-jobs\/[^/]+\/run$/
+  ];
+  const idempotentDeletePathPatterns = [
+    /^\/api\/enterprise\/ai\/media-assets\/[^/]+$/
   ];
   const headers = {
     "content-type": "application/json",
@@ -295,9 +301,11 @@ export async function request(baseUrl, pathName, options = {}) {
   const headerNames = new Set(Object.keys(headers).map((key) => key.toLowerCase()));
 
   if (
-    method.toUpperCase() === "POST" &&
-    (idempotentPostPaths.has(pathName) ||
-      idempotentPostPathPatterns.some((pattern) => pattern.test(pathName))) &&
+    ((method.toUpperCase() === "POST" &&
+      (idempotentPostPaths.has(pathName) ||
+        idempotentPostPathPatterns.some((pattern) => pattern.test(pathName)))) ||
+      (method.toUpperCase() === "DELETE" &&
+        idempotentDeletePathPatterns.some((pattern) => pattern.test(pathName)))) &&
     !headerNames.has("idempotency-key")
   ) {
     headers["Idempotency-Key"] = `${options.requestPrefix ?? "enterprise-smoke"}:mutation:${Date.now()}`;

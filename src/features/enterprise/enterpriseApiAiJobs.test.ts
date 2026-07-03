@@ -1,7 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EnterpriseApiError } from "./enterpriseApiErrors";
 import {
+  deleteEnterpriseAiMediaAsset,
+  dispatchEnterpriseAiOutbox,
   listEnterpriseAiProviderCredentials,
+  quarantineEnterpriseAiMediaAsset,
+  retryEnterpriseAiOutboxEvent,
   sanitizeEnterpriseAiProviderCredentialResponse,
   upsertEnterpriseAiProviderCredential
 } from "./enterpriseApiAiJobs";
@@ -150,5 +154,90 @@ describe("enterprise AI API credential responses", () => {
         secretRef: ""
       })
     ).toThrow(new EnterpriseApiError("Enterprise AI provider credential response omitted secretRef."));
+  });
+
+  it("sends Idempotency-Key for AI operations lifecycle mutations", async () => {
+    mocks.enterpriseFetch
+      .mockResolvedValueOnce(
+        Response.json({
+          success: true,
+          mediaAsset: {
+            id: "media_001",
+            status: "quarantined"
+          }
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          success: true,
+          mediaAsset: {
+            id: "media_001",
+            status: "deleted"
+          }
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          success: true,
+          result: {
+            sent: 1
+          }
+        })
+      )
+      .mockResolvedValueOnce(
+        Response.json({
+          success: true,
+          outboxEvent: {
+            id: "outbox_001",
+            status: "pending"
+          }
+        })
+      );
+
+    await quarantineEnterpriseAiMediaAsset("media_001", { reason: "policy review" });
+    await deleteEnterpriseAiMediaAsset("media_001", { reason: "retention" });
+    await dispatchEnterpriseAiOutbox({ limit: 10 });
+    await retryEnterpriseAiOutboxEvent("outbox_001");
+
+    expect(mocks.enterpriseFetch).toHaveBeenNthCalledWith(
+      1,
+      "https://api.digentra.example/api/enterprise/ai/media-assets/media_001/quarantine",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          "Idempotency-Key": "ai-media-quarantine:unit"
+        }),
+        method: "POST"
+      })
+    );
+    expect(mocks.enterpriseFetch).toHaveBeenNthCalledWith(
+      2,
+      "https://api.digentra.example/api/enterprise/ai/media-assets/media_001",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          "Idempotency-Key": "ai-media-delete:unit"
+        }),
+        method: "DELETE"
+      })
+    );
+    expect(mocks.enterpriseFetch).toHaveBeenNthCalledWith(
+      3,
+      "https://api.digentra.example/api/enterprise/ai/outbox-events/dispatch",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          "Idempotency-Key": "ai-outbox-dispatch:unit"
+        }),
+        method: "POST"
+      })
+    );
+    expect(mocks.enterpriseFetch).toHaveBeenNthCalledWith(
+      4,
+      "https://api.digentra.example/api/enterprise/ai/outbox-events/outbox_001/retry",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          "Idempotency-Key": "ai-outbox-retry:unit"
+        }),
+        method: "POST"
+      })
+    );
   });
 });

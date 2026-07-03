@@ -22,13 +22,18 @@ const requiredSecretNames = [
 ];
 
 function secretRefs(overrides: Record<string, unknown> = {}) {
+  const workerSecretNames = new Set([
+    "CLERK_WEBHOOK_SECRET",
+    "ENTERPRISE_METRICS_ACCESS_TOKEN"
+  ]);
+
   return requiredSecretNames.map((name, index) => ({
     custodyRefSha256: `sha256:${String(index + 1).repeat(64).slice(0, 64)}`,
     lastRotatedAt: "2026-06-20T10:00:00.000Z",
     name,
     nextRotationDueAt: "2026-08-20T10:00:00.000Z",
     rotationEnabled: true,
-    scope: name === "ENTERPRISE_METRICS_ACCESS_TOKEN" ? "worker-secret" : "server-only",
+    scope: workerSecretNames.has(name) ? "worker-secret" : "server-only",
     ...overrides
   }));
 }
@@ -118,7 +123,7 @@ function authKeyCustodyFixture(overrides: Record<string, unknown> = {}) {
       kind: "cloudflare-secret-inventory"
     },
     workerSecretPolicy: {
-      allowedWorkerSecrets: ["ENTERPRISE_METRICS_ACCESS_TOKEN"],
+      allowedWorkerSecrets: ["CLERK_WEBHOOK_SECRET", "ENTERPRISE_METRICS_ACCESS_TOKEN"],
       clerkServerSecretsForbidden: true,
       providerApiSecretsForbidden: true,
       rawDatabaseSecretsForbidden: true,
@@ -261,6 +266,7 @@ describe("auth key custody evidence guard", () => {
           secretRefs: secretRefs({ scope: "worker-secret" }),
           workerSecretPolicy: {
             allowedWorkerSecrets: [
+              "CLERK_WEBHOOK_SECRET",
               "ENTERPRISE_METRICS_ACCESS_TOKEN",
               "ENTERPRISE_SESSION_TOKEN_SECRET"
             ],

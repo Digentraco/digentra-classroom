@@ -122,6 +122,19 @@ import {
   type WorkerWebhookEventStatus as EnterpriseWebhookEventStatus
 } from "./api-worker/webhookEventPrimitives";
 import {
+  clerkWebhookDataId,
+  clerkWebhookOutboxPayload,
+  clerkWebhookPayloadFromRequest,
+  clerkWebhookTenantExternalKey,
+  sanitizeClerkWebhookHeadersForPersistence,
+  sanitizeClerkWebhookPayloadForPersistence,
+  verifyWorkerClerkWebhookSignature,
+  workerClerkWebhookSvixIdPattern,
+  workerClerkWebhookSvixSignaturePattern,
+  workerClerkWebhookSvixTimestampPattern,
+  type WorkerClerkWebhookEvent
+} from "./api-worker/clerkWebhookPrimitives";
+import {
   falCanonicalSha256Checksum,
   falWebhookContentTypeForAsset,
   falWebhookData,
@@ -2989,6 +3002,11 @@ type AiOutboxEventRow = QueryResultRow & {
 };
 
 type WorkerFalWebhookRegistration = {
+  event: EnterpriseWebhookEvent;
+  replayed: boolean;
+};
+
+type WorkerClerkWebhookRegistration = {
   event: EnterpriseWebhookEvent;
   replayed: boolean;
 };
@@ -6063,6 +6081,58 @@ RETURNING events.id::text AS id, $6::text AS tenant_external_key,
   events.received_at, events.processed_at
 `;
 const falWebhookEventStatusUpdateSql = `
+UPDATE enterprise_webhook_events events
+SET status = $2,
+  error_message = $3,
+  processed_at = CASE WHEN $2 IN ('processed', 'failed', 'ignored') THEN now() ELSE processed_at END
+WHERE events.id::text = $1
+  AND events.tenant_id = $4
+RETURNING events.id::text AS id, $5::text AS tenant_external_key,
+  events.provider_key, events.event_type, events.external_event_id,
+  events.status, events.headers, events.payload, events.error_message,
+  events.received_at, events.processed_at
+`;
+const clerkWebhookEventInsertSql = `
+INSERT INTO enterprise_webhook_events (
+  tenant_id, provider_key, event_type, external_event_id, status,
+  headers, payload, error_message, received_at, processed_at
+)
+VALUES ($1, 'clerk', $2, $3, 'received', $4::jsonb, $5::jsonb, NULL, now(), NULL)
+ON CONFLICT DO NOTHING
+RETURNING id::text AS id, $6::text AS tenant_external_key, provider_key,
+  event_type, external_event_id, status, headers, payload, error_message,
+  received_at, processed_at
+`;
+const clerkWebhookEventReplaySelectSql = `
+SELECT events.id::text AS id, tenants.external_key AS tenant_external_key,
+  events.provider_key, events.event_type, events.external_event_id,
+  events.status, events.headers, events.payload, events.error_message,
+  events.received_at, events.processed_at
+FROM enterprise_webhook_events events
+JOIN enterprise_tenants tenants
+  ON tenants.id = events.tenant_id
+  AND tenants.deleted_at IS NULL
+WHERE events.provider_key = 'clerk'
+  AND events.external_event_id = $1
+FOR UPDATE
+`;
+const clerkWebhookEventReplayResetSql = `
+UPDATE enterprise_webhook_events events
+SET event_type = $3,
+  status = 'received',
+  headers = $4::jsonb,
+  payload = $5::jsonb,
+  error_message = NULL,
+  received_at = now(),
+  processed_at = NULL
+WHERE events.id::text = $1
+  AND events.tenant_id = $2
+RETURNING events.id::text AS id, $6::text AS tenant_external_key,
+  events.provider_key, events.event_type, events.external_event_id,
+  events.status, events.headers, events.payload, events.error_message,
+  events.received_at, events.processed_at
+`;
+const clerkWebhookEventStatusUpdateSql = `
 UPDATE enterprise_webhook_events events
 SET status = $2,
   error_message = $3,
@@ -9706,10 +9776,12 @@ ORDER BY (audit.metadata->>'legacyOrder')::integer ASC NULLS LAST,
 const auditLogReadModelSql = auditLogIntegrityReadModelSql;
 const procurementAuditLogReadModelSql = auditLogIntegrityReadModelSql;
 const forbiddenRuntimeBindings = [
+  "CLERK_SECRET_KEY",
   "DATABASE_URL",
   "DATABASE_MIGRATION_URL",
   "DATABASE_BACKUP_URL",
   "DATABASE_BACKUP_ENCRYPTION_KEY",
+  "ENTERPRISE_AI_OUTBOX_WEBHOOK_SECRET",
   "OPENAI_API_KEY",
   "GEMINI_API_KEY",
   "GOOGLE_GENERATIVE_AI_API_KEY",
@@ -54706,6 +54778,182 @@ async function updateFalWebhookEventStatus(input: {
   return webhookEventFromRow(row as WebhookEventRow, input.tenantExternalKey);
 }
 
+async function insertClerkWebhookEvent(input: {
+  client: PostgresClientLike;
+  eventType: string;
+  externalEventId: string;
+  headers: Record<string, unknown>;
+  payload: Record<string, unknown>;
+  tenantExternalKey: string;
+  tenantUuid: string;
+}): Promise<WorkerClerkWebhookRegistration> {
+  const inserted = await input.client.query(clerkWebhookEventInsertSql, [
+    input.tenantUuid,
+    input.eventType,
+    input.externalEventId,
+    input.headers,
+    input.payload,
+    input.tenantExternalKey
+  ]);
+  const insertedRow = inserted.rows[0];
+
+  if (insertedRow) {
+    return {
+      event: webhookEventFromRow(insertedRow as WebhookEventRow, input.tenantExternalKey, new Date(), "clerk"),
+      replayed: false
+    };
+  }
+
+  const existing = await input.client.query(clerkWebhookEventReplaySelectSql, [
+    input.externalEventId
+  ]);
+  const existingEvent = existing.rows[0]
+    ? webhookEventFromRow(
+        existing.rows[0] as WebhookEventRow,
+        nonEmptyString(existing.rows[0].tenant_external_key) ?? "",
+        new Date(),
+        "clerk"
+      )
+    : undefined;
+
+  if (!existingEvent) {
+    throw new WorkerAuthorizationError(409, "clerk_webhook_replay_unavailable");
+  }
+
+  if (existingEvent.tenantId && existingEvent.tenantId !== input.tenantExternalKey) {
+    throw new WorkerAuthorizationError(403, "clerk_webhook_replay_cross_tenant");
+  }
+
+  if (existingEvent.status === "processed" || existingEvent.status === "ignored") {
+    return {
+      event: existingEvent,
+      replayed: true
+    };
+  }
+
+  const reset = await input.client.query(clerkWebhookEventReplayResetSql, [
+    existingEvent.id,
+    input.tenantUuid,
+    input.eventType,
+    input.headers,
+    input.payload,
+    input.tenantExternalKey
+  ]);
+  const resetRow = reset.rows[0];
+
+  if (!resetRow) {
+    throw new WorkerAuthorizationError(409, "clerk_webhook_replay_reset_failed");
+  }
+
+  return {
+    event: webhookEventFromRow(resetRow as WebhookEventRow, input.tenantExternalKey, new Date(), "clerk"),
+    replayed: false
+  };
+}
+
+async function updateClerkWebhookEventStatus(input: {
+  client: PostgresClientLike;
+  errorMessage?: string;
+  status: EnterpriseWebhookEventStatus;
+  tenantExternalKey: string;
+  tenantUuid: string;
+  webhookEventId: string;
+}): Promise<EnterpriseWebhookEvent> {
+  const updated = await input.client.query(clerkWebhookEventStatusUpdateSql, [
+    input.webhookEventId,
+    input.status,
+    input.errorMessage ?? null,
+    input.tenantUuid,
+    input.tenantExternalKey
+  ]);
+  const row = updated.rows[0];
+
+  if (!row) {
+    throw new WorkerAuthorizationError(404, "clerk_webhook_event_not_found");
+  }
+
+  return webhookEventFromRow(row as WebhookEventRow, input.tenantExternalKey, new Date(), "clerk");
+}
+
+async function processClerkWebhookInPostgres(input: {
+  connectionString: string;
+  createPostgresClient(connectionString: string): PostgresClientLike;
+  event: WorkerClerkWebhookEvent;
+  headers: Headers;
+  rawBody: string;
+  svixId: string;
+  tenantExternalKey: string;
+}): Promise<ProcessEnterpriseAiWebhookResult> {
+  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
+
+  return withWorkerPostgresTransaction({
+    serviceName,
+    clientEndError: "clerk_webhook_write_model_client_end_failed",
+    connectionString: input.connectionString,
+    createPostgresClient: input.createPostgresClient,
+    rollbackError: "clerk_webhook_write_model_rollback_failed",
+    run: async (client) => {
+      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
+
+      const safeHeaders = sanitizeClerkWebhookHeadersForPersistence(input.headers);
+      const safeWebhookPayload = await sanitizeClerkWebhookPayloadForPersistence({
+        event: input.event,
+        rawBody: input.rawBody,
+        svixId: input.svixId,
+        tenantExternalKey: input.tenantExternalKey
+      });
+      const webhookRegistration = await insertClerkWebhookEvent({
+        client,
+        eventType: input.event.type,
+        externalEventId: input.svixId,
+        headers: safeHeaders,
+        payload: safeWebhookPayload,
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid
+      });
+
+      if (webhookRegistration.replayed) {
+        return {
+          mediaAssets: [],
+          outboxEvents: [],
+          webhookEvent: webhookRegistration.event
+        };
+      }
+
+      const outboxEvents: EnterpriseOutboxEvent[] = [
+        await enqueueFalAiOutboxEvent({
+          aggregateId: webhookRegistration.event.id,
+          aggregateType: "clerk_webhook_event",
+          client,
+          eventType: `clerk.webhook.${input.event.type}`,
+          payload: clerkWebhookOutboxPayload({
+            dataId: clerkWebhookDataId(input.event),
+            eventType: input.event.type,
+            svixId: input.svixId,
+            tenantExternalKey: input.tenantExternalKey,
+            webhookEventId: webhookRegistration.event.id
+          }),
+          tenantExternalKey: input.tenantExternalKey,
+          tenantUuid
+        })
+      ];
+      const webhookEvent = await updateClerkWebhookEventStatus({
+        client,
+        status: "processed",
+        tenantExternalKey: input.tenantExternalKey,
+        tenantUuid,
+        webhookEventId: webhookRegistration.event.id
+      });
+
+      return {
+        mediaAssets: [],
+        outboxEvents,
+        webhookEvent
+      };
+    }
+  });
+}
+
 async function readFalAiJobByExternalRequestId(input: {
   client: PostgresClientLike;
   externalRequestId: string;
@@ -74292,6 +74540,132 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return c.json(
         {
           error: "ai_job_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
+  app.post("/api/enterprise/clerk/webhook", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+
+    if (!config.tenantDataHyperdriveCacheDisabled) {
+      return c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      );
+    }
+
+    if (!hyperdriveConfigured(c.env)) {
+      return c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      );
+    }
+
+    try {
+      const svixId = requiredWorkerSignedWebhookHeader(
+        c.req.raw,
+        "svix-id",
+        workerClerkWebhookSvixIdPattern,
+        "clerk_webhook_svix_id_required",
+        "clerk_webhook_svix_id_invalid",
+        (status, code) => new WorkerAuthorizationError(status, code)
+      );
+      const svixTimestamp = requiredWorkerSignedWebhookHeader(
+        c.req.raw,
+        "svix-timestamp",
+        workerClerkWebhookSvixTimestampPattern,
+        "clerk_webhook_timestamp_required",
+        "clerk_webhook_timestamp_invalid",
+        (status, code) => new WorkerAuthorizationError(status, code)
+      );
+      const svixSignature = requiredWorkerSignedWebhookHeader(
+        c.req.raw,
+        "svix-signature",
+        workerClerkWebhookSvixSignaturePattern,
+        "clerk_webhook_signature_required",
+        "clerk_webhook_signature_invalid",
+        (status, code) => new WorkerAuthorizationError(status, code)
+      );
+      const payload = await clerkWebhookPayloadFromRequest(
+        c.req.raw,
+        () => new WorkerAuthorizationError(400, "invalid_clerk_webhook_payload")
+      );
+
+      await verifyWorkerClerkWebhookSignature({
+        createError: (status, code) => new WorkerAuthorizationError(status, code),
+        rawBody: payload.rawBody,
+        secret: c.env.CLERK_WEBHOOK_SECRET,
+        svixId,
+        svixSignature,
+        svixTimestamp
+      });
+
+      const tenantExternalKey = clerkWebhookTenantExternalKey(payload.event);
+
+      if (!tenantExternalKey) {
+        return c.json(
+          {
+            result: {
+              ignored: true,
+              reason: "clerk_webhook_tenant_metadata_missing"
+            },
+            success: true
+          },
+          202
+        );
+      }
+
+      const result = await processClerkWebhookInPostgres({
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: dependencies.createPostgresClient,
+        event: payload.event,
+        headers: c.req.raw.headers,
+        rawBody: payload.rawBody,
+        svixId,
+        tenantExternalKey
+      });
+
+      return c.json(
+        {
+          result,
+          success: true
+        },
+        202
+      );
+    } catch (error) {
+      if (error instanceof WorkerAuthorizationError) {
+        return c.json(
+          {
+            error: error.code,
+            success: false
+          },
+          error.status
+        );
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "clerk_webhook_write_model_failed",
+          errorType: safeErrorType(error),
+          requestId,
+          service: serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "clerk_webhook_unavailable",
           requestId,
           success: false
         },

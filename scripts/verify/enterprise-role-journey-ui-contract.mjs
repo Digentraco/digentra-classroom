@@ -370,7 +370,8 @@ function runPackageScript(scriptName) {
       ...process.env,
       CI: "true"
     },
-    maxBuffer: 1024 * 1024 * 10
+    maxBuffer: 1024 * 1024 * 10,
+    timeout: Number(process.env.ENTERPRISE_ROLE_JOURNEY_UI_TIMEOUT_MS ?? 8 * 60 * 1000)
   });
   const output = redactProcessOutput([result.stdout, result.stderr].filter(Boolean).join("\n"));
 

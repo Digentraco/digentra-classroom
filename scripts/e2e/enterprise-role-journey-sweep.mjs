@@ -17,6 +17,7 @@ const artifactDir = path.join(rootDir, "work", "e2e");
 const reportPath = path.join(artifactDir, "enterprise-role-journey-report.json");
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const qaTag = "enterprise-role-journey-sweep";
+const canSignalProcessGroup = process.platform !== "win32";
 
 const roleJourneys = [
   {
@@ -236,12 +237,22 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
   const logPath = path.join(artifactDir, `enterprise-role-journey-web-${webPort}.log`);
   const logFile = await fs.open(logPath, "a");
   const origin = `http://127.0.0.1:${webPort}`;
-  const child = spawn(npmCommand, ["run", "web", "--", "--port", String(webPort)], {
+  const child = spawn(npmCommand, ["run", "web", "--", "--clear", "--port", String(webPort)], {
     cwd: rootDir,
+    detached: canSignalProcessGroup,
     env: {
       ...process.env,
       CI: "1",
+      EXPO_NO_DOTENV: "1",
       EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
+      EXPO_PUBLIC_CLERK_ANDROID_CLIENT_ID: "",
+      EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: "",
+      EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: "",
+      EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: "",
+      EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: "",
+      EXPO_PUBLIC_CLERK_IOS_CLIENT_ID: "",
+      EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
+      EXPO_PUBLIC_DISABLE_CLERK_PROVIDER: "true",
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_001",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_northview",
       NODE_ENV: "development"
@@ -252,7 +263,7 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
   try {
     await waitForUrl(`${origin}/implementation?qa=${qaTag}`, child);
   } catch (error) {
-    child.kill("SIGINT");
+    await stopProcess(child);
     throw new Error(`${error.message}\nWeb log: ${logPath}`);
   } finally {
     await logFile.close();
@@ -265,17 +276,49 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
   };
 }
 
-function stopProcess(child) {
-  if (!child || child.exitCode !== null || child.killed) {
+function signalChild(child, signal) {
+  if (canSignalProcessGroup && child.pid) {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch (error) {
+      if (error?.code !== "ESRCH") {
+        throw error;
+      }
+    }
+  }
+
+  child.kill(signal);
+}
+
+async function stopProcess(child, { graceMs = 1500 } = {}) {
+  if (!child || child.exitCode !== null) {
     return;
   }
 
-  child.kill("SIGINT");
-  setTimeout(() => {
-    if (child.exitCode === null && !child.killed) {
-      child.kill("SIGKILL");
-    }
-  }, 1500).unref();
+  await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+
+      settled = true;
+      clearTimeout(killTimer);
+      child.off("exit", finish);
+      resolve();
+    };
+    const killTimer = setTimeout(() => {
+      if (child.exitCode === null) {
+        signalChild(child, "SIGKILL");
+      }
+
+      finish();
+    }, graceMs);
+
+    child.once("exit", finish);
+    signalChild(child, "SIGINT");
+  });
 }
 
 function enterprisePathFromUrl(responseUrl) {
@@ -474,7 +517,7 @@ async function main() {
       process.exitCode = 1;
     }
   } finally {
-    stopProcess(web?.process);
+    await stopProcess(web?.process);
     stopEnterpriseApi(apiWithCors.serverProcess);
   }
 }

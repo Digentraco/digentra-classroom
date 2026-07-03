@@ -26,6 +26,11 @@ const validTestCaCertificate = [
 function testEnv(overrides: Record<string, string | undefined>): NodeJS.ProcessEnv {
   return {
     ...process.env,
+    DATABASE_CA_CERT: undefined,
+    DATABASE_CA_CERT_PATH: undefined,
+    DATABASE_SSL: undefined,
+    DATABASE_SSL_CA_CERT: undefined,
+    DATABASE_SSL_CA_CERT_PATH: undefined,
     ...overrides
   };
 }

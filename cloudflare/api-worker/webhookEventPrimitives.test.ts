@@ -66,6 +66,36 @@ describe("Worker webhook event primitives", () => {
     });
   });
 
+  it("projects tenant-scoped Clerk webhook event rows only when explicitly allowed", () => {
+    const now = new Date("2026-06-25T12:00:00.000Z");
+    const row = webhookEventRow({
+      event_type: "organizationMembership.created",
+      external_event_id: "svix_clerk_webhook_001",
+      headers: {
+        redacted: true,
+        "svix-id": "svix_clerk_webhook_001"
+      },
+      id: "webhook_event_clerk_001",
+      payload: {
+        dataId: "orgmem_clerk_001",
+        redacted: true
+      },
+      provider_key: "clerk"
+    });
+
+    expect(() => webhookEventFromRow(row, "tenant_northview", now)).toThrow(
+      "invalid_ai_webhook_event_payload"
+    );
+
+    expect(webhookEventFromRow(row, "tenant_northview", now, "clerk")).toMatchObject({
+      eventType: "organizationMembership.created",
+      externalEventId: "svix_clerk_webhook_001",
+      providerKey: "clerk",
+      status: "received",
+      tenantId: "tenant_northview"
+    });
+  });
+
   it("fails closed for tenant, provider, temporal, status, and secret corruption", () => {
     const now = new Date("2026-06-25T12:00:00.000Z");
 

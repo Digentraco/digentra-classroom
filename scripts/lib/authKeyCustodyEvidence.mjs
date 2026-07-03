@@ -46,7 +46,10 @@ const requiredSecretRefs = new Set([
   "GEMINI_API_KEY",
   "FAL_KEY"
 ]);
-const expectedWorkerAllowedSecrets = new Set(["ENTERPRISE_METRICS_ACCESS_TOKEN"]);
+const expectedWorkerAllowedSecrets = new Set([
+  "CLERK_WEBHOOK_SECRET",
+  "ENTERPRISE_METRICS_ACCESS_TOKEN"
+]);
 
 const rawSecretKeyPattern =
   /(?:apiKeyValue|connectionString|databaseUrl|dsn|password|plainText|plaintext|privateKey|raw|secretValue|tokenValue)$/u;
@@ -257,7 +260,7 @@ export function buildAuthKeyCustodyEvidenceTemplate(options = {}) {
       name,
       nextRotationDueAt: addDays(generatedAtMs, 60),
       rotationEnabled: true,
-      scope: name === "ENTERPRISE_METRICS_ACCESS_TOKEN" ? "worker-secret" : "server-only"
+      scope: expectedWorkerAllowedSecrets.has(name) ? "worker-secret" : "server-only"
     })),
     sessionAuthority: {
       exactIssuedTokenHashStored: true,
@@ -494,7 +497,7 @@ function buildSecretRefIssues(evidence, now, maxRotationCadenceDays) {
       issues.push(`invalid-secret-ref-scope:${index}`);
     }
 
-    if (secretRef?.scope === "worker-secret" && name !== "ENTERPRISE_METRICS_ACCESS_TOKEN") {
+    if (secretRef?.scope === "worker-secret" && !expectedWorkerAllowedSecrets.has(name)) {
       issues.push(`forbidden-worker-secret-ref:${name ?? index}`);
     }
 

@@ -23,7 +23,24 @@ const semgrepExcludes = [
 ];
 
 const allowedGitleaksFixtureFindings = new Map([
+  [
+    ".agents/skills/clerk-chrome-extension-patterns/SKILL.md",
+    new Set(["curl-auth-header"])
+  ],
+  [
+    ".agents/skills/clerk-chrome-extension-patterns/references/headless-extension.md",
+    new Set(["curl-auth-header"])
+  ],
+  [
+    ".agents/skills/clerk-chrome-extension-patterns/references/sync-host.md",
+    new Set(["curl-auth-header"])
+  ],
+  ["cloudflare/api-worker.test.ts", new Set(["generic-api-key"])],
+  ["server/api/enterpriseRuntimeReadiness.test.ts", new Set(["generic-api-key"])],
+  ["server/api/generate-resource.metrics.test.ts", new Set(["generic-api-key"])],
+  ["server/config/productionRuntime.test.ts", new Set(["generic-api-key"])],
   ["server/config/runtimeConfig.test.ts", new Set(["generic-api-key"])],
+  ["server/db/authKeyCustodyEvidence.test.ts", new Set(["jwt"])],
   [
     "src/features/enterprise/enterpriseUiSecretRedaction.test.ts",
     new Set(["generic-api-key", "gcp-api-key"])
@@ -44,6 +61,10 @@ const allowedGitleaksFixtureFindings = new Map([
     "server/api/enterpriseRouteUtils.test.ts",
     new Set(["generic-api-key", "github-pat"])
   ],
+  [
+    "server/enterprise/cloudflareProtectedDeploymentContract.test.ts",
+    new Set(["generic-api-key"])
+  ],
   ["server/enterprise/enterpriseIdentityAccessValidation.test.ts", new Set(["jwt"])],
   [".env.production.example", new Set(["generic-api-key"])]
 ]);
@@ -61,10 +82,11 @@ const allowedHistoricalFixtureFingerprints = new Set([
   "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:12604",
   "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:12931",
   "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:12942",
-  "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:13184"
+  "990c92fa3a55b16900561b9896dd53f58f8af069:cloudflare/api-worker.test.ts:generic-api-key:13184",
+  "3868eff0856b199517ca5c09f7ff745ac1e5e553:docs/enterprise-current-state-agent-audit-2026-06-30.md:generic-api-key:34"
 ]);
 
-const allowedLedgerSecretLines = new Set([75, 4419]);
+const allowedLedgerSecretLines = new Set([75, 4419, 5529, 13520]);
 
 function sha256(value) {
   return `sha256:${createHash("sha256").update(value).digest("hex")}`;

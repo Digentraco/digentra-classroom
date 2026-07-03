@@ -136,18 +136,19 @@ export function buildEnvFileRuntimeEnv({
 
 /**
  * @param {string[]} argv
- * @returns {{ args: string[]; command: string; envFile: string; requiredKeys: string[] }}
+ * @returns {{ allowMissingEnvFile: boolean; args: string[]; command: string; envFile: string; requiredKeys: string[] }}
  */
 export function parseEnvFileRunnerArgs(argv) {
   const separatorIndex = argv.indexOf("--");
 
   if (separatorIndex === -1) {
     throw new Error(
-      "Usage: node scripts/dev/run-with-env-file.mjs [--env-file=.env] [--require KEY] -- <command> [args...]"
+      "Usage: node scripts/dev/run-with-env-file.mjs [--env-file=.env] [--allow-missing-env-file] [--require KEY] -- <command> [args...]"
     );
   }
 
   const options = {
+    allowMissingEnvFile: false,
     envFile: ".env",
     requiredKeys: []
   };
@@ -161,6 +162,8 @@ export function parseEnvFileRunnerArgs(argv) {
       index += 1;
     } else if (arg.startsWith("--env-file=")) {
       options.envFile = arg.slice("--env-file=".length);
+    } else if (arg === "--allow-missing-env-file") {
+      options.allowMissingEnvFile = true;
     } else if (arg === "--require") {
       options.requiredKeys.push(optionArgs[index + 1]);
       index += 1;
@@ -187,6 +190,7 @@ export function parseEnvFileRunnerArgs(argv) {
   }
 
   return {
+    allowMissingEnvFile: options.allowMissingEnvFile,
     args,
     command,
     envFile: options.envFile,
@@ -195,11 +199,15 @@ export function parseEnvFileRunnerArgs(argv) {
 }
 
 function main() {
-  const { args, command, envFile, requiredKeys } = parseEnvFileRunnerArgs(
+  const { allowMissingEnvFile, args, command, envFile, requiredKeys } = parseEnvFileRunnerArgs(
     process.argv.slice(2)
   );
+  const envFilePath = path.resolve(rootDir, envFile);
   const { env, ignoredFileKeys } = buildEnvFileRuntimeEnv({
-    fileEnv: loadEnvFile(envFile),
+    fileEnv:
+      allowMissingEnvFile && !fs.existsSync(envFilePath)
+        ? {}
+        : loadEnvFile(envFile),
     requiredKeys
   });
 

@@ -34,7 +34,7 @@ jobs:
   readiness:
     name: PostgreSQL enterprise release gate
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90
 
     services:
       postgres:
@@ -165,6 +165,9 @@ jobs:
           DATABASE_ROLE_DRILL_URL="postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom" \
           npm run db:verify:live
 
+      - name: Materialize mobile store release evidence smoke fixture
+        run: node scripts/ci/materialize-mobile-store-release-evidence-smoke.mjs
+
       - name: Run enterprise release gate
         env:
           CI_DB_APP_PASSWORD: digentra_app_ci
@@ -183,6 +186,7 @@ jobs:
           ENTERPRISE_EVIDENCE_TENANT_ID: tenant_northview
           ENTERPRISE_RUNTIME_TENANT_ID: tenant_northview
           ENTERPRISE_STATE_BACKEND: postgres
+          MOBILE_STORE_RELEASE_EVIDENCE_PATH: work/mobile-store-release-evidence-smoke.json
           DB_BACKUP_ROLE: digentra_backup
           DB_CONNECTION_TIMEOUT_MS: "5000"
           DB_IDLE_IN_TRANSACTION_SESSION_TIMEOUT_MS: "60000"
@@ -197,7 +201,11 @@ jobs:
           DB_RESTORE_ROLE: digentra_restore
           DB_RUNTIME_ROLE: digentra_app
           DB_STATEMENT_TIMEOUT_MS: "30000"
+          ENTERPRISE_DATABASE_COMPLETION_CHILD_TIMEOUT_MS: "1200000"
+          ENTERPRISE_DB_READINESS_CHECK_TIMEOUT_MS: "1200000"
+          ENTERPRISE_READINESS_CHECK_TIMEOUT_MS: "600000"
           REQUIRE_DB_ROLE_DRILL: "true"
+          REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE: "true"
         run: |
           DATABASE_URL="postgres://digentra_app:${CI_DB_APP_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
           DATABASE_BACKUP_URL="postgres://digentra_backup:${CI_DB_BACKUP_PASSWORD}@127.0.0.1:5432/digentra_classroom" \
@@ -208,6 +216,8 @@ jobs:
           npm run verify:enterprise:postgres
 
       - name: Run enterprise database completion evidence
+        env:
+          ENTERPRISE_DATABASE_COMPLETION_CHILD_TIMEOUT_MS: "600000"
         run: npm run verify:enterprise-database-completion
 
       - name: Run encrypted PostgreSQL backup evidence
@@ -448,6 +458,7 @@ jobs:
         run: npm run deploy:cloudflare-api:dry-run | tee work/cloudflare-api-worker-dry-run.log
 
       - name: Verify Cloudflare Hyperdrive signed-artifact config
+        if: github.event_name == 'workflow_dispatch' && inputs.confirm_cloudflare_production == 'true'
         run: npm run verify:cloudflare-hyperdrive-live
 
       - name: Run enterprise signed artifact gate

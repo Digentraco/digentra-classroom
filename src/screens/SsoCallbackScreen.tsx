@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Linking, Pressable, StyleSheet, Text, View } from "react-native";
 import { router, useLocalSearchParams } from "expo-router";
-import { useAuth } from "@clerk/expo";
+import { useAuth, useOrganization, useOrganizationList } from "@clerk/expo";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -23,7 +23,9 @@ import {
   buildEnterpriseClerkSsoExchangeInput,
   buildEnterpriseSsoCallbackExchangeInput,
   buildEnterpriseSsoCallbackState,
+  resolveEnterpriseClerkOrganizationActivation,
   sanitizeEnterpriseSsoCallbackUrl,
+  type EnterpriseClerkOrganizationMembershipInput,
   type EnterpriseSsoCallbackExchangeInput
 } from "@/features/enterprise/enterpriseSsoCallbackState";
 import { tenantAccountSelectionFromSnapshot } from "@/features/enterprise/enterpriseTenantAccountPersistence";
@@ -49,6 +51,12 @@ type ClerkSsoCallbackAuth = {
   isLoaded: boolean;
   isSignedIn: boolean;
 };
+type ClerkSsoCallbackOrganization = {
+  activeOrganizationId?: string | null;
+  isLoaded: boolean;
+  memberships: EnterpriseClerkOrganizationMembershipInput[];
+  setActiveOrganization?: (organizationId: string) => Promise<unknown>;
+};
 
 function routeParamsSignature(params: Record<string, string | string[] | undefined>) {
   const entries = Object.entries(params).map(
@@ -61,7 +69,13 @@ function routeParamsSignature(params: Record<string, string | string[] | undefin
   return JSON.stringify(entries.sort((left, right) => left[0].localeCompare(right[0])));
 }
 
-function SsoCallbackScreenContent({ clerkAuth }: { clerkAuth?: ClerkSsoCallbackAuth }) {
+function SsoCallbackScreenContent({
+  clerkAuth,
+  clerkOrganization
+}: {
+  clerkAuth?: ClerkSsoCallbackAuth;
+  clerkOrganization?: ClerkSsoCallbackOrganization;
+}) {
   const params = useLocalSearchParams();
   const { selectTenantAccount, snapshot } = useEnterpriseStore();
   const [persisted, setPersisted] = useState(false);
@@ -161,6 +175,39 @@ function SsoCallbackScreenContent({ clerkAuth }: { clerkAuth?: ClerkSsoCallbackA
       }
 
       try {
+        if (!clerkOrganization?.isLoaded) {
+          return;
+        }
+
+        const organizationResolution = resolveEnterpriseClerkOrganizationActivation({
+          activeOrganizationId: clerkOrganization.activeOrganizationId,
+          memberships: clerkOrganization.memberships,
+          tenantId: callbackState.tenantId
+        });
+
+        if (organizationResolution.status === "missing_membership") {
+          setClerkExchangeInput(undefined);
+          setExchangeError(
+            "This Clerk account is not assigned to the requested tenant organization. Ask an administrator to add the account to the school organization before retrying SSO."
+          );
+          setExchangeStatus("failed");
+          return;
+        }
+
+        if (organizationResolution.status === "activate") {
+          if (!clerkOrganization.setActiveOrganization) {
+            setClerkExchangeInput(undefined);
+            setExchangeError(
+              "Clerk organization activation is unavailable for this session. Retry sign-in or contact an administrator."
+            );
+            setExchangeStatus("failed");
+            return;
+          }
+
+          await clerkOrganization.setActiveOrganization(organizationResolution.organizationId);
+          return;
+        }
+
         const idToken = await clerkGetToken({
           template: CLERK_SESSION_JWT_TEMPLATE
         });
@@ -197,6 +244,7 @@ function SsoCallbackScreenContent({ clerkAuth }: { clerkAuth?: ClerkSsoCallbackA
     callbackState,
     hasClerkAuth,
     clerkGetToken,
+    clerkOrganization,
     clerkIsLoaded,
     clerkIsSignedIn
   ]);
@@ -425,6 +473,12 @@ function SsoCallbackScreenContent({ clerkAuth }: { clerkAuth?: ClerkSsoCallbackA
 
 function ClerkSsoCallbackScreen() {
   const auth = useAuth();
+  const organization = useOrganization();
+  const organizationList = useOrganizationList({
+    userMemberships: {
+      pageSize: 20
+    }
+  });
 
   return (
     <SsoCallbackScreenContent
@@ -432,6 +486,17 @@ function ClerkSsoCallbackScreen() {
         getToken: auth.getToken,
         isLoaded: auth.isLoaded,
         isSignedIn: Boolean(auth.isSignedIn)
+      }}
+      clerkOrganization={{
+        activeOrganizationId: organization.organization?.id ?? null,
+        isLoaded:
+          Boolean(organization.isLoaded) &&
+          Boolean(organizationList.isLoaded) &&
+          !organizationList.userMemberships.isLoading,
+        memberships: organizationList.userMemberships.data ?? [],
+        setActiveOrganization: organizationList.setActive
+          ? (organizationId) => organizationList.setActive?.({ organization: organizationId })
+          : undefined
       }}
     />
   );

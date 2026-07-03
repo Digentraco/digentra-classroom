@@ -4,8 +4,19 @@ import { ClerkProvider } from "@clerk/expo";
 import { tokenCache } from "@clerk/expo/token-cache";
 import { CLERK_PUBLISHABLE_KEY } from "@/config/appConfig";
 
+function shouldDisableClerkProviderForQa() {
+  const globalFlags = globalThis as typeof globalThis & {
+    __DIGENTRA_DISABLE_CLERK_PROVIDER?: boolean;
+  };
+
+  return (
+    globalFlags.__DIGENTRA_DISABLE_CLERK_PROVIDER === true ||
+    process.env.EXPO_PUBLIC_DISABLE_CLERK_PROVIDER === "true"
+  );
+}
+
 export function EnterpriseClerkProvider({ children }: PropsWithChildren) {
-  if (!CLERK_PUBLISHABLE_KEY) {
+  if (shouldDisableClerkProviderForQa() || !CLERK_PUBLISHABLE_KEY) {
     return <>{children}</>;
   }
 

@@ -668,9 +668,14 @@ function truncateOutput(value, maxLength = 8000) {
   return `${value.slice(0, headLength)}...<truncated>...\n${value.slice(-tailLength)}`;
 }
 
+function stripAnsi(value) {
+  return String(value ?? "").replace(/\x1B\[[0-?]*[ -/]*[@-~]/gu, "");
+}
+
 function extractVitestDotSummary(stdout) {
-  const testFilesMatch = stdout.match(/Test Files\s+(\d+)\s+passed\s+\((\d+)\)/);
-  const testsMatch = stdout.match(/Tests\s+(\d+)\s+passed\s+\((\d+)\)/);
+  const clean = stripAnsi(stdout);
+  const testFilesMatch = clean.match(/Test Files\s+(\d+)\s+passed\s+\((\d+)\)/);
+  const testsMatch = clean.match(/Tests\s+(\d+)\s+passed\s+\((\d+)\)/);
 
   return {
     testFilesPassed: testFilesMatch ? Number(testFilesMatch[1]) : 0,
@@ -699,7 +704,10 @@ async function runChildCommand(command, args) {
   return new Promise((resolve) => {
     const child = spawn(command, args, {
       cwd: rootDir,
-      env: process.env,
+      env: {
+        ...process.env,
+        FORCE_COLOR: "0"
+      },
       stdio: ["ignore", "pipe", "pipe"]
     });
     let stdout = "";

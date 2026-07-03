@@ -369,7 +369,10 @@ export async function quarantineEnterpriseAiMediaAsset(
     `${baseUrl}/api/enterprise/ai/media-assets/${encodeURIComponent(mediaAssetId)}/quarantine`,
     {
       method: "POST",
-      headers: enterpriseHeaders(true),
+      headers: {
+        ...enterpriseHeaders(true),
+        "Idempotency-Key": enterpriseIdempotencyKey("ai-media-quarantine")
+      },
       body: JSON.stringify(input)
     }
   );
@@ -386,7 +389,10 @@ export async function deleteEnterpriseAiMediaAsset(
     `${baseUrl}/api/enterprise/ai/media-assets/${encodeURIComponent(mediaAssetId)}`,
     {
       method: "DELETE",
-      headers: enterpriseHeaders(true),
+      headers: {
+        ...enterpriseHeaders(true),
+        "Idempotency-Key": enterpriseIdempotencyKey("ai-media-delete")
+      },
       body: JSON.stringify(input)
     }
   );
@@ -419,7 +425,10 @@ export async function dispatchEnterpriseAiOutbox(
   const baseUrl = assertEnterpriseAiApiBaseUrl();
   const response = await enterpriseFetch(`${baseUrl}/api/enterprise/ai/outbox-events/dispatch`, {
     method: "POST",
-    headers: enterpriseHeaders(true),
+    headers: {
+      ...enterpriseHeaders(true),
+      "Idempotency-Key": enterpriseIdempotencyKey("ai-outbox-dispatch")
+    },
     body: JSON.stringify(input)
   });
 
@@ -434,7 +443,10 @@ export async function retryEnterpriseAiOutboxEvent(
     `${baseUrl}/api/enterprise/ai/outbox-events/${encodeURIComponent(outboxEventId)}/retry`,
     {
       method: "POST",
-      headers: enterpriseHeaders(true),
+      headers: {
+        ...enterpriseHeaders(true),
+        "Idempotency-Key": enterpriseIdempotencyKey("ai-outbox-retry")
+      },
       body: JSON.stringify({})
     }
   );

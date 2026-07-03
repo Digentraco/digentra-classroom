@@ -1107,33 +1107,6 @@ export const ENTERPRISE_API_ENDPOINTS = [
     "path": "/api/generate-resource",
     "source": "server/api/resourceGenerationRoutes.ts",
     "tag": "Resource Generation"
-  },
-  {
-    "clientReferenceCount": 0,
-    "method": "GET",
-    "operationId": "getHealth",
-    "path": "/health",
-    "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients.",
-    "source": "server/api/generate-resource.ts",
-    "tag": "Operations"
-  },
-  {
-    "clientReferenceCount": 0,
-    "method": "GET",
-    "operationId": "getMetrics",
-    "path": "/metrics",
-    "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients.",
-    "source": "server/api/generate-resource.ts",
-    "tag": "Operations"
-  },
-  {
-    "clientReferenceCount": 0,
-    "method": "GET",
-    "operationId": "getReady",
-    "path": "/ready",
-    "serverOnlyReason": "Operations probe consumed by infrastructure, not web/mobile clients.",
-    "source": "server/api/generate-resource.ts",
-    "tag": "Operations"
   }
 ] as const;
 

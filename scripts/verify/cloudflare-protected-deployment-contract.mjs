@@ -763,7 +763,7 @@ export function validateGitHubEnvironmentProtection(environment) {
 }
 
 export function runGitHubEnvironmentProtectionProbe(env = process.env) {
-  const repository = env.GITHUB_REPOSITORY?.trim() || "Digentra/digentraclassroom";
+  const repository = env.GITHUB_REPOSITORY?.trim() || "Digentraco/digentraclassroom";
   const environmentName = env.CLOUDFLARE_GITHUB_ENVIRONMENT?.trim() || "cloudflare-production";
   const command = process.platform === "win32" ? "gh.exe" : "gh";
   const result = spawnSync(

@@ -23,6 +23,7 @@ async function generateResource(baseUrl, headers = {}) {
     method: "POST",
     headers: {
       "content-type": "application/json",
+      "Idempotency-Key": `rate-limit-smoke:${Date.now()}:${Math.random().toString(16).slice(2)}`,
       "x-digentra-tenant-id": "tenant_northview",
       "x-digentra-user-id": "user_001",
       "x-digentra-request-id": `rate_limit_smoke_${Date.now()}`,

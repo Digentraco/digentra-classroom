@@ -61,6 +61,7 @@ describe("env-file command runner", () => {
         "db:verify:live"
       ])
     ).toEqual({
+      allowMissingEnvFile: false,
       args: ["run", "db:verify:live"],
       command: "npm",
       envFile: ".env.live",
@@ -74,6 +75,34 @@ describe("env-file command runner", () => {
     expect(() => parseEnvFileRunnerArgs(["--require=DATABASE_URL"])).toThrow(
       /Usage/u
     );
+  });
+
+  it("allows CI runtime env to satisfy required keys when the env file is optional", () => {
+    expect(
+      parseEnvFileRunnerArgs([
+        "--allow-missing-env-file",
+        "--require=DATABASE_URL",
+        "--",
+        "node",
+        "scripts/e2e/enterprise-ui-read-model-smoke.mjs"
+      ])
+    ).toEqual({
+      allowMissingEnvFile: true,
+      args: ["scripts/e2e/enterprise-ui-read-model-smoke.mjs"],
+      command: "node",
+      envFile: ".env",
+      requiredKeys: ["DATABASE_URL"]
+    });
+
+    const { env } = buildEnvFileRuntimeEnv({
+      fileEnv: {},
+      requiredKeys: ["DATABASE_URL"],
+      runtimeEnv: {
+        DATABASE_URL: "postgres://runtime@example.invalid/digentra"
+      }
+    });
+
+    expect(env.DATABASE_URL).toBe("postgres://runtime@example.invalid/digentra");
   });
 });
 

@@ -271,6 +271,22 @@ function falWebhookSignatureFixture(input: {
     .digest("hex")}`;
 }
 
+const clerkWebhookSecretFixture = "whsec_dW5pdC1jbGVyay13ZWJob29rLXNlY3JldC0yMDI2";
+
+function clerkWebhookSignatureFixture(input: {
+  rawBody: string;
+  secret?: string;
+  svixId: string;
+  timestamp: string;
+}): string {
+  const secret = input.secret ?? clerkWebhookSecretFixture;
+  const secretBytes = Buffer.from(secret.replace(/^whsec_/, ""), "base64");
+
+  return `v1,${createHmac("sha256", secretBytes)
+    .update(`${input.svixId}.${input.timestamp}.${input.rawBody}`, "utf8")
+    .digest("base64")}`;
+}
+
 function idpWebhookPayloadFixture(input: {
   deprovisionMissingUsers: boolean;
   users: Record<string, unknown>[];
@@ -3728,6 +3744,18 @@ function aiFalWebhookPreviewEnv(
     API_WORKER_RELEASE_CHANNEL: "staging",
     ENABLE_WORKER_AI_FAL_WEBHOOK_WRITE_MODEL: "true",
     FAL_WEBHOOK_SECRET: "unit-fal-webhook-secret-2026",
+    ...overrides
+  };
+}
+
+function clerkWebhookPreviewEnv(
+  overrides: Partial<ApiWorkerBindings> = {}
+): ApiWorkerBindings {
+  return {
+    ...env,
+    APP_ENV: "staging",
+    API_WORKER_RELEASE_CHANNEL: "staging",
+    CLERK_WEBHOOK_SECRET: clerkWebhookSecretFixture,
     ...overrides
   };
 }
@@ -11980,6 +12008,7 @@ function aiWebhookEventRow(input: {
   id?: string;
   payload?: Record<string, unknown>;
   processedAt?: string | null;
+  providerKey?: string;
   receivedAt?: string;
   status?: string;
   tenantId?: string;
@@ -12007,7 +12036,7 @@ function aiWebhookEventRow(input: {
       : input.processedAt === null
         ? null
         : new Date(input.processedAt),
-    provider_key: "fal",
+    provider_key: input.providerKey ?? "fal",
     received_at: new Date(input.receivedAt ?? "2026-06-25T09:30:00.000Z"),
     status,
     tenant_external_key: input.tenantId ?? "tenant_northview"
@@ -51429,6 +51458,278 @@ describe("Cloudflare API Worker", () => {
       success: false
     });
     expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("rejects Clerk webhooks without the Svix signing secret before opening PostgreSQL", async () => {
+    const svixId = "msg_clerk_webhook_missing_secret_001";
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const payload = {
+      data: {
+        id: "user_clerk_001",
+        object: "user",
+        private_metadata: {
+          digentraTenantId: "tenant_northview"
+        }
+      },
+      object: "event",
+      type: "user.created"
+    };
+    const rawBody = JSON.stringify(payload);
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/clerk/webhook", {
+        body: rawBody,
+        headers: {
+          "Content-Type": "application/json",
+          "svix-id": svixId,
+          "svix-signature": clerkWebhookSignatureFixture({ rawBody, svixId, timestamp }),
+          "svix-timestamp": timestamp
+        },
+        method: "POST"
+      }),
+      {
+        ...clerkWebhookPreviewEnv(),
+        CLERK_WEBHOOK_SECRET: undefined
+      },
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(409);
+    expect(body).toEqual({
+      error: "clerk_webhook_secret_not_configured",
+      success: false
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("accepts and ignores signed Clerk webhooks without tenant metadata before opening PostgreSQL", async () => {
+    const svixId = "msg_clerk_webhook_missing_tenant_001";
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const payload = {
+      data: {
+        id: "user_clerk_001",
+        object: "user",
+        private_metadata: {}
+      },
+      object: "event",
+      type: "user.created"
+    };
+    const rawBody = JSON.stringify(payload);
+    const createPostgresClient = vi.fn();
+    const worker = createApiWorkerApp({
+      createPostgresClient: createPostgresClient as never
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/clerk/webhook", {
+        body: rawBody,
+        headers: {
+          "Content-Type": "application/json",
+          "svix-id": svixId,
+          "svix-signature": clerkWebhookSignatureFixture({ rawBody, svixId, timestamp }),
+          "svix-timestamp": timestamp
+        },
+        method: "POST"
+      }),
+      clerkWebhookPreviewEnv(),
+      context()
+    );
+    const body = await response.json();
+
+    expect(response.status).toBe(202);
+    expect(body).toEqual({
+      result: {
+        ignored: true,
+        reason: "clerk_webhook_tenant_metadata_missing"
+      },
+      success: true
+    });
+    expect(createPostgresClient).not.toHaveBeenCalled();
+  });
+
+  it("processes signed Clerk webhooks through the tenant webhook ledger and outbox", async () => {
+    const expectedTenantUuid = legacyIdToUuid("enterprise_tenant", "tenant_northview");
+    const svixId = "msg_clerk_webhook_001";
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const payload = {
+      data: {
+        id: "orgmem_clerk_001",
+        object: "organization_membership",
+        organization: {
+          id: "org_clerk_school_001",
+          name: "Northview School",
+          private_metadata: {
+            digentraTenantId: "tenant_northview"
+          }
+        },
+        public_user_data: {
+          user_id: "user_clerk_teacher_001"
+        },
+        role: "org:member"
+      },
+      object: "event",
+      type: "organizationMembership.created"
+    };
+    const rawBody = JSON.stringify(payload);
+    const rawBodySha256 = createHash("sha256").update(rawBody).digest("hex");
+    const safeWebhookPayload = {
+      dataId: "orgmem_clerk_001",
+      dataObject: "organization_membership",
+      eventType: "organizationMembership.created",
+      rawBodySha256,
+      redacted: true,
+      svixId,
+      tenantId: "tenant_northview"
+    };
+    const fakeClient = fakePostgresClient({
+      aiFalWebhookEventInsertRows: [
+        aiWebhookEventRow({
+          eventType: "organizationMembership.created",
+          externalEventId: svixId,
+          headers: {
+            "content-type": "application/json",
+            redacted: true,
+            "svix-id": svixId,
+            "svix-timestamp": timestamp,
+            "user-agent": "Clerk/Svix"
+          },
+          id: "webhook_event_clerk_001",
+          payload: safeWebhookPayload,
+          providerKey: "clerk"
+        })
+      ],
+      aiFalWebhookEventStatusRows: [
+        aiWebhookEventRow({
+          eventType: "organizationMembership.created",
+          externalEventId: svixId,
+          headers: {
+            "content-type": "application/json",
+            redacted: true,
+            "svix-id": svixId,
+            "svix-timestamp": timestamp,
+            "user-agent": "Clerk/Svix"
+          },
+          id: "webhook_event_clerk_001",
+          payload: safeWebhookPayload,
+          processedAt: "2026-06-25T09:31:00.000Z",
+          providerKey: "clerk",
+          status: "processed"
+        })
+      ],
+      aiFalWebhookOutboxRows: [
+        aiOutboxEventRow({
+          aggregateId: "webhook_event_clerk_001",
+          aggregateType: "clerk_webhook_event",
+          eventType: "clerk.webhook.organizationMembership.created",
+          id: "outbox_event_clerk_webhook_001",
+          payload: {
+            dataId: "orgmem_clerk_001",
+            eventType: "organizationMembership.created",
+            providerKey: "clerk",
+            svixId,
+            tenantId: "tenant_northview",
+            webhookEventId: "webhook_event_clerk_001"
+          }
+        })
+      ]
+    });
+    const createPostgresClient = vi.fn(() => fakeClient.client);
+    const worker = createApiWorkerApp({ createPostgresClient });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/clerk/webhook", {
+        body: rawBody,
+        headers: {
+          "Content-Type": "application/json",
+          "User-Agent": "Clerk/Svix",
+          "svix-id": svixId,
+          "svix-signature": clerkWebhookSignatureFixture({ rawBody, svixId, timestamp }),
+          "svix-timestamp": timestamp
+        },
+        method: "POST"
+      }),
+      clerkWebhookPreviewEnv(),
+      context()
+    );
+    const body = await response.json() as {
+      result: {
+        outboxEvents: { eventType: string; id: string }[];
+        webhookEvent: { id: string; providerKey: string; status: string };
+      };
+      success: boolean;
+    };
+    const calls = fakeClient.calls;
+    const eventInsertCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_webhook_events")
+    );
+    const outboxInsertCall = calls.find((call) =>
+      call.text.includes("INSERT INTO enterprise_outbox_events")
+    );
+    const persistedValues = JSON.stringify(calls.map((call) => call.values ?? []));
+
+    expect(response.status).toBe(202);
+    expect(body).toEqual({
+      result: {
+        mediaAssets: [],
+        outboxEvents: [
+          expect.objectContaining({
+            eventType: "clerk.webhook.organizationMembership.created",
+            id: "outbox_event_clerk_webhook_001"
+          })
+        ],
+        webhookEvent: expect.objectContaining({
+          id: "webhook_event_clerk_001",
+          providerKey: "clerk",
+          status: "processed"
+        })
+      },
+      success: true
+    });
+    expect(createPostgresClient).toHaveBeenCalledWith(
+      "postgres://hyperdrive.internal/digentra_classroom"
+    );
+    expect(calls[0]).toEqual({ text: "BEGIN", values: undefined });
+    expect(calls[1]).toEqual({
+      text: "SELECT set_config('app.tenant_id', $1, true)",
+      values: [expectedTenantUuid]
+    });
+    expect(eventInsertCall?.values?.slice(0, 6)).toEqual([
+      expectedTenantUuid,
+      "organizationMembership.created",
+      svixId,
+      {
+        "content-type": "application/json",
+        redacted: true,
+        "svix-id": svixId,
+        "svix-timestamp": timestamp,
+        "user-agent": "Clerk/Svix"
+      },
+      safeWebhookPayload,
+      "tenant_northview"
+    ]);
+    expect(outboxInsertCall?.values?.slice(0, 6)).toEqual([
+      expectedTenantUuid,
+      "clerk_webhook_event",
+      "webhook_event_clerk_001",
+      "clerk.webhook.organizationMembership.created",
+      {
+        dataId: "orgmem_clerk_001",
+        eventType: "organizationMembership.created",
+        providerKey: "clerk",
+        svixId,
+        tenantId: "tenant_northview",
+        webhookEventId: "webhook_event_clerk_001"
+      },
+      "tenant_northview"
+    ]);
+    expect(calls.at(-1)).toEqual({ text: "COMMIT", values: undefined });
+    expect(calls.map((call) => call.text)).not.toContain("ROLLBACK");
+    expect(fakeClient.end).toHaveBeenCalledOnce();
+    expect(persistedValues).not.toContain("svix-signature");
+    expect(persistedValues).not.toContain("whsec_");
+    expect(JSON.stringify(body)).not.toContain("postgres://");
   });
 
   it("rejects malformed Worker FAL webhook signed headers before opening PostgreSQL", async () => {

@@ -328,20 +328,20 @@ const forbiddenWorkerSecrets = [
 const expectedEnterpriseApiRouteCounts = {
   byMethod: {
     DELETE: 1,
-    GET: 44,
+    GET: 41,
     PATCH: 20,
     POST: 73,
     PUT: 3
   },
   missingWriteRoutes: 0,
-  movedRoutes: 141,
-  total: 141,
-  workerDeclarations: 145,
-  workerEffectiveRoutes: 148,
-  workerOnlyRoutes: 7,
+  movedRoutes: 138,
+  total: 138,
+  workerDeclarations: 146,
+  workerEffectiveRoutes: 149,
+  workerOnlyRoutes: 11,
   workerByMethod: {
     DELETE: 1,
-    GET: 44,
+    GET: 41,
     PATCH: 20,
     POST: 73,
     PUT: 3
@@ -392,9 +392,6 @@ const expectedWorkerApiRoutes = [
   "GET /api/enterprise/students/:studentId/assignments",
   "GET /api/enterprise/support-sla",
   "GET /api/enterprise/templates/:id/lineage",
-  "GET /health",
-  "GET /metrics",
-  "GET /ready",
   "PATCH /api/enterprise/access-control/roles/:role",
   "PATCH /api/enterprise/access-control/users/:userId/roles",
   "PATCH /api/enterprise/roster/import-issues/:id",
@@ -496,10 +493,20 @@ const expectedWorkerOnlyRoutes = [
   "GET /api/enterprise/health",
   "GET /api/healthz",
   "GET /api/readyz",
+  "GET /health",
   "GET /healthz",
+  "GET /metrics",
+  "GET /ready",
   "GET /readyz",
+  "POST /api/enterprise/clerk/webhook",
   "POST /api/enterprise/ai/outbox-events/:id/dispatch-result",
   "POST /api/enterprise/ai/outbox-events/claim"
+];
+
+const expectedLegacyServerOnlyRoutes = [
+  "GET /health",
+  "GET /metrics",
+  "GET /ready"
 ];
 
 const expectedWorkerMissingWriteRoutes = [];
@@ -1424,6 +1431,7 @@ function checkApiWorkerSource(source) {
     "/api/enterprise/ai/budget",
     "/api/enterprise/ai/jobs",
     "/api/enterprise/ai/jobs/:id",
+    "/api/enterprise/clerk/webhook",
     "/api/enterprise/ai/webhooks/fal",
     "/api/enterprise/ai/media-assets",
     "/api/enterprise/ai/media-assets/:id",
@@ -1446,6 +1454,10 @@ function checkApiWorkerSource(source) {
     "ENABLE_WORKER_AI_PROVIDER_DISPATCH_EXECUTION",
     "ENABLE_WORKER_AI_PROVIDER_CREDENTIALS_WRITE_MODEL",
     "ENABLE_WORKER_AI_MODEL_CONFIGS_ROLLBACK_WRITE_MODEL",
+    "CLERK_WEBHOOK_SECRET",
+    "verifyWorkerClerkWebhookSignature",
+    "clerkWebhookTenantExternalKey",
+    "processClerkWebhookInPostgres",
     "FAL_WEBHOOK_SECRET",
     "verifyWorkerAiWebhookSignature",
     "sanitizeFalWebhookPayloadForPersistence",
@@ -2315,6 +2327,13 @@ function checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSour
   const canonicalKeys = sortUnique(canonicalRoutes.map(routeKey));
   const workerKeys = sortUnique(workerRoutes.map(routeKey));
   const serverRouteDiff = listDiff(serverKeys, canonicalKeys);
+  const expectedLegacyServerOnlyRouteSet = new Set(expectedLegacyServerOnlyRoutes);
+  const unexpectedServerRoutesAdded = serverRouteDiff.added.filter(
+    (key) => !expectedLegacyServerOnlyRouteSet.has(key)
+  );
+  const missingLegacyServerOnlyRoutes = expectedLegacyServerOnlyRoutes.filter(
+    (key) => !serverKeys.includes(key)
+  );
   const canonicalSet = new Set(canonicalKeys);
   const workerSet = new Set(workerKeys);
   const movedRoutes = canonicalKeys.filter((key) => workerSet.has(key));
@@ -2355,7 +2374,8 @@ function checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSour
     duplicateCanonicalRoutes,
     duplicateServerRoutes,
     duplicateWorkerRoutes,
-    serverRoutesAdded: serverRouteDiff.added,
+    missingLegacyServerOnlyRoutes,
+    serverRoutesAdded: unexpectedServerRoutesAdded,
     serverRoutesRemoved: serverRouteDiff.removed,
     missingReadRoutes,
     missingWriteCountDrift:
@@ -2381,6 +2401,7 @@ function checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSour
     failures.duplicateCanonicalRoutes.length > 0 ||
     failures.duplicateServerRoutes.length > 0 ||
     failures.duplicateWorkerRoutes.length > 0 ||
+    failures.missingLegacyServerOnlyRoutes.length > 0 ||
     failures.serverRoutesAdded.length > 0 ||
     failures.serverRoutesRemoved.length > 0 ||
     failures.missingReadRoutes.length > 0 ||
@@ -2406,6 +2427,8 @@ function checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSour
     movedByMethod,
     movedRoutes: movedRoutes.length,
     serverByMethod,
+    expectedLegacyServerOnlyRoutes,
+    missingLegacyServerOnlyRoutes,
     serverContractRoutesAdded: serverRouteDiff.added,
     serverContractRoutesRemoved: serverRouteDiff.removed,
     serverSourceFiles: serverApiSources.length,
@@ -3145,7 +3168,7 @@ function checkApiWorkerWebhookEventPrimitivesBoundary(
     "export function webhookEventFromRow",
     "invalid_ai_webhook_event_payload",
     "tenantId !== tenantExternalKey",
-    "providerKey !== \"fal\"",
+    "providerKey !== allowedProviderKey",
     "receivedAtMs > now.getTime() + 300_000",
     "processedAtMs !== undefined && processedAtMs < receivedAtMs",
     "status === \"received\" && processedAt !== undefined",
@@ -3156,6 +3179,7 @@ function checkApiWorkerWebhookEventPrimitivesBoundary(
   const requiredWebhookEventPrimitivesTestFragments = [
     "Worker webhook event primitives",
     "projects tenant-scoped FAL webhook event rows without leaking secrets",
+    "projects tenant-scoped Clerk webhook event rows only when explicitly allowed",
     "fails closed for tenant, provider, temporal, status, and secret corruption",
     "validates webhook object payloads and statuses directly",
     "authorization",
@@ -5148,8 +5172,11 @@ function truncateOutput(value, maxLength = 12000) {
 }
 
 function extractVitestDotSummary(stdout) {
-  const testFilesMatch = stdout.match(/Test Files\s+(\d+)\s+passed\s+\((\d+)\)/);
-  const testsMatch = stdout.match(/Tests\s+(\d+)\s+passed\s+\((\d+)\)/);
+  const normalizedStdout = stdout
+    .replace(/\u001B(?:[@-Z\\-_]|\[[0-?]*[ -/]*[@-~])/g, "")
+    .replace(/\r\n?/g, "\n");
+  const testFilesMatch = normalizedStdout.match(/Test Files\s+(\d+)\s+passed\s+\((\d+)\)/);
+  const testsMatch = normalizedStdout.match(/Tests\s+(\d+)\s+passed\s+\((\d+)\)/);
 
   return {
     testFilesPassed: testFilesMatch ? Number(testFilesMatch[1]) : 0,

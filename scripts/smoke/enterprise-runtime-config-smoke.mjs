@@ -63,8 +63,20 @@ function runProductionBootFailure() {
 async function main() {
   const failure = await runProductionBootFailure();
   const databaseUrl = process.env.DATABASE_URL?.trim();
+  const legacyProductionStartRetired = failure.output.includes(
+    "Legacy Express API production start is retired; deploy the Cloudflare API Worker instead."
+  );
 
   assert(failure.code !== 0, "Invalid production config should fail at boot.");
+  if (legacyProductionStartRetired) {
+    printSmokeResult({
+      invalidProductionBoot: "failed_closed",
+      legacyExpressProductionStart: "retired",
+      productionRuntimeBoot: "skipped_legacy_express_retired"
+    });
+    return;
+  }
+
   assert(
     failure.output.includes("OPENAI_API_KEY is required in production."),
     "Production config should require OPENAI_API_KEY."

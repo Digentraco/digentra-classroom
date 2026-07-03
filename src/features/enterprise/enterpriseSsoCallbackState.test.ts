@@ -4,6 +4,7 @@ import {
   buildEnterpriseClerkSsoExchangeInput,
   buildEnterpriseSsoCallbackExchangeInput,
   buildEnterpriseSsoCallbackState,
+  resolveEnterpriseClerkOrganizationActivation,
   sanitizeEnterpriseSsoCallbackUrl
 } from "./enterpriseSsoCallbackState";
 
@@ -172,6 +173,65 @@ describe("enterprise SSO callback state", () => {
         idToken: "raw-secret-token"
       })
     ).toBeUndefined();
+  });
+
+  it("requires a Clerk organization membership mapped to the callback tenant", () => {
+    expect(
+      resolveEnterpriseClerkOrganizationActivation({
+        activeOrganizationId: "org_northview",
+        tenantId: "tenant_northview",
+        memberships: [
+          {
+            organization: {
+              id: "org_northview",
+              publicMetadata: {
+                digentra_tenant_id: "tenant_northview"
+              }
+            }
+          }
+        ]
+      })
+    ).toEqual({
+      organizationId: "org_northview",
+      status: "active"
+    });
+
+    expect(
+      resolveEnterpriseClerkOrganizationActivation({
+        activeOrganizationId: null,
+        tenantId: "tenant_northview",
+        memberships: [
+          {
+            organization: {
+              id: "org_northview"
+            },
+            publicMetadata: {
+              digentra_tenant_id: "tenant_northview"
+            }
+          }
+        ]
+      })
+    ).toEqual({
+      organizationId: "org_northview",
+      status: "activate"
+    });
+
+    expect(
+      resolveEnterpriseClerkOrganizationActivation({
+        activeOrganizationId: null,
+        tenantId: "tenant_northview",
+        memberships: [
+          {
+            organization: {
+              id: "org_other",
+              publicMetadata: {
+                digentra_tenant_id: "tenant_other"
+              }
+            }
+          }
+        ]
+      })
+    ).toEqual({ status: "missing_membership" });
   });
 
   it("maps IdP callback errors to safe operator messages", () => {

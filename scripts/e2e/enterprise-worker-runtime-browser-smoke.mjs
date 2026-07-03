@@ -12,6 +12,7 @@ import {
 
 const require = createRequire(import.meta.url);
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+const canSignalProcessGroup = process.platform !== "win32";
 const artifactDir = path.join(rootDir, "work", "e2e");
 const reportPath = path.join(artifactDir, "enterprise-worker-runtime-browser-report.json");
 const surfaceCases = [
@@ -158,12 +159,22 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
   const logPath = path.join(artifactDir, `enterprise-worker-runtime-web-${webPort}.log`);
   const logFile = await fs.open(logPath, "a");
   const origin = `http://127.0.0.1:${webPort}`;
-  const child = spawn(npmCommand, ["run", "web", "--", "--port", String(webPort)], {
+  const child = spawn(npmCommand, ["run", "web", "--", "--clear", "--port", String(webPort)], {
     cwd: rootDir,
+    detached: canSignalProcessGroup,
     env: {
       ...process.env,
       CI: "1",
+      EXPO_NO_DOTENV: "1",
       EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
+      EXPO_PUBLIC_CLERK_ANDROID_CLIENT_ID: "",
+      EXPO_PUBLIC_DISABLE_CLERK_PROVIDER: "true",
+      EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: "",
+      EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: "",
+      EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: "",
+      EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: "",
+      EXPO_PUBLIC_CLERK_IOS_CLIENT_ID: "",
+      EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_001",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_northview",
       NODE_ENV: "development"
@@ -174,7 +185,7 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
   try {
     await waitForUrl(`${origin}/school?qa=enterprise-worker-runtime-browser`, child);
   } catch (error) {
-    child.kill("SIGINT");
+    await stopProcess(child);
     throw new Error(`${error.message}\nWeb log: ${logPath}`);
   } finally {
     await logFile.close();
@@ -187,17 +198,49 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
   };
 }
 
-function stopProcess(child) {
-  if (!child || child.exitCode !== null || child.killed) {
+function signalChild(child, signal) {
+  if (canSignalProcessGroup && child.pid) {
+    try {
+      process.kill(-child.pid, signal);
+      return;
+    } catch (error) {
+      if (error?.code !== "ESRCH") {
+        throw error;
+      }
+    }
+  }
+
+  child.kill(signal);
+}
+
+async function stopProcess(child, { graceMs = 1500 } = {}) {
+  if (!child || child.exitCode !== null) {
     return;
   }
 
-  child.kill("SIGINT");
-  setTimeout(() => {
-    if (child.exitCode === null && !child.killed) {
-      child.kill("SIGKILL");
-    }
-  }, 1500).unref();
+  await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) {
+        return;
+      }
+
+      settled = true;
+      clearTimeout(killTimer);
+      child.off("exit", finish);
+      resolve();
+    };
+    const killTimer = setTimeout(() => {
+      if (child.exitCode === null) {
+        signalChild(child, "SIGKILL");
+      }
+
+      finish();
+    }, graceMs);
+
+    child.once("exit", finish);
+    signalChild(child, "SIGINT");
+  });
 }
 
 function enterprisePathFromUrl(responseUrl) {
@@ -305,11 +348,13 @@ async function main() {
 
       try {
         await page.addInitScript((value) => {
+          globalThis.__DIGENTRA_DISABLE_CLERK_PROVIDER = true;
           globalThis.__DIGENTRA_RUNTIME_API_BASE_URL = value;
           globalThis.process = globalThis.process ?? {};
           globalThis.process.env = {
             ...(globalThis.process.env ?? {}),
-            EXPO_PUBLIC_API_BASE_URL: value
+            EXPO_PUBLIC_API_BASE_URL: value,
+            EXPO_PUBLIC_DISABLE_CLERK_PROVIDER: "true"
           };
         }, api.baseUrl);
 
@@ -435,7 +480,7 @@ async function main() {
   } finally {
     await browser?.close?.();
     if (web) {
-      stopProcess(web.process);
+      await stopProcess(web.process);
     }
     stopEnterpriseApi(api.serverProcess);
   }

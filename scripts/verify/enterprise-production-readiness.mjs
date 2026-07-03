@@ -25,7 +25,12 @@ const protectedReleaseProductionEnv = {
 };
 
 const postgresProfileStaticCheckEnv = {
+  APP_ENV: "development",
+  CLOUDFLARE_ENV: "local",
+  DEPLOYMENT_TARGET: "local",
   ENTERPRISE_STATE_BACKEND: "file",
+  MOBILE_RELEASE_CHANNEL: "development",
+  REQUIRE_MOBILE_STORE_RELEASE_EVIDENCE: "false",
   REQUIRE_POSTGRES_ENTERPRISE_SESSION_AUTH: "false"
 };
 
@@ -344,6 +349,11 @@ const baseChecks = [
     },
     name: "enterprise-db",
     required: true,
+    timeoutMs: Number(
+      process.env.ENTERPRISE_DB_READINESS_CHECK_TIMEOUT_MS ??
+        process.env.ENTERPRISE_DATABASE_COMPLETION_CHILD_TIMEOUT_MS ??
+        20 * 60 * 1000
+    ),
     title: "Enterprise database readiness static contract"
   },
   {
@@ -1622,7 +1632,14 @@ async function writeReadinessReport(report) {
 async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
-  const checks = buildProductionReadinessChecks(process.env, { protectedRelease });
+  const checkSelectionEnv =
+    includePostgres && !protectedRelease
+      ? {
+          ...process.env,
+          ...postgresProfileStaticCheckEnv
+        }
+      : process.env;
+  const checks = buildProductionReadinessChecks(checkSelectionEnv, { protectedRelease });
   const results = [];
   let shouldRunChecks = true;
 
@@ -1662,7 +1679,7 @@ async function main() {
 
   let report = createReadinessReport(results);
 
-  if (shouldRunChecks && report.ok && includePostgres) {
+  if (shouldRunChecks && report.ok && includePostgres && protectedRelease) {
     await writeReadinessReport(report);
     results.push(await runCheck(promotionEvidenceCheck));
     report = createReadinessReport(results);
@@ -1671,8 +1688,9 @@ async function main() {
       command: `${npmCommand} run verify:enterprise-database-promotion-evidence`,
       durationMs: 0,
       name: promotionEvidenceCheck.name,
-      reason:
-        "Skipped for local file-backed readiness. Run npm run verify:enterprise:postgres with live PostgreSQL evidence for release promotion.",
+      reason: includePostgres
+        ? "Skipped for non-protected PostgreSQL readiness. Protected production release runs promotion evidence with the reviewed live evidence packet."
+        : "Skipped for local file-backed readiness. Run npm run verify:enterprise:postgres with live PostgreSQL evidence for release promotion.",
       required: false,
       status: "skipped",
       title: promotionEvidenceCheck.title

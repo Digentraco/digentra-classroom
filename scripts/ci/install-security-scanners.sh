@@ -41,7 +41,7 @@ install_gitleaks() {
     return
   fi
 
-  go install "github.com/gitleaks/gitleaks/v8@v$GITLEAKS_VERSION"
+  go install "github.com/zricethezav/gitleaks/v8@v$GITLEAKS_VERSION"
 }
 
 install_osv_scanner() {
