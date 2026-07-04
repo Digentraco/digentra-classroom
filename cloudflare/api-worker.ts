@@ -41,6 +41,7 @@ import { registerWorkerLaunchApprovalHardeningWriteRoutes } from "./api-worker/l
 import { registerWorkerLaunchApprovalWorkOrderWriteRoutes } from "./api-worker/launchApprovalWorkOrderWriteRoutes";
 import { registerWorkerLaunchReadinessHardeningWriteRoutes } from "./api-worker/launchReadinessHardeningWriteRoutes";
 import { registerWorkerTenantLaunchActivationWriteRoutes } from "./api-worker/tenantLaunchActivationWriteRoutes";
+import { registerWorkerTenantLaunchSignOffWriteRoutes } from "./api-worker/tenantLaunchSignOffWriteRoutes";
 import { registerWorkerTeacherSeatWriteRoutes } from "./api-worker/teacherSeatWriteRoutes";
 import {
   WorkerPostgresCommittedTransactionError,
@@ -62169,112 +62170,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/implementation/sign-off", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.tenantLaunchSignOffWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_tenant_launch_sign_off_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await tenantLaunchSignOffInputFromRequest(c.req.raw);
-      const generatedAt = dependencies.now?.() ?? new Date();
-
-      await signOffTenantLaunchInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: generatedAt,
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      const packet = await readLaunchEvidenceFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        generatedAt,
-        now: generatedAt,
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        packet,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "tenant_launch_sign_off_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "tenant_launch_sign_off_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerTenantLaunchSignOffWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: tenantLaunchSignOffInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readLaunchEvidence: readLaunchEvidenceFromPostgres,
+    safeErrorType,
+    serviceName,
+    signOffTenantLaunch: signOffTenantLaunchInPostgres
   });
 
   registerWorkerDistrictLaunchReadRoutes(app, {
