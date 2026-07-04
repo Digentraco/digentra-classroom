@@ -20,6 +20,7 @@ import { registerWorkerAssignmentCreateWriteRoutes } from "./api-worker/assignme
 import { registerWorkerAssignmentDeliveryWriteRoutes } from "./api-worker/assignmentDeliveryWriteRoutes";
 import { registerWorkerApprovalsWriteRoutes } from "./api-worker/approvalsWriteRoutes";
 import { registerWorkerAssignmentRubricWriteRoutes } from "./api-worker/assignmentRubricWriteRoutes";
+import { registerWorkerAssignmentSubmissionReviewWriteRoutes } from "./api-worker/assignmentSubmissionReviewWriteRoutes";
 import { registerWorkerAssignmentSubmissionWriteRoutes } from "./api-worker/assignmentSubmissionWriteRoutes";
 import { registerWorkerBrandingWriteRoutes } from "./api-worker/brandingWriteRoutes";
 import { registerWorkerClassroomCreateWriteRoutes } from "./api-worker/classroomCreateWriteRoutes";
@@ -65703,101 +65704,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/submissions/:id/review", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.assignmentSubmissionReviewWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_assignment_submission_review_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const submissionId = workerPathParam(c.req.param("id"));
-      const requestBody = await assignmentSubmissionReviewInputFromRequest(c.req.raw);
-      const result = await reviewAssignmentSubmissionInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        submissionId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "assignment_submission_review_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "assignment_submission_review_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAssignmentSubmissionReviewWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: assignmentSubmissionReviewInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    reviewAssignmentSubmission: reviewAssignmentSubmissionInPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/assignments/:id/lms-sync", async (c) => {
