@@ -25,6 +25,7 @@ import { registerWorkerCustomerSuccessMilestoneWriteRoutes } from "./api-worker/
 import { registerWorkerDataSubjectRequestStatusWriteRoutes } from "./api-worker/dataSubjectRequestStatusWriteRoutes";
 import { registerWorkerDistrictLaunchReadRoutes } from "./api-worker/districtLaunchReadRoutes";
 import { registerWorkerFalWebhookWriteRoutes } from "./api-worker/falWebhookWriteRoutes";
+import { registerWorkerInvitationAcceptWriteRoutes } from "./api-worker/invitationAcceptWriteRoutes";
 import {
   WorkerPostgresCommittedTransactionError,
   withWorkerConnectedPostgresTransaction,
@@ -65664,124 +65665,26 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     sessionCookieHeader: enterpriseSessionTokenCookieHeader
   });
 
-  app.post("/api/enterprise/auth/accept-invitation", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.invitationAcceptWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_invitation_accept_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const now = dependencies.now?.() ?? new Date();
-      const requestBody = await acceptEnterpriseInvitationInputFromRequest(c.req.raw);
-      const accepted = await acceptEnterpriseInvitationInPostgres({
-        audience: config.sessionTokenAudience,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now,
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-      const sessionCookie = enterpriseSessionTokenCookieHeader({
-        now,
-        session: accepted.session,
-        sessionToken: accepted.sessionToken
-      });
-
-      if (sessionCookie) {
-        c.header("Set-Cookie", sessionCookie);
-      }
-
-      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        dependencies,
-        request: requestWithEnterpriseSessionProof(c.req.raw, accepted.sessionToken),
-        tenantExternalKey
-      });
-
-      return c.json({
-        auth: {
-          session: accepted.session,
-          sessionToken: accepted.sessionToken,
-          snapshot
-        },
-        result: {
-          invitation: accepted.invitation
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "invitation_accept_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "invitation_accept_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerInvitationAcceptWriteRoutes(app, {
+    acceptInvitation: acceptEnterpriseInvitationInPostgres,
+    dependencies,
+    inputFromRequest: acceptEnterpriseInvitationInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readSnapshot: readEnterpriseSnapshotForWorkerResponse,
+    requestWithSessionProof: requestWithEnterpriseSessionProof,
+    safeErrorType,
+    serviceName,
+    sessionCookieHeader: enterpriseSessionTokenCookieHeader
   });
 
   app.post("/api/enterprise/teacher-seats", async (c) => {

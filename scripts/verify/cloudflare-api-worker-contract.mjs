@@ -85,6 +85,12 @@ const apiWorkerFalWebhookWriteRoutesPath = path.join(
   "api-worker",
   "falWebhookWriteRoutes.ts"
 );
+const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "invitationAcceptWriteRoutes.ts"
+);
 const apiWorkerAnalyticsRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -644,6 +650,12 @@ const apiWorkerFalWebhookWriteRoutesTestPath = path.join(
   "api-worker",
   "falWebhookWriteRoutes.test.ts"
 );
+const apiWorkerInvitationAcceptWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "invitationAcceptWriteRoutes.test.ts"
+);
 const apiWorkerAnalyticsRoutesTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -886,6 +898,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiOutboxClaimWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxDispatchWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "invitationAcceptWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "accessControlWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "analyticsRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "brandingWriteRoutes.test.ts"),
@@ -3527,8 +3540,8 @@ function checkApiWorkerSessionPrimitivesBoundary(
     "workerSessionTokenPayload(",
     "workerSessionTokenHash(",
     "issueWorkerDatabaseSessionProof(",
-    "enterpriseSessionTokenCookieHeader(",
-    "requestWithEnterpriseSessionProof(",
+    "sessionCookieHeader: enterpriseSessionTokenCookieHeader",
+    "requestWithSessionProof: requestWithEnterpriseSessionProof",
     "new WorkerAuthorizationError(401, \"enterprise_session_invalid\")"
   ];
   const forbiddenWorkerFragments = [
@@ -5956,6 +5969,7 @@ async function main() {
     apiWorkerAiOutboxClaimWriteRoutesSource,
     apiWorkerAiOutboxDispatchWriteRoutesSource,
     apiWorkerFalWebhookWriteRoutesSource,
+    apiWorkerInvitationAcceptWriteRoutesSource,
     apiWorkerAccessControlWriteRoutesSource,
     apiWorkerAnalyticsRoutesSource,
     apiWorkerBrandingWriteRoutesSource,
@@ -6050,6 +6064,7 @@ async function main() {
     apiWorkerAiOutboxClaimWriteRoutesTestSource,
     apiWorkerAiOutboxDispatchWriteRoutesTestSource,
     apiWorkerFalWebhookWriteRoutesTestSource,
+    apiWorkerInvitationAcceptWriteRoutesTestSource,
     apiWorkerAccessControlWriteRoutesTestSource,
     apiWorkerAnalyticsRoutesTestSource,
     apiWorkerBrandingWriteRoutesTestSource,
@@ -6106,6 +6121,7 @@ async function main() {
       fs.readFile(apiWorkerAiOutboxClaimWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxDispatchWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerInvitationAcceptWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAccessControlWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAnalyticsRoutesPath, "utf8"),
       fs.readFile(apiWorkerBrandingWriteRoutesPath, "utf8"),
@@ -6200,6 +6216,7 @@ async function main() {
       fs.readFile(apiWorkerAiOutboxClaimWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxDispatchWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerInvitationAcceptWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAccessControlWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAnalyticsRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerBrandingWriteRoutesTestPath, "utf8"),
@@ -6257,6 +6274,7 @@ async function main() {
     apiWorkerAiOutboxClaimWriteRoutesSource,
     apiWorkerAiOutboxDispatchWriteRoutesSource,
     apiWorkerFalWebhookWriteRoutesSource,
+    apiWorkerInvitationAcceptWriteRoutesSource,
     apiWorkerAccessControlWriteRoutesSource,
     apiWorkerAnalyticsRoutesSource,
     apiWorkerBrandingWriteRoutesSource,
