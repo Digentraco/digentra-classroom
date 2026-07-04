@@ -133,6 +133,12 @@ const apiWorkerAssignmentDeliveryWriteRoutesPath = path.join(
   "api-worker",
   "assignmentDeliveryWriteRoutes.ts"
 );
+const apiWorkerAssignmentLmsSyncWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "assignmentLmsSyncWriteRoutes.ts"
+);
 const apiWorkerAssignmentSubmissionWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -764,6 +770,12 @@ const apiWorkerAssignmentDeliveryWriteRoutesTestPath = path.join(
   "api-worker",
   "assignmentDeliveryWriteRoutes.test.ts"
 );
+const apiWorkerAssignmentLmsSyncWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "assignmentLmsSyncWriteRoutes.test.ts"
+);
 const apiWorkerAssignmentSubmissionWriteRoutesTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -1026,6 +1038,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "studentCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentDeliveryWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "assignmentLmsSyncWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "assignmentSubmissionReviewWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "invitationAcceptPrimitives.test.ts"),
@@ -6185,6 +6198,7 @@ async function main() {
     apiWorkerStudentCreateWriteRoutesSource,
     apiWorkerAssignmentCreateWriteRoutesSource,
     apiWorkerAssignmentDeliveryWriteRoutesSource,
+    apiWorkerAssignmentLmsSyncWriteRoutesSource,
     apiWorkerAssignmentSubmissionWriteRoutesSource,
     apiWorkerAssignmentSubmissionReviewWriteRoutesSource,
     apiWorkerAccessControlWriteRoutesSource,
@@ -6291,6 +6305,7 @@ async function main() {
     apiWorkerStudentCreateWriteRoutesTestSource,
     apiWorkerAssignmentCreateWriteRoutesTestSource,
     apiWorkerAssignmentDeliveryWriteRoutesTestSource,
+    apiWorkerAssignmentLmsSyncWriteRoutesTestSource,
     apiWorkerAssignmentSubmissionWriteRoutesTestSource,
     apiWorkerAssignmentSubmissionReviewWriteRoutesTestSource,
     apiWorkerAccessControlWriteRoutesTestSource,
@@ -6357,6 +6372,7 @@ async function main() {
       fs.readFile(apiWorkerStudentCreateWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentCreateWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentDeliveryWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAssignmentLmsSyncWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionReviewWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAccessControlWriteRoutesPath, "utf8"),
@@ -6463,6 +6479,7 @@ async function main() {
       fs.readFile(apiWorkerStudentCreateWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentCreateWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentDeliveryWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerAssignmentLmsSyncWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionReviewWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAccessControlWriteRoutesTestPath, "utf8"),
@@ -6530,6 +6547,7 @@ async function main() {
     apiWorkerStudentCreateWriteRoutesSource,
     apiWorkerAssignmentCreateWriteRoutesSource,
     apiWorkerAssignmentDeliveryWriteRoutesSource,
+    apiWorkerAssignmentLmsSyncWriteRoutesSource,
     apiWorkerAssignmentSubmissionWriteRoutesSource,
     apiWorkerAssignmentSubmissionReviewWriteRoutesSource,
     apiWorkerAccessControlWriteRoutesSource,
