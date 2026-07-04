@@ -77,6 +77,7 @@ import { registerWorkerHealthRoutes } from "./api-worker/healthRoutes";
 import { registerWorkerImplementationChecklistWriteRoutes } from "./api-worker/implementationChecklistWriteRoutes";
 import { registerWorkerImplementationReadRoutes } from "./api-worker/implementationReadRoutes";
 import { registerWorkerIncidentReviewReadRoutes } from "./api-worker/incidentReviewReadRoutes";
+import { registerWorkerIncidentUpdateWriteRoutes } from "./api-worker/incidentUpdateWriteRoutes";
 import { registerWorkerInstructionalReadRoutes } from "./api-worker/instructionalReadRoutes";
 import { registerWorkerLaunchOperationsPolicyWriteRoutes } from "./api-worker/launchOperationsPolicyWriteRoutes";
 import {
@@ -69742,104 +69743,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.patch("/api/enterprise/incidents/:incidentId", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.incidentUpdateWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_incident_update_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const incidentId = workerPathParam(c.req.param("incidentId"));
-      const requestBody = await enterpriseIncidentUpdateInputFromRequest({
-        incidentId,
-        request: c.req.raw
-      });
-      const result = await updateEnterpriseIncidentInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        incidentId,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "incident_update_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "incident_update_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerIncidentUpdateWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: enterpriseIncidentUpdateInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    safeErrorType,
+    serviceName,
+    updateEnterpriseIncident: updateEnterpriseIncidentInPostgres
   });
 
   registerWorkerAiOperationsReadRoutes(app, {
