@@ -18,6 +18,10 @@ type TestCurriculumStandardInput = {
   subject: string;
 };
 
+type TestCurriculumStandard = TestCurriculumStandardInput & {
+  id: string;
+};
+
 const serviceName = "digentra-classroom-api";
 const fixedNow = new Date("2026-07-04T22:30:00.000Z");
 
@@ -85,6 +89,14 @@ function createRouteHarness(input: {
 
   return {
     app: {
+      post(
+        path: string,
+        handler: (
+          c: WorkerCurriculumStandardWriteRoutesContext<WorkerCurriculumStandardWriteRoutesConfig>
+        ) => Response | Promise<Response>
+      ) {
+        routes.set(path, handler);
+      },
       patch(
         path: string,
         handler: (
@@ -149,6 +161,44 @@ function registerHarnessRoutes(
 }
 
 describe("Worker curriculum standard write route", () => {
+  it("fails closed when curriculum standard creation is disabled", async () => {
+    const inputFromRequest = vi.fn();
+    const createCurriculumStandard = vi.fn();
+    const harness = createRouteHarness({
+      config: curriculumStandardWriteConfig({
+        curriculumStandardWriteModelEnabled: false
+      }),
+      request: new Request("https://api.digentra.example/api/enterprise/curriculum/standards", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      })
+    });
+    registerHarnessRoutes(harness, {
+      createCurriculumStandard,
+      inputFromRequest
+    } as Partial<Parameters<typeof registerWorkerCurriculumStandardWriteRoutes<
+      WorkerCurriculumStandardWriteRoutesConfig,
+      TestDependencies,
+      TestCurriculumStandardInput,
+      TestCurriculumStandard
+    >>[1]>);
+
+    const response = await harness.routes
+      .get("/api/enterprise/curriculum/standards")
+      ?.(harness.context);
+    const body = await response?.json();
+
+    expect(response?.status).toBe(503);
+    expect(body).toEqual({
+      error: "worker_curriculum_standard_write_model_route_disabled",
+      success: false
+    });
+    expect(inputFromRequest).not.toHaveBeenCalled();
+    expect(createCurriculumStandard).not.toHaveBeenCalled();
+  });
+
   it("fails closed when curriculum standard writes are disabled", async () => {
     const inputFromRequest = vi.fn();
     const updateCurriculumStandard = vi.fn();
@@ -271,6 +321,60 @@ describe("Worker curriculum standard write route", () => {
       requestBody,
       requestId: "req_curriculum_standard_routes",
       standardId: "standard_clean",
+      tenantExternalKey: "tenant_northview"
+    });
+  });
+
+  it("creates curriculum standards with a 201 success envelope", async () => {
+    const requestBody = standardInput();
+    const inputFromRequest = vi.fn(async () => requestBody);
+    const createCurriculumStandard = vi.fn(async () => ({
+      ...requestBody,
+      id: "standard_created"
+    }));
+    const harness = createRouteHarness({
+      request: new Request("https://api.digentra.example/api/enterprise/curriculum/standards", {
+        headers: {
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      })
+    });
+    const options = registerHarnessRoutes(harness, {
+      createCurriculumStandard,
+      inputFromRequest
+    } as Partial<Parameters<typeof registerWorkerCurriculumStandardWriteRoutes<
+      WorkerCurriculumStandardWriteRoutesConfig,
+      TestDependencies,
+      TestCurriculumStandardInput,
+      TestCurriculumStandard
+    >>[1]>);
+
+    const response = await harness.routes
+      .get("/api/enterprise/curriculum/standards")
+      ?.(harness.context);
+    const body = await response?.json();
+
+    expect(response?.status).toBe(201);
+    expect(body).toEqual({
+      result: {
+        standard: {
+          ...requestBody,
+          id: "standard_created"
+        }
+      },
+      success: true
+    });
+    expect(inputFromRequest).toHaveBeenCalledWith(harness.context.req.raw);
+    expect(createCurriculumStandard).toHaveBeenCalledWith({
+      audience: "digentra-classroom-api",
+      config: curriculumStandardWriteConfig(),
+      connectionString: "postgres://hyperdrive.internal/digentra_classroom",
+      createPostgresClient: options.dependencies.createPostgresClient,
+      now: fixedNow,
+      request: harness.context.req.raw,
+      requestBody,
+      requestId: "req_curriculum_standard_routes",
       tenantExternalKey: "tenant_northview"
     });
   });
