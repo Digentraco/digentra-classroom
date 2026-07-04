@@ -235,6 +235,12 @@ const apiWorkerUserDeprovisionWriteRoutesPath = path.join(
   "api-worker",
   "userDeprovisionWriteRoutes.ts"
 );
+const apiWorkerWorkspaceModeWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "workspaceModeWriteRoutes.ts"
+);
 const apiWorkerApprovalsWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1166,6 +1172,12 @@ const apiWorkerTenantSecurityPolicyWriteRoutesTestPath = path.join(
   "api-worker",
   "tenantSecurityPolicyWriteRoutes.test.ts"
 );
+const apiWorkerWorkspaceModeWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "workspaceModeWriteRoutes.test.ts"
+);
 const apiWorkerSnapshotRoutesTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -1248,6 +1260,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "tenantExportPolicyWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "tenantPlanWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "tenantSecurityPolicyWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "workspaceModeWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "snapshotRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "postgresTransaction.test.ts"),
   path.join("cloudflare", "api-worker", "requestPrimitives.test.ts"),
@@ -6384,6 +6397,7 @@ async function main() {
     apiWorkerDataSubjectRequestStatusWriteRoutesSource,
     apiWorkerTemplateGovernanceWriteRoutesSource,
     apiWorkerUserDeprovisionWriteRoutesSource,
+    apiWorkerWorkspaceModeWriteRoutesSource,
     apiWorkerApprovalsWriteRoutesSource,
     apiWorkerAssignmentRubricWriteRoutesSource,
     apiWorkerCurriculumStandardWriteRoutesSource,
@@ -6540,6 +6554,7 @@ async function main() {
     apiWorkerTenantExportPolicyWriteRoutesTestSource,
     apiWorkerTenantPlanWriteRoutesTestSource,
     apiWorkerTenantSecurityPolicyWriteRoutesTestSource,
+    apiWorkerWorkspaceModeWriteRoutesTestSource,
     apiWorkerSnapshotRoutesTestSource,
     packageJsonSource
   ] =
@@ -6584,6 +6599,7 @@ async function main() {
       fs.readFile(apiWorkerDataSubjectRequestStatusWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerTemplateGovernanceWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerUserDeprovisionWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerWorkspaceModeWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerApprovalsWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentRubricWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerCurriculumStandardWriteRoutesPath, "utf8"),
@@ -6740,6 +6756,7 @@ async function main() {
       fs.readFile(apiWorkerTenantExportPolicyWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerTenantPlanWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerTenantSecurityPolicyWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerWorkspaceModeWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotRoutesTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
     ]);
@@ -6784,6 +6801,8 @@ async function main() {
     apiWorkerCustomerSuccessMilestoneWriteRoutesSource,
     apiWorkerDataSubjectRequestStatusWriteRoutesSource,
     apiWorkerTemplateGovernanceWriteRoutesSource,
+    apiWorkerUserDeprovisionWriteRoutesSource,
+    apiWorkerWorkspaceModeWriteRoutesSource,
     apiWorkerApprovalsWriteRoutesSource,
     apiWorkerAssignmentRubricWriteRoutesSource,
     apiWorkerCurriculumStandardWriteRoutesSource,
@@ -6820,7 +6839,6 @@ async function main() {
     apiWorkerTenantExportPolicyWriteRoutesSource,
     apiWorkerTenantPlanWriteRoutesSource,
     apiWorkerTenantSecurityPolicyWriteRoutesSource,
-    apiWorkerUserDeprovisionWriteRoutesSource,
     apiWorkerSnapshotRoutesSource
   ].join("\n");
   const checks = [
