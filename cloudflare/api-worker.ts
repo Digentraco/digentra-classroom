@@ -37,6 +37,7 @@ import { registerWorkerReportReadRoutes } from "./api-worker/reportReadRoutes";
 import { registerWorkerRiskRegisterRoutes } from "./api-worker/riskRegisterRoutes";
 import { registerWorkerRosterImportIssueWriteRoutes } from "./api-worker/rosterImportIssueWriteRoutes";
 import { registerWorkerSecurityReadinessRoutes } from "./api-worker/securityReadinessRoutes";
+import { registerWorkerSessionRevokeWriteRoutes } from "./api-worker/sessionRevokeWriteRoutes";
 import { registerWorkerSsoConfigurationWriteRoutes } from "./api-worker/ssoConfigurationWriteRoutes";
 import { registerWorkerTenantExportPolicyWriteRoutes } from "./api-worker/tenantExportPolicyWriteRoutes";
 import { registerWorkerTenantPlanWriteRoutes } from "./api-worker/tenantPlanWriteRoutes";
@@ -64604,98 +64605,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.post("/api/enterprise/sessions/:id/revoke", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.sessionRevokeWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_session_revoke_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const session = await revokeEnterpriseSessionInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestId,
-        sessionId: workerPathParam(c.req.param("id")),
-        tenantExternalKey
-      });
-
-      return c.json({
-        session,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "session_revoke_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "session_revoke_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerSessionRevokeWriteRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    revokeSession: revokeEnterpriseSessionInPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/sessions/:id/policy-exception-approvals", async (c) => {
