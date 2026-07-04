@@ -20,6 +20,7 @@ import { registerWorkerBrandingWriteRoutes } from "./api-worker/brandingWriteRou
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
 import { registerWorkerCustomerSuccessMilestoneWriteRoutes } from "./api-worker/customerSuccessMilestoneWriteRoutes";
+import { registerWorkerDataSubjectRequestStatusWriteRoutes } from "./api-worker/dataSubjectRequestStatusWriteRoutes";
 import { registerWorkerDistrictLaunchReadRoutes } from "./api-worker/districtLaunchReadRoutes";
 import {
   WorkerPostgresCommittedTransactionError,
@@ -65292,103 +65293,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.patch("/api/enterprise/data-governance/subject-requests/:id", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.dataSubjectRequestStatusWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_data_subject_request_status_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const subjectRequestId = workerPathParam(c.req.param("id"));
-      const requestBody = await dataSubjectRequestStatusInputFromRequest(c.req.raw);
-      const subjectRequest = await updateDataSubjectRequestStatusInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        subjectRequestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          request: subjectRequest
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "data_subject_request_status_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "data_subject_request_status_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerDataSubjectRequestStatusWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: dataSubjectRequestStatusInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    safeErrorType,
+    serviceName,
+    updateDataSubjectRequestStatus: updateDataSubjectRequestStatusInPostgres
   });
 
   app.post("/api/enterprise/security/data-governance-hardening", async (c) => {
