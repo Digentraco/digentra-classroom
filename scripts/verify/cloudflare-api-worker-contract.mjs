@@ -265,6 +265,12 @@ const apiWorkerDistrictLaunchUnitActionWriteRoutesPath = path.join(
   "api-worker",
   "districtLaunchUnitActionWriteRoutes.ts"
 );
+const apiWorkerDistrictLaunchUnitActionWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "districtLaunchUnitActionWriteModel.ts"
+);
 const apiWorkerAuditReadRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -974,6 +980,12 @@ const apiWorkerDistrictLaunchUnitActionWriteRoutesTestPath = path.join(
   "api-worker",
   "districtLaunchUnitActionWriteRoutes.test.ts"
 );
+const apiWorkerDistrictLaunchUnitActionWriteModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "districtLaunchUnitActionWriteModel.test.ts"
+);
 const apiWorkerAuditReadRoutesTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -1205,6 +1217,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "curriculumStandardWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "districtLaunchReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "districtLaunchUnitActionWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "districtLaunchUnitActionWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "auditReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "healthRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "implementationChecklistWriteRoutes.test.ts"),
@@ -6376,6 +6389,7 @@ async function main() {
     apiWorkerCurriculumStandardWriteRoutesSource,
     apiWorkerDistrictLaunchReadRoutesSource,
     apiWorkerDistrictLaunchUnitActionWriteRoutesSource,
+    apiWorkerDistrictLaunchUnitActionWriteModelSource,
     apiWorkerAuditReadRoutesSource,
     apiWorkerHealthRoutesSource,
     apiWorkerImplementationChecklistWriteRoutesSource,
@@ -6495,6 +6509,7 @@ async function main() {
     apiWorkerCurriculumStandardWriteRoutesTestSource,
     apiWorkerDistrictLaunchReadRoutesTestSource,
     apiWorkerDistrictLaunchUnitActionWriteRoutesTestSource,
+    apiWorkerDistrictLaunchUnitActionWriteModelTestSource,
     apiWorkerAuditReadRoutesTestSource,
     apiWorkerHealthRoutesTestSource,
     apiWorkerImplementationChecklistWriteRoutesTestSource,
@@ -6574,6 +6589,7 @@ async function main() {
       fs.readFile(apiWorkerCurriculumStandardWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerDistrictLaunchReadRoutesPath, "utf8"),
       fs.readFile(apiWorkerDistrictLaunchUnitActionWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerDistrictLaunchUnitActionWriteModelPath, "utf8"),
       fs.readFile(apiWorkerAuditReadRoutesPath, "utf8"),
       fs.readFile(apiWorkerHealthRoutesPath, "utf8"),
       fs.readFile(apiWorkerImplementationChecklistWriteRoutesPath, "utf8"),
@@ -6693,6 +6709,7 @@ async function main() {
       fs.readFile(apiWorkerCurriculumStandardWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerDistrictLaunchReadRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerDistrictLaunchUnitActionWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerDistrictLaunchUnitActionWriteModelTestPath, "utf8"),
       fs.readFile(apiWorkerAuditReadRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerHealthRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerImplementationChecklistWriteRoutesTestPath, "utf8"),
@@ -6772,6 +6789,7 @@ async function main() {
     apiWorkerCurriculumStandardWriteRoutesSource,
     apiWorkerDistrictLaunchReadRoutesSource,
     apiWorkerDistrictLaunchUnitActionWriteRoutesSource,
+    apiWorkerDistrictLaunchUnitActionWriteModelSource,
     apiWorkerAuditReadRoutesSource,
     apiWorkerHealthRoutesSource,
     apiWorkerImplementationChecklistWriteRoutesSource,
@@ -6919,7 +6937,7 @@ async function main() {
     ),
     checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
-      apiWorkerSource,
+      [apiWorkerSource, apiWorkerDistrictLaunchUnitActionWriteModelSource].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
       apiWorkerPostgresTransactionTestSource

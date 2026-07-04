@@ -161,6 +161,8 @@ function createHarness(
   const dependencies: DistrictLaunchUnitActionPostgresWriteModelDependencies<TestConfig> = {
     adminNotificationRecordWrite: vi.fn((input) => ({
       externalKey: input.notification.id,
+      occurredAt: input.occurredAt,
+      orderIndex: 0,
       payload: input.notification,
       recordType: "admin_notification",
       status: input.notification.status
@@ -171,7 +173,7 @@ function createHarness(
         action: input.action
       };
     }),
-    authorizeSessionForRoute: vi.fn(async (input) => {
+    authorizeWorkerSessionForRoute: vi.fn(async (input) => {
       events.push("authorize");
       expect(input.permission).toBe("implementation.manage");
       return authority();
@@ -181,6 +183,8 @@ function createHarness(
     },
     launchWorkOrderRecordWrite: vi.fn((input) => ({
       externalKey: input.workOrder.id,
+      occurredAt: input.occurredAt,
+      orderIndex: 0,
       payload: input.workOrder,
       recordType: "launch_work_order",
       status: input.workOrder.status
