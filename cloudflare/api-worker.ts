@@ -65,6 +65,7 @@ import { registerWorkerRosterImportIssueWriteRoutes } from "./api-worker/rosterI
 import { registerWorkerSecurityReadinessRoutes } from "./api-worker/securityReadinessRoutes";
 import { registerWorkerSessionPolicyExceptionApprovalWriteRoutes } from "./api-worker/sessionPolicyExceptionApprovalWriteRoutes";
 import { registerWorkerSessionRevokeWriteRoutes } from "./api-worker/sessionRevokeWriteRoutes";
+import { registerWorkerSsoClaimMappingWriteRoutes } from "./api-worker/ssoClaimMappingWriteRoutes";
 import { registerWorkerSsoClaimsEvaluationWriteRoutes } from "./api-worker/ssoClaimsEvaluationWriteRoutes";
 import { registerWorkerSsoConfigurationWriteRoutes } from "./api-worker/ssoConfigurationWriteRoutes";
 import { registerWorkerSsoSessionWriteRoutes } from "./api-worker/ssoSessionWriteRoutes";
@@ -65737,101 +65738,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.post("/api/enterprise/security/sso-claim-mappings", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.ssoClaimMappingWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_sso_claim_mapping_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await ssoClaimMappingInputFromRequest(c.req.raw);
-      const mapping = await upsertSsoClaimMappingInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          mapping
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "sso_claim_mapping_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "sso_claim_mapping_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerSsoClaimMappingWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: ssoClaimMappingInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName,
+    upsertSsoClaimMapping: upsertSsoClaimMappingInPostgres
   });
 
   registerWorkerSsoClaimsEvaluationWriteRoutes(app, {
