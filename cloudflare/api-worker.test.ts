@@ -718,7 +718,7 @@ function snapshotInvitationCoreRow(overrides: QueryResultRow = {}): QueryResultR
     accepted_by_external_key: null,
     created_at: new Date("2026-06-20T09:00:00.000Z"),
     email: "new.teacher@northview.edu",
-    expires_at: new Date("2026-07-04T09:00:00.000Z"),
+    expires_at: new Date("2099-07-04T09:00:00.000Z"),
     external_key: "invitation_teacher_001",
     id: legacyIdToUuid("enterprise_invitation", "invitation_teacher_001"),
     invited_by_external_key: "user_admin",
@@ -43291,7 +43291,7 @@ describe("Cloudflare API Worker", () => {
         invitation: {
           createdAt: "2026-06-20T09:00:00.000Z",
           email: "new.teacher@northview.edu",
-          expiresAt: "2026-07-04T09:00:00.000Z",
+          expiresAt: "2099-07-04T09:00:00.000Z",
           id: "invitation_teacher_001",
           invitedById: "user_admin",
           invitedByName: "Northview Admin",

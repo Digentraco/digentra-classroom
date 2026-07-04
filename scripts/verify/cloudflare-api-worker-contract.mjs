@@ -19,6 +19,210 @@ const enterpriseApiContractPath = path.join(
   "enterpriseApiContract.ts"
 );
 const apiWorkerQueuePath = path.join(rootDir, "cloudflare", "api-worker", "aiOutboxQueue.ts");
+const apiWorkerAiConfigReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiConfigReadRoutes.ts"
+);
+const apiWorkerAiConfigWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiConfigWriteRoutes.ts"
+);
+const apiWorkerAiGovernanceReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiGovernanceReadRoutes.ts"
+);
+const apiWorkerAiJobsReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiJobsReadRoutes.ts"
+);
+const apiWorkerAiMediaReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiMediaReadRoutes.ts"
+);
+const apiWorkerAiMediaWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiMediaWriteRoutes.ts"
+);
+const apiWorkerAiOperationsReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiOperationsReadRoutes.ts"
+);
+const apiWorkerAiOutboxReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiOutboxReadRoutes.ts"
+);
+const apiWorkerAnalyticsRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "analyticsRoutes.ts"
+);
+const apiWorkerBrandingWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "brandingWriteRoutes.ts"
+);
+const apiWorkerAdminNotificationWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "adminNotificationWriteRoutes.ts"
+);
+const apiWorkerRosterImportIssueWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "rosterImportIssueWriteRoutes.ts"
+);
+const apiWorkerPolicyViolationStatusWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "policyViolationStatusWriteRoutes.ts"
+);
+const apiWorkerApprovalsWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "approvalsWriteRoutes.ts"
+);
+const apiWorkerAssignmentRubricWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "assignmentRubricWriteRoutes.ts"
+);
+const apiWorkerCurriculumStandardWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "curriculumStandardWriteRoutes.ts"
+);
+const apiWorkerDistrictLaunchReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "districtLaunchReadRoutes.ts"
+);
+const apiWorkerAuditReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "auditReadRoutes.ts"
+);
+const apiWorkerOperationalReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "operationalReadRoutes.ts"
+);
+const apiWorkerQueueReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "queueReadRoutes.ts"
+);
+const apiWorkerImplementationReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "implementationReadRoutes.ts"
+);
+const apiWorkerInstructionalReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "instructionalReadRoutes.ts"
+);
+const apiWorkerIncidentReviewReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "incidentReviewReadRoutes.ts"
+);
+const apiWorkerHealthRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "healthRoutes.ts"
+);
+const apiWorkerImplementationChecklistWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "implementationChecklistWriteRoutes.ts"
+);
+const apiWorkerLaunchOperationsPolicyWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "launchOperationsPolicyWriteRoutes.ts"
+);
+const apiWorkerReportReadRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "reportReadRoutes.ts"
+);
+const apiWorkerRiskRegisterRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "riskRegisterRoutes.ts"
+);
+const apiWorkerSecurityReadinessRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "securityReadinessRoutes.ts"
+);
+const apiWorkerSsoConfigurationWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "ssoConfigurationWriteRoutes.ts"
+);
+const apiWorkerTenantExportPolicyWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "tenantExportPolicyWriteRoutes.ts"
+);
+const apiWorkerTenantPlanWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "tenantPlanWriteRoutes.ts"
+);
+const apiWorkerTenantSecurityPolicyWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "tenantSecurityPolicyWriteRoutes.ts"
+);
+const apiWorkerSnapshotRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "snapshotRoutes.ts"
+);
 const apiWorkerPostgresTransactionPath = path.join(
   rootDir,
   "cloudflare",
@@ -284,9 +488,247 @@ const apiWorkerQueueTestPath = path.join(
   "api-worker",
   "aiOutboxQueue.test.ts"
 );
+const apiWorkerAiConfigReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiConfigReadRoutes.test.ts"
+);
+const apiWorkerAiConfigWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiConfigWriteRoutes.test.ts"
+);
+const apiWorkerAiGovernanceReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiGovernanceReadRoutes.test.ts"
+);
+const apiWorkerAiJobsReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiJobsReadRoutes.test.ts"
+);
+const apiWorkerAiMediaReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiMediaReadRoutes.test.ts"
+);
+const apiWorkerAiMediaWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiMediaWriteRoutes.test.ts"
+);
+const apiWorkerAiOperationsReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiOperationsReadRoutes.test.ts"
+);
+const apiWorkerAiOutboxReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiOutboxReadRoutes.test.ts"
+);
+const apiWorkerAnalyticsRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "analyticsRoutes.test.ts"
+);
+const apiWorkerBrandingWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "brandingWriteRoutes.test.ts"
+);
+const apiWorkerAdminNotificationWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "adminNotificationWriteRoutes.test.ts"
+);
+const apiWorkerRosterImportIssueWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "rosterImportIssueWriteRoutes.test.ts"
+);
+const apiWorkerPolicyViolationStatusWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "policyViolationStatusWriteRoutes.test.ts"
+);
+const apiWorkerApprovalsWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "approvalsWriteRoutes.test.ts"
+);
+const apiWorkerAssignmentRubricWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "assignmentRubricWriteRoutes.test.ts"
+);
+const apiWorkerCurriculumStandardWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "curriculumStandardWriteRoutes.test.ts"
+);
+const apiWorkerDistrictLaunchReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "districtLaunchReadRoutes.test.ts"
+);
+const apiWorkerAuditReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "auditReadRoutes.test.ts"
+);
+const apiWorkerOperationalReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "operationalReadRoutes.test.ts"
+);
+const apiWorkerQueueReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "queueReadRoutes.test.ts"
+);
+const apiWorkerImplementationReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "implementationReadRoutes.test.ts"
+);
+const apiWorkerInstructionalReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "instructionalReadRoutes.test.ts"
+);
+const apiWorkerIncidentReviewReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "incidentReviewReadRoutes.test.ts"
+);
+const apiWorkerHealthRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "healthRoutes.test.ts"
+);
+const apiWorkerImplementationChecklistWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "implementationChecklistWriteRoutes.test.ts"
+);
+const apiWorkerLaunchOperationsPolicyWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "launchOperationsPolicyWriteRoutes.test.ts"
+);
+const apiWorkerReportReadRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "reportReadRoutes.test.ts"
+);
+const apiWorkerRiskRegisterRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "riskRegisterRoutes.test.ts"
+);
+const apiWorkerSecurityReadinessRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "securityReadinessRoutes.test.ts"
+);
+const apiWorkerSsoConfigurationWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "ssoConfigurationWriteRoutes.test.ts"
+);
+const apiWorkerTenantExportPolicyWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "tenantExportPolicyWriteRoutes.test.ts"
+);
+const apiWorkerTenantPlanWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "tenantPlanWriteRoutes.test.ts"
+);
+const apiWorkerTenantSecurityPolicyWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "tenantSecurityPolicyWriteRoutes.test.ts"
+);
+const apiWorkerSnapshotRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "snapshotRoutes.test.ts"
+);
 const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxQueue.test.ts"),
+  path.join("cloudflare", "api-worker", "aiConfigReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "aiConfigWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "aiGovernanceReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "aiJobsReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "aiMediaReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "aiMediaWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "aiOperationsReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "aiOutboxReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "analyticsRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "brandingWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "adminNotificationWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "rosterImportIssueWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "policyViolationStatusWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "approvalsWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "assignmentRubricWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "curriculumStandardWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "districtLaunchReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "auditReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "healthRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "implementationChecklistWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "implementationReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "incidentReviewReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "instructionalReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "launchOperationsPolicyWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "operationalReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "queueReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "reportReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "riskRegisterRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "securityReadinessRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "ssoConfigurationWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "tenantExportPolicyWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "tenantPlanWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "tenantSecurityPolicyWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "snapshotRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "postgresTransaction.test.ts"),
   path.join("cloudflare", "api-worker", "requestPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "configPrimitives.test.ts"),
@@ -3222,13 +3664,16 @@ function checkApiWorkerWebhookEventPrimitivesBoundary(
 
 function checkApiWorkerMediaAssetAccessBoundary(
   apiWorkerSource,
+  aiMediaReadRoutesSource,
   mediaAssetAccessSource,
   mediaAssetAccessTestSource
 ) {
   const requiredWorkerFragments = [
     "./api-worker/mediaAssetAccess",
-    "createWorkerSignedMediaAssetAccess({",
-    "createError: (status, code) => new WorkerAuthorizationError(status, code)",
+    "createSignedMediaAssetAccess: createWorkerSignedMediaAssetAccess",
+    "createMediaStorageError(status, code)",
+    "return new WorkerAuthorizationError(status, code);",
+    "createError: input.createMediaStorageError",
     "ai_media_asset_access_unavailable"
   ];
   const forbiddenWorkerFragments = [
@@ -3276,8 +3721,9 @@ function checkApiWorkerMediaAssetAccessBoundary(
     "ai_media_asset_storage_not_configured",
     "ai_media_asset_storage_endpoint_invalid"
   ];
+  const workerRouteBoundarySource = `${apiWorkerSource}\n${aiMediaReadRoutesSource}`;
   const missingWorkerFragments = requiredWorkerFragments.filter(
-    (fragment) => !apiWorkerSource.includes(fragment)
+    (fragment) => !workerRouteBoundarySource.includes(fragment)
   );
   const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
     apiWorkerSource.includes(fragment)
@@ -5304,6 +5750,40 @@ async function main() {
     apiWorkerSource,
     enterpriseApiContractSource,
     apiWorkerQueueSource,
+    apiWorkerAiConfigReadRoutesSource,
+    apiWorkerAiConfigWriteRoutesSource,
+    apiWorkerAiGovernanceReadRoutesSource,
+    apiWorkerAiJobsReadRoutesSource,
+    apiWorkerAiMediaReadRoutesSource,
+    apiWorkerAiMediaWriteRoutesSource,
+    apiWorkerAiOperationsReadRoutesSource,
+    apiWorkerAiOutboxReadRoutesSource,
+    apiWorkerAnalyticsRoutesSource,
+    apiWorkerBrandingWriteRoutesSource,
+    apiWorkerAdminNotificationWriteRoutesSource,
+    apiWorkerRosterImportIssueWriteRoutesSource,
+    apiWorkerPolicyViolationStatusWriteRoutesSource,
+    apiWorkerApprovalsWriteRoutesSource,
+    apiWorkerAssignmentRubricWriteRoutesSource,
+    apiWorkerCurriculumStandardWriteRoutesSource,
+    apiWorkerDistrictLaunchReadRoutesSource,
+    apiWorkerAuditReadRoutesSource,
+    apiWorkerHealthRoutesSource,
+    apiWorkerImplementationChecklistWriteRoutesSource,
+    apiWorkerImplementationReadRoutesSource,
+    apiWorkerIncidentReviewReadRoutesSource,
+    apiWorkerInstructionalReadRoutesSource,
+    apiWorkerLaunchOperationsPolicyWriteRoutesSource,
+    apiWorkerOperationalReadRoutesSource,
+    apiWorkerQueueReadRoutesSource,
+    apiWorkerReportReadRoutesSource,
+    apiWorkerRiskRegisterRoutesSource,
+    apiWorkerSecurityReadinessRoutesSource,
+    apiWorkerSsoConfigurationWriteRoutesSource,
+    apiWorkerTenantExportPolicyWriteRoutesSource,
+    apiWorkerTenantPlanWriteRoutesSource,
+    apiWorkerTenantSecurityPolicyWriteRoutesSource,
+    apiWorkerSnapshotRoutesSource,
     apiWorkerPostgresTransactionSource,
     apiWorkerPostgresTransactionTestSource,
     apiWorkerRequestPrimitivesSource,
@@ -5349,6 +5829,40 @@ async function main() {
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
+    apiWorkerAiConfigReadRoutesTestSource,
+    apiWorkerAiConfigWriteRoutesTestSource,
+    apiWorkerAiGovernanceReadRoutesTestSource,
+    apiWorkerAiJobsReadRoutesTestSource,
+    apiWorkerAiMediaReadRoutesTestSource,
+    apiWorkerAiMediaWriteRoutesTestSource,
+    apiWorkerAiOperationsReadRoutesTestSource,
+    apiWorkerAiOutboxReadRoutesTestSource,
+    apiWorkerAnalyticsRoutesTestSource,
+    apiWorkerBrandingWriteRoutesTestSource,
+    apiWorkerAdminNotificationWriteRoutesTestSource,
+    apiWorkerRosterImportIssueWriteRoutesTestSource,
+    apiWorkerPolicyViolationStatusWriteRoutesTestSource,
+    apiWorkerApprovalsWriteRoutesTestSource,
+    apiWorkerAssignmentRubricWriteRoutesTestSource,
+    apiWorkerCurriculumStandardWriteRoutesTestSource,
+    apiWorkerDistrictLaunchReadRoutesTestSource,
+    apiWorkerAuditReadRoutesTestSource,
+    apiWorkerHealthRoutesTestSource,
+    apiWorkerImplementationChecklistWriteRoutesTestSource,
+    apiWorkerImplementationReadRoutesTestSource,
+    apiWorkerIncidentReviewReadRoutesTestSource,
+    apiWorkerInstructionalReadRoutesTestSource,
+    apiWorkerLaunchOperationsPolicyWriteRoutesTestSource,
+    apiWorkerOperationalReadRoutesTestSource,
+    apiWorkerQueueReadRoutesTestSource,
+    apiWorkerReportReadRoutesTestSource,
+    apiWorkerRiskRegisterRoutesTestSource,
+    apiWorkerSecurityReadinessRoutesTestSource,
+    apiWorkerSsoConfigurationWriteRoutesTestSource,
+    apiWorkerTenantExportPolicyWriteRoutesTestSource,
+    apiWorkerTenantPlanWriteRoutesTestSource,
+    apiWorkerTenantSecurityPolicyWriteRoutesTestSource,
+    apiWorkerSnapshotRoutesTestSource,
     packageJsonSource
   ] =
     await Promise.all([
@@ -5356,6 +5870,40 @@ async function main() {
       fs.readFile(apiWorkerPath, "utf8"),
       fs.readFile(enterpriseApiContractPath, "utf8"),
       fs.readFile(apiWorkerQueuePath, "utf8"),
+      fs.readFile(apiWorkerAiConfigReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAiConfigWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAiGovernanceReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAiJobsReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAiMediaReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAiMediaWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAiOperationsReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAiOutboxReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAnalyticsRoutesPath, "utf8"),
+      fs.readFile(apiWorkerBrandingWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAdminNotificationWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerRosterImportIssueWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerPolicyViolationStatusWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerApprovalsWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAssignmentRubricWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerCurriculumStandardWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerDistrictLaunchReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAuditReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerHealthRoutesPath, "utf8"),
+      fs.readFile(apiWorkerImplementationChecklistWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerImplementationReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerIncidentReviewReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerInstructionalReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerLaunchOperationsPolicyWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerOperationalReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerQueueReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerReportReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerRiskRegisterRoutesPath, "utf8"),
+      fs.readFile(apiWorkerSecurityReadinessRoutesPath, "utf8"),
+      fs.readFile(apiWorkerSsoConfigurationWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerTenantExportPolicyWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerTenantPlanWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerTenantSecurityPolicyWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerSnapshotRoutesPath, "utf8"),
       fs.readFile(apiWorkerPostgresTransactionPath, "utf8"),
       fs.readFile(apiWorkerPostgresTransactionTestPath, "utf8"),
       fs.readFile(apiWorkerRequestPrimitivesPath, "utf8"),
@@ -5401,17 +5949,88 @@ async function main() {
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
+      fs.readFile(apiWorkerAiConfigReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiConfigWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiGovernanceReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiJobsReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiMediaReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiMediaWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiOperationsReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerAiOutboxReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerAnalyticsRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerBrandingWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerAdminNotificationWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerRosterImportIssueWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerPolicyViolationStatusWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerApprovalsWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerAssignmentRubricWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerCurriculumStandardWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerDistrictLaunchReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerAuditReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerHealthRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerImplementationChecklistWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerImplementationReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerIncidentReviewReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerInstructionalReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerLaunchOperationsPolicyWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerOperationalReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerQueueReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerReportReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerRiskRegisterRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerSecurityReadinessRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerSsoConfigurationWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerTenantExportPolicyWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerTenantPlanWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerTenantSecurityPolicyWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerSnapshotRoutesTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
     ]);
   const serverApiSources = await readServerApiSources();
   const config = JSON.parse(stripJsonComments(wranglerSource));
   const packageJson = JSON.parse(packageJsonSource);
   const behaviorReport = await runCloudflareApiWorkerBehaviorTests();
+  const apiWorkerRouteSource = [
+    apiWorkerSource,
+    apiWorkerAiConfigReadRoutesSource,
+    apiWorkerAiConfigWriteRoutesSource,
+    apiWorkerAiGovernanceReadRoutesSource,
+    apiWorkerAiJobsReadRoutesSource,
+    apiWorkerAiMediaReadRoutesSource,
+    apiWorkerAiMediaWriteRoutesSource,
+    apiWorkerAiOperationsReadRoutesSource,
+    apiWorkerAiOutboxReadRoutesSource,
+    apiWorkerAnalyticsRoutesSource,
+    apiWorkerBrandingWriteRoutesSource,
+    apiWorkerAdminNotificationWriteRoutesSource,
+    apiWorkerRosterImportIssueWriteRoutesSource,
+    apiWorkerPolicyViolationStatusWriteRoutesSource,
+    apiWorkerApprovalsWriteRoutesSource,
+    apiWorkerAssignmentRubricWriteRoutesSource,
+    apiWorkerCurriculumStandardWriteRoutesSource,
+    apiWorkerDistrictLaunchReadRoutesSource,
+    apiWorkerAuditReadRoutesSource,
+    apiWorkerHealthRoutesSource,
+    apiWorkerImplementationChecklistWriteRoutesSource,
+    apiWorkerImplementationReadRoutesSource,
+    apiWorkerIncidentReviewReadRoutesSource,
+    apiWorkerInstructionalReadRoutesSource,
+    apiWorkerLaunchOperationsPolicyWriteRoutesSource,
+    apiWorkerOperationalReadRoutesSource,
+    apiWorkerQueueReadRoutesSource,
+    apiWorkerReportReadRoutesSource,
+    apiWorkerRiskRegisterRoutesSource,
+    apiWorkerSecurityReadinessRoutesSource,
+    apiWorkerSsoConfigurationWriteRoutesSource,
+    apiWorkerTenantExportPolicyWriteRoutesSource,
+    apiWorkerTenantPlanWriteRoutesSource,
+    apiWorkerTenantSecurityPolicyWriteRoutesSource,
+    apiWorkerSnapshotRoutesSource
+  ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
     checkWranglerApiConfig(config),
-    checkApiWorkerSource(apiWorkerSource),
-    checkApiWorkerRouteInventory(apiWorkerSource, enterpriseApiContractSource, serverApiSources),
+    checkApiWorkerSource(apiWorkerRouteSource),
+    checkApiWorkerRouteInventory(apiWorkerRouteSource, enterpriseApiContractSource, serverApiSources),
     checkApiWorkerQueueBoundary(apiWorkerSource, apiWorkerQueueSource, apiWorkerQueueTestSource),
     checkApiWorkerRequestPrimitivesBoundary(
       apiWorkerSource,
@@ -5460,6 +6079,7 @@ async function main() {
     ),
     checkApiWorkerMediaAssetAccessBoundary(
       apiWorkerSource,
+      apiWorkerAiMediaReadRoutesSource,
       apiWorkerMediaAssetAccessSource,
       apiWorkerMediaAssetAccessTestSource
     ),

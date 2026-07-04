@@ -4,12 +4,38 @@ import { secureHeaders } from "hono/secure-headers";
 import type { Context } from "hono";
 import { Client } from "pg";
 import type { QueryResultRow } from "pg";
+import { registerWorkerAiConfigReadRoutes } from "./api-worker/aiConfigReadRoutes";
+import { registerWorkerAiConfigWriteRoutes } from "./api-worker/aiConfigWriteRoutes";
+import { registerWorkerAiGovernanceReadRoutes } from "./api-worker/aiGovernanceReadRoutes";
+import { registerWorkerAiJobsReadRoutes } from "./api-worker/aiJobsReadRoutes";
+import { registerWorkerAiMediaReadRoutes } from "./api-worker/aiMediaReadRoutes";
+import { registerWorkerAiMediaWriteRoutes } from "./api-worker/aiMediaWriteRoutes";
+import { registerWorkerAiOperationsReadRoutes } from "./api-worker/aiOperationsReadRoutes";
+import { registerWorkerAiOutboxReadRoutes } from "./api-worker/aiOutboxReadRoutes";
+import { registerWorkerAdminNotificationWriteRoutes } from "./api-worker/adminNotificationWriteRoutes";
+import { registerWorkerApprovalsWriteRoutes } from "./api-worker/approvalsWriteRoutes";
+import { registerWorkerAssignmentRubricWriteRoutes } from "./api-worker/assignmentRubricWriteRoutes";
+import { registerWorkerBrandingWriteRoutes } from "./api-worker/brandingWriteRoutes";
+import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
+import { registerWorkerDistrictLaunchReadRoutes } from "./api-worker/districtLaunchReadRoutes";
 import {
   WorkerPostgresCommittedTransactionError,
   withWorkerConnectedPostgresTransaction,
   withWorkerPostgresTransaction,
   type PostgresClientLike
 } from "./api-worker/postgresTransaction";
+import { registerWorkerAnalyticsRoutes } from "./api-worker/analyticsRoutes";
+import { registerWorkerAuditReadRoutes } from "./api-worker/auditReadRoutes";
+import { registerWorkerOperationalReadRoutes } from "./api-worker/operationalReadRoutes";
+import { registerWorkerQueueReadRoutes } from "./api-worker/queueReadRoutes";
+import { registerWorkerReportReadRoutes } from "./api-worker/reportReadRoutes";
+import { registerWorkerRiskRegisterRoutes } from "./api-worker/riskRegisterRoutes";
+import { registerWorkerRosterImportIssueWriteRoutes } from "./api-worker/rosterImportIssueWriteRoutes";
+import { registerWorkerSecurityReadinessRoutes } from "./api-worker/securityReadinessRoutes";
+import { registerWorkerSsoConfigurationWriteRoutes } from "./api-worker/ssoConfigurationWriteRoutes";
+import { registerWorkerTenantExportPolicyWriteRoutes } from "./api-worker/tenantExportPolicyWriteRoutes";
+import { registerWorkerTenantPlanWriteRoutes } from "./api-worker/tenantPlanWriteRoutes";
+import { registerWorkerTenantSecurityPolicyWriteRoutes } from "./api-worker/tenantSecurityPolicyWriteRoutes";
 import {
   boundedNumber,
   hyperdriveConfigured,
@@ -44,6 +70,12 @@ import {
   sha256Hex,
   timingSafeTokenMatch
 } from "./api-worker/cryptoPrimitives";
+import { registerWorkerHealthRoutes } from "./api-worker/healthRoutes";
+import { registerWorkerImplementationChecklistWriteRoutes } from "./api-worker/implementationChecklistWriteRoutes";
+import { registerWorkerImplementationReadRoutes } from "./api-worker/implementationReadRoutes";
+import { registerWorkerIncidentReviewReadRoutes } from "./api-worker/incidentReviewReadRoutes";
+import { registerWorkerInstructionalReadRoutes } from "./api-worker/instructionalReadRoutes";
+import { registerWorkerLaunchOperationsPolicyWriteRoutes } from "./api-worker/launchOperationsPolicyWriteRoutes";
 import {
   decryptWorkerSecret,
   encryptWorkerSecret,
@@ -194,6 +226,8 @@ import {
   readEnterpriseSnapshotCoreAuthorityFromPostgres,
   snapshotSsoClaimMappingsFromRows
 } from "./api-worker/snapshotReadModel";
+import { registerWorkerPolicyViolationStatusWriteRoutes } from "./api-worker/policyViolationStatusWriteRoutes";
+import { registerWorkerSnapshotRoutes } from "./api-worker/snapshotRoutes";
 import {
   buildEnterpriseSessionRiskAssessment,
   enterpriseDeviceTrustLevelFromDeviceName
@@ -21006,49 +21040,6 @@ async function assertOperationalRecordPayloadDigest(row: OperationalRecordDigest
 
 function safeErrorType(error: unknown): string {
   return error instanceof Error && error.name ? error.name : typeof error;
-}
-
-function requestMetricsToken(request: Request): string | undefined {
-  const authorization = request.headers.get("Authorization")?.trim();
-  const bearerMatch = authorization?.match(/^Bearer\s+(.+)$/i);
-
-  return nonEmptyString(bearerMatch?.[1]) ??
-    nonEmptyString(request.headers.get("X-Digentra-Metrics-Token"));
-}
-
-async function unauthorizedMetricsResponse(
-  c: ApiWorkerHonoContext
-): Promise<Response | undefined> {
-  const config = c.get("config");
-
-  if (!config.isProduction) {
-    return undefined;
-  }
-
-  if (!config.metricsAccessToken) {
-    return c.json(
-      {
-        error: "metrics_access_token_not_configured",
-        ok: false,
-        service: serviceName
-      },
-      503
-    );
-  }
-
-  if (await timingSafeTokenMatch(requestMetricsToken(c.req.raw), config.metricsAccessToken)) {
-    return undefined;
-  }
-
-  c.header("WWW-Authenticate", 'Bearer realm="digentra-metrics"');
-
-  return c.json(
-    {
-      error: "Metrics access token is required.",
-      ok: false
-    },
-    401
-  );
 }
 
 function timestampMs(value: unknown): number | undefined {
@@ -55770,42 +55761,6 @@ async function readSsoReadinessFromPostgres(input: {
   });
 }
 
-async function readWorkerDatabaseReadinessFromPostgres(input: {
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-}): Promise<{
-  latencyMs: number;
-  status: "pass";
-}> {
-  const startedAt = Date.now();
-  const client = input.createPostgresClient(input.connectionString);
-
-  try {
-    await client.connect();
-    const result = await client.query("SELECT 1::int AS ok");
-    const ok = result.rows[0]?.ok;
-
-    if (ok !== 1 && ok !== "1") {
-      throw new Error("worker_database_readiness_query_failed");
-    }
-
-    return {
-      latencyMs: Math.max(0, Date.now() - startedAt),
-      status: "pass"
-    };
-  } finally {
-    await client.end().catch((endError: unknown) => {
-      console.error(
-        JSON.stringify({
-          error: "worker_database_readiness_client_end_failed",
-          errorType: safeErrorType(endError),
-          service: serviceName
-        })
-      );
-    });
-  }
-}
-
 async function readIdpDirectoryReadinessFromPostgres(input: {
   audience: string;
   config: ApiWorkerConfig;
@@ -62031,470 +61986,60 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     })
   );
 
-  const handleWorkerHealth = (c: ApiWorkerHonoContext) => {
-    const config = c.get("config");
-
-    return c.json({
-      edge: "cloudflare-workers",
-      hyperdriveConfigured: hyperdriveConfigured(c.env),
-      ok: true,
-      releaseChannel: config.releaseChannel,
-      runtime: "cloudflare-workers",
-      service: serviceName,
-      tenantDataQueryCache: config.tenantDataHyperdriveCacheDisabled ? "disabled" : "enabled"
-    });
-  };
-
-  app.get("/health", handleWorkerHealth);
-
-  for (const path of ["/healthz", "/api/healthz", "/api/enterprise/health"]) {
-    app.get(path, handleWorkerHealth);
-  }
-
-  const handleWorkerReadiness = async (c: ApiWorkerHonoContext) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-    const hasHyperdrive = hyperdriveConfigured(c.env);
-    const checks: {
-      details?: Record<string, unknown>;
-      name: string;
-      required: boolean;
-      status: "pass" | "fail" | "warn";
-    }[] = [
-      {
-        name: "runtime-config",
-        required: true,
-        status: "pass"
-      },
-      {
-        details: {
-          configured: hasHyperdrive
-        },
-        name: "hyperdrive-binding",
-        required: config.requireHyperdrive,
-        status: hasHyperdrive || !config.requireHyperdrive ? "pass" : "fail"
-      },
-      {
-        details: {
-          tenantDataQueryCache: config.tenantDataHyperdriveCacheDisabled ? "disabled" : "enabled"
-        },
-        name: "tenant-data-hyperdrive-cache",
-        required: true,
-        status: config.tenantDataHyperdriveCacheDisabled ? "pass" : "fail"
-      }
-    ];
-
-    if (config.requireHyperdrive && !hasHyperdrive) {
-      return c.json(
-        {
-          checks,
-          error: "hyperdrive_binding_required",
-          ok: false,
-          service: serviceName
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          checks,
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          ok: false,
-          service: serviceName
-        },
-        503
-      );
-    }
-
-    if (hasHyperdrive) {
-      try {
-        const database = await readWorkerDatabaseReadinessFromPostgres({
-          connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-          createPostgresClient: dependencies.createPostgresClient
-        });
-
-        checks.push({
-          details: {
-            latencyMs: database.latencyMs
-          },
-          name: "database",
-          required: true,
-          status: database.status
-        });
-      } catch (error) {
-        checks.push({
-          name: "database",
-          required: true,
-          status: "fail"
-        });
-        console.error(
-          JSON.stringify({
-            error: "worker_database_readiness_failed",
-            errorType: safeErrorType(error),
-            requestId,
-            service: serviceName
-          })
-        );
-
-        return c.json(
-          {
-            checks,
-            error: "worker_database_readiness_unavailable",
-            ok: false,
-            requestId,
-            service: serviceName
-          },
-          503
-        );
-      }
-    }
-
-    return c.json({
-      checks,
-      environment: config.isProduction ? "production" : "development",
-      generatedAt: new Date().toISOString(),
-      hyperdriveConfigured: hasHyperdrive,
-      ok: checks.every((check) => check.status === "pass" || !check.required),
-      releaseChannel: config.releaseChannel,
-      service: serviceName,
-      tenantDataQueryCache: "disabled"
-    });
-  };
-
-  app.get("/ready", handleWorkerReadiness);
-
-  for (const path of ["/readyz", "/api/readyz"]) {
-    app.get(path, handleWorkerReadiness);
-  }
-
-  app.get("/metrics", async (c) => {
-    const unauthorizedResponse = await unauthorizedMetricsResponse(c);
-
-    if (unauthorizedResponse) {
-      return unauthorizedResponse;
-    }
-
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-    const hasHyperdrive = hyperdriveConfigured(c.env);
-    let database: Record<string, unknown> = {
-      configured: hasHyperdrive,
-      required: config.requireHyperdrive,
-      status: hasHyperdrive || !config.requireHyperdrive ? "pass" : "fail"
-    };
-
-    if (hasHyperdrive) {
-      try {
-        database = {
-          ...database,
-          ...(await readWorkerDatabaseReadinessFromPostgres({
-            connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-            createPostgresClient: dependencies.createPostgresClient
-          }))
-        };
-      } catch (error) {
-        database = {
-          configured: true,
-          required: true,
-          status: "fail"
-        };
-        console.error(
-          JSON.stringify({
-            error: "worker_metrics_database_readiness_failed",
-            errorType: safeErrorType(error),
-            requestId,
-            service: serviceName
-          })
-        );
-      }
-    }
-
-    return c.json({
-      database,
-      edge: "cloudflare-workers",
-      generatedAt: new Date().toISOString(),
-      ok: true,
-      releaseChannel: config.releaseChannel,
-      requestId,
-      service: serviceName,
-      tenantDataQueryCache: config.tenantDataHyperdriveCacheDisabled ? "disabled" : "enabled"
-    });
+  registerWorkerHealthRoutes(app, {
+    dependencies,
+    serviceName
   });
 
-  app.get("/api/enterprise/snapshot", async (c) => {
-    const config = c.get("config");
-
-    if (!config.snapshotReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_snapshot_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        dependencies,
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        snapshot,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "worker_snapshot_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId: c.get("requestId"),
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "worker_snapshot_read_model_unavailable",
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerSnapshotRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    readSnapshot: readEnterpriseSnapshotForWorkerResponse,
+    safeErrorType,
+    serviceName
   });
 
-  app.get("/api/enterprise/analytics", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.analyticsReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_analytics_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const analytics = await readAnalyticsFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        analytics,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "analytics_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "analytics_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAnalyticsRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readAnalytics: readAnalyticsFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
-  app.get("/api/enterprise/risk-register", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.riskRegisterReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_risk_register_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const register = await readRiskRegisterFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        generatedAt: dependencies.now?.() ?? new Date(),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        register,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "risk_register_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "risk_register_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerRiskRegisterRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readRiskRegister: readRiskRegisterFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/risk-register/remediation-plan", async (c) => {
@@ -62594,189 +62139,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.get("/api/enterprise/implementation-readiness", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.implementationReadinessReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_implementation_readiness_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const readiness = await readImplementationReadinessFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        readiness,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "implementation_readiness_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "implementation_readiness_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/implementation/launch-evidence", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.launchEvidenceReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_launch_evidence_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const packet = await readLaunchEvidenceFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        generatedAt: dependencies.now?.() ?? new Date(),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        packet,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "launch_evidence_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "launch_evidence_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerImplementationReadRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readImplementationReadiness: readImplementationReadinessFromPostgres,
+    readLaunchEvidence: readLaunchEvidenceFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/implementation/launch-readiness-hardening", async (c) => {
@@ -63525,97 +62904,22 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.get("/api/enterprise/district-launch-console", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.districtLaunchConsoleReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_district_launch_console_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const districtConsole = await readDistrictLaunchConsoleFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        generatedAt: dependencies.now?.() ?? new Date(),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        console: districtConsole,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "district_launch_console_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "district_launch_console_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerDistrictLaunchReadRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readDistrictLaunchConsole: readDistrictLaunchConsoleFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/district-launch-console/actions", async (c) => {
@@ -63735,284 +63039,28 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.get("/api/enterprise/progress-analytics", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.progressAnalyticsReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_progress_analytics_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const now = dependencies.now?.() ?? new Date();
-      const progress = await readProgressAnalyticsFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        generatedAt: now,
-        now,
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        progress,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "progress_analytics_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "progress_analytics_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/curriculum/coverage", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.curriculumCoverageReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_curriculum_coverage_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const coverage = await readCurriculumCoverageFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        generatedAt: dependencies.now?.() ?? new Date(),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        coverage,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "curriculum_coverage_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "curriculum_coverage_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/resources/generated", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.generatedResourcesReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_generated_resources_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const resources = await readGeneratedResourcesFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        limit: generatedResourceHistoryLimitFromRequest(c.req.raw),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        resources,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "generated_resources_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "generated_resources_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerInstructionalReadRoutes(app, {
+    dependencies,
+    historyLimitFromRequest: generatedResourceHistoryLimitFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    readCurriculumCoverage: readCurriculumCoverageFromPostgres,
+    readGeneratedResources: readGeneratedResourcesFromPostgres,
+    readProgressAnalytics: readProgressAnalyticsFromPostgres,
+    readStudentAssignments: readStudentAssignmentsFromPostgres,
+    readTemplateLineage: readTemplateLineageFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/generate-resource", async (c) => {
@@ -64747,508 +63795,25 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.get("/api/enterprise/templates/:id/lineage", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.templateLineageReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_template_lineage_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const now = dependencies.now?.() ?? new Date();
-      const lineage = await readTemplateLineageFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        generatedAt: now.toISOString(),
-        now,
-        request: c.req.raw,
-        templateId: workerPathParam(c.req.param("id")),
-        tenantExternalKey
-      });
-
-      return c.json({
-        lineage,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "template_lineage_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "template_lineage_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/students/:studentId/assignments", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.studentAssignmentsReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_student_assignments_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const assignments = await readStudentAssignmentsFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestId,
-        studentId: workerPathParam(c.req.param("studentId")),
-        tenantExternalKey
-      });
-
-      return c.json({
-        assignments,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "student_assignments_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "student_assignments_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/reports/usage", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-    let period: { periodEnd: string; periodStart: string };
-
-    try {
-      period = usageReportPeriodFromRequest(c.req.raw);
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      throw error;
-    }
-
-    if (!config.usageReportReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_usage_report_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const report = await readUsageReportFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        periodEnd: period.periodEnd,
-        periodStart: period.periodStart,
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        report,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "usage_report_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "usage_report_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/reports/renewal-evidence", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-    let period: { periodEnd: string; periodStart: string };
-
-    try {
-      period = usageReportPeriodFromRequest(c.req.raw);
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      throw error;
-    }
-
-    if (!config.renewalEvidenceReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_renewal_evidence_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const packet = await readRenewalEvidenceFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        generatedAt: dependencies.now?.() ?? new Date(),
-        now: dependencies.now?.() ?? new Date(),
-        periodEnd: period.periodEnd,
-        periodStart: period.periodStart,
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        packet,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "renewal_evidence_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "renewal_evidence_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/reports/trust-evidence", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.trustEvidenceReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_trust_evidence_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const packet = await readTrustEvidenceFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        packet,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "trust_evidence_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "trust_evidence_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerReportReadRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    periodFromRequest: usageReportPeriodFromRequest,
+    readRenewalEvidence: readRenewalEvidenceFromPostgres,
+    readTrustEvidence: readTrustEvidenceFromPostgres,
+    readUsageReport: readUsageReportFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/reports/exports", async (c) => {
@@ -65352,96 +63917,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.get("/api/enterprise/security/idp-directory-readiness", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.idpDirectoryReadinessReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_idp_directory_readiness_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const summary = await readIdpDirectoryReadinessFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        success: true,
-        summary
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "idp_directory_readiness_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "idp_directory_readiness_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerSecurityReadinessRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readIdpDirectoryReadiness: readIdpDirectoryReadinessFromPostgres,
+    readSsoReadiness: readSsoReadinessFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/security/idp-directory-sync", async (c) => {
@@ -66094,280 +64586,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.get("/api/enterprise/security/sso-readiness", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.ssoReadinessReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_sso_readiness_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const summary = await readSsoReadinessFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        success: true,
-        summary
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "sso_readiness_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "sso_readiness_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/audit-log", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.auditLogReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_audit_log_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const auditLog = await readAuditLogFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        auditLog,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "audit_log_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "audit_log_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/audit-log/integrity", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.auditLogIntegrityReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_audit_log_integrity_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const integrity = await readAuditLogIntegrityFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        integrity,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "audit_log_integrity_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "audit_log_integrity_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAuditReadRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readAuditLog: readAuditLogFromPostgres,
+    readAuditLogIntegrity: readAuditLogIntegrityFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/auth/demo-session", async (c) => {
@@ -66731,103 +64966,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.patch("/api/enterprise/implementation-checklist/:id", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.implementationChecklistWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_implementation_checklist_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const itemId = workerPathParam(c.req.param("id"));
-      const requestBody = await implementationChecklistStatusInputFromRequest(c.req.raw);
-      const item = await updateImplementationChecklistItemInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        itemId,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          item
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "implementation_checklist_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "implementation_checklist_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerImplementationChecklistWriteRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    safeErrorType,
+    serviceName,
+    statusInputFromRequest: implementationChecklistStatusInputFromRequest,
+    updateImplementationChecklistItem: updateImplementationChecklistItemInPostgres
   });
 
   app.post("/api/enterprise/data-governance/exports", async (c) => {
@@ -68776,101 +66932,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.put("/api/enterprise/assignments/:id/rubric", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.assignmentRubricWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_assignment_rubric_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const assignmentId = workerPathParam(c.req.param("id"));
-      const requestBody = await assignmentRubricInputFromRequest(c.req.raw);
-      const result = await upsertAssignmentRubricInPostgres({
-        assignmentId,
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "assignment_rubric_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "assignment_rubric_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAssignmentRubricWriteRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    rubricInputFromRequest: assignmentRubricInputFromRequest,
+    safeErrorType,
+    serviceName,
+    upsertAssignmentRubric: upsertAssignmentRubricInPostgres
   });
 
   app.post("/api/enterprise/assignments/:id/delivery", async (c) => {
@@ -69564,202 +67643,44 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.patch("/api/enterprise/curriculum/standards/:id", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.curriculumStandardWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_curriculum_standard_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const standardId = workerPathParam(c.req.param("id"));
-      const requestBody = await curriculumStandardInputFromRequest(c.req.raw);
-      const standard = await updateCurriculumStandardInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        standardId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          standard
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "curriculum_standard_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "curriculum_standard_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerCurriculumStandardWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: curriculumStandardInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    safeErrorType,
+    serviceName,
+    updateCurriculumStandard: updateCurriculumStandardInPostgres
   });
 
-  app.patch("/api/enterprise/compliance/violations/:id/status", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.policyViolationStatusWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_policy_violation_status_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const policyViolationId = workerPathParam(c.req.param("id"));
-      const requestBody = await policyViolationStatusInputFromRequest(c.req.raw);
-      const violation = await updatePolicyViolationStatusInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        policyViolationId,
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          violation
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "policy_violation_status_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "policy_violation_status_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerPolicyViolationStatusWriteRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    safeErrorType,
+    serviceName,
+    statusInputFromRequest: policyViolationStatusInputFromRequest,
+    updatePolicyViolationStatus: updatePolicyViolationStatusInPostgres
   });
 
   app.post("/api/enterprise/compliance/violations/work-orders", async (c) => {
@@ -70404,1332 +68325,137 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.patch("/api/enterprise/roster/import-issues/:id", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.rosterImportIssueStatusWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_roster_import_issue_status_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const issueId = workerPathParam(c.req.param("id"));
-      const requestBody = await rosterImportIssueStatusInputFromRequest(c.req.raw);
-      const issue = await updateRosterImportIssueStatusInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        issueId,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          issue
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "roster_import_issue_status_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "roster_import_issue_status_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerRosterImportIssueWriteRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    safeErrorType,
+    serviceName,
+    statusInputFromRequest: rosterImportIssueStatusInputFromRequest,
+    updateRosterImportIssueStatus: updateRosterImportIssueStatusInPostgres
   });
 
-  app.patch("/api/enterprise/admin-notifications/:id", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.adminNotificationStatusWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_admin_notification_status_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const notificationId = workerPathParam(c.req.param("id"));
-      const requestBody = await adminNotificationStatusInputFromRequest(c.req.raw);
-      const notification = await updateAdminNotificationStatusInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        notificationId,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestId,
-        status: requestBody.status,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          notification
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "admin_notification_status_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "admin_notification_status_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAdminNotificationWriteRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    safeErrorType,
+    serviceName,
+    statusInputFromRequest: adminNotificationStatusInputFromRequest,
+    updateAdminNotificationStatus: updateAdminNotificationStatusInPostgres
   });
 
-  app.post("/api/enterprise/approvals", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.approvalSubmissionWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_approval_submission_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await approvalSubmissionInputFromRequest(c.req.raw);
-      const approval = await createApprovalSubmissionInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json(
-        {
-          result: {
-            approval
-          },
-          success: true
-        },
-        201
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "approval_submission_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "approval_submission_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerApprovalsWriteRoutes(app, {
+    approvalStatusFromRequest: approvalStatusInputFromRequest,
+    approvalSubmissionFromRequest: approvalSubmissionInputFromRequest,
+    createApprovalSubmission: createApprovalSubmissionInPostgres,
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    safeErrorType,
+    serviceName,
+    updateApprovalStatus: updateApprovalStatusInPostgres
   });
 
-  app.post("/api/enterprise/approvals/:id/status", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.approvalStatusWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_approval_status_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const approvalId = workerPathParam(c.req.param("id"));
-      const requestBody = await approvalStatusInputFromRequest(c.req.raw);
-      const approval = await updateApprovalStatusInPostgres({
-        approvalId,
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestId,
-        status: requestBody.status,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          approval
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "approval_status_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "approval_status_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAiConfigWriteRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    modelConfigFromRequest: aiModelConfigWriteInputFromRequest,
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    providerCredentialFromRequest: aiProviderCredentialWriteInputFromRequest,
+    rollbackAiModelConfigPolicy: rollbackAiModelConfigPolicyInPostgres,
+    rollbackFromRequest: aiModelConfigPolicyRollbackInputFromRequest,
+    safeErrorType,
+    serviceName,
+    upsertAiModelConfig: upsertAiModelConfigInPostgres,
+    upsertAiProviderCredential: upsertAiProviderCredentialInPostgres
   });
 
-  app.put("/api/enterprise/ai/provider-credentials", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiProviderCredentialsWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_provider_credentials_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const providerCredential = await upsertAiProviderCredentialInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        providerCredential: await aiProviderCredentialWriteInputFromRequest(c.req.raw),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        providerCredential,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_provider_credentials_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_provider_credentials_write_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAiConfigReadRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    modalityFromQuery: aiModelConfigQueryModality,
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    providerKeyFromQuery: aiModelConfigQueryProviderKey,
+    readAiBudget: readAiBudgetFromPostgres,
+    readAiModelConfigs: readAiModelConfigsFromPostgres,
+    readAiProviderCredentials: readAiProviderCredentialsFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
-  app.get("/api/enterprise/ai/provider-credentials", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiProviderCredentialsReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_provider_credentials_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const providerCredentials = await readAiProviderCredentialsFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        providerCredentials,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_provider_credentials_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_provider_credentials_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/ai/budget", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiBudgetReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_budget_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const budget = await readAiBudgetFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        budget,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_budget_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_budget_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.put("/api/enterprise/ai/model-configs", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiModelConfigsWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_model_configs_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const modelConfig = await upsertAiModelConfigInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        modelConfig: await aiModelConfigWriteInputFromRequest(c.req.raw),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        modelConfig,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_model_configs_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_model_configs_write_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.post("/api/enterprise/ai/model-configs/:id/rollback", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiModelConfigsRollbackWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_model_config_policy_rollback_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const result = await rollbackAiModelConfigPolicyInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        modelConfigId: workerPathParam(c.req.param("id")),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        rollback: await aiModelConfigPolicyRollbackInputFromRequest(c.req.raw),
-        tenantExternalKey
-      });
-
-      return c.json({
-        result,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_model_config_policy_rollback_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_model_config_policy_rollback_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/ai/model-configs", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiModelConfigsReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_model_configs_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const query = new URL(c.req.raw.url).searchParams;
-      const modelConfigs = await readAiModelConfigsFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        modality: aiModelConfigQueryModality(query.get("modality")),
-        now: dependencies.now?.() ?? new Date(),
-        providerKey: aiModelConfigQueryProviderKey(query.get("providerKey")),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        modelConfigs,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_model_configs_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_model_configs_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/ai/provider-observability", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiProviderObservabilityReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_provider_observability_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const query = new URL(c.req.raw.url).searchParams;
-      const observability = await readAiProviderObservabilityFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey,
-        windowHours: aiProviderObservabilityWindowHours(query)
-      });
-
-      return c.json({
-        observability,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_provider_observability_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_provider_observability_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/ai/evaluation-regressions", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiEvaluationRegressionsReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_evaluation_regressions_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const report = await readAiEvaluationRegressionReportFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        report,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_evaluation_regressions_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_evaluation_regressions_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/ai/policy-decisions", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiPolicyDecisionsReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_policy_decisions_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const query = new URL(c.req.raw.url).searchParams;
-      const policyDecisions = await readAiPolicyDecisionsFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        limit: boundedIntegerQueryParam(query, "limit", 1, 100) ?? 50,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        policyDecisions,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_policy_decisions_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_policy_decisions_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/ai-safety/evaluations", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiSafetyEvaluationsReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_safety_evaluations_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const summary = await readAiSafetyEvaluationSummaryFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        success: true,
-        summary
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_safety_evaluations_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_safety_evaluations_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAiGovernanceReadRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    policyDecisionsLimitFromQuery(query) {
+      return boundedIntegerQueryParam(query, "limit", 1, 100) ?? 50;
+    },
+    readAiEvaluationRegressionReport: readAiEvaluationRegressionReportFromPostgres,
+    readAiPolicyDecisions: readAiPolicyDecisionsFromPostgres,
+    readAiProviderObservability: readAiProviderObservabilityFromPostgres,
+    readAiSafetyEvaluationSummary: readAiSafetyEvaluationSummaryFromPostgres,
+    safeErrorType,
+    serviceName,
+    windowHoursFromQuery: aiProviderObservabilityWindowHours
   });
 
   app.post("/api/enterprise/security/ai-safety-hardening", async (c) => {
@@ -71838,285 +68564,42 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.get("/api/enterprise/lms-sync-queue", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.lmsSyncQueueReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_lms_sync_queue_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const queue = await readLmsSyncQueueFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        queue,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "lms_sync_queue_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "lms_sync_queue_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerQueueReadRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readLaunchWorkOrderQueue: readLaunchWorkOrderQueueFromPostgres,
+    readLmsSyncQueue: readLmsSyncQueueFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
-  app.get("/api/enterprise/launch-work-orders", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.launchWorkOrderQueueReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_launch_work_order_queue_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const queue = await readLaunchWorkOrderQueueFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        queue,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "launch_work_order_queue_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "launch_work_order_queue_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.patch("/api/enterprise/launch-operations-policy", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.launchOperationsPolicyWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_launch_operations_policy_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await launchOperationsPolicyInputFromRequest(c.req.raw);
-      const launchOperationsPolicy = await updateLaunchOperationsPolicyInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          launchOperationsPolicy
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "launch_operations_policy_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "launch_operations_policy_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerLaunchOperationsPolicyWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: launchOperationsPolicyInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName,
+    updateLaunchOperationsPolicy: updateLaunchOperationsPolicyInPostgres
   });
 
   app.post("/api/enterprise/workspace-mode", async (c) => {
@@ -72214,295 +68697,61 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.patch("/api/enterprise/branding", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.brandingWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_branding_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await schoolBrandingInputFromRequest(c.req.raw);
-      const branding = await updateSchoolBrandingInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          branding
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "branding_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "branding_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerBrandingWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: schoolBrandingInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName,
+    updateSchoolBranding: updateSchoolBrandingInPostgres
   });
 
-  app.patch("/api/enterprise/export-policy", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.tenantExportPolicyWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_tenant_export_policy_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await tenantExportPolicyInputFromRequest(c.req.raw);
-      const exportPolicy = await updateTenantExportPolicyInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          exportPolicy
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "tenant_export_policy_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "tenant_export_policy_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerTenantExportPolicyWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: tenantExportPolicyInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName,
+    updateTenantExportPolicy: updateTenantExportPolicyInPostgres
   });
 
-  app.patch("/api/enterprise/sso", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.ssoWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_sso_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await ssoConfigurationInputFromRequest(c.req.raw);
-      const sso = await updateSsoConfigurationInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          sso
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "sso_configuration_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "sso_configuration_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerSsoConfigurationWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: ssoConfigurationInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName,
+    updateSsoConfiguration: updateSsoConfigurationInPostgres
   });
 
   app.post("/api/enterprise/security/sso-hardening", async (c) => {
@@ -72792,198 +69041,42 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.patch("/api/enterprise/security-policy", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.securityPolicyWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_tenant_security_policy_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await tenantSecurityPolicyInputFromRequest(c.req.raw);
-      const securityPolicy = await updateTenantSecurityPolicyInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          securityPolicy
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "tenant_security_policy_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "tenant_security_policy_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerTenantSecurityPolicyWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: tenantSecurityPolicyInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName,
+    updateTenantSecurityPolicy: updateTenantSecurityPolicyInPostgres
   });
 
-  app.patch("/api/enterprise/billing/plan", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.tenantPlanWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_tenant_plan_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await tenantPlanInputFromRequest(c.req.raw);
-      const tenantPlan = await updateTenantPlanInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          tenantPlan
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "tenant_plan_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "tenant_plan_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerTenantPlanWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: tenantPlanInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName,
+    updateTenantPlan: updateTenantPlanInPostgres
   });
 
   app.post("/api/enterprise/organization-units", async (c) => {
@@ -73792,96 +69885,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.get("/api/enterprise/incidents", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.incidentQueueReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_incident_queue_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const queue = await readEnterpriseIncidentQueueFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        queue,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "incident_queue_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "incident_queue_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerIncidentReviewReadRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readEnterpriseIncidentQueue: readEnterpriseIncidentQueueFromPostgres,
+    readReviewTaskQueue: readReviewTaskQueueFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/incidents", async (c) => {
@@ -74082,189 +70102,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.get("/api/enterprise/review-tasks", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.reviewTaskQueueReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_review_task_queue_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const queue = await readReviewTaskQueueFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        queue,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "review_task_queue_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "review_task_queue_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/ai/operations-evidence", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiOperationsEvidenceReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_operations_evidence_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const result = await readAiOperationsEvidenceFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        filters: aiOperationsEvidenceFiltersFromRequest(c.req.raw),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_operations_evidence_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_operations_evidence_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAiOperationsReadRoutes(app, {
+    dependencies,
+    filtersFromRequest: aiOperationsEvidenceFiltersFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readAiOperationsEvidence: readAiOperationsEvidenceFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/ai/jobs", async (c) => {
@@ -74362,190 +70216,25 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.get("/api/enterprise/ai/jobs", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiJobsReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_jobs_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const jobs = await readAiGenerationJobsFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        limit: aiGenerationJobsLimitFromRequest(c.req.raw),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        jobs,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_jobs_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_jobs_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/ai/jobs/:id", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiJobsReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_jobs_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const job = await readAiGenerationJobFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        jobId: workerPathParam(c.req.param("id")),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        job,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_job_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_job_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAiJobsReadRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    jobsLimitFromRequest: aiGenerationJobsLimitFromRequest,
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    readAiGenerationJob: readAiGenerationJobFromPostgres,
+    readAiGenerationJobs: readAiGenerationJobsFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/clerk/webhook", async (c) => {
@@ -74804,311 +70493,51 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.get("/api/enterprise/ai/media-assets", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiMediaAssetsReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_media_assets_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const mediaAssets = await readAiMediaAssetsFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        limit: aiMediaAssetsLimitFromRequest(c.req.raw),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        mediaAssets,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_media_assets_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_media_assets_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAiMediaReadRoutes(app, {
+    createMediaStorageError(status, code) {
+      return new WorkerAuthorizationError(status, code);
+    },
+    createSignedMediaAssetAccess: createWorkerSignedMediaAssetAccess,
+    dependencies,
+    expiresFromRequest: aiMediaAssetAccessExpiresFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    mediaAssetsLimitFromRequest: aiMediaAssetsLimitFromRequest,
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    readAiMediaAssetForAccess: readAiMediaAssetForAccessFromPostgres,
+    readAiMediaAssets: readAiMediaAssetsFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
-  app.get("/api/enterprise/ai/media-assets/:id/access", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiMediaAssetAccessReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_media_asset_access_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const mediaAssetId = workerPathParam(c.req.param("id"));
-      const expiresInSeconds = aiMediaAssetAccessExpiresFromRequest(c.req.raw);
-      const mediaAsset = await readAiMediaAssetForAccessFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        mediaAssetId,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-      const access = await createWorkerSignedMediaAssetAccess({
-        asset: mediaAsset,
-        createError: (status, code) => new WorkerAuthorizationError(status, code),
-        env: c.env,
-        expiresInSeconds,
-        now: dependencies.now?.() ?? new Date()
-      });
-
-      return c.json({
-        access,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_media_asset_access_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_media_asset_access_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAiMediaWriteRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    lifecycleFromRequest: aiMediaAssetLifecycleInputFromRequest,
+    mutateAiMediaAssetLifecycle: mutateAiMediaAssetLifecycleInPostgres,
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    safeErrorType,
+    serviceName
   });
-
-  async function handleAiMediaAssetLifecycle(
-    c: Context<{
-      Bindings: ApiWorkerBindings;
-      Variables: ApiWorkerVariables;
-    }>,
-    action: EnterpriseMediaAssetLifecycleAction
-  ) {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiMediaAssetLifecycleWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_media_asset_lifecycle_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const mediaAssetId = workerPathParam(c.req.param("id"));
-      const lifecycle = await aiMediaAssetLifecycleInputFromRequest(c.req.raw);
-      const mediaAsset = await mutateAiMediaAssetLifecycleInPostgres({
-        action,
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        lifecycle,
-        mediaAssetId,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        mediaAsset,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_media_asset_lifecycle_write_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_media_asset_lifecycle_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  }
-
-  app.post("/api/enterprise/ai/media-assets/:id/quarantine", async (c) =>
-    handleAiMediaAssetLifecycle(c, "quarantine")
-  );
-
-  app.delete("/api/enterprise/ai/media-assets/:id", async (c) =>
-    handleAiMediaAssetLifecycle(c, "delete")
-  );
 
   app.post("/api/enterprise/ai/outbox-events/:id/retry", async (c) => {
     const config = c.get("config");
@@ -75582,649 +71011,46 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.get("/api/enterprise/ai/outbox-events", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiOutboxEventsReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_outbox_events_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const outboxEvents = await readAiOutboxEventsFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        filters: aiOutboxEventsFiltersFromRequest(c.req.raw),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        outboxEvents,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_outbox_events_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_outbox_events_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAiOutboxReadRoutes(app, {
+    dependencies,
+    filtersFromRequest: aiOutboxEventsFiltersFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readAiOutboxEvents: readAiOutboxEventsFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
-  app.get("/api/enterprise/service-health", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.serviceHealthReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const summary = await readServiceHealthSummaryFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        success: true,
-        summary
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "service_health_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "service_health_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/continuity", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.continuityReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_continuity_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const summary = await readContinuitySummaryFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        success: true,
-        summary
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "continuity_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "continuity_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/support-sla", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.supportSlaReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_support_sla_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const summary = await readSupportSlaSummaryFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        success: true,
-        summary
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "support_sla_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "support_sla_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/accessibility", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.accessibilityReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_accessibility_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const summary = await readAccessibilitySummaryFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        success: true,
-        summary
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "accessibility_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "accessibility_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/legal-privacy", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.legalPrivacyReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_legal_privacy_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const summary = await readLegalPrivacySummaryFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        success: true,
-        summary
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "legal_privacy_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "legal_privacy_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.get("/api/enterprise/procurement-readiness", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.procurementReadinessReadModelEnabled) {
-      return c.json(
-        {
-          error: "worker_procurement_readiness_read_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const packet = await readProcurementReadinessFromPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        packet,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "procurement_readiness_read_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "procurement_readiness_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerOperationalReadRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readAccessibilitySummary: readAccessibilitySummaryFromPostgres,
+    readContinuitySummary: readContinuitySummaryFromPostgres,
+    readLegalPrivacySummary: readLegalPrivacySummaryFromPostgres,
+    readProcurementReadiness: readProcurementReadinessFromPostgres,
+    readServiceHealthSummary: readServiceHealthSummaryFromPostgres,
+    readSupportSlaSummary: readSupportSlaSummaryFromPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.notFound((c) => {
