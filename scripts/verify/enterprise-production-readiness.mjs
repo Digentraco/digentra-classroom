@@ -12,6 +12,10 @@ const includeAudit = process.argv.includes("--include-audit");
 const includePostgres =
   process.argv.includes("--include-postgres") || process.argv.includes("--postgres-live");
 const protectedRelease = process.argv.includes("--protected-release");
+const heartbeatIntervalMs = Math.max(
+  Number(process.env.ENTERPRISE_READINESS_HEARTBEAT_INTERVAL_MS ?? 60_000),
+  5_000
+);
 
 const staticRuntimeContractEnv = {
   ENTERPRISE_STATE_BACKEND: "file"
@@ -1177,6 +1181,56 @@ function extractLastJsonObject(output) {
   return undefined;
 }
 
+function emitProgress(event, details = {}) {
+  console.log(
+    JSON.stringify({
+      ...details,
+      event,
+      generatedAt: new Date().toISOString()
+    })
+  );
+}
+
+function beginCheckGroup(check) {
+  if (process.env.GITHUB_ACTIONS === "true") {
+    console.log(`::group::enterprise-readiness:${check.name}`);
+  }
+
+  emitProgress("enterprise-readiness-check-start", {
+    command:
+      check.evidenceReport === "enterprise-smoke"
+        ? "evidence"
+        : [npmCommand, ...check.command].join(" "),
+    name: check.name,
+    required: check.required,
+    title: check.title
+  });
+}
+
+function endCheckGroup() {
+  if (process.env.GITHUB_ACTIONS === "true") {
+    console.log("::endgroup::");
+  }
+}
+
+async function runCheckWithProgress(check) {
+  beginCheckGroup(check);
+
+  try {
+    const result = await runCheck(check);
+    emitProgress("enterprise-readiness-check-result", {
+      durationMs: result.durationMs,
+      exitCode: result.exitCode,
+      name: result.name,
+      signal: result.signal,
+      status: result.status
+    });
+    return result;
+  } finally {
+    endCheckGroup();
+  }
+}
+
 async function runEnterpriseSmokeEvidenceCheck(check) {
   const startedAt = Date.now();
 
@@ -1284,6 +1338,14 @@ function runCheck(check) {
     let stderr = "";
     let spawnError;
     let timedOut = false;
+    const heartbeat = setInterval(() => {
+      emitProgress("enterprise-readiness-check-heartbeat", {
+        elapsedMs: Date.now() - startedAt,
+        name: check.name,
+        timeoutMs
+      });
+    }, heartbeatIntervalMs);
+    heartbeat.unref?.();
 
     const signalChild = (signal) => {
       if (process.platform !== "win32" && Number.isInteger(child.pid)) {
@@ -1325,6 +1387,7 @@ function runCheck(check) {
 
     child.on("close", (code, signal) => {
       clearTimeout(timeout);
+      clearInterval(heartbeat);
       const passed = code === 0 && !spawnError && !timedOut;
 
       resolve({
@@ -1661,7 +1724,7 @@ async function main() {
 
   if (shouldRunChecks) {
     for (const check of checks) {
-      results.push(await runCheck(check));
+      results.push(await runCheckWithProgress(check));
     }
   }
 
@@ -1681,7 +1744,7 @@ async function main() {
 
   if (shouldRunChecks && report.ok && includePostgres && protectedRelease) {
     await writeReadinessReport(report);
-    results.push(await runCheck(promotionEvidenceCheck));
+    results.push(await runCheckWithProgress(promotionEvidenceCheck));
     report = createReadinessReport(results);
   } else if (shouldRunChecks && report.ok) {
     results.push({

@@ -889,7 +889,9 @@ async function main() {
   {
     const liveVerifierIndex = enterpriseReadinessWorkflow?.indexOf("npm run db:verify:live") ?? -1;
     const postgresReleaseGateIndex =
-      enterpriseReadinessWorkflow?.indexOf("npm run verify:enterprise:postgres") ?? -1;
+      enterpriseReadinessWorkflow?.indexOf(
+        "node scripts/verify/enterprise-production-readiness.mjs --include-postgres"
+      ) ?? -1;
 
     pushResult(
       results,
@@ -927,7 +929,12 @@ async function main() {
           enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_DATABASE_BACKUP_ENCRYPTION_KEY") &&
           enterpriseReadinessWorkflow.includes("secrets.PRODUCTION_BACKUP_KEY_CUSTODY_EVIDENCE_JSON") &&
           enterpriseReadinessWorkflow.includes("Verify live production PostgreSQL readiness") &&
-          enterpriseReadinessWorkflow.includes("Run production PostgreSQL enterprise release gate") &&
+          enterpriseReadinessWorkflow.includes("Run enterprise unit regression suite") &&
+          enterpriseReadinessWorkflow.includes("Run enterprise smoke evidence") &&
+          enterpriseReadinessWorkflow.includes("Run production PostgreSQL readiness gate") &&
+          enterpriseReadinessWorkflow.includes(
+            "node scripts/verify/enterprise-production-readiness.mjs --include-postgres"
+          ) &&
           enterpriseReadinessWorkflow.includes("Create encrypted production PostgreSQL backup evidence") &&
           enterpriseReadinessWorkflow.includes("Run encrypted production PostgreSQL restore drill evidence") &&
           enterpriseReadinessWorkflow.includes("Materialize production backup key custody evidence") &&

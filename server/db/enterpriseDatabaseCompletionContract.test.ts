@@ -282,6 +282,7 @@ describe("enterprise database completion contract", () => {
         "docs/enterprise-security-baseline.md",
         "server/db/migrations/113_idp_directory_webhook_secret_authority.sql",
         "server/db/migrations/114_idp_directory_webhook_secret_grant_reconciliation.sql",
+        "server/db/migrations/115_backup_role_rls_policy_reconciliation.sql",
         "server/db/production-role-bootstrap.sql",
         "server/enterprise/enterprisePostgresReadModels.ts",
         "scripts/verify/enterprise-database-promotion-evidence-contract.mjs",

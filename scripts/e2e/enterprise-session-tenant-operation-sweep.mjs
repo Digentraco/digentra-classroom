@@ -24,6 +24,16 @@ const outsideTenantId = "tenant_cross_boundary";
 const actorId = "user_001";
 const e2eSsoJwtAudience = "digentra-classroom-api";
 const e2eSsoJwtIssuer = "https://idp.northview.edu";
+const disabledClerkProviderEnv = {
+  EXPO_PUBLIC_CLERK_ANDROID_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: "",
+  EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_IOS_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
+  EXPO_PUBLIC_DISABLE_CLERK_PROVIDER: "true"
+};
 const e2eSsoJwtKeyPair = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const e2eSsoJwtPublicKeyPem = e2eSsoJwtKeyPair.publicKey
   .export({ format: "pem", type: "spki" })
@@ -90,6 +100,7 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
     cwd: rootDir,
     env: {
       ...process.env,
+      ...disabledClerkProviderEnv,
       CI: "1",
       EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: actorId,

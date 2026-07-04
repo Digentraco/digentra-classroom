@@ -45,6 +45,17 @@ function scrubSsoCallbackUrl() {
   }
 }
 
+function shouldDisableClerkSsoCallbackForQa() {
+  const globalFlags = globalThis as typeof globalThis & {
+    __DIGENTRA_DISABLE_CLERK_PROVIDER?: boolean;
+  };
+
+  return (
+    globalFlags.__DIGENTRA_DISABLE_CLERK_PROVIDER === true ||
+    process.env.EXPO_PUBLIC_DISABLE_CLERK_PROVIDER === "true"
+  );
+}
+
 type CallbackExchangeStatus = "idle" | "exchanging" | "succeeded" | "failed";
 type ClerkSsoCallbackAuth = {
   getToken?: (options?: { template?: string }) => Promise<string | null>;
@@ -503,7 +514,9 @@ function ClerkSsoCallbackScreen() {
 }
 
 export function SsoCallbackScreen() {
-  return CLERK_PUBLISHABLE_KEY ? <ClerkSsoCallbackScreen /> : <SsoCallbackScreenContent />;
+  return CLERK_PUBLISHABLE_KEY && !shouldDisableClerkSsoCallbackForQa()
+    ? <ClerkSsoCallbackScreen />
+    : <SsoCallbackScreenContent />;
 }
 
 const styles = StyleSheet.create({

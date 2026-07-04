@@ -310,6 +310,7 @@ export const requiredFiles = [
   "server/db/migrations/112_runtime_role_grant_restore_drill_reconciliation.sql",
   "server/db/migrations/113_idp_directory_webhook_secret_authority.sql",
   "server/db/migrations/114_idp_directory_webhook_secret_grant_reconciliation.sql",
+  "server/db/migrations/115_backup_role_rls_policy_reconciliation.sql",
   "server/db/foreignKeyIndexCoverage.ts",
   "server/db/foreignKeyIndexCoverage.test.ts",
   "server/db/production-role-bootstrap.sql",
@@ -9207,7 +9208,9 @@ export const sourceContracts = [
           "enterprise-production-config-env",
           "--protected-release",
           "writeReadinessReport(report)",
-          "results.push(await runCheck(promotionEvidenceCheck))",
+          "results.push(await runCheckWithProgress(promotionEvidenceCheck))",
+          "enterprise-readiness-check-start",
+          "enterprise-readiness-check-heartbeat",
           "enterprise-database-promotion-evidence",
           "enterprise-db-live",
           "enterprise-db-logical-restore-drill",
@@ -9293,7 +9296,10 @@ export const sourceContracts = [
           "digentra_restore",
           "Run live PostgreSQL verifier",
           "npm run db:verify:live",
-          "npm run verify:enterprise:postgres",
+          "Run enterprise unit regression suite",
+          "Run enterprise smoke evidence",
+          "Run PostgreSQL production readiness gate",
+          "node scripts/verify/enterprise-production-readiness.mjs --include-postgres",
           "Run enterprise database completion evidence",
           "npm run verify:enterprise-database-completion",
           "Run encrypted PostgreSQL backup evidence",
@@ -11025,7 +11031,7 @@ async function main() {
   }
 
   const migrationFiles = await listMigrationFiles();
-  const expectedLatestMigration = "114_idp_directory_webhook_secret_grant_reconciliation.sql";
+  const expectedLatestMigration = "115_backup_role_rls_policy_reconciliation.sql";
   const migrationNumbers = migrationFiles.map((file) => Number(file.slice(0, 3)));
   const missingMigrationNumbers = Array.from(
     { length: Math.max(...migrationNumbers, 0) },

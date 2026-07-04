@@ -178,6 +178,8 @@ const wiringContracts = [
           "buildEnterpriseClerkSsoExchangeInput",
           "buildEnterpriseSsoCallbackExchangeInput",
           "CLERK_SESSION_JWT_TEMPLATE",
+          "shouldDisableClerkSsoCallbackForQa",
+          "EXPO_PUBLIC_DISABLE_CLERK_PROVIDER",
           "useAuth",
           "getToken",
           "effectiveExchangeInput",

@@ -933,8 +933,12 @@ jobs:
           path: work
       - name: Run enterprise signed artifact gate with production evidence
         run: npm run verify:enterprise-signed-artifacts
-      - name: Run enterprise release gate
-        run: npm run verify:enterprise:production-release
+      - name: Run enterprise unit regression suite
+        run: npm run test:unit
+      - name: Run enterprise smoke evidence
+        run: npm run smoke:enterprise
+      - name: Run protected production readiness gate
+        run: node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit --protected-release
       - name: Build Cloudflare protected deployment evidence
         run: node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs
 `;
@@ -951,7 +955,7 @@ jobs:
     env:
       ENTERPRISE_SIGNED_ARTIFACT_EVIDENCE_PATH: work/enterprise-signed-artifacts-evidence.json
     steps:
-      - name: Run enterprise release gate
+      - name: Run protected production readiness gate
         run: npm run verify:enterprise
       - name: Build Cloudflare protected deployment evidence
         run: node scripts/deploy/build-cloudflare-protected-deployment-evidence.mjs
@@ -963,12 +967,18 @@ jobs:
         "protected_release_signed_artifact_evidence_download_step",
         "Run enterprise signed artifact gate with production evidence",
         "protected_release_signed_artifact_gate_run_command",
-        "npm run verify:enterprise:production-release",
+        "Run enterprise unit regression suite",
+        "npm run test:unit",
+        "Run enterprise smoke evidence",
+        "npm run smoke:enterprise",
+        "node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit --protected-release",
         "protected_release_gate_must_run_production_release_command"
       ]),
       orderViolations: expect.arrayContaining([
         "signed_artifact_evidence_must_be_downloaded_before_gate",
-        "signed_artifact_gate_must_run_before_release_gate",
+        "signed_artifact_gate_must_run_before_unit_gate",
+        "unit_gate_must_run_before_smoke_gate",
+        "smoke_gate_must_run_before_release_gate",
         "signed_artifact_gate_must_run_before_cloudflare_evidence_claim"
       ]),
       valid: false

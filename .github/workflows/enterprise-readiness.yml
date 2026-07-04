@@ -168,7 +168,17 @@ jobs:
       - name: Materialize mobile store release evidence smoke fixture
         run: node scripts/ci/materialize-mobile-store-release-evidence-smoke.mjs
 
-      - name: Run enterprise release gate
+      - name: Run enterprise unit regression suite
+        env:
+          ENTERPRISE_STATE_BACKEND: file
+        run: npm run test:unit
+
+      - name: Run enterprise smoke evidence
+        env:
+          ENTERPRISE_STATE_BACKEND: file
+        run: npm run smoke:enterprise
+
+      - name: Run PostgreSQL production readiness gate
         env:
           CI_DB_APP_PASSWORD: digentra_app_ci
           CI_DB_BACKUP_PASSWORD: digentra_backup_ci
@@ -213,7 +223,7 @@ jobs:
           DATABASE_RESTORE_URL="postgres://digentra_restore:${CI_DB_RESTORE_PASSWORD}@127.0.0.1:5432/postgres" \
           DATABASE_RESTORE_ADMIN_URL="postgres://digentra:digentra@127.0.0.1:5432/postgres" \
           DATABASE_ROLE_DRILL_URL="postgres://digentra:digentra@127.0.0.1:5432/digentra_classroom" \
-          npm run verify:enterprise:postgres
+          node scripts/verify/enterprise-production-readiness.mjs --include-postgres
 
       - name: Run enterprise database completion evidence
         env:
@@ -681,8 +691,20 @@ jobs:
       - name: Verify live production PostgreSQL readiness
         run: npm run db:verify:live
 
-      - name: Run production PostgreSQL enterprise release gate
-        run: npm run verify:enterprise:postgres
+      - name: Run enterprise unit regression suite
+        env:
+          ENTERPRISE_STATE_BACKEND: file
+        run: npm run test:unit
+
+      - name: Run enterprise smoke evidence
+        env:
+          ENTERPRISE_STATE_BACKEND: file
+        run: npm run smoke:enterprise
+
+      - name: Run production PostgreSQL readiness gate
+        env:
+          ENTERPRISE_STATE_BACKEND: postgres
+        run: node scripts/verify/enterprise-production-readiness.mjs --include-postgres
 
       - name: Run production database completion evidence
         run: npm run verify:enterprise-database-completion
@@ -964,8 +986,20 @@ jobs:
       - name: Run production current-env config gate
         run: npm run verify:enterprise-production-config:env
 
-      - name: Run enterprise release gate
-        run: npm run verify:enterprise:production-release
+      - name: Run enterprise unit regression suite
+        env:
+          ENTERPRISE_STATE_BACKEND: file
+        run: npm run test:unit
+
+      - name: Run enterprise smoke evidence
+        env:
+          ENTERPRISE_STATE_BACKEND: file
+        run: npm run smoke:enterprise
+
+      - name: Run protected production readiness gate
+        env:
+          ENTERPRISE_STATE_BACKEND: postgres
+        run: node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit --protected-release
 
       - name: Run dependency audit
         run: npm run audit

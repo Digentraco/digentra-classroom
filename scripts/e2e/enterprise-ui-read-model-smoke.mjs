@@ -129,6 +129,16 @@ function parseSurfaceFilters(rawArgs) {
 }
 
 const surfaceFilters = parseSurfaceFilters(argv);
+const disabledClerkProviderEnv = {
+  EXPO_PUBLIC_CLERK_ANDROID_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: "",
+  EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_IOS_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
+  EXPO_PUBLIC_DISABLE_CLERK_PROVIDER: "true"
+};
 
 function loadPlaywright() {
   try {
@@ -212,6 +222,7 @@ async function startExpoWeb({
     cwd: rootDir,
     env: {
       ...process.env,
+      ...disabledClerkProviderEnv,
       EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_001",
       EXPO_PUBLIC_ENTERPRISE_TENANT_ID: "tenant_northview",

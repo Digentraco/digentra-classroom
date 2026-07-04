@@ -16,6 +16,16 @@ const rootDir = process.cwd();
 const artifactDir = path.join(rootDir, "work", "e2e");
 const reportPath = path.join(artifactDir, "enterprise-ui-cross-workflow-report.json");
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
+const disabledClerkProviderEnv = {
+  EXPO_PUBLIC_CLERK_ANDROID_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_GOOGLE_ANDROID_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_GOOGLE_IOS_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_GOOGLE_IOS_URL_SCHEME: "",
+  EXPO_PUBLIC_CLERK_GOOGLE_WEB_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_IOS_CLIENT_ID: "",
+  EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: "",
+  EXPO_PUBLIC_DISABLE_CLERK_PROVIDER: "true"
+};
 
 function loadPlaywright() {
   try {
@@ -78,6 +88,7 @@ async function startExpoWeb({ apiBaseUrl, webPort }) {
     cwd: rootDir,
     env: {
       ...process.env,
+      ...disabledClerkProviderEnv,
       CI: "1",
       EXPO_PUBLIC_API_BASE_URL: apiBaseUrl,
       EXPO_PUBLIC_ENTERPRISE_ACTOR_ID: "user_001",

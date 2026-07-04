@@ -50,7 +50,9 @@ const protectedReleaseEvidenceDownloadStep =
   "Download signed artifact evidence manifest";
 const protectedReleaseSignedArtifactGateStep =
   "Run enterprise signed artifact gate with production evidence";
-const protectedReleaseGateStep = "Run enterprise release gate";
+const protectedReleaseUnitGateStep = "Run enterprise unit regression suite";
+const protectedReleaseSmokeGateStep = "Run enterprise smoke evidence";
+const protectedReleaseGateStep = "Run protected production readiness gate";
 const protectedReleaseEvidenceBuildStep = "Build Cloudflare protected deployment evidence";
 const requiredProtectedReleaseWorkflowTokens = [
   protectedReleaseJobName,
@@ -65,8 +67,12 @@ const requiredProtectedReleaseWorkflowTokens = [
   "path: work",
   protectedReleaseSignedArtifactGateStep,
   "npm run verify:enterprise-signed-artifacts",
+  protectedReleaseUnitGateStep,
+  "npm run test:unit",
+  protectedReleaseSmokeGateStep,
+  "npm run smoke:enterprise",
   protectedReleaseGateStep,
-  "npm run verify:enterprise:production-release"
+  "node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit --protected-release"
 ];
 const requiredSourceReports = [
   "work/enterprise-production-readiness-report.json",
@@ -449,6 +455,8 @@ export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
   const protectedJob = protectedJobIndex >= 0 ? workflow.slice(protectedJobIndex) : "";
   const signedArtifactGateIndex =
     protectedJob.indexOf(`- name: ${protectedReleaseSignedArtifactGateStep}`);
+  const unitGateIndex = protectedJob.indexOf(`- name: ${protectedReleaseUnitGateStep}`);
+  const smokeGateIndex = protectedJob.indexOf(`- name: ${protectedReleaseSmokeGateStep}`);
   const releaseGateIndex = protectedJob.indexOf(`- name: ${protectedReleaseGateStep}`);
   const evidenceBuildIndex = protectedJob.indexOf(`- name: ${protectedReleaseEvidenceBuildStep}`);
   const evidenceDownloadIndex =
@@ -466,10 +474,26 @@ export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
 
   if (
     signedArtifactGateIndex < 0 ||
-    releaseGateIndex < 0 ||
-    signedArtifactGateIndex > releaseGateIndex
+    unitGateIndex < 0 ||
+    signedArtifactGateIndex > unitGateIndex
   ) {
-    orderViolations.push("signed_artifact_gate_must_run_before_release_gate");
+    orderViolations.push("signed_artifact_gate_must_run_before_unit_gate");
+  }
+
+  if (
+    unitGateIndex < 0 ||
+    smokeGateIndex < 0 ||
+    unitGateIndex > smokeGateIndex
+  ) {
+    orderViolations.push("unit_gate_must_run_before_smoke_gate");
+  }
+
+  if (
+    smokeGateIndex < 0 ||
+    releaseGateIndex < 0 ||
+    smokeGateIndex > releaseGateIndex
+  ) {
+    orderViolations.push("smoke_gate_must_run_before_release_gate");
   }
 
   if (
@@ -518,7 +542,11 @@ export function validateSignedArtifactProtectedReleaseWorkflow(workflow) {
     missing.push("protected_release_signed_artifact_gate_run_command");
   }
 
-  if (!releaseGateStepBody?.includes("npm run verify:enterprise:production-release")) {
+  if (
+    !releaseGateStepBody?.includes(
+      "node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit --protected-release"
+    )
+  ) {
     missing.push("protected_release_gate_must_run_production_release_command");
   }
 
