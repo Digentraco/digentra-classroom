@@ -13,6 +13,7 @@ import { registerWorkerAiMediaReadRoutes } from "./api-worker/aiMediaReadRoutes"
 import { registerWorkerAiMediaWriteRoutes } from "./api-worker/aiMediaWriteRoutes";
 import { registerWorkerAiOperationsReadRoutes } from "./api-worker/aiOperationsReadRoutes";
 import { registerWorkerAiOutboxReadRoutes } from "./api-worker/aiOutboxReadRoutes";
+import { registerWorkerAiOutboxClaimWriteRoutes } from "./api-worker/aiOutboxClaimWriteRoutes";
 import { registerWorkerAdminNotificationWriteRoutes } from "./api-worker/adminNotificationWriteRoutes";
 import { registerWorkerApprovalsWriteRoutes } from "./api-worker/approvalsWriteRoutes";
 import { registerWorkerAssignmentRubricWriteRoutes } from "./api-worker/assignmentRubricWriteRoutes";
@@ -69658,146 +69659,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.post(aiOutboxClaimRoutePath, async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiOutboxClaimWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_outbox_claim_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const aiOutboxClaimQueue = config.aiOutboxClaimQueueEnqueueEnabled
-      ? c.env.AI_OUTBOX_DISPATCH_QUEUE
-      : undefined;
-
-    if (config.aiOutboxClaimQueueEnqueueEnabled && !aiOutboxClaimQueue) {
-      return c.json(
-        {
-          error: "worker_ai_outbox_claim_queue_enqueue_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    let outboxEvents: EnterpriseOutboxEvent[];
-
-    try {
-      outboxEvents = await claimAiOutboxEventsInPostgres({
-        audience: config.sessionTokenAudience,
-        claim: await aiOutboxClaimInputFromRequest(c.req.raw),
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_outbox_claim_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_outbox_claim_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-
-    let queuedDispatchMessages: number | undefined;
-
-    if (aiOutboxClaimQueue) {
-      try {
-        queuedDispatchMessages = await enqueueAiOutboxDispatchQueueMessages({
-          outboxEvents,
-          queue: aiOutboxClaimQueue
-        });
-      } catch (error) {
-        console.error(
-          JSON.stringify({
-            error: "ai_outbox_claim_queue_enqueue_failed",
-            errorType: safeErrorType(error),
-            requestId,
-            service: serviceName
-          })
-        );
-
-        return c.json(
-          {
-            error: "ai_outbox_dispatch_queue_unavailable",
-            requestId,
-            success: false
-          },
-          503
-        );
-      }
-    }
-
-    return c.json(
-      {
-        outboxEvents,
-        ...(queuedDispatchMessages !== undefined ? { queuedDispatchMessages } : {}),
-        success: true
-      },
-      202
-    );
+  registerWorkerAiOutboxClaimWriteRoutes(app, {
+    claimOutboxEvents: claimAiOutboxEventsInPostgres,
+    dependencies,
+    enqueueDispatchQueueMessages: enqueueAiOutboxDispatchQueueMessages,
+    inputFromRequest: aiOutboxClaimInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/ai/outbox-events/dispatch", async (c) => {
