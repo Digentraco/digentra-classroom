@@ -26,6 +26,12 @@ export type WorkerCurriculumStandardWriteRoutesContext<
 export type WorkerCurriculumStandardWriteRoutesApp<
   Config extends WorkerCurriculumStandardWriteRoutesConfig
 > = {
+  post(
+    path: string,
+    handler: (
+      c: WorkerCurriculumStandardWriteRoutesContext<Config>
+    ) => Response | Promise<Response>
+  ): unknown;
   patch(
     path: string,
     handler: (
@@ -56,15 +62,26 @@ type CurriculumStandardWriteInput<
   request: Request;
   requestBody: RequestBody;
   requestId: string;
-  standardId: string;
   tenantExternalKey: string;
+};
+
+type CurriculumStandardUpdateInput<
+  Config extends WorkerCurriculumStandardWriteRoutesConfig,
+  Dependencies extends WorkerCurriculumStandardWriteRoutesDependencies,
+  RequestBody
+> = CurriculumStandardWriteInput<Config, Dependencies, RequestBody> & {
+  standardId: string;
 };
 
 export type WorkerCurriculumStandardWriteRoutesOptions<
   Config extends WorkerCurriculumStandardWriteRoutesConfig,
   Dependencies extends WorkerCurriculumStandardWriteRoutesDependencies,
-  RequestBody
+  RequestBody,
+  Standard = unknown
 > = {
+  createCurriculumStandard(
+    input: CurriculumStandardWriteInput<Config, Dependencies, RequestBody>
+  ): Promise<Standard>;
   dependencies: Dependencies;
   inputFromRequest(request: Request): Promise<RequestBody>;
   isAuthorizationError(error: unknown): WorkerCurriculumStandardWriteAuthorizationError | undefined;
@@ -73,8 +90,8 @@ export type WorkerCurriculumStandardWriteRoutesOptions<
   safeErrorType(error: unknown): string;
   serviceName: string;
   updateCurriculumStandard(
-    input: CurriculumStandardWriteInput<Config, Dependencies, RequestBody>
-  ): Promise<unknown>;
+    input: CurriculumStandardUpdateInput<Config, Dependencies, RequestBody>
+  ): Promise<Standard>;
 };
 
 function guardCurriculumStandardWriteRoute<
@@ -145,11 +162,80 @@ function authorizationErrorResponse(
 export function registerWorkerCurriculumStandardWriteRoutes<
   Config extends WorkerCurriculumStandardWriteRoutesConfig,
   Dependencies extends WorkerCurriculumStandardWriteRoutesDependencies,
-  RequestBody
+  RequestBody,
+  Standard = unknown
 >(
   app: WorkerCurriculumStandardWriteRoutesApp<Config>,
-  input: WorkerCurriculumStandardWriteRoutesOptions<Config, Dependencies, RequestBody>
+  input: WorkerCurriculumStandardWriteRoutesOptions<
+    Config,
+    Dependencies,
+    RequestBody,
+    Standard
+  >
 ): void {
+  app.post("/api/enterprise/curriculum/standards", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+    const guardResult = guardCurriculumStandardWriteRoute({
+      c,
+      disabledError: "worker_curriculum_standard_write_model_route_disabled",
+      enabled: config.curriculumStandardWriteModelEnabled
+    });
+
+    if (typeof guardResult !== "string") {
+      return guardResult;
+    }
+
+    try {
+      const requestBody = await input.inputFromRequest(c.req.raw);
+      const standard = await input.createCurriculumStandard({
+        audience: config.sessionTokenAudience,
+        config,
+        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
+        createPostgresClient: input.dependencies.createPostgresClient,
+        now: input.now(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey: guardResult
+      });
+
+      return c.json(
+        {
+          result: {
+            standard
+          },
+          success: true
+        },
+        201
+      );
+    } catch (error) {
+      const authorizationError = input.isAuthorizationError(error);
+
+      if (authorizationError) {
+        return authorizationErrorResponse(c, authorizationError);
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "curriculum_standard_create_write_model_failed",
+          errorType: input.safeErrorType(error),
+          requestId,
+          service: input.serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "curriculum_standard_create_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+
   app.patch("/api/enterprise/curriculum/standards/:id", async (c) => {
     const config = c.get("config");
     const requestId = c.get("requestId");

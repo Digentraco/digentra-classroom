@@ -137,6 +137,7 @@ function registerHarnessRoutes(
     TestDependencies,
     TestCurriculumStandardInput
   >>[1] = {
+    createCurriculumStandard: vi.fn(async () => ({ id: "standard_created" })),
     dependencies,
     inputFromRequest: vi.fn(async () => standardInput()),
     isAuthorizationError: () => undefined,
