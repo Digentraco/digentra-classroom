@@ -43,6 +43,7 @@ import { registerWorkerSecurityReadinessRoutes } from "./api-worker/securityRead
 import { registerWorkerSessionPolicyExceptionApprovalWriteRoutes } from "./api-worker/sessionPolicyExceptionApprovalWriteRoutes";
 import { registerWorkerSessionRevokeWriteRoutes } from "./api-worker/sessionRevokeWriteRoutes";
 import { registerWorkerSsoConfigurationWriteRoutes } from "./api-worker/ssoConfigurationWriteRoutes";
+import { registerWorkerSsoSessionWriteRoutes } from "./api-worker/ssoSessionWriteRoutes";
 import { registerWorkerTenantExportPolicyWriteRoutes } from "./api-worker/tenantExportPolicyWriteRoutes";
 import { registerWorkerTenantPlanWriteRoutes } from "./api-worker/tenantPlanWriteRoutes";
 import { registerWorkerTenantSecurityPolicyWriteRoutes } from "./api-worker/tenantSecurityPolicyWriteRoutes";
@@ -65640,132 +65641,27 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.post("/api/enterprise/auth/sso-session", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.ssoSessionWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_sso_session_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const now = dependencies.now?.() ?? new Date();
-      const parsedInput = await createSsoSessionInputFromRequest(c.req.raw);
-      const requestBody = await resolveWorkerSsoSessionInput({
-        config,
-        env: c.env,
-        parsedInput,
-        request: c.req.raw,
-        tenantExternalKey
-      });
-      const auth = await createEnterpriseSsoSessionInPostgres({
-        audience: config.sessionTokenAudience,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now,
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-      const sessionCookie = enterpriseSessionTokenCookieHeader({
-        now,
-        session: auth.session,
-        sessionToken: auth.sessionToken
-      });
-
-      if (sessionCookie) {
-        c.header("Set-Cookie", sessionCookie);
-      }
-
-      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        dependencies,
-        request: requestWithEnterpriseSessionProof(c.req.raw, auth.sessionToken),
-        tenantExternalKey
-      });
-
-      return c.json(
-        {
-          auth: {
-            session: auth.session,
-            sessionToken: auth.sessionToken,
-            snapshot,
-            ssoEvaluation: auth.ssoEvaluation
-          },
-          success: true
-        },
-        201
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "sso_session_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "sso_session_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerSsoSessionWriteRoutes(app, {
+    createSession: createEnterpriseSsoSessionInPostgres,
+    dependencies,
+    inputFromRequest: createSsoSessionInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readSnapshot: readEnterpriseSnapshotForWorkerResponse,
+    requestWithSessionProof: requestWithEnterpriseSessionProof,
+    resolveInput: resolveWorkerSsoSessionInput,
+    safeErrorType,
+    serviceName,
+    sessionCookieHeader: enterpriseSessionTokenCookieHeader
   });
 
   app.post("/api/enterprise/auth/accept-invitation", async (c) => {
