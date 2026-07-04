@@ -28,6 +28,7 @@ import { registerWorkerFalWebhookWriteRoutes } from "./api-worker/falWebhookWrit
 import { registerWorkerInvitationAcceptWriteRoutes } from "./api-worker/invitationAcceptWriteRoutes";
 import { registerWorkerInvitationCreateWriteRoutes } from "./api-worker/invitationCreateWriteRoutes";
 import { registerWorkerInvitationRevokeWriteRoutes } from "./api-worker/invitationRevokeWriteRoutes";
+import { registerWorkerTeacherSeatWriteRoutes } from "./api-worker/teacherSeatWriteRoutes";
 import {
   WorkerPostgresCommittedTransactionError,
   withWorkerConnectedPostgresTransaction,
@@ -65541,104 +65542,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     sessionCookieHeader: enterpriseSessionTokenCookieHeader
   });
 
-  app.post("/api/enterprise/teacher-seats", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.teacherSeatCreateWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_teacher_seat_create_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await createTeacherSeatInputFromRequest(c.req.raw);
-      const teacher = await createTeacherSeatInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json(
-        {
-          result: {
-            teacher
-          },
-          success: true
-        },
-        201
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "teacher_seat_create_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "teacher_seat_create_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerTeacherSeatWriteRoutes(app, {
+    createTeacherSeat: createTeacherSeatInPostgres,
+    dependencies,
+    inputFromRequest: createTeacherSeatInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/classrooms", async (c) => {
