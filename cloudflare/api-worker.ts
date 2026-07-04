@@ -4,6 +4,7 @@ import { secureHeaders } from "hono/secure-headers";
 import type { Context } from "hono";
 import { Client } from "pg";
 import type { QueryResultRow } from "pg";
+import { registerWorkerAccessControlWriteRoutes } from "./api-worker/accessControlWriteRoutes";
 import { registerWorkerAiConfigReadRoutes } from "./api-worker/aiConfigReadRoutes";
 import { registerWorkerAiConfigWriteRoutes } from "./api-worker/aiConfigWriteRoutes";
 import { registerWorkerAiGovernanceReadRoutes } from "./api-worker/aiGovernanceReadRoutes";
@@ -65496,202 +65497,27 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.patch("/api/enterprise/access-control/roles/:role", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.rolePermissionsWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_role_permissions_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const role = workerRolePathParam(c.req.param("role"));
-      const requestBody = await rolePermissionsInputFromRequest(c.req.raw);
-      const rolePermission = await updateRolePermissionsInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        role,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          rolePermission
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "role_permissions_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "role_permissions_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
-  });
-
-  app.patch("/api/enterprise/access-control/users/:userId/roles", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.userRolesWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_user_roles_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const userId = workerPathParam(c.req.param("userId"));
-      const requestBody = await userRolesInputFromRequest(c.req.raw);
-      const user = await updateUserRolesInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey,
-        userId
-      });
-
-      return c.json({
-        result: {
-          user
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "user_roles_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "user_roles_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAccessControlWriteRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    rolePathParam: workerRolePathParam,
+    rolePermissionsInputFromRequest,
+    safeErrorType,
+    serviceName,
+    updateRolePermissions: updateRolePermissionsInPostgres,
+    updateUserRoles: updateUserRolesInPostgres,
+    userRolesInputFromRequest
   });
 
   app.post("/api/enterprise/users/:userId/deprovision", async (c) => {
