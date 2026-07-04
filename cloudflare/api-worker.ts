@@ -26,6 +26,7 @@ import { registerWorkerDataSubjectRequestStatusWriteRoutes } from "./api-worker/
 import { registerWorkerDistrictLaunchReadRoutes } from "./api-worker/districtLaunchReadRoutes";
 import { registerWorkerFalWebhookWriteRoutes } from "./api-worker/falWebhookWriteRoutes";
 import { registerWorkerInvitationAcceptWriteRoutes } from "./api-worker/invitationAcceptWriteRoutes";
+import { registerWorkerInvitationCreateWriteRoutes } from "./api-worker/invitationCreateWriteRoutes";
 import {
   WorkerPostgresCommittedTransactionError,
   withWorkerConnectedPostgresTransaction,
@@ -65475,104 +65476,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.post("/api/enterprise/invitations", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.invitationCreateWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_invitation_create_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await createEnterpriseInvitationInputFromRequest(c.req.raw);
-      const invitation = await createEnterpriseInvitationInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json(
-        {
-          result: {
-            invitation
-          },
-          success: true
-        },
-        201
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "invitation_create_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "invitation_create_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerInvitationCreateWriteRoutes(app, {
+    createInvitation: createEnterpriseInvitationInPostgres,
+    dependencies,
+    inputFromRequest: createEnterpriseInvitationInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerSsoSessionWriteRoutes(app, {
