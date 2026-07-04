@@ -90,6 +90,14 @@ import { registerWorkerImplementationReadRoutes } from "./api-worker/implementat
 import { registerWorkerIncidentReviewReadRoutes } from "./api-worker/incidentReviewReadRoutes";
 import { registerWorkerIncidentUpdateWriteRoutes } from "./api-worker/incidentUpdateWriteRoutes";
 import { registerWorkerInstructionalReadRoutes } from "./api-worker/instructionalReadRoutes";
+import {
+  assertWorkerInvitationAcceptedPersisted,
+  assertWorkerInvitationAcceptedStaffPersisted,
+  assertWorkerInvitationSessionPersisted,
+  invitationAcceptedAuditMetadata,
+  invitationSessionCreatedAuditMetadata,
+  type InvitationAcceptPersistenceErrorCode
+} from "./api-worker/invitationAcceptPrimitives";
 import { registerWorkerLaunchWorkOrderUpdateWriteRoutes } from "./api-worker/launchWorkOrderUpdateWriteRoutes";
 import { registerWorkerLaunchOperationsPolicyWriteRoutes } from "./api-worker/launchOperationsPolicyWriteRoutes";
 import {
@@ -42212,95 +42220,16 @@ function assertWorkerInvitationPersisted(input: {
   return input.invitation;
 }
 
-function assertWorkerInvitationAcceptedStaffPersisted(input: {
-  email: string;
-  row: QueryResultRow | undefined;
-  staffExternalKey: string;
-}): WorkerInvitationExistingStaff {
-  const staff = workerInvitationExistingStaffFromRow(input.row);
-
-  if (
-    !staff ||
-    staff.externalKey !== input.staffExternalKey ||
-    staff.email.toLowerCase() !== input.email ||
-    staff.status !== "active"
-  ) {
-    throw new WorkerAuthorizationError(409, "invitation_accept_staff_not_persisted");
-  }
-
-  if (staff.metadata.source !== "worker.invitation_acceptance") {
-    throw new WorkerAuthorizationError(409, "invitation_accept_staff_not_persisted");
-  }
-
-  return staff;
-}
-
-function assertWorkerInvitationAcceptedPersisted(input: {
-  acceptedAt: string;
-  acceptedByUserId: string;
-  invitation: WorkerEnterpriseInvitation | undefined;
-  invitationId: string;
-}): WorkerEnterpriseInvitation {
-  if (
-    !input.invitation ||
-    input.invitation.id !== input.invitationId ||
-    input.invitation.status !== "accepted" ||
-    input.invitation.acceptedAt !== input.acceptedAt ||
-    input.invitation.acceptedByUserId !== input.acceptedByUserId
-  ) {
-    throw new WorkerAuthorizationError(409, "invitation_accept_not_persisted");
-  }
-
-  return input.invitation;
-}
-
-function invitationAcceptedAuditMetadata(input: {
-  invitation: WorkerEnterpriseInvitation;
-  teacherId: string;
-}): Record<string, string | number | boolean | null> {
-  return {
-    email: input.invitation.email,
-    teacherId: input.teacherId
-  };
-}
-
-function invitationSessionCreatedAuditMetadata(input: {
-  deviceName: string;
-  teacherId: string;
-}): Record<string, string | number | boolean | null> {
-  return {
-    deviceName: input.deviceName,
-    userId: input.teacherId
-  };
+function invitationAcceptPersistenceError(
+  code: InvitationAcceptPersistenceErrorCode
+): WorkerAuthorizationError {
+  return new WorkerAuthorizationError(409, code);
 }
 
 function requestIpAddressForSession(request: Request): string | null {
   const ipAddress = requestIpAddressForAudit(request);
 
   return ipAddress && /^[0-9A-Fa-f:.]+$/.test(ipAddress) ? ipAddress : null;
-}
-
-function assertWorkerInvitationSessionPersisted(input: {
-  row: QueryResultRow | undefined;
-  sessionId: string;
-  tenantExternalKey: string;
-  userId: string;
-}): EnterpriseSession {
-  if (!input.row) {
-    throw new WorkerAuthorizationError(409, "invitation_accept_session_not_persisted");
-  }
-
-  const session = enterpriseSessionFromRow(input.row as EnterpriseSessionRow, input.tenantExternalKey);
-
-  if (
-    session.id !== input.sessionId ||
-    session.userId !== input.userId ||
-    session.status !== "active"
-  ) {
-    throw new WorkerAuthorizationError(409, "invitation_accept_session_not_persisted");
-  }
-
-  return session;
 }
 
 async function createAccessReviewInTransaction(input: {
@@ -43311,7 +43240,8 @@ async function acceptEnterpriseInvitationInPostgres(input: {
     ]);
     const acceptedStaff = assertWorkerInvitationAcceptedStaffPersisted({
       email: existingInvitation.email.toLowerCase(),
-      row: staffResult.rows[0],
+      errorFactory: invitationAcceptPersistenceError,
+      staff: workerInvitationExistingStaffFromRow(staffResult.rows[0]),
       staffExternalKey
     });
 
@@ -43381,9 +43311,11 @@ async function acceptEnterpriseInvitationInPostgres(input: {
       input.tenantExternalKey
     ]);
     const session = assertWorkerInvitationSessionPersisted({
-      row: sessionResult.rows[0],
+      errorFactory: invitationAcceptPersistenceError,
+      session: sessionResult.rows[0]
+        ? enterpriseSessionFromRow(sessionResult.rows[0] as EnterpriseSessionRow, input.tenantExternalKey)
+        : undefined,
       sessionId,
-      tenantExternalKey: input.tenantExternalKey,
       userId: staffExternalKey
     });
     const invitationMetadata = {
@@ -43413,6 +43345,7 @@ async function acceptEnterpriseInvitationInPostgres(input: {
     const persistedInvitation = assertWorkerInvitationAcceptedPersisted({
       acceptedAt: nowIso,
       acceptedByUserId: staffExternalKey,
+      errorFactory: invitationAcceptPersistenceError,
       invitation: acceptedInvitation,
       invitationId: existingInvitation.id
     });

@@ -475,6 +475,18 @@ const apiWorkerAiOutboxEventPrimitivesTestPath = path.join(
   "api-worker",
   "aiOutboxEventPrimitives.test.ts"
 );
+const apiWorkerInvitationAcceptPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "invitationAcceptPrimitives.ts"
+);
+const apiWorkerInvitationAcceptPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "invitationAcceptPrimitives.test.ts"
+);
 const apiWorkerAiProviderCredentialPrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -899,6 +911,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiOutboxDispatchWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "invitationAcceptWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "invitationAcceptPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "accessControlWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "analyticsRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "brandingWriteRoutes.test.ts"),
@@ -4122,6 +4135,84 @@ function checkApiWorkerAiOutboxEventPrimitivesBoundary(
   });
 }
 
+function checkApiWorkerInvitationAcceptPrimitivesBoundary(
+  apiWorkerSource,
+  invitationAcceptPrimitivesSource,
+  invitationAcceptPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/invitationAcceptPrimitives",
+    "invitationAcceptPersistenceError(",
+    "staff: workerInvitationExistingStaffFromRow(",
+    "session: sessionResult.rows[0]",
+    "assertWorkerInvitationAcceptedPersisted({",
+    "invitationSessionCreatedAuditMetadata({",
+    "invitationAcceptedAuditMetadata({"
+  ];
+  const forbiddenWorkerFragments = [
+    "function assertWorkerInvitationAcceptedStaffPersisted(",
+    "function assertWorkerInvitationAcceptedPersisted(",
+    "function assertWorkerInvitationSessionPersisted(",
+    "function invitationAcceptedAuditMetadata(",
+    "function invitationSessionCreatedAuditMetadata("
+  ];
+  const requiredInvitationAcceptPrimitivesFragments = [
+    "export type InvitationAcceptPersistenceErrorCode",
+    "export type WorkerInvitationAcceptStaff",
+    "export type WorkerInvitationAcceptInvitation",
+    "export type WorkerInvitationAcceptSession",
+    "export function assertWorkerInvitationAcceptedStaffPersisted",
+    "export function assertWorkerInvitationAcceptedPersisted",
+    "export function assertWorkerInvitationSessionPersisted",
+    "export function invitationAcceptedAuditMetadata",
+    "export function invitationSessionCreatedAuditMetadata",
+    "worker.invitation_acceptance",
+    "invitation_accept_staff_not_persisted",
+    "invitation_accept_session_not_persisted"
+  ];
+  const requiredInvitationAcceptPrimitivesTestFragments = [
+    "Worker invitation accept primitives",
+    "accepts persisted active staff with invitation acceptance metadata",
+    "fails closed for staff rows that do not prove active invitation acceptance",
+    "accepts persisted invitation acceptance and rejects mismatched lifecycle fields",
+    "accepts active persisted sessions and rejects wrong session authority",
+    "builds sealed audit metadata without invitation tokens or raw session proof"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingInvitationAcceptPrimitivesFragments =
+    requiredInvitationAcceptPrimitivesFragments.filter(
+      (fragment) => !invitationAcceptPrimitivesSource.includes(fragment)
+    );
+  const missingInvitationAcceptPrimitivesTestFragments =
+    requiredInvitationAcceptPrimitivesTestFragments.filter(
+      (fragment) => !invitationAcceptPrimitivesTestSource.includes(fragment)
+    );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingInvitationAcceptPrimitivesFragments.length ||
+    missingInvitationAcceptPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-invitation-accept-primitives-boundary", {
+      missingInvitationAcceptPrimitivesFragments,
+      missingInvitationAcceptPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-invitation-accept-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerInvitationAcceptPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerInvitationAcceptPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerAiProviderCredentialPrimitivesBoundary(
   apiWorkerSource,
   aiProviderCredentialPrimitivesSource,
@@ -6034,6 +6125,8 @@ async function main() {
     apiWorkerMediaAssetPrimitivesTestSource,
     apiWorkerAiOutboxEventPrimitivesSource,
     apiWorkerAiOutboxEventPrimitivesTestSource,
+    apiWorkerInvitationAcceptPrimitivesSource,
+    apiWorkerInvitationAcceptPrimitivesTestSource,
     apiWorkerAiProviderCredentialPrimitivesSource,
     apiWorkerAiProviderCredentialPrimitivesTestSource,
     apiWorkerAiBudgetPrimitivesSource,
@@ -6186,6 +6279,8 @@ async function main() {
       fs.readFile(apiWorkerMediaAssetPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxEventPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxEventPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerInvitationAcceptPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerInvitationAcceptPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiProviderCredentialPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerAiProviderCredentialPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerAiBudgetPrimitivesPath, "utf8"),
@@ -6380,6 +6475,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerAiOutboxEventPrimitivesSource,
       apiWorkerAiOutboxEventPrimitivesTestSource
+    ),
+    checkApiWorkerInvitationAcceptPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerInvitationAcceptPrimitivesSource,
+      apiWorkerInvitationAcceptPrimitivesTestSource
     ),
     checkApiWorkerAiProviderCredentialPrimitivesBoundary(
       apiWorkerSource,
