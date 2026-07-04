@@ -79,6 +79,12 @@ const apiWorkerAiOutboxDispatchWriteRoutesPath = path.join(
   "api-worker",
   "aiOutboxDispatchWriteRoutes.ts"
 );
+const apiWorkerFalWebhookWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "falWebhookWriteRoutes.ts"
+);
 const apiWorkerAnalyticsRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -626,6 +632,12 @@ const apiWorkerAiOutboxDispatchWriteRoutesTestPath = path.join(
   "api-worker",
   "aiOutboxDispatchWriteRoutes.test.ts"
 );
+const apiWorkerFalWebhookWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "falWebhookWriteRoutes.test.ts"
+);
 const apiWorkerAnalyticsRoutesTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -861,6 +873,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiOutboxReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxClaimWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxDispatchWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "falWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "accessControlWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "analyticsRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "brandingWriteRoutes.test.ts"),
@@ -5929,6 +5942,7 @@ async function main() {
     apiWorkerAiOutboxReadRoutesSource,
     apiWorkerAiOutboxClaimWriteRoutesSource,
     apiWorkerAiOutboxDispatchWriteRoutesSource,
+    apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerAccessControlWriteRoutesSource,
     apiWorkerAnalyticsRoutesSource,
     apiWorkerBrandingWriteRoutesSource,
@@ -6021,6 +6035,7 @@ async function main() {
     apiWorkerAiOutboxReadRoutesTestSource,
     apiWorkerAiOutboxClaimWriteRoutesTestSource,
     apiWorkerAiOutboxDispatchWriteRoutesTestSource,
+    apiWorkerFalWebhookWriteRoutesTestSource,
     apiWorkerAccessControlWriteRoutesTestSource,
     apiWorkerAnalyticsRoutesTestSource,
     apiWorkerBrandingWriteRoutesTestSource,
@@ -6075,6 +6090,7 @@ async function main() {
       fs.readFile(apiWorkerAiOutboxReadRoutesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxClaimWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxDispatchWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAccessControlWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAnalyticsRoutesPath, "utf8"),
       fs.readFile(apiWorkerBrandingWriteRoutesPath, "utf8"),
@@ -6167,6 +6183,7 @@ async function main() {
       fs.readFile(apiWorkerAiOutboxReadRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxClaimWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxDispatchWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerFalWebhookWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAccessControlWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAnalyticsRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerBrandingWriteRoutesTestPath, "utf8"),
@@ -6222,6 +6239,7 @@ async function main() {
     apiWorkerAiOutboxReadRoutesSource,
     apiWorkerAiOutboxClaimWriteRoutesSource,
     apiWorkerAiOutboxDispatchWriteRoutesSource,
+    apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerAccessControlWriteRoutesSource,
     apiWorkerAnalyticsRoutesSource,
     apiWorkerBrandingWriteRoutesSource,

@@ -24,6 +24,7 @@ import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curric
 import { registerWorkerCustomerSuccessMilestoneWriteRoutes } from "./api-worker/customerSuccessMilestoneWriteRoutes";
 import { registerWorkerDataSubjectRequestStatusWriteRoutes } from "./api-worker/dataSubjectRequestStatusWriteRoutes";
 import { registerWorkerDistrictLaunchReadRoutes } from "./api-worker/districtLaunchReadRoutes";
+import { registerWorkerFalWebhookWriteRoutes } from "./api-worker/falWebhookWriteRoutes";
 import {
   WorkerPostgresCommittedTransactionError,
   withWorkerConnectedPostgresTransaction,
@@ -69391,133 +69392,45 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.post("/api/enterprise/ai/webhooks/fal", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiFalWebhookWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_fal_webhook_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const timestamp = requiredWorkerSignedWebhookHeader(
-        c.req.raw,
-        "X-Digentra-Ai-Timestamp",
-        workerSignedWebhookTimestampPattern,
-        "ai_provider_webhook_timestamp_required",
-        "invalid_ai_provider_webhook_timestamp_header",
-        (status, code) => new WorkerAuthorizationError(status, code)
-      );
-      const signature = requiredWorkerSignedWebhookHeader(
-        c.req.raw,
-        "X-Digentra-Ai-Signature",
-        workerSignedWebhookSignaturePattern,
-        "ai_provider_webhook_signature_required",
-        "invalid_ai_provider_webhook_signature_header",
-        (status, code) => new WorkerAuthorizationError(status, code)
-      );
-      const payload = await falWebhookPayloadFromRequest(
-        c.req.raw,
+  registerWorkerFalWebhookWriteRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    payloadFromRequest(request) {
+      return falWebhookPayloadFromRequest(
+        request,
         () => new WorkerAuthorizationError(400, "invalid_ai_webhook_payload")
       );
-
-      await verifyWorkerAiWebhookSignature({
+    },
+    processWebhook: processFalAiWebhookInPostgres,
+    requiredSignedWebhookHeader(input) {
+      return requiredWorkerSignedWebhookHeader(
+        input.request,
+        input.headerName,
+        input.pattern,
+        input.requiredErrorCode,
+        input.invalidErrorCode,
+        (status, code) => new WorkerAuthorizationError(status, code)
+      );
+    },
+    safeErrorType,
+    serviceName,
+    signatureHeaderPattern: workerSignedWebhookSignaturePattern,
+    timestampHeaderPattern: workerSignedWebhookTimestampPattern,
+    verifyWebhookSignature(input) {
+      return verifyWorkerAiWebhookSignature({
         createError: (status, code) => new WorkerAuthorizationError(status, code),
-        payload,
-        secret: c.env.FAL_WEBHOOK_SECRET,
-        signature,
-        timestamp
+        payload: input.payload,
+        secret: input.secret,
+        signature: input.signature,
+        timestamp: input.timestamp
       });
-
-      const result = await processFalAiWebhookInPostgres({
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        headers: {
-          "content-type": c.req.raw.headers.get("Content-Type") ?? undefined,
-          "user-agent": c.req.raw.headers.get("User-Agent") ?? undefined,
-          "x-digentra-ai-signature": signature ? "present" : "missing",
-          "x-digentra-ai-timestamp": timestamp,
-          "x-fal-event-id": c.req.raw.headers.get("X-Fal-Event-Id") ?? undefined,
-          "x-fal-request-id": c.req.raw.headers.get("X-Fal-Request-Id") ?? undefined,
-          "x-request-id": c.req.raw.headers.get("X-Request-Id") ?? undefined
-        },
-        payload,
-        tenantExternalKey
-      });
-
-      return c.json(
-        {
-          result,
-          success: true
-        },
-        202
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_fal_webhook_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_fal_webhook_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
     }
   });
 
