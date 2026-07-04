@@ -18,6 +18,7 @@ import { registerWorkerAssignmentRubricWriteRoutes } from "./api-worker/assignme
 import { registerWorkerBrandingWriteRoutes } from "./api-worker/brandingWriteRoutes";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
+import { registerWorkerCustomerSuccessMilestoneWriteRoutes } from "./api-worker/customerSuccessMilestoneWriteRoutes";
 import { registerWorkerDistrictLaunchReadRoutes } from "./api-worker/districtLaunchReadRoutes";
 import {
   WorkerPostgresCommittedTransactionError,
@@ -69315,115 +69316,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.patch("/api/enterprise/customer-success/milestones/:id", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.customerSuccessMilestoneWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_customer_success_milestone_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    const milestoneId = validatedCustomerSuccessMilestoneId(c.req.param("id"));
-
-    if (!milestoneId) {
-      return c.json(
-        {
-          error: "invalid_customer_success_milestone_id",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await customerSuccessMilestoneInputFromRequest({
-        milestoneId,
-        request: c.req.raw
-      });
-      const result = await updateCustomerSuccessMilestoneInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        milestoneId,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "customer_success_milestone_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "customer_success_milestone_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerCustomerSuccessMilestoneWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: customerSuccessMilestoneInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    milestoneIdFromParam: validatedCustomerSuccessMilestoneId,
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName,
+    updateCustomerSuccessMilestone: updateCustomerSuccessMilestoneInPostgres
   });
 
   app.post("/api/enterprise/launch-work-orders/sla-review", async (c) => {
