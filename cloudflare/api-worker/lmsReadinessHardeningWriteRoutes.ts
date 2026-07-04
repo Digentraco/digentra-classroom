@@ -1,0 +1,269 @@
+import { hyperdriveConfigured, validatedTenantExternalKey } from "./requestPrimitives";
+
+export type WorkerLmsReadinessHardeningWriteRoutesConfig = {
+  lmsReadinessHardeningWriteModelEnabled: boolean;
+  sessionTokenAudience: string;
+  tenantDataHyperdriveCacheDisabled: boolean;
+};
+
+export type WorkerLmsReadinessHardeningWriteRoutesContext<
+  Config extends WorkerLmsReadinessHardeningWriteRoutesConfig
+> = {
+  env: {
+    HYPERDRIVE?: {
+      connectionString?: string;
+    };
+  };
+  req: {
+    raw: Request;
+  };
+  get(key: "config"): Config;
+  get(key: "requestId"): string;
+  json(body: unknown, status?: number): Response | Promise<Response>;
+};
+
+export type WorkerLmsReadinessHardeningWriteRoutesApp<
+  Config extends WorkerLmsReadinessHardeningWriteRoutesConfig
+> = {
+  post(
+    path: string,
+    handler: (
+      c: WorkerLmsReadinessHardeningWriteRoutesContext<Config>
+    ) => Response | Promise<Response>
+  ): unknown;
+};
+
+export type WorkerLmsReadinessHardeningWriteAuthorizationError = {
+  code: string;
+  status: 400 | 401 | 403 | 404 | 409 | 423 | 429 | 503;
+};
+
+export type WorkerLmsReadinessHardeningWriteRoutesDependencies = {
+  createPostgresClient(connectionString: string): unknown;
+};
+
+type LmsReadinessHardeningWriteInput<
+  Config extends WorkerLmsReadinessHardeningWriteRoutesConfig,
+  Dependencies extends WorkerLmsReadinessHardeningWriteRoutesDependencies,
+  RequestBody
+> = {
+  audience: string;
+  config: Config;
+  connectionString: string;
+  createPostgresClient: Dependencies["createPostgresClient"];
+  now: Date;
+  request: Request;
+  requestBody: RequestBody;
+  requestId: string;
+  tenantExternalKey: string;
+};
+
+type LmsReadinessHardeningSnapshotInput<
+  Config extends WorkerLmsReadinessHardeningWriteRoutesConfig,
+  Dependencies extends WorkerLmsReadinessHardeningWriteRoutesDependencies
+> = {
+  audience: string;
+  config: Config;
+  connectionString: string;
+  dependencies: Dependencies;
+  request: Request;
+  tenantExternalKey: string;
+};
+
+export type WorkerLmsReadinessHardeningWriteRoutesOptions<
+  Config extends WorkerLmsReadinessHardeningWriteRoutesConfig,
+  Dependencies extends WorkerLmsReadinessHardeningWriteRoutesDependencies,
+  RequestBody,
+  LmsReadinessHardeningResult,
+  Snapshot
+> = {
+  dependencies: Dependencies;
+  hardenLmsReadiness(
+    input: LmsReadinessHardeningWriteInput<Config, Dependencies, RequestBody>
+  ): Promise<LmsReadinessHardeningResult>;
+  inputFromRequest(request: Request): Promise<RequestBody>;
+  isAuthorizationError(
+    error: unknown
+  ): WorkerLmsReadinessHardeningWriteAuthorizationError | undefined;
+  now(): Date;
+  readEnterpriseSnapshot(
+    input: LmsReadinessHardeningSnapshotInput<Config, Dependencies>
+  ): Promise<Snapshot>;
+  safeErrorType(error: unknown): string;
+  serviceName: string;
+};
+
+type WorkerLmsReadinessHardeningGuardResult =
+  | {
+      response: Response | Promise<Response>;
+      status: "blocked";
+    }
+  | {
+      status: "allowed";
+      tenantExternalKey: string;
+    };
+
+function guardLmsReadinessHardeningWriteRoute<
+  Config extends WorkerLmsReadinessHardeningWriteRoutesConfig
+>(
+  c: WorkerLmsReadinessHardeningWriteRoutesContext<Config>
+): WorkerLmsReadinessHardeningGuardResult {
+  const config = c.get("config");
+
+  if (!config.lmsReadinessHardeningWriteModelEnabled) {
+    return {
+      response: c.json(
+        {
+          error: "worker_lms_readiness_hardening_write_model_route_disabled",
+          success: false
+        },
+        503
+      ),
+      status: "blocked"
+    };
+  }
+
+  if (!config.tenantDataHyperdriveCacheDisabled) {
+    return {
+      response: c.json(
+        {
+          error: "tenant_data_hyperdrive_cache_must_be_disabled",
+          success: false
+        },
+        503
+      ),
+      status: "blocked"
+    };
+  }
+
+  if (!hyperdriveConfigured(c.env)) {
+    return {
+      response: c.json(
+        {
+          error: "hyperdrive_binding_required",
+          success: false
+        },
+        503
+      ),
+      status: "blocked"
+    };
+  }
+
+  const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
+
+  if (!tenantExternalKey) {
+    return {
+      response: c.json(
+        {
+          error: "tenant_header_required",
+          success: false
+        },
+        400
+      ),
+      status: "blocked"
+    };
+  }
+
+  return {
+    status: "allowed",
+    tenantExternalKey
+  };
+}
+
+function authorizationErrorResponse(
+  c: WorkerLmsReadinessHardeningWriteRoutesContext<
+    WorkerLmsReadinessHardeningWriteRoutesConfig
+  >,
+  error: WorkerLmsReadinessHardeningWriteAuthorizationError
+): Response | Promise<Response> {
+  return c.json(
+    {
+      error: error.code,
+      success: false
+    },
+    error.status
+  );
+}
+
+export function registerWorkerLmsReadinessHardeningWriteRoutes<
+  Config extends WorkerLmsReadinessHardeningWriteRoutesConfig,
+  Dependencies extends WorkerLmsReadinessHardeningWriteRoutesDependencies,
+  RequestBody,
+  LmsReadinessHardeningResult,
+  Snapshot
+>(
+  app: WorkerLmsReadinessHardeningWriteRoutesApp<Config>,
+  input: WorkerLmsReadinessHardeningWriteRoutesOptions<
+    Config,
+    Dependencies,
+    RequestBody,
+    LmsReadinessHardeningResult,
+    Snapshot
+  >
+): void {
+  app.post("/api/enterprise/lms/readiness-hardening", async (c) => {
+    const config = c.get("config");
+    const requestId = c.get("requestId");
+    const guardResult = guardLmsReadinessHardeningWriteRoute(c);
+
+    if (guardResult.status === "blocked") {
+      return guardResult.response;
+    }
+
+    try {
+      const requestBody = await input.inputFromRequest(c.req.raw);
+      const connectionString = c.env.HYPERDRIVE?.connectionString ?? "";
+      const result = await input.hardenLmsReadiness({
+        audience: config.sessionTokenAudience,
+        config,
+        connectionString,
+        createPostgresClient: input.dependencies.createPostgresClient,
+        now: input.now(),
+        request: c.req.raw,
+        requestBody,
+        requestId,
+        tenantExternalKey: guardResult.tenantExternalKey
+      });
+      const snapshot = await input.readEnterpriseSnapshot({
+        audience: config.sessionTokenAudience,
+        config,
+        connectionString,
+        dependencies: input.dependencies,
+        request: c.req.raw,
+        tenantExternalKey: guardResult.tenantExternalKey
+      });
+
+      return c.json({
+        result: {
+          ...result,
+          snapshot
+        },
+        success: true
+      });
+    } catch (error) {
+      const authorizationError = input.isAuthorizationError(error);
+
+      if (authorizationError) {
+        return authorizationErrorResponse(c, authorizationError);
+      }
+
+      console.error(
+        JSON.stringify({
+          error: "lms_readiness_hardening_write_model_failed",
+          errorType: input.safeErrorType(error),
+          requestId,
+          service: input.serviceName
+        })
+      );
+
+      return c.json(
+        {
+          error: "lms_readiness_hardening_unavailable",
+          requestId,
+          success: false
+        },
+        503
+      );
+    }
+  });
+}
