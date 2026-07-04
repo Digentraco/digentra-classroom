@@ -41,6 +41,7 @@ import { registerWorkerSsoConfigurationWriteRoutes } from "./api-worker/ssoConfi
 import { registerWorkerTenantExportPolicyWriteRoutes } from "./api-worker/tenantExportPolicyWriteRoutes";
 import { registerWorkerTenantPlanWriteRoutes } from "./api-worker/tenantPlanWriteRoutes";
 import { registerWorkerTenantSecurityPolicyWriteRoutes } from "./api-worker/tenantSecurityPolicyWriteRoutes";
+import { registerWorkerTemplateGovernanceWriteRoutes } from "./api-worker/templateGovernanceWriteRoutes";
 import {
   boundedNumber,
   hyperdriveConfigured,
@@ -63699,107 +63700,32 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.patch("/api/enterprise/templates/:id/governance", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.templateGovernanceWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_template_governance_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const templateId = workerPathParam(c.req.param("id"));
-      const requestBody = await templateGovernanceInputFromRequest(c.req.raw);
-      const template = await updateTemplateGovernanceInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        templateId,
-        tenantExternalKey
-      });
+  registerWorkerTemplateGovernanceWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: templateGovernanceInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    publicTemplate(template) {
       const {
         organizationUnitParentId: _organizationUnitParentId,
         ...publicTemplate
       } = template as WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
 
-      return c.json({
-        result: {
-          template: publicTemplate
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "template_governance_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "template_governance_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+      return publicTemplate;
+    },
+    safeErrorType,
+    serviceName,
+    updateTemplateGovernance: updateTemplateGovernanceInPostgres
   });
 
   registerWorkerReportReadRoutes(app, {
