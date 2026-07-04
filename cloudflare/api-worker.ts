@@ -16,6 +16,7 @@ import { registerWorkerAiOutboxReadRoutes } from "./api-worker/aiOutboxReadRoute
 import { registerWorkerAiOutboxClaimWriteRoutes } from "./api-worker/aiOutboxClaimWriteRoutes";
 import { registerWorkerAiOutboxDispatchWriteRoutes } from "./api-worker/aiOutboxDispatchWriteRoutes";
 import { registerWorkerAdminNotificationWriteRoutes } from "./api-worker/adminNotificationWriteRoutes";
+import { registerWorkerAssignmentCreateWriteRoutes } from "./api-worker/assignmentCreateWriteRoutes";
 import { registerWorkerApprovalsWriteRoutes } from "./api-worker/approvalsWriteRoutes";
 import { registerWorkerAssignmentRubricWriteRoutes } from "./api-worker/assignmentRubricWriteRoutes";
 import { registerWorkerBrandingWriteRoutes } from "./api-worker/brandingWriteRoutes";
@@ -65621,99 +65622,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/assignments", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.assignmentCreateWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_assignment_create_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await assignmentCreationInputFromRequest(c.req.raw);
-      const result = await createAssignmentInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result,
-        success: true
-      }, 201);
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "assignment_create_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "assignment_create_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAssignmentCreateWriteRoutes(app, {
+    createAssignment: createAssignmentInPostgres,
+    dependencies,
+    inputFromRequest: assignmentCreationInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerAssignmentRubricWriteRoutes(app, {
