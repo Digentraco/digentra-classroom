@@ -36,6 +36,7 @@ import { registerWorkerInvitationCreateWriteRoutes } from "./api-worker/invitati
 import { registerWorkerInvitationRevokeWriteRoutes } from "./api-worker/invitationRevokeWriteRoutes";
 import { registerWorkerLmsReadinessHardeningWriteRoutes } from "./api-worker/lmsReadinessHardeningWriteRoutes";
 import { registerWorkerLmsSyncRetryWriteRoutes } from "./api-worker/lmsSyncRetryWriteRoutes";
+import { registerWorkerLaunchApprovalHardeningWriteRoutes } from "./api-worker/launchApprovalHardeningWriteRoutes";
 import { registerWorkerLaunchReadinessHardeningWriteRoutes } from "./api-worker/launchReadinessHardeningWriteRoutes";
 import { registerWorkerTeacherSeatWriteRoutes } from "./api-worker/teacherSeatWriteRoutes";
 import {
@@ -62064,110 +62065,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/implementation/launch-approval-hardening", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.launchApprovalHardeningWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_launch_approval_hardening_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await launchApprovalHardeningInputFromRequest(c.req.raw);
-      const result = await hardenLaunchApprovalInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        dependencies,
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          ...result,
-          snapshot
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "launch_approval_hardening_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "launch_approval_hardening_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerLaunchApprovalHardeningWriteRoutes(app, {
+    dependencies,
+    hardenLaunchApproval: hardenLaunchApprovalInPostgres,
+    inputFromRequest: launchApprovalHardeningInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readEnterpriseSnapshot: readEnterpriseSnapshotForWorkerResponse,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/adoption/readiness-hardening", async (c) => {
