@@ -192,7 +192,7 @@ function registerHarnessRoutes(
           }
         : undefined,
     now: () => fixedNow,
-    publicTemplate,
+    publicTemplate: vi.fn(publicTemplate),
     publishTemplate: vi.fn(async () => template()),
     safeErrorType: (error) => (error instanceof Error ? error.name : typeof error),
     serviceName
