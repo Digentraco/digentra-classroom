@@ -12,6 +12,7 @@ import { registerWorkerAdoptionReadinessHardeningWriteRoutes } from "./api-worke
 import { registerWorkerAiConfigReadRoutes } from "./api-worker/aiConfigReadRoutes";
 import { registerWorkerAiConfigWriteRoutes } from "./api-worker/aiConfigWriteRoutes";
 import { registerWorkerAiGovernanceReadRoutes } from "./api-worker/aiGovernanceReadRoutes";
+import { registerWorkerAiSafetyHardeningWriteRoutes } from "./api-worker/aiSafetyHardeningWriteRoutes";
 import { registerWorkerAiJobsReadRoutes } from "./api-worker/aiJobsReadRoutes";
 import { registerWorkerAiMediaReadRoutes } from "./api-worker/aiMediaReadRoutes";
 import { registerWorkerAiMediaWriteRoutes } from "./api-worker/aiMediaWriteRoutes";
@@ -63411,110 +63412,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     windowHoursFromQuery: aiProviderObservabilityWindowHours
   });
 
-  app.post("/api/enterprise/security/ai-safety-hardening", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiSafetyHardeningWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_safety_hardening_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await aiSafetyHardeningInputFromRequest(c.req.raw);
-      const result = await hardenAiSafetyReadinessInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        dependencies,
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          ...result,
-          snapshot
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_safety_hardening_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_safety_hardening_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAiSafetyHardeningWriteRoutes(app, {
+    dependencies,
+    hardenAiSafetyReadiness: hardenAiSafetyReadinessInPostgres,
+    inputFromRequest: aiSafetyHardeningInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readEnterpriseSnapshot: readEnterpriseSnapshotForWorkerResponse,
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerQueueReadRoutes(app, {
