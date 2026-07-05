@@ -34,6 +34,7 @@ import { registerWorkerBrandingWriteRoutes } from "./api-worker/brandingWriteRou
 import { registerWorkerClassroomCreateWriteRoutes } from "./api-worker/classroomCreateWriteRoutes";
 import { registerWorkerClerkWebhookWriteRoutes } from "./api-worker/clerkWebhookWriteRoutes";
 import { createClerkWebhookPostgresWriteModel } from "./api-worker/clerkWebhookWriteModel";
+import { createAiOutboxPostgresWriteModel } from "./api-worker/aiOutboxWriteModel";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
 import { registerWorkerCustomerSuccessMilestoneWriteRoutes } from "./api-worker/customerSuccessMilestoneWriteRoutes";
@@ -7053,121 +7054,6 @@ WHERE events.tenant_id = $1
   AND ($2::text IS NULL OR events.status = $2)
 ORDER BY events.created_at DESC, events.id DESC
 LIMIT $3
-`;
-const aiOutboxEventsClaimSql = `
-WITH claimable AS (
-  SELECT events.id
-  FROM enterprise_outbox_events events
-  WHERE events.tenant_id = $1
-    AND events.event_type LIKE 'ai.%'
-    AND (
-      (events.status = 'pending' AND events.available_at <= now())
-      OR (
-        events.status = 'processing'
-        AND (
-          events.last_attempted_at IS NULL
-          OR events.last_attempted_at <= now() - ($3::int * interval '1 second')
-        )
-      )
-    )
-  ORDER BY events.available_at ASC, events.created_at ASC, events.id ASC
-  LIMIT $2
-  FOR UPDATE SKIP LOCKED
-)
-UPDATE enterprise_outbox_events events
-SET status = 'processing',
-  attempts = events.attempts + 1,
-  last_attempted_at = now(),
-  last_error = NULL
-FROM claimable
-WHERE events.id = claimable.id
-RETURNING events.id::text AS id,
-  $4::text AS tenant_external_key,
-  events.aggregate_type,
-  events.aggregate_id,
-  events.event_type,
-  events.payload,
-  events.status,
-  events.attempts,
-  events.available_at,
-  events.created_at,
-  events.last_attempted_at,
-  events.last_error,
-  events.processed_at
-`;
-const aiOutboxDispatchSuccessSql = `
-UPDATE enterprise_outbox_events events
-SET status = 'sent',
-  last_error = NULL,
-  processed_at = now()
-WHERE events.tenant_id = $1
-  AND events.id::text = $2
-  AND events.status = 'processing'
-  AND events.event_type LIKE 'ai.%'
-RETURNING events.id::text AS id,
-  $3::text AS tenant_external_key,
-  events.aggregate_type,
-  events.aggregate_id,
-  events.event_type,
-  events.payload,
-  events.status,
-  events.attempts,
-  events.available_at,
-  events.created_at,
-  events.last_attempted_at,
-  events.last_error,
-  events.processed_at
-`;
-const aiOutboxDispatchFailureSql = `
-UPDATE enterprise_outbox_events events
-SET status = CASE WHEN $3::text = 'failed' THEN 'failed' ELSE 'pending' END,
-  available_at = CASE
-    WHEN $3::text = 'failed' THEN events.available_at
-    ELSE now() + ($4::int * interval '1 second')
-  END,
-  last_error = $5,
-  processed_at = CASE WHEN $3::text = 'failed' THEN now() ELSE NULL END
-WHERE events.tenant_id = $1
-  AND events.id::text = $2
-  AND events.status = 'processing'
-  AND events.event_type LIKE 'ai.%'
-RETURNING events.id::text AS id,
-  $6::text AS tenant_external_key,
-  events.aggregate_type,
-  events.aggregate_id,
-  events.event_type,
-  events.payload,
-  events.status,
-  events.attempts,
-  events.available_at,
-  events.created_at,
-  events.last_attempted_at,
-  events.last_error,
-  events.processed_at
-`;
-const aiOutboxRetrySql = `
-UPDATE enterprise_outbox_events events
-SET status = 'pending',
-  attempts = 0,
-  available_at = now(),
-  processed_at = NULL
-WHERE events.tenant_id = $1
-  AND events.id::text = $2
-  AND events.status IN ('failed', 'processing')
-  AND events.event_type LIKE 'ai.%'
-RETURNING events.id::text AS id,
-  $3::text AS tenant_external_key,
-  events.aggregate_type,
-  events.aggregate_id,
-  events.event_type,
-  events.payload,
-  events.status,
-  events.attempts,
-  events.available_at,
-  events.created_at,
-  events.last_attempted_at,
-  events.last_error,
-  events.processed_at
 `;
 const workerSessionAuthoritySql = `
 SELECT sessions.external_key, sessions.status, sessions.expires_at, sessions.revoked_at,
@@ -59792,203 +59678,6 @@ async function readAiOutboxEventsFromPostgres(input: {
   });
 }
 
-async function claimAiOutboxEventsInPostgres(input: {
-  audience: string;
-  claim: AiOutboxClaimInput;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}): Promise<EnterpriseOutboxEvent[]> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "ai_outbox_claim_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "ai_outbox_claim_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "security.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const result = await client.query(aiOutboxEventsClaimSql, [
-        tenantUuid,
-        input.claim.limit,
-        input.claim.staleProcessingSeconds,
-        input.tenantExternalKey
-      ]);
-      return result.rows.map((row) =>
-        aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey)
-      );
-    }
-  });
-}
-
-async function recordAiOutboxDispatchResultInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  eventId: string;
-  now: Date;
-  request: Request;
-  result: AiOutboxDispatchResultInput;
-  tenantExternalKey: string;
-}): Promise<EnterpriseOutboxEvent> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "ai_outbox_dispatch_result_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "ai_outbox_dispatch_result_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "security.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const queryResult = input.result.outcome === "sent"
-        ? await client.query(aiOutboxDispatchSuccessSql, [
-            tenantUuid,
-            input.eventId,
-            input.tenantExternalKey
-          ])
-        : await client.query(aiOutboxDispatchFailureSql, [
-            tenantUuid,
-            input.eventId,
-            input.result.outcome,
-            input.result.retryAfterSeconds,
-            input.result.errorMessage,
-            input.tenantExternalKey
-          ]);
-      const row = queryResult.rows[0];
-
-      if (!row) {
-        throw new WorkerAuthorizationError(404, "ai_outbox_event_not_claimable");
-      }
-
-      return aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
-    }
-  });
-}
-
-async function retryAiOutboxEventInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  eventId: string;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}): Promise<EnterpriseOutboxEvent> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "ai_outbox_retry_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "ai_outbox_retry_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "security.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const result = await client.query(aiOutboxRetrySql, [
-        tenantUuid,
-        input.eventId,
-        input.tenantExternalKey
-      ]);
-      const row = result.rows[0];
-
-      if (!row) {
-        throw new WorkerAuthorizationError(404, "ai_outbox_event_not_retryable");
-      }
-
-      return aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
-    }
-  });
-}
-
-async function recordAiOutboxDispatchResultFromQueueInPostgres(input: {
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  eventId: string;
-  result: AiOutboxDispatchResultInput;
-  tenantExternalKey: string;
-}): Promise<EnterpriseOutboxEvent> {
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "ai_outbox_dispatch_queue_consumer_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "ai_outbox_dispatch_queue_consumer_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-
-      const queryResult = input.result.outcome === "sent"
-        ? await client.query(aiOutboxDispatchSuccessSql, [
-            tenantUuid,
-            input.eventId,
-            input.tenantExternalKey
-          ])
-        : await client.query(aiOutboxDispatchFailureSql, [
-            tenantUuid,
-            input.eventId,
-            input.result.outcome,
-            input.result.retryAfterSeconds,
-            input.result.errorMessage,
-            input.tenantExternalKey
-          ]);
-      const row = queryResult.rows[0];
-
-      if (!row) {
-        throw new WorkerAuthorizationError(404, "ai_outbox_event_not_claimable");
-      }
-
-      return aiOutboxEventFromRow(row as AiOutboxEventRow, input.tenantExternalKey);
-    }
-  });
-}
-
 async function readAnalyticsFromPostgres(input: {
   audience: string;
   config: ApiWorkerConfig;
@@ -61287,6 +60976,21 @@ async function readEnterpriseSnapshotForWorkerResponse(input: {
 
   return enterpriseSnapshotFromCoreAuthority(snapshotAuthority);
 }
+
+const {
+  claimAiOutboxEventsInPostgres,
+  recordAiOutboxDispatchResultFromQueueInPostgres,
+  recordAiOutboxDispatchResultInPostgres,
+  retryAiOutboxEventInPostgres
+} = createAiOutboxPostgresWriteModel<ApiWorkerConfig>({
+  authorizeWorkerSessionForRoute,
+  createAuthorizationError(status, code) {
+    return new WorkerAuthorizationError(status, code);
+  },
+  requiredSessionProof: requiredWorkerSessionProof,
+  serviceName,
+  tenantExternalKeyToUuid: workerLegacyIdToUuid
+});
 
 const processClerkWebhookInPostgres = createClerkWebhookPostgresWriteModel({
   createAuthorizationError(status, code) {

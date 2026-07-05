@@ -121,6 +121,12 @@ const apiWorkerClerkWebhookWriteModelPath = path.join(
   "api-worker",
   "clerkWebhookWriteModel.ts"
 );
+const apiWorkerAiOutboxWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiOutboxWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1003,6 +1009,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiOutboxDispatchResultWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxDispatchWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxRetryWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "aiOutboxWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "clerkWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "clerkWebhookWriteModel.test.ts"),
@@ -3388,6 +3395,65 @@ function checkApiWorkerClerkWebhookWriteModelBoundary(
 
   return passed("cloudflare-api-worker-clerk-webhook-write-model-boundary", {
     boundary: path.relative(rootDir, apiWorkerClerkWebhookWriteModelPath)
+  });
+}
+
+function checkApiWorkerAiOutboxWriteModelBoundary(
+  apiWorkerSource,
+  aiOutboxWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiOutboxWriteModel",
+    "createAiOutboxPostgresWriteModel",
+    "claimAiOutboxEventsInPostgres,",
+    "recordAiOutboxDispatchResultFromQueueInPostgres,",
+    "recordAiOutboxDispatchResultInPostgres,",
+    "retryAiOutboxEventInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createAiOutboxPostgresWriteModel",
+    "aiOutboxEventsClaimSql",
+    "aiOutboxDispatchSuccessSql",
+    "aiOutboxDispatchFailureSql",
+    "aiOutboxRetrySql",
+    "ai_outbox_event_not_claimable",
+    "ai_outbox_event_not_retryable",
+    "FOR UPDATE SKIP LOCKED"
+  ];
+  const forbiddenWorkerFragments = [
+    "const aiOutboxEventsClaimSql =",
+    "const aiOutboxDispatchSuccessSql =",
+    "const aiOutboxDispatchFailureSql =",
+    "const aiOutboxRetrySql =",
+    "async function claimAiOutboxEventsInPostgres(",
+    "async function recordAiOutboxDispatchResultInPostgres(",
+    "async function retryAiOutboxEventInPostgres(",
+    "async function recordAiOutboxDispatchResultFromQueueInPostgres("
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !aiOutboxWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-outbox-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-outbox-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerAiOutboxWriteModelPath)
   });
 }
 
@@ -6275,6 +6341,7 @@ async function main() {
     apiWorkerAiOutboxDispatchResultWriteRoutesSource,
     apiWorkerAiOutboxDispatchWriteRoutesSource,
     apiWorkerAiOutboxRetryWriteRoutesSource,
+    apiWorkerAiOutboxWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -6444,6 +6511,7 @@ async function main() {
       fs.readFile(apiWorkerAiOutboxDispatchResultWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxDispatchWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxRetryWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAiOutboxWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -6614,6 +6682,7 @@ async function main() {
     apiWorkerAiOutboxDispatchResultWriteRoutesSource,
     apiWorkerAiOutboxDispatchWriteRoutesSource,
     apiWorkerAiOutboxRetryWriteRoutesSource,
+    apiWorkerAiOutboxWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -6726,6 +6795,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerClerkWebhookWriteModelSource
     ),
+    checkApiWorkerAiOutboxWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerAiOutboxWriteModelSource
+    ),
     checkApiWorkerRequestPrimitivesBoundary(
       apiWorkerSource,
       apiWorkerRequestPrimitivesSource,
@@ -6834,7 +6907,12 @@ async function main() {
     ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
-      [apiWorkerSource, apiWorkerDistrictLaunchUnitActionWriteModelSource].join("\n"),
+      [
+        apiWorkerSource,
+        apiWorkerDistrictLaunchUnitActionWriteModelSource,
+        apiWorkerClerkWebhookWriteModelSource,
+        apiWorkerAiOutboxWriteModelSource
+      ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
       apiWorkerPostgresTransactionTestSource
