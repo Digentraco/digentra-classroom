@@ -80,6 +80,7 @@ import { registerWorkerRenewalReadinessHardeningWriteRoutes } from "./api-worker
 import { registerWorkerRiskRemediationPlanWriteRoutes } from "./api-worker/riskRemediationPlanWriteRoutes";
 import { registerWorkerRiskRegisterRoutes } from "./api-worker/riskRegisterRoutes";
 import { registerWorkerRosterImportIssueWriteRoutes } from "./api-worker/rosterImportIssueWriteRoutes";
+import { registerWorkerRosterSyncJobWriteRoutes } from "./api-worker/rosterSyncJobWriteRoutes";
 import { registerWorkerSecurityReadinessRoutes } from "./api-worker/securityReadinessRoutes";
 import { registerWorkerSessionPolicyExceptionApprovalWriteRoutes } from "./api-worker/sessionPolicyExceptionApprovalWriteRoutes";
 import { registerWorkerSessionPolicyExceptionStatusWriteRoutes } from "./api-worker/sessionPolicyExceptionStatusWriteRoutes";
@@ -63303,111 +63304,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.post("/api/enterprise/roster/sync-jobs", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.rosterSyncJobWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_roster_sync_job_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await rosterSyncJobInputFromRequest(c.req.raw);
-      const syncJob = await upsertRosterSyncJobInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        dependencies,
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json(
-        {
-          snapshot,
-          success: true,
-          syncJob
-        },
-        requestBody.id ? 200 : 201
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "roster_sync_job_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "roster_sync_job_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerRosterSyncJobWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: rosterSyncJobInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readEnterpriseSnapshot: readEnterpriseSnapshotForWorkerResponse,
+    safeErrorType,
+    serviceName,
+    upsertRosterSyncJob: upsertRosterSyncJobInPostgres
   });
 
   app.post("/api/enterprise/roster/sync-jobs/:id/run", async (c) => {
