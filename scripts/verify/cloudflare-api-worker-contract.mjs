@@ -217,6 +217,12 @@ const apiWorkerAdminNotificationWriteRoutesPath = path.join(
   "api-worker",
   "adminNotificationWriteRoutes.ts"
 );
+const apiWorkerRosterImportWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "rosterImportWriteRoutes.ts"
+);
 const apiWorkerRosterImportIssueWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1154,6 +1160,12 @@ const apiWorkerAdminNotificationWriteRoutesTestPath = path.join(
   "api-worker",
   "adminNotificationWriteRoutes.test.ts"
 );
+const apiWorkerRosterImportWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "rosterImportWriteRoutes.test.ts"
+);
 const apiWorkerRosterImportIssueWriteRoutesTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -1653,6 +1665,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "analyticsRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "brandingWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "adminNotificationWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "rosterImportWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "rosterImportIssueWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "rosterSyncJobRunWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "rosterSyncJobWriteRoutes.test.ts"),
@@ -5720,7 +5733,8 @@ function checkApiWorkerSnapshotBoundary(apiWorkerSource, snapshotSource) {
     "enterpriseSnapshotFromCoreAuthority",
     "readEnterpriseSnapshotCoreAuthorityFromPostgres",
     "readEnterpriseSnapshotForWorkerResponse",
-    "const snapshot = await readEnterpriseSnapshotForWorkerResponse",
+    "readEnterpriseSnapshot: readEnterpriseSnapshotForWorkerResponse",
+    "const snapshot = await input.readEnterpriseSnapshot",
     "afterSessionAuthorized(authorized)",
     "enforceWorkerAppRateLimit",
     "workerAppRateLimitCounterSql",
@@ -6862,6 +6876,7 @@ async function main() {
     apiWorkerAnalyticsRoutesSource,
     apiWorkerBrandingWriteRoutesSource,
     apiWorkerAdminNotificationWriteRoutesSource,
+    apiWorkerRosterImportWriteRoutesSource,
     apiWorkerRosterImportIssueWriteRoutesSource,
     apiWorkerRosterSyncJobRunWriteRoutesSource,
     apiWorkerRosterSyncJobWriteRoutesSource,
@@ -7019,6 +7034,7 @@ async function main() {
     apiWorkerAnalyticsRoutesTestSource,
     apiWorkerBrandingWriteRoutesTestSource,
     apiWorkerAdminNotificationWriteRoutesTestSource,
+    apiWorkerRosterImportWriteRoutesTestSource,
     apiWorkerRosterImportIssueWriteRoutesTestSource,
     apiWorkerRosterSyncJobRunWriteRoutesTestSource,
     apiWorkerRosterSyncJobWriteRoutesTestSource,
@@ -7136,6 +7152,7 @@ async function main() {
       fs.readFile(apiWorkerAnalyticsRoutesPath, "utf8"),
       fs.readFile(apiWorkerBrandingWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAdminNotificationWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerRosterImportWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerRosterImportIssueWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerRosterSyncJobRunWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerRosterSyncJobWriteRoutesPath, "utf8"),
@@ -7293,6 +7310,7 @@ async function main() {
       fs.readFile(apiWorkerAnalyticsRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerBrandingWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAdminNotificationWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerRosterImportWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerRosterImportIssueWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerRosterSyncJobRunWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerRosterSyncJobWriteRoutesTestPath, "utf8"),
@@ -7411,6 +7429,7 @@ async function main() {
     apiWorkerAnalyticsRoutesSource,
     apiWorkerBrandingWriteRoutesSource,
     apiWorkerAdminNotificationWriteRoutesSource,
+    apiWorkerRosterImportWriteRoutesSource,
     apiWorkerRosterImportIssueWriteRoutesSource,
     apiWorkerRosterSyncJobRunWriteRoutesSource,
     apiWorkerRosterSyncJobWriteRoutesSource,
@@ -7601,7 +7620,7 @@ async function main() {
       apiWorkerFalWebhookPayloadPrimitivesSource,
       apiWorkerFalWebhookPayloadPrimitivesTestSource
     ),
-    checkApiWorkerSnapshotBoundary(apiWorkerSource, apiWorkerSnapshotReadModelSource),
+    checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [apiWorkerSource, apiWorkerDistrictLaunchUnitActionWriteModelSource].join("\n"),
       apiWorkerTestSource,

@@ -81,6 +81,7 @@ import { registerWorkerReportReadRoutes } from "./api-worker/reportReadRoutes";
 import { registerWorkerRenewalReadinessHardeningWriteRoutes } from "./api-worker/renewalReadinessHardeningWriteRoutes";
 import { registerWorkerRiskRemediationPlanWriteRoutes } from "./api-worker/riskRemediationPlanWriteRoutes";
 import { registerWorkerRiskRegisterRoutes } from "./api-worker/riskRegisterRoutes";
+import { registerWorkerRosterImportWriteRoutes } from "./api-worker/rosterImportWriteRoutes";
 import { registerWorkerRosterImportIssueWriteRoutes } from "./api-worker/rosterImportIssueWriteRoutes";
 import { registerWorkerRosterSyncJobRunWriteRoutes } from "./api-worker/rosterSyncJobRunWriteRoutes";
 import { registerWorkerRosterSyncJobWriteRoutes } from "./api-worker/rosterSyncJobWriteRoutes";
@@ -63043,115 +63044,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/roster/imports", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.rosterImportWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_roster_import_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await rosterImportInputFromRequest(c.req.raw);
-      const importRun = await runRosterImportInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        dependencies,
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json(
-        {
-          importRun,
-          snapshot,
-          success: true
-        },
-        requestBody.mode === "apply" &&
-          importRun.status === "applied" &&
-          !importRun.idempotentReplayOf
-          ? 201
-          : 200
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "roster_import_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "roster_import_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerRosterImportWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: rosterImportInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readEnterpriseSnapshot: readEnterpriseSnapshotForWorkerResponse,
+    runRosterImport: runRosterImportInPostgres,
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerRosterSyncJobWriteRoutes(app, {
