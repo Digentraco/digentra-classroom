@@ -32,6 +32,51 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commit `52c1443` continued the write-model extraction phase
+  of the Cloudflare Worker monolith split (Slice S3) by moving
+  `submitAiGenerationJobToPostgres` and its exclusive
+  `aiJobSubmissionOutboxInsertSql` SQL constant out of
+  `cloudflare/api-worker.ts` into
+  `cloudflare/api-worker/aiJobSubmissionWriteModel.ts` as a
+  dependency-injected factory (`createAiJobSubmissionPostgresWriteModel`),
+  preceded by 22 focused tests in `7b5ff62` proving RLS-first ordering,
+  `resource.generate` session authorization before any mutation,
+  idempotency claim/replay/completion, AI job governance (budget
+  reservation, credential last-used update), prompt-hash and
+  provider-default resolution, secret-field rejection on both job input
+  and composed metadata, full SQL parameter order across insert/budget-
+  reservation/credential-update/outbox-insert/readback, and rollback on
+  every failure point. The shared SQL constants
+  (`aiJobSubmissionInsertSql`, `aiJobBudgetReservationInsertSql`,
+  `aiJobCredentialLastUsedUpdateSql`, `aiGenerationJobReadModelSql`) and
+  the governance/idempotency/prompt-hash helpers intentionally remain in
+  the entrypoint because the synchronous `/api/generate-resource` path
+  also depends on them; they are injected into the new module's factory
+  instead of being duplicated or moved early, per the plan's
+  shared-dependency rule reserved for Wave 9 (`idempotency.ts`). The
+  commit also removed the now-orphaned `workerDefaultProviderForModality`
+  import and the dead `SubmitEnterpriseAiJobResult` type from the
+  entrypoint (both exclusive to the extracted function), and exported
+  `aiJobPayloadError` from `cloudflare/api-worker/aiJobPrimitives.ts` so
+  the new module reuses the canonical secret-field error factory instead
+  of forking it. `verify:cloudflare-api-worker` gained a dedicated
+  `cloudflare-api-worker-ai-job-submission-write-model-boundary` check,
+  joined the new module's source into the existing rate-limit/
+  transaction-helper function boundary check, repointed the
+  ai-job-primitives-boundary check's
+  `workerDefaultProviderForModality(input.jobInput.modality)` fragment
+  requirement to the new module (since that call site moved with the
+  function), and now runs 141 behavior test files (1903 tests, up from
+  139/1861). Verification passed: focused write-model tests 22/22,
+  focused write-model + route + main Worker tests 1015/1015,
+  `verify:cloudflare-api-worker` 33/33, `npm run typecheck`,
+  `npm run lint -- --max-warnings=0`, full `npm test` 572/572 files and
+  4569/4569 tests, `npm audit --audit-level=moderate` (0 vulnerabilities),
+  and `git diff --check`. No Cloudflare, Clerk, KMS, object-storage,
+  fal.ai, Datadog/Sentry/PostHog, or managed PostgreSQL resource was
+  touched; this is local-safe refactor evidence, not live production
+  evidence.
+
 - 2026-07-06: Commit `7fe98ed` continued the write-model extraction phase
   of the Cloudflare Worker monolith split (Slice S2) by moving
   `claimAiOutboxEventsInPostgres`, `recordAiOutboxDispatchResultInPostgres`,
