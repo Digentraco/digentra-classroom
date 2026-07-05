@@ -203,7 +203,6 @@ cloudflare/edge-router.ts         Auth/routing shell
 
 scripts/                          Build / ci / contracts / db / deploy / dev / e2e / smoke / verify
 docs/                             Enterprise dokümanları + openapi/
-Planner-docs/                     Planning + Autopsy + Faz planları
 work/                             Evidence + screenshots + JSON reports (sha256)
 ```
 
@@ -227,7 +226,9 @@ work/                             Evidence + screenshots + JSON reports (sha256)
 
 1. Check `docs/enterprise-*.md` — there is a doc for every concern.
 2. Run `npm run verify:<area>` — the contract verifier tells you what's wrong.
-3. Read `Planner-docs/Autopsy.md` + `Main-Planing.md` — explains *why* constraints exist.
+3. Trust the verifier output + `work/*-report.json` over any narrative doc for
+   "what is the current state" — generated reports and CI gates are the source
+   of truth for route/migration counts.
 4. Look at a sibling feature in `server/enterprise/` or `src/features/enterprise/`
    that already does the right thing — copy the pattern.
 5. If still unsure, **fail closed**: throw on missing config, reject the request,
