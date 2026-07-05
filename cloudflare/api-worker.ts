@@ -12,6 +12,7 @@ import { registerWorkerAdoptionReadinessHardeningWriteRoutes } from "./api-worke
 import { registerWorkerAiConfigReadRoutes } from "./api-worker/aiConfigReadRoutes";
 import { registerWorkerAiConfigWriteRoutes } from "./api-worker/aiConfigWriteRoutes";
 import { registerWorkerAiGovernanceReadRoutes } from "./api-worker/aiGovernanceReadRoutes";
+import { registerWorkerAiJobSubmissionWriteRoutes } from "./api-worker/aiJobSubmissionWriteRoutes";
 import { registerWorkerAiSafetyHardeningWriteRoutes } from "./api-worker/aiSafetyHardeningWriteRoutes";
 import { registerWorkerAiJobsReadRoutes } from "./api-worker/aiJobsReadRoutes";
 import { registerWorkerAiMediaReadRoutes } from "./api-worker/aiMediaReadRoutes";
@@ -63700,99 +63701,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/ai/jobs", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiJobSubmissionWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_job_submission_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const jobInput = await submitAiJobInputFromRequest(c.req.raw);
-      const result = await submitAiGenerationJobToPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        jobInput,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      if (result.replayed) {
-        c.header("X-Digentra-Idempotency-Replayed", "true");
-      }
-
-      return c.json(result.responseBody, result.responseStatus as 200 | 202 | 400 | 409 | 500);
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_job_submission_write_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_job_submission_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAiJobSubmissionWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: submitAiJobInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName,
+    submitAiGenerationJob: submitAiGenerationJobToPostgres
   });
 
   registerWorkerAiJobsReadRoutes(app, {
