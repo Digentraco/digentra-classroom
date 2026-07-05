@@ -45,6 +45,7 @@ import { registerWorkerIdpDirectoryEventRetryWriteRoutes } from "./api-worker/id
 import { registerWorkerIdpDirectorySyncWriteRoutes } from "./api-worker/idpDirectorySyncWriteRoutes";
 import { registerWorkerIdpDirectorySyncJobRunWriteRoutes } from "./api-worker/idpDirectorySyncJobRunWriteRoutes";
 import { registerWorkerIdpDirectorySyncJobWriteRoutes } from "./api-worker/idpDirectorySyncJobWriteRoutes";
+import { registerWorkerIdpDirectoryWebhookWriteRoutes } from "./api-worker/idpDirectoryWebhookWriteRoutes";
 import { registerWorkerInvitationAcceptWriteRoutes } from "./api-worker/invitationAcceptWriteRoutes";
 import { registerWorkerInvitationCreateWriteRoutes } from "./api-worker/invitationCreateWriteRoutes";
 import { registerWorkerInvitationRevokeWriteRoutes } from "./api-worker/invitationRevokeWriteRoutes";
@@ -62577,111 +62578,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/security/idp-directory-sync/webhook/:jobId", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.idpDirectoryWebhookWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_idp_directory_webhook_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await runIdpDirectoryWebhookInputFromRequest(
-        c.req.raw,
-        c.req.param("jobId")
-      );
-      const result = await runIdpDirectoryWebhookInPostgres({
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey,
-        webhookSecretEncryptionKey: c.env.ENTERPRISE_IDP_WEBHOOK_SECRET_ENCRYPTION_KEY
-      });
-
-      return c.json(
-        {
-          event: result.event,
-          job: result.job,
-          replayed: result.replayed,
-          success: true,
-          syncRun: result.syncRun
-        },
-        result.replayed
-          ? 200
-          : result.syncRun.status === "completed"
-            ? 202
-            : 200
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "idp_directory_webhook_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "idp_directory_webhook_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerIdpDirectoryWebhookWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: runIdpDirectoryWebhookInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    runIdpDirectoryWebhook: runIdpDirectoryWebhookInPostgres,
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerIdpDirectoryEventRetryWriteRoutes(app, {
