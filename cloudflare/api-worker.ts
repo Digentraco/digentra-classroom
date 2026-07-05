@@ -31,6 +31,7 @@ import { registerWorkerClassroomCreateWriteRoutes } from "./api-worker/classroom
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
 import { registerWorkerCustomerSuccessMilestoneWriteRoutes } from "./api-worker/customerSuccessMilestoneWriteRoutes";
+import { registerWorkerDataExportCreateWriteRoutes } from "./api-worker/dataExportCreateWriteRoutes";
 import { registerWorkerDataSubjectRequestStatusWriteRoutes } from "./api-worker/dataSubjectRequestStatusWriteRoutes";
 import { registerWorkerDemoSessionWriteRoutes } from "./api-worker/demoSessionWriteRoutes";
 import { registerWorkerDistrictLaunchReadRoutes } from "./api-worker/districtLaunchReadRoutes";
@@ -63498,104 +63499,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     updateImplementationChecklistItem: updateImplementationChecklistItemInPostgres
   });
 
-  app.post("/api/enterprise/data-governance/exports", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.dataExportCreateWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_data_export_create_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await dataExportCreateInputFromRequest(c.req.raw);
-      const dataExport = await createDataExportInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json(
-        {
-          result: {
-            export: dataExport
-          },
-          success: true
-        },
-        201
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "data_export_create_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "data_export_create_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerDataExportCreateWriteRoutes(app, {
+    createDataExport: createDataExportInPostgres,
+    dependencies,
+    inputFromRequest: dataExportCreateInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/data-governance/retention-runs", async (c) => {
