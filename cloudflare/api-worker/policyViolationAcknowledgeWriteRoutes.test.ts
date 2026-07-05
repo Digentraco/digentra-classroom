@@ -10,10 +10,6 @@ type TestDependencies = {
   createPostgresClient(connectionString: string): unknown;
 };
 
-type TestPolicyViolationAcknowledgeInput = {
-  status: "acknowledged";
-};
-
 type TestPolicyViolation = {
   acknowledgedAt: string;
   id: string;
@@ -147,7 +143,6 @@ function registerHarnessRoutes(
   overrides: Partial<Parameters<typeof registerWorkerPolicyViolationAcknowledgeWriteRoutes<
     WorkerPolicyViolationAcknowledgeWriteRoutesConfig,
     TestDependencies,
-    TestPolicyViolationAcknowledgeInput,
     TestPolicyViolation
   >>[1]> = {}
 ) {
@@ -157,7 +152,6 @@ function registerHarnessRoutes(
   const defaults: Parameters<typeof registerWorkerPolicyViolationAcknowledgeWriteRoutes<
     WorkerPolicyViolationAcknowledgeWriteRoutesConfig,
     TestDependencies,
-    TestPolicyViolationAcknowledgeInput,
     TestPolicyViolation
   >>[1] = {
     dependencies,
@@ -183,7 +177,6 @@ function registerHarnessRoutes(
   registerWorkerPolicyViolationAcknowledgeWriteRoutes<
     WorkerPolicyViolationAcknowledgeWriteRoutesConfig,
     TestDependencies,
-    TestPolicyViolationAcknowledgeInput,
     TestPolicyViolation
   >(harness.app, options);
 
