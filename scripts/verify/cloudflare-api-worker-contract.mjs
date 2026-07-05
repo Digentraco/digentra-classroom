@@ -115,6 +115,12 @@ const apiWorkerClerkWebhookWriteRoutesPath = path.join(
   "api-worker",
   "clerkWebhookWriteRoutes.ts"
 );
+const apiWorkerClerkWebhookWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "clerkWebhookWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -999,6 +1005,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiOutboxRetryWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "clerkWebhookWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "clerkWebhookWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "invitationAcceptWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "invitationCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "invitationRevokeWriteRoutes.test.ts"),
@@ -3324,6 +3331,63 @@ function checkApiWorkerQueueBoundary(apiWorkerSource, queueSource, queueTestSour
   return passed("cloudflare-api-worker-queue-boundary", {
     boundary: path.relative(rootDir, apiWorkerQueuePath),
     tests: path.relative(rootDir, apiWorkerQueueTestPath)
+  });
+}
+
+function checkApiWorkerClerkWebhookWriteModelBoundary(
+  apiWorkerSource,
+  clerkWebhookWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/clerkWebhookWriteModel",
+    "createClerkWebhookPostgresWriteModel",
+    "processWebhook: processClerkWebhookInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createClerkWebhookPostgresWriteModel",
+    "clerkWebhookEventInsertSql",
+    "clerkWebhookEventReplaySelectSql",
+    "clerkWebhookEventReplayResetSql",
+    "clerkWebhookEventStatusUpdateSql",
+    "clerk_webhook_replay_cross_tenant",
+    "clerk_webhook_replay_unavailable",
+    "clerk_webhook_replay_reset_failed",
+    "clerk_webhook_event_not_found"
+  ];
+  const forbiddenWorkerFragments = [
+    "const clerkWebhookEventInsertSql =",
+    "const clerkWebhookEventReplaySelectSql =",
+    "const clerkWebhookEventReplayResetSql =",
+    "const clerkWebhookEventStatusUpdateSql =",
+    "async function insertClerkWebhookEvent(",
+    "async function updateClerkWebhookEventStatus(",
+    "async function processClerkWebhookInPostgres(",
+    "type WorkerClerkWebhookRegistration ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !clerkWebhookWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-clerk-webhook-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-clerk-webhook-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerClerkWebhookWriteModelPath)
   });
 }
 
@@ -6213,6 +6277,7 @@ async function main() {
     apiWorkerAiOutboxRetryWriteRoutesSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
+    apiWorkerClerkWebhookWriteModelSource,
     apiWorkerInvitationAcceptWriteRoutesSource,
     apiWorkerInvitationCreateWriteRoutesSource,
     apiWorkerInvitationRevokeWriteRoutesSource,
@@ -6381,6 +6446,7 @@ async function main() {
       fs.readFile(apiWorkerAiOutboxRetryWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
       fs.readFile(apiWorkerInvitationAcceptWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerInvitationCreateWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerInvitationRevokeWriteRoutesPath, "utf8"),
@@ -6550,6 +6616,7 @@ async function main() {
     apiWorkerAiOutboxRetryWriteRoutesSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
+    apiWorkerClerkWebhookWriteModelSource,
     apiWorkerInvitationAcceptWriteRoutesSource,
     apiWorkerInvitationCreateWriteRoutesSource,
     apiWorkerInvitationRevokeWriteRoutesSource,
@@ -6655,6 +6722,10 @@ async function main() {
     checkApiWorkerSource(apiWorkerRouteSource),
     checkApiWorkerRouteInventory(apiWorkerRouteSource, enterpriseApiContractSource, serverApiSources),
     checkApiWorkerQueueBoundary(apiWorkerSource, apiWorkerQueueSource, apiWorkerQueueTestSource),
+    checkApiWorkerClerkWebhookWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerClerkWebhookWriteModelSource
+    ),
     checkApiWorkerRequestPrimitivesBoundary(
       apiWorkerSource,
       apiWorkerRequestPrimitivesSource,
