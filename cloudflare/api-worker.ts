@@ -31,6 +31,7 @@ import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/complian
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
 import { registerWorkerCustomerSuccessMilestoneWriteRoutes } from "./api-worker/customerSuccessMilestoneWriteRoutes";
 import { registerWorkerDataSubjectRequestStatusWriteRoutes } from "./api-worker/dataSubjectRequestStatusWriteRoutes";
+import { registerWorkerDemoSessionWriteRoutes } from "./api-worker/demoSessionWriteRoutes";
 import { registerWorkerDistrictLaunchReadRoutes } from "./api-worker/districtLaunchReadRoutes";
 import { createDistrictLaunchUnitActionPostgresWriteModel } from "./api-worker/districtLaunchUnitActionWriteModel";
 import { registerWorkerDistrictLaunchUnitActionWriteRoutes } from "./api-worker/districtLaunchUnitActionWriteRoutes";
@@ -63323,69 +63324,18 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/auth/demo-session", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.demoSessionWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_demo_session_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    try {
-      await createDemoSessionInputFromRequest(c.req.raw);
-
-      return c.json(
-        {
-          error: "demo_session_creation_disabled",
-          success: false
-        },
-        403
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "demo_session_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "demo_session_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerDemoSessionWriteRoutes(app, {
+    inputFromRequest: createDemoSessionInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerSessionRevokeWriteRoutes(app, {
