@@ -253,6 +253,12 @@ const apiWorkerDataExportCreateWriteRoutesPath = path.join(
   "api-worker",
   "dataExportCreateWriteRoutes.ts"
 );
+const apiWorkerDataGovernanceHardeningWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "dataGovernanceHardeningWriteRoutes.ts"
+);
 const apiWorkerDataRetentionRunWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1118,6 +1124,12 @@ const apiWorkerDataExportCreateWriteRoutesTestPath = path.join(
   "api-worker",
   "dataExportCreateWriteRoutes.test.ts"
 );
+const apiWorkerDataGovernanceHardeningWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "dataGovernanceHardeningWriteRoutes.test.ts"
+);
 const apiWorkerDataRetentionRunWriteRoutesTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -1514,6 +1526,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "tenantHealthReviewWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "customerSuccessMilestoneWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "dataExportCreateWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "dataGovernanceHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "dataRetentionRunWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "dataSubjectRequestCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "dataSubjectRequestStatusWriteRoutes.test.ts"),
@@ -6712,6 +6725,7 @@ async function main() {
     apiWorkerTenantHealthReviewWriteRoutesSource,
     apiWorkerCustomerSuccessMilestoneWriteRoutesSource,
     apiWorkerDataExportCreateWriteRoutesSource,
+    apiWorkerDataGovernanceHardeningWriteRoutesSource,
     apiWorkerDataRetentionRunWriteRoutesSource,
     apiWorkerDataSubjectRequestCreateWriteRoutesSource,
     apiWorkerDataSubjectRequestStatusWriteRoutesSource,
@@ -6857,6 +6871,7 @@ async function main() {
     apiWorkerTenantHealthReviewWriteRoutesTestSource,
     apiWorkerCustomerSuccessMilestoneWriteRoutesTestSource,
     apiWorkerDataExportCreateWriteRoutesTestSource,
+    apiWorkerDataGovernanceHardeningWriteRoutesTestSource,
     apiWorkerDataRetentionRunWriteRoutesTestSource,
     apiWorkerDataSubjectRequestCreateWriteRoutesTestSource,
     apiWorkerDataSubjectRequestStatusWriteRoutesTestSource,
@@ -6962,6 +6977,7 @@ async function main() {
       fs.readFile(apiWorkerTenantHealthReviewWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerCustomerSuccessMilestoneWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerDataExportCreateWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerDataGovernanceHardeningWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerDataRetentionRunWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerDataSubjectRequestCreateWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerDataSubjectRequestStatusWriteRoutesPath, "utf8"),
@@ -7107,6 +7123,7 @@ async function main() {
       fs.readFile(apiWorkerTenantHealthReviewWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerCustomerSuccessMilestoneWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerDataExportCreateWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerDataGovernanceHardeningWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerDataRetentionRunWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerDataSubjectRequestCreateWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerDataSubjectRequestStatusWriteRoutesTestPath, "utf8"),
@@ -7213,6 +7230,7 @@ async function main() {
     apiWorkerTenantHealthReviewWriteRoutesSource,
     apiWorkerCustomerSuccessMilestoneWriteRoutesSource,
     apiWorkerDataExportCreateWriteRoutesSource,
+    apiWorkerDataGovernanceHardeningWriteRoutesSource,
     apiWorkerDataRetentionRunWriteRoutesSource,
     apiWorkerDataSubjectRequestCreateWriteRoutesSource,
     apiWorkerDataSubjectRequestStatusWriteRoutesSource,

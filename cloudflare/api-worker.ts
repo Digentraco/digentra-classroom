@@ -33,6 +33,7 @@ import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curric
 import { registerWorkerCustomerSuccessMilestoneWriteRoutes } from "./api-worker/customerSuccessMilestoneWriteRoutes";
 import { registerWorkerTenantHealthReviewWriteRoutes } from "./api-worker/tenantHealthReviewWriteRoutes";
 import { registerWorkerDataExportCreateWriteRoutes } from "./api-worker/dataExportCreateWriteRoutes";
+import { registerWorkerDataGovernanceHardeningWriteRoutes } from "./api-worker/dataGovernanceHardeningWriteRoutes";
 import { registerWorkerDataRetentionRunWriteRoutes } from "./api-worker/dataRetentionRunWriteRoutes";
 import { registerWorkerDataSubjectRequestCreateWriteRoutes } from "./api-worker/dataSubjectRequestCreateWriteRoutes";
 import { registerWorkerDataSubjectRequestStatusWriteRoutes } from "./api-worker/dataSubjectRequestStatusWriteRoutes";
@@ -62748,110 +62749,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     updateDataSubjectRequestStatus: updateDataSubjectRequestStatusInPostgres
   });
 
-  app.post("/api/enterprise/security/data-governance-hardening", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.dataGovernanceHardeningWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_data_governance_hardening_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await dataGovernanceHardeningInputFromRequest(c.req.raw);
-      const result = await hardenDataGovernanceReadinessInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        dependencies,
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          ...result,
-          snapshot
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "data_governance_hardening_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "data_governance_hardening_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerDataGovernanceHardeningWriteRoutes(app, {
+    dependencies,
+    hardenDataGovernanceReadiness: hardenDataGovernanceReadinessInPostgres,
+    inputFromRequest: dataGovernanceHardeningInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readEnterpriseSnapshot: readEnterpriseSnapshotForWorkerResponse,
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerAccessControlWriteRoutes(app, {
