@@ -20,6 +20,7 @@ import { registerWorkerAiMediaWriteRoutes } from "./api-worker/aiMediaWriteRoute
 import { registerWorkerAiOperationsReadRoutes } from "./api-worker/aiOperationsReadRoutes";
 import { registerWorkerAiOutboxReadRoutes } from "./api-worker/aiOutboxReadRoutes";
 import { registerWorkerAiOutboxClaimWriteRoutes } from "./api-worker/aiOutboxClaimWriteRoutes";
+import { registerWorkerAiOutboxDispatchResultWriteRoutes } from "./api-worker/aiOutboxDispatchResultWriteRoutes";
 import { registerWorkerAiOutboxDispatchWriteRoutes } from "./api-worker/aiOutboxDispatchWriteRoutes";
 import { registerWorkerAiOutboxRetryWriteRoutes } from "./api-worker/aiOutboxRetryWriteRoutes";
 import { registerWorkerAdminNotificationWriteRoutes } from "./api-worker/adminNotificationWriteRoutes";
@@ -4352,7 +4353,6 @@ const operationalRecordPayloadIntegrityVersion = "canonical-json-sha256-v1";
 const aiJobSubmissionOperationKey = "enterprise.ai.jobs.submit";
 const aiJobSubmissionRoutePath = "/api/enterprise/ai/jobs";
 const aiOutboxClaimRoutePath = "/api/enterprise/ai/outbox-events/claim";
-const aiOutboxDispatchResultRoutePath = "/api/enterprise/ai/outbox-events/:id/dispatch-result";
 const serviceHealthStatuses = new Set<ServiceHealthStatus>([
   "operational",
   "degraded",
@@ -64014,101 +64014,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post(aiOutboxDispatchResultRoutePath, async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiOutboxDispatchResultWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_outbox_dispatch_result_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const outboxEvent = await recordAiOutboxDispatchResultInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        eventId: workerPathParam(c.req.param("id")),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        result: await aiOutboxDispatchResultInputFromRequest(c.req.raw),
-        tenantExternalKey
-      });
-
-      return c.json(
-        {
-          outboxEvent,
-          success: true
-        },
-        202
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_outbox_dispatch_result_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_outbox_dispatch_result_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAiOutboxDispatchResultWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: aiOutboxDispatchResultInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    recordDispatchResult: recordAiOutboxDispatchResultInPostgres,
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerAiOutboxReadRoutes(app, {
