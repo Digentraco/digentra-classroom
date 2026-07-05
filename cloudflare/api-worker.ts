@@ -17,6 +17,7 @@ import { registerWorkerAiOperationsReadRoutes } from "./api-worker/aiOperationsR
 import { registerWorkerAiOutboxReadRoutes } from "./api-worker/aiOutboxReadRoutes";
 import { registerWorkerAiOutboxClaimWriteRoutes } from "./api-worker/aiOutboxClaimWriteRoutes";
 import { registerWorkerAiOutboxDispatchWriteRoutes } from "./api-worker/aiOutboxDispatchWriteRoutes";
+import { registerWorkerAiOutboxRetryWriteRoutes } from "./api-worker/aiOutboxRetryWriteRoutes";
 import { registerWorkerAdminNotificationWriteRoutes } from "./api-worker/adminNotificationWriteRoutes";
 import { registerWorkerAssignmentCreateWriteRoutes } from "./api-worker/assignmentCreateWriteRoutes";
 import { registerWorkerAssignmentDeliveryWriteRoutes } from "./api-worker/assignmentDeliveryWriteRoutes";
@@ -66482,97 +66483,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/ai/outbox-events/:id/retry", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.aiOutboxRetryWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_ai_outbox_retry_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const outboxEvent = await retryAiOutboxEventInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        eventId: workerPathParam(c.req.param("id")),
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json({
-        outboxEvent,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "ai_outbox_retry_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "ai_outbox_retry_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerAiOutboxRetryWriteRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    retryOutboxEvent: retryAiOutboxEventInPostgres,
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerAiOutboxClaimWriteRoutes(app, {
