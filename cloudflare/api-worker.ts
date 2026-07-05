@@ -75,6 +75,7 @@ import { registerWorkerSessionRevokeWriteRoutes } from "./api-worker/sessionRevo
 import { registerWorkerSsoClaimMappingWriteRoutes } from "./api-worker/ssoClaimMappingWriteRoutes";
 import { registerWorkerSsoClaimsEvaluationWriteRoutes } from "./api-worker/ssoClaimsEvaluationWriteRoutes";
 import { registerWorkerSsoConfigurationWriteRoutes } from "./api-worker/ssoConfigurationWriteRoutes";
+import { registerWorkerSsoHardeningWriteRoutes } from "./api-worker/ssoHardeningWriteRoutes";
 import { registerWorkerSsoSessionWriteRoutes } from "./api-worker/ssoSessionWriteRoutes";
 import { registerWorkerStudentCreateWriteRoutes } from "./api-worker/studentCreateWriteRoutes";
 import { registerWorkerTenantExportPolicyWriteRoutes } from "./api-worker/tenantExportPolicyWriteRoutes";
@@ -64963,99 +64964,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     updateSsoConfiguration: updateSsoConfigurationInPostgres
   });
 
-  app.post("/api/enterprise/security/sso-hardening", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.ssoHardeningWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_sso_hardening_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await hardenSsoReadinessInputFromRequest(c.req.raw);
-      const result = await hardenSsoReadinessInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "sso_hardening_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "sso_hardening_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerSsoHardeningWriteRoutes(app, {
+    dependencies,
+    hardenSsoReadiness: hardenSsoReadinessInPostgres,
+    inputFromRequest: hardenSsoReadinessInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerSsoClaimMappingWriteRoutes(app, {

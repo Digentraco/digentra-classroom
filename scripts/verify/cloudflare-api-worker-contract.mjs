@@ -517,6 +517,12 @@ const apiWorkerSsoConfigurationWriteRoutesPath = path.join(
   "api-worker",
   "ssoConfigurationWriteRoutes.ts"
 );
+const apiWorkerSsoHardeningWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "ssoHardeningWriteRoutes.ts"
+);
 const apiWorkerSsoSessionWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1316,6 +1322,12 @@ const apiWorkerSsoConfigurationWriteRoutesTestPath = path.join(
   "api-worker",
   "ssoConfigurationWriteRoutes.test.ts"
 );
+const apiWorkerSsoHardeningWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "ssoHardeningWriteRoutes.test.ts"
+);
 const apiWorkerSsoSessionWriteRoutesTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -1438,6 +1450,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "ssoClaimMappingWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "ssoClaimsEvaluationWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "ssoConfigurationWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "ssoHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "ssoSessionWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "tenantExportPolicyWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "tenantPlanWriteRoutes.test.ts"),
@@ -6626,6 +6639,7 @@ async function main() {
     apiWorkerSsoClaimMappingWriteRoutesSource,
     apiWorkerSsoClaimsEvaluationWriteRoutesSource,
     apiWorkerSsoConfigurationWriteRoutesSource,
+    apiWorkerSsoHardeningWriteRoutesSource,
     apiWorkerSsoSessionWriteRoutesSource,
     apiWorkerTenantExportPolicyWriteRoutesSource,
     apiWorkerTenantPlanWriteRoutesSource,
@@ -6760,6 +6774,7 @@ async function main() {
     apiWorkerSsoClaimMappingWriteRoutesTestSource,
     apiWorkerSsoClaimsEvaluationWriteRoutesTestSource,
     apiWorkerSsoConfigurationWriteRoutesTestSource,
+    apiWorkerSsoHardeningWriteRoutesTestSource,
     apiWorkerSsoSessionWriteRoutesTestSource,
     apiWorkerTenantExportPolicyWriteRoutesTestSource,
     apiWorkerTenantPlanWriteRoutesTestSource,
@@ -6856,6 +6871,7 @@ async function main() {
       fs.readFile(apiWorkerSsoClaimMappingWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerSsoClaimsEvaluationWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerSsoConfigurationWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerSsoHardeningWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerSsoSessionWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerTenantExportPolicyWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerTenantPlanWriteRoutesPath, "utf8"),
@@ -6990,6 +7006,7 @@ async function main() {
       fs.readFile(apiWorkerSsoClaimMappingWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerSsoClaimsEvaluationWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerSsoConfigurationWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerSsoHardeningWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerSsoSessionWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerTenantExportPolicyWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerTenantPlanWriteRoutesTestPath, "utf8"),
@@ -7087,6 +7104,7 @@ async function main() {
     apiWorkerSsoClaimMappingWriteRoutesSource,
     apiWorkerSsoClaimsEvaluationWriteRoutesSource,
     apiWorkerSsoConfigurationWriteRoutesSource,
+    apiWorkerSsoHardeningWriteRoutesSource,
     apiWorkerSsoSessionWriteRoutesSource,
     apiWorkerTenantExportPolicyWriteRoutesSource,
     apiWorkerTenantPlanWriteRoutesSource,
