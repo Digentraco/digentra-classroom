@@ -133,6 +133,12 @@ const apiWorkerAiJobSubmissionWriteModelPath = path.join(
   "api-worker",
   "aiJobSubmissionWriteModel.ts"
 );
+const apiWorkerFalWebhookWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "falWebhookWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1017,6 +1023,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiOutboxRetryWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobSubmissionWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "falWebhookWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "clerkWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "clerkWebhookWriteModel.test.ts"),
@@ -3516,6 +3523,76 @@ function checkApiWorkerAiJobSubmissionWriteModelBoundary(
   });
 }
 
+function checkApiWorkerFalWebhookWriteModelBoundary(
+  apiWorkerSource,
+  falWebhookWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/falWebhookWriteModel",
+    "createFalWebhookPostgresWriteModel",
+    "enqueueFalAiOutboxEvent",
+    "processFalAiWebhookInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createFalWebhookPostgresWriteModel",
+    "falWebhookEventInsertSql",
+    "falWebhookEventReplaySelectSql",
+    "falWebhookEventReplayResetSql",
+    "falWebhookEventStatusUpdateSql",
+    "falAiGenerationJobByExternalRequestSql",
+    "falAiGenerationJobUpdateSql",
+    "falAiBudgetCommitSql",
+    "falAiBudgetReleaseSql",
+    "falMediaAssetUpsertSql",
+    "falOutboxEventInsertSql",
+    "jobReadModelSql",
+    "fal_webhook_replay_unavailable",
+    "fal_webhook_replay_cross_tenant",
+    "fal_webhook_replay_reset_failed",
+    "fal_webhook_event_not_found",
+    "fal_webhook_job_not_found",
+    "fal_webhook_outbox_insert_failed",
+    "fal_webhook_media_asset_upsert_failed",
+    "fal_webhook_request_id_required"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function processFalAiWebhookInPostgres(",
+    "async function insertFalWebhookEvent(",
+    "async function updateFalWebhookEventStatus(",
+    "async function readFalAiJobByExternalRequestId(",
+    "async function readFalAiJobById(",
+    "async function enqueueFalAiOutboxEvent(",
+    "async function upsertFalWebhookMediaAssets(",
+    "const falWebhookEventInsertSql =",
+    "const falOutboxEventInsertSql ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !falWebhookWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-fal-webhook-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-fal-webhook-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerFalWebhookWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -4138,10 +4215,11 @@ function checkApiWorkerWebhookPrimitivesBoundary(
 function checkApiWorkerWebhookEventPrimitivesBoundary(
   apiWorkerSource,
   webhookEventPrimitivesSource,
-  webhookEventPrimitivesTestSource
+  webhookEventPrimitivesTestSource,
+  falWebhookWriteModelSource
 ) {
-  const requiredWorkerFragments = [
-    "./api-worker/webhookEventPrimitives",
+  const requiredFalWebhookWriteModelFragments = [
+    "./webhookEventPrimitives",
     "webhookEventFromRow(insertedRow as WebhookEventRow, input.tenantExternalKey)",
     "webhookEventFromRow(resetRow as WebhookEventRow, input.tenantExternalKey)",
     "webhookEventFromRow(row as WebhookEventRow, input.tenantExternalKey)",
@@ -4149,6 +4227,7 @@ function checkApiWorkerWebhookEventPrimitivesBoundary(
     "type WorkerWebhookEventRow as WebhookEventRow",
     "type WorkerWebhookEventStatus as EnterpriseWebhookEventStatus"
   ];
+  const requiredWorkerFragments = [];
   const forbiddenWorkerFragments = [
     "type EnterpriseWebhookEventStatus =",
     "type EnterpriseWebhookEvent =",
@@ -4189,6 +4268,9 @@ function checkApiWorkerWebhookEventPrimitivesBoundary(
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
   );
+  const missingFalWebhookWriteModelFragments = requiredFalWebhookWriteModelFragments.filter(
+    (fragment) => !falWebhookWriteModelSource.includes(fragment)
+  );
   const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
     apiWorkerSource.includes(fragment)
   );
@@ -4201,11 +4283,13 @@ function checkApiWorkerWebhookEventPrimitivesBoundary(
 
   if (
     missingWorkerFragments.length ||
+    missingFalWebhookWriteModelFragments.length ||
     unsafeWorkerFragments.length ||
     missingWebhookEventPrimitivesFragments.length ||
     missingWebhookEventPrimitivesTestFragments.length
   ) {
     return failed("cloudflare-api-worker-webhook-event-primitives-boundary", {
+      missingFalWebhookWriteModelFragments,
       missingWebhookEventPrimitivesFragments,
       missingWebhookEventPrimitivesTestFragments,
       missingWorkerFragments,
@@ -5171,17 +5255,20 @@ function checkApiWorkerApprovalSubmissionPrimitivesBoundary(
 function checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
   apiWorkerSource,
   falWebhookPayloadPrimitivesSource,
-  falWebhookPayloadPrimitivesTestSource
+  falWebhookPayloadPrimitivesTestSource,
+  falWebhookWriteModelSource
 ) {
   const requiredWorkerFragments = [
     "./api-worker/falWebhookPayloadPrimitives",
     "falWebhookPayloadFromRequest(",
+    "workerSignedWebhookTimestampPattern",
+    "workerSignedWebhookSignaturePattern"
+  ];
+  const requiredFalWebhookWriteModelFragments = [
     "sanitizeFalWebhookPayloadForPersistence(input.payload)",
     "sanitizeFalWebhookHeadersForPersistence(input.headers)",
     "falWebhookExternalRequestId(",
-    "new WorkerAuthorizationError(400, \"fal_webhook_request_id_required\")",
-    "workerSignedWebhookTimestampPattern",
-    "workerSignedWebhookSignaturePattern"
+    "dependencies.createAuthorizationError(400, \"fal_webhook_request_id_required\")"
   ];
   const forbiddenWorkerFragments = [
     "function workerFalWebhookInputError(",
@@ -5249,6 +5336,9 @@ function checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
   );
+  const missingFalWebhookWriteModelFragments = requiredFalWebhookWriteModelFragments.filter(
+    (fragment) => !falWebhookWriteModelSource.includes(fragment)
+  );
   const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
     apiWorkerSource.includes(fragment)
   );
@@ -5261,6 +5351,7 @@ function checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
 
   if (
     missingWorkerFragments.length ||
+    missingFalWebhookWriteModelFragments.length ||
     unsafeWorkerFragments.length ||
     missingFalWebhookPayloadPrimitivesFragments.length ||
     missingFalWebhookPayloadPrimitivesTestFragments.length
@@ -5268,6 +5359,7 @@ function checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
     return failed("cloudflare-api-worker-fal-webhook-payload-primitives-boundary", {
       missingFalWebhookPayloadPrimitivesFragments,
       missingFalWebhookPayloadPrimitivesTestFragments,
+      missingFalWebhookWriteModelFragments,
       missingWorkerFragments,
       unsafeWorkerFragments
     });
@@ -6411,6 +6503,7 @@ async function main() {
     apiWorkerAiOutboxRetryWriteRoutesSource,
     apiWorkerAiOutboxWriteModelSource,
     apiWorkerAiJobSubmissionWriteModelSource,
+    apiWorkerFalWebhookWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -6582,6 +6675,7 @@ async function main() {
       fs.readFile(apiWorkerAiOutboxRetryWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxWriteModelPath, "utf8"),
       fs.readFile(apiWorkerAiJobSubmissionWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerFalWebhookWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -6754,6 +6848,7 @@ async function main() {
     apiWorkerAiOutboxRetryWriteRoutesSource,
     apiWorkerAiOutboxWriteModelSource,
     apiWorkerAiJobSubmissionWriteModelSource,
+    apiWorkerFalWebhookWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -6917,7 +7012,8 @@ async function main() {
     checkApiWorkerWebhookEventPrimitivesBoundary(
       apiWorkerSource,
       apiWorkerWebhookEventPrimitivesSource,
-      apiWorkerWebhookEventPrimitivesTestSource
+      apiWorkerWebhookEventPrimitivesTestSource,
+      apiWorkerFalWebhookWriteModelSource
     ),
     checkApiWorkerMediaAssetAccessBoundary(
       apiWorkerSource,
@@ -6979,7 +7075,12 @@ async function main() {
     checkApiWorkerFalWebhookPayloadPrimitivesBoundary(
       apiWorkerSource,
       apiWorkerFalWebhookPayloadPrimitivesSource,
-      apiWorkerFalWebhookPayloadPrimitivesTestSource
+      apiWorkerFalWebhookPayloadPrimitivesTestSource,
+      apiWorkerFalWebhookWriteModelSource
+    ),
+    checkApiWorkerFalWebhookWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerFalWebhookWriteModelSource
     ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
@@ -6988,7 +7089,8 @@ async function main() {
         apiWorkerDistrictLaunchUnitActionWriteModelSource,
         apiWorkerClerkWebhookWriteModelSource,
         apiWorkerAiOutboxWriteModelSource,
-        apiWorkerAiJobSubmissionWriteModelSource
+        apiWorkerAiJobSubmissionWriteModelSource,
+        apiWorkerFalWebhookWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
