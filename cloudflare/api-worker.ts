@@ -96,6 +96,7 @@ import { registerWorkerTenantSecurityPolicyWriteRoutes } from "./api-worker/tena
 import { registerWorkerTemplateGovernanceWriteRoutes } from "./api-worker/templateGovernanceWriteRoutes";
 import { registerWorkerTemplatePublishWriteRoutes } from "./api-worker/templatePublishWriteRoutes";
 import { registerWorkerTemplateUseWriteRoutes } from "./api-worker/templateUseWriteRoutes";
+import { registerWorkerTemplateVersionWriteRoutes } from "./api-worker/templateVersionWriteRoutes";
 import { registerWorkerUserDeprovisionWriteRoutes } from "./api-worker/userDeprovisionWriteRoutes";
 import { registerWorkerWorkspaceModeWriteRoutes } from "./api-worker/workspaceModeWriteRoutes";
 import {
@@ -62140,115 +62141,32 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/templates/:id/versions", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.templateVersionWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_template_version_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const result = await createTemplateVersionInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody: await templateVersionInputFromRequest(c.req.raw),
-        requestId,
-        templateId: workerPathParam(c.req.param("id")),
-        tenantExternalKey
-      });
+  registerWorkerTemplateVersionWriteRoutes(app, {
+    createTemplateVersion: createTemplateVersionInPostgres,
+    dependencies,
+    inputFromRequest: templateVersionInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    publicTemplate(template) {
       const {
         organizationUnitParentId: _organizationUnitParentId,
         ...publicTemplate
-      } = result.template as WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
+      } = template as WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
 
-      return c.json(
-        {
-          result: {
-            adminNotification: result.adminNotification,
-            approval: result.approval,
-            lineage: {
-              ...result.lineage,
-              template: publicTemplate
-            },
-            reviewTask: result.reviewTask,
-            template: publicTemplate
-          },
-          success: true
-        },
-        201
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "template_version_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "template_version_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+      return publicTemplate;
+    },
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/templates/:id/rollback", async (c) => {
