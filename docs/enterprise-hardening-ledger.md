@@ -32,6 +32,55 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commit `7f2a6d7` continued the write-model extraction phase
+  of the Cloudflare Worker monolith split (Slice S4, opening Wave 2) by
+  moving `insertFalWebhookEvent`, `updateFalWebhookEventStatus`,
+  `readFalAiJobByExternalRequestId`, `readFalAiJobById`,
+  `enqueueFalAiOutboxEvent`, `upsertFalWebhookMediaAssets`, and
+  `processFalAiWebhookInPostgres`, plus their ten exclusive SQL
+  constants and the `WorkerFalWebhookRegistration`/
+  `ProcessEnterpriseAiWebhookResult` types, out of
+  `cloudflare/api-worker.ts` into
+  `cloudflare/api-worker/falWebhookWriteModel.ts` as a
+  dependency-injected factory (`createFalWebhookPostgresWriteModel`),
+  preceded by 27 focused tests in `4ef5460` proving RLS-first ordering,
+  webhook insert/replay-select/replay-reset/status-update statement
+  order, cross-tenant and unavailable replay rejection, AI job lookup
+  by external request id, AI budget commit-on-success and
+  release-on-failure/cancellation branching, media asset upsert
+  restricted to the succeeded status, per-asset outbox event fan-out,
+  secret-field rejection, and rollback on every failure point.
+  `enqueueFalAiOutboxEvent` is also an injected dependency of the
+  already-extracted Clerk webhook write model (Slice S1); the
+  entrypoint now imports the single implementation from this module
+  and passes it through instead of defining it locally.
+  `aiGenerationJobReadModelSql` intentionally remains in the entrypoint
+  and is injected as `jobReadModelSql`, matching the same
+  shared-dependency pattern the AI job submission write model (Slice
+  S3) already uses, because the synchronous `/api/generate-resource`
+  path and several AI job read routes also depend on it. The commit
+  also exported `mediaAssetPayloadError` from
+  `cloudflare/api-worker/mediaAssetPrimitives.ts` so the new module
+  reuses the canonical secret-field error factory, and removed the
+  now-orphaned `webhookEventPrimitives` import plus the unused subset
+  of `falWebhookPayloadPrimitives` imports from the entrypoint.
+  `verify:cloudflare-api-worker` gained a dedicated
+  `cloudflare-api-worker-fal-webhook-write-model-boundary` check,
+  joined the new module's source into the existing route-inventory and
+  rate-limit/transaction-helper function boundary checks, repointed
+  the webhook-event-primitives and fal-webhook-payload-primitives
+  boundary checks' entrypoint-only fragments to the new module, and
+  now runs 142 behavior test files (1930 tests, up from 141/1903).
+  Verification passed: focused write-model tests 27/27, focused
+  write-model + route + main Worker tests 1020/1020,
+  `verify:cloudflare-api-worker` 34/34, `npm run typecheck`,
+  `npm run lint -- --max-warnings=0`, full `npm test` 573/573 files and
+  4596/4596 tests, `npm audit --audit-level=moderate` (0 vulnerabilities),
+  and `git diff --check`. No Cloudflare, Clerk, KMS, object-storage,
+  fal.ai, Datadog/Sentry/PostHog, or managed PostgreSQL resource was
+  touched; this is local-safe refactor evidence, not live production
+  evidence.
+
 - 2026-07-06: Commit `52c1443` continued the write-model extraction phase
   of the Cloudflare Worker monolith split (Slice S3) by moving
   `submitAiGenerationJobToPostgres` and its exclusive
