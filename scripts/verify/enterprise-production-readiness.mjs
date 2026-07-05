@@ -664,6 +664,23 @@ const protectedReleaseCheckEnvByName = new Map([
   ]
 ]);
 
+const protectedReleaseProductionEnvCheckNames = new Set([
+  "enterprise-production-config-env",
+  "enterprise-sso-live-evidence-env",
+  "enterprise-session-authority-live-evidence-env",
+  "enterprise-database-credential-isolation-live-evidence-env",
+  "enterprise-backup-key-custody-evidence-env",
+  "enterprise-auth-key-custody-evidence-env",
+  "enterprise-kms-keyring-live-evidence-env",
+  "enterprise-live-response-redaction-env",
+  "enterprise-observability-evidence-env",
+  "cloudflare-live-edge-evidence-env",
+  "cloudflare-remote-resources-env",
+  "enterprise-runtime-e2e-evidence-env",
+  "enterprise-frontend-auth-gating-env",
+  "mobile-release"
+]);
+
 const postgresCheckEnv = {
   ENTERPRISE_STATE_BACKEND: "postgres"
 };
@@ -1316,12 +1333,15 @@ function runCheck(check) {
             ...(check.env ?? {})
           }
         : (check.env ?? {});
-    const protectedReleaseEnv = protectedRelease
+    const protectedReleaseEnv =
+      protectedRelease && protectedReleaseProductionEnvCheckNames.has(check.name)
       ? {
           ...protectedReleaseProductionEnv,
           ...(protectedReleaseCheckEnvByName.get(check.name) ?? {})
         }
-      : {};
+      : protectedRelease
+        ? (protectedReleaseCheckEnvByName.get(check.name) ?? {})
+        : {};
     const child = spawn(npmCommand, check.command, {
       cwd: rootDir,
       detached: process.platform !== "win32",

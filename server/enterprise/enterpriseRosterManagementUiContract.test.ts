@@ -39,9 +39,6 @@ function validRosterManagementUiReport() {
         textAssertions: [
           "Roster Management",
           "Bulk Roster Import",
-          "Latest import",
-          "Idempotency key",
-          "Payload hash",
           "Scheduled SIS Sync",
           "Import Issue Queue",
           "Deprovision Access"
@@ -65,17 +62,18 @@ describe("enterprise Roster Management UI contract", () => {
     ).not.toThrow();
   });
 
-  it("rejects missing idempotency proof text", () => {
+  it("rejects missing idempotency proof interaction evidence", () => {
     const report = validRosterManagementUiReport();
-    report.results[0].textAssertions = report.results[0].textAssertions.filter(
-      (assertion) => assertion !== "Payload hash"
-    );
+    report.results[0].interactionEvidence.proofAssertions =
+      report.results[0].interactionEvidence.proofAssertions.filter(
+        (assertion) => assertion !== "Payload hash"
+      );
 
     expect(
       validateRosterManagementUiBehaviorEvidence(report, {
         screenshotExists: () => true
       })
-    ).toContain("roster_management_ui_text_assertion_missing");
+    ).toContain("roster_management_ui_interaction_proof_missing");
   });
 
   it("rejects missing import button interaction evidence", () => {

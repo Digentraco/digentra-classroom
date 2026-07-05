@@ -207,6 +207,44 @@ function emptyCounts(): ImportCounts {
   };
 }
 
+function emitImportProgress(event: string, details: Record<string, unknown>): void {
+  if (process.env.ENTERPRISE_STATE_IMPORT_PROGRESS !== "true") {
+    return;
+  }
+
+  console.log(
+    JSON.stringify({
+      ...details,
+      event,
+      generatedAt: new Date().toISOString()
+    })
+  );
+}
+
+async function runImportStep<T>(name: string, callback: () => Promise<T>): Promise<T> {
+  const startedAt = Date.now();
+
+  emitImportProgress("enterprise-state-import-step-start", { name });
+
+  try {
+    const result = await callback();
+    emitImportProgress("enterprise-state-import-step-result", {
+      durationMs: Date.now() - startedAt,
+      name,
+      status: "passed"
+    });
+    return result;
+  } catch (error) {
+    emitImportProgress("enterprise-state-import-step-result", {
+      durationMs: Date.now() - startedAt,
+      error: error instanceof Error ? error.message : String(error),
+      name,
+      status: "failed"
+    });
+    throw error;
+  }
+}
+
 export function enterpriseImportJsonForPostgres(value: unknown): JsonObject | unknown[] {
   return enterpriseJsonForPostgres(value);
 }
@@ -727,38 +765,32 @@ async function importOrganizationUnits(
   }
 }
 
-async function upsertUser(
+interface SnapshotUserImportRow {
+  email?: string;
+  id: string;
+  metadata?: JsonObject;
+  name: string;
+  organizationUnitId?: string;
+  roles: string[];
+  status: string;
+  tenantId: string;
+  userType: "staff" | "student" | "service";
+}
+
+async function upsertUsers(
   client: PoolClient,
-  input: {
-    email?: string;
-    id: string;
-    metadata?: JsonObject;
-    name: string;
-    organizationUnitId?: string;
-    roles: string[];
-    status: string;
-    tenantId: string;
-    userType: "staff" | "student" | "service";
-  },
+  inputs: SnapshotUserImportRow[],
   counts: ImportCounts
 ): Promise<void> {
-  await client.query(
-    `
-      INSERT INTO enterprise_users (
-        id, tenant_id, organization_unit_id, external_key, email, name,
-        user_type, status, metadata, created_at, updated_at
-      )
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now())
-      ON CONFLICT (id) DO UPDATE SET
-        organization_unit_id = EXCLUDED.organization_unit_id,
-        email = EXCLUDED.email,
-        name = EXCLUDED.name,
-        user_type = EXCLUDED.user_type,
-        status = EXCLUDED.status,
-        metadata = EXCLUDED.metadata,
-        updated_at = now()
-    `,
-    [
+  if (!inputs.length) {
+    return;
+  }
+
+  const userValues: unknown[] = [];
+  const userPlaceholders = inputs.map((input) => {
+    const offset = userValues.length;
+
+    userValues.push(
       userUuid(input.id),
       input.tenantId,
       input.organizationUnitId ? orgUuid(input.organizationUnitId) : null,
@@ -768,21 +800,61 @@ async function upsertUser(
       input.userType,
       input.status,
       json(input.metadata ?? {})
-    ]
-  );
-  counts.users += 1;
-
-  for (const role of input.roles) {
-    await client.query(
-      `
-        INSERT INTO enterprise_user_roles (tenant_id, user_id, role)
-        VALUES ($1, $2, $3)
-        ON CONFLICT (tenant_id, user_id, role) DO NOTHING
-      `,
-      [input.tenantId, userUuid(input.id), role]
     );
-    counts.userRoles += 1;
+
+    return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7}, $${offset + 8}, $${offset + 9}, now(), now())`;
+  });
+
+  await client.query(
+    `
+      INSERT INTO enterprise_users (
+        id, tenant_id, organization_unit_id, external_key, email, name,
+        user_type, status, metadata, created_at, updated_at
+      )
+      VALUES ${userPlaceholders.join(",\n")}
+      ON CONFLICT (id) DO UPDATE SET
+        organization_unit_id = EXCLUDED.organization_unit_id,
+        email = EXCLUDED.email,
+        name = EXCLUDED.name,
+        user_type = EXCLUDED.user_type,
+        status = EXCLUDED.status,
+        metadata = EXCLUDED.metadata,
+        updated_at = now()
+    `,
+    userValues
+  );
+  counts.users += inputs.length;
+
+  const roleRows = inputs.flatMap((input) =>
+    input.roles.map((role) => ({
+      role,
+      tenantId: input.tenantId,
+      userId: userUuid(input.id)
+    }))
+  );
+
+  if (!roleRows.length) {
+    return;
   }
+
+  const roleValues: unknown[] = [];
+  const rolePlaceholders = roleRows.map((row) => {
+    const offset = roleValues.length;
+
+    roleValues.push(row.tenantId, row.userId, row.role);
+
+    return `($${offset + 1}, $${offset + 2}, $${offset + 3})`;
+  });
+
+  await client.query(
+    `
+      INSERT INTO enterprise_user_roles (tenant_id, user_id, role)
+      VALUES ${rolePlaceholders.join(",\n")}
+      ON CONFLICT (tenant_id, user_id, role) DO NOTHING
+    `,
+    roleValues
+  );
+  counts.userRoles += roleRows.length;
 }
 
 async function importUsers(
@@ -810,8 +882,7 @@ async function importUsers(
 
   claimEmail(snapshot.user.email, snapshot.user.id);
 
-  await upsertUser(
-    client,
+  const users: SnapshotUserImportRow[] = [
     {
       email: snapshot.user.email,
       id: snapshot.user.id,
@@ -824,57 +895,50 @@ async function importUsers(
       status: "active",
       tenantId,
       userType: "staff"
-    },
-    counts
-  );
+    }
+  ];
 
   for (const teacher of snapshot.teachers) {
     const duplicateEmailOwnerId = claimEmail(teacher.email, teacher.id);
 
-    await upsertUser(
-      client,
-      {
-        email: duplicateEmailOwnerId ? undefined : teacher.email,
-        id: teacher.id,
-        metadata: {
-          duplicateEmailOwnerId,
-          lastActiveAt: teacher.lastActiveAt,
-          originalEmail: duplicateEmailOwnerId ? teacher.email : undefined,
-          resourcesCreated: teacher.resourcesCreated,
-          source: "snapshot.teachers"
-        },
-        name: teacher.name,
-        organizationUnitId: teacher.organizationUnitId,
-        roles: teacher.roles,
-        status: teacher.status,
-        tenantId,
-        userType: "staff"
+    users.push({
+      email: duplicateEmailOwnerId ? undefined : teacher.email,
+      id: teacher.id,
+      metadata: {
+        duplicateEmailOwnerId,
+        lastActiveAt: teacher.lastActiveAt,
+        originalEmail: duplicateEmailOwnerId ? teacher.email : undefined,
+        resourcesCreated: teacher.resourcesCreated,
+        source: "snapshot.teachers"
       },
-      counts
-    );
+      name: teacher.name,
+      organizationUnitId: teacher.organizationUnitId,
+      roles: teacher.roles,
+      status: teacher.status,
+      tenantId,
+      userType: "staff"
+    });
   }
 
   for (const student of snapshot.students) {
-    await upsertUser(
-      client,
-      {
-        id: student.id,
-        metadata: {
-          activeAssignments: student.activeAssignments,
-          classroomId: student.classroomId,
-          gradeLevel: student.gradeLevel,
-          source: "snapshot.students"
-        },
-        name: student.name,
-        organizationUnitId: student.organizationUnitId,
-        roles: ["student"],
-        status: student.status,
-        tenantId,
-        userType: "student"
+    users.push({
+      id: student.id,
+      metadata: {
+        activeAssignments: student.activeAssignments,
+        classroomId: student.classroomId,
+        gradeLevel: student.gradeLevel,
+        source: "snapshot.students"
       },
-      counts
-    );
+      name: student.name,
+      organizationUnitId: student.organizationUnitId,
+      roles: ["student"],
+      status: student.status,
+      tenantId,
+      userType: "student"
+    });
   }
+
+  await upsertUsers(client, users, counts);
 }
 
 async function importSessions(
@@ -1422,30 +1486,16 @@ async function importAuditLog(
   tenantId: string,
   counts: ImportCounts
 ): Promise<void> {
-  for (const [legacyOrder, entry] of auditLog.entries()) {
-    await client.query(
-      `
-        INSERT INTO enterprise_audit_log (
-          id, tenant_id, external_key, actor_user_id, request_id, action, entity_type, entity_id,
-          ip_address, user_agent, metadata, previous_hash, hash, created_at
-        )
-        VALUES (
-          $1,
-          $2,
-          $3,
-          (
-            SELECT id
-            FROM enterprise_users
-            WHERE tenant_id = $2
-              AND external_key = $4
-              AND deleted_at IS NULL
-            LIMIT 1
-          ),
-          $5, $6, $7, $8, $9::inet, $10, $11, $12, $13, $14
-        )
-        ON CONFLICT (id) DO NOTHING
-      `,
-      [
+  const chunkSize = 100;
+
+  for (let start = 0; start < auditLog.length; start += chunkSize) {
+    const chunk = auditLog.slice(start, start + chunkSize);
+    const values: unknown[] = [];
+    const placeholders = chunk.map((entry, chunkIndex) => {
+      const legacyOrder = start + chunkIndex;
+      const offset = values.length;
+
+      values.push(
         auditUuid(entry.id),
         tenantId,
         entry.id,
@@ -1466,9 +1516,38 @@ async function importAuditLog(
         entry.previousHash ?? null,
         hashAuditEntry(entry),
         timestamp(entry.createdAt)
-      ]
+      );
+
+      return `(
+          $${offset + 1},
+          $${offset + 2},
+          $${offset + 3},
+          (
+            SELECT id
+            FROM enterprise_users
+            WHERE tenant_id = $${offset + 2}
+              AND external_key = $${offset + 4}
+              AND deleted_at IS NULL
+            LIMIT 1
+          ),
+          $${offset + 5}, $${offset + 6}, $${offset + 7}, $${offset + 8},
+          $${offset + 9}::inet, $${offset + 10}, $${offset + 11}, $${offset + 12},
+          $${offset + 13}, $${offset + 14}
+        )`;
+    });
+
+    await client.query(
+      `
+        INSERT INTO enterprise_audit_log (
+          id, tenant_id, external_key, actor_user_id, request_id, action, entity_type, entity_id,
+          ip_address, user_agent, metadata, previous_hash, hash, created_at
+        )
+        VALUES ${placeholders.join(",\n")}
+        ON CONFLICT (id) DO NOTHING
+      `,
+      values
     );
-    counts.auditLogEntries += 1;
+    counts.auditLogEntries += chunk.length;
   }
 }
 
@@ -1485,27 +1564,55 @@ export async function importEnterpriseStateFile(
 
     await client.query("SELECT set_config('app.tenant_id', $1, true)", [expectedTenantId]);
 
-    const tenantId = await importTenant(client, state.snapshot, counts);
+    const tenantId = await runImportStep("tenant", () =>
+      importTenant(client, state.snapshot, counts)
+    );
 
-    await importOrganizationUnits(client, state.snapshot, tenantId, counts);
-    await importUsers(client, state.snapshot, tenantId, counts);
-    await importSessions(client, state.snapshot, tenantId, counts);
-    await importResources(client, state.snapshot, tenantId, counts);
-    await importTemplates(client, state.snapshot, tenantId, counts);
-    await importAssignments(client, state.snapshot, tenantId, counts);
-    await importStudentSubmissions(client, state.snapshot, tenantId, counts);
-    await importIntegrations(client, state.snapshot, tenantId, counts);
-    await pruneRowsMissingFromFullSnapshotImport(client, state.snapshot, tenantId);
-    await importAiSafetyAsJobs(client, state.snapshot, tenantId, counts);
-    await importPolicyDecisions(client, state.snapshot, tenantId, counts);
-    await importAuditLog(client, state.auditLog, tenantId, counts);
+    await runImportStep("organization-units", () =>
+      importOrganizationUnits(client, state.snapshot, tenantId, counts)
+    );
+    await runImportStep("users", () => importUsers(client, state.snapshot, tenantId, counts));
+    await runImportStep("sessions", () =>
+      importSessions(client, state.snapshot, tenantId, counts)
+    );
+    await runImportStep("resources", () =>
+      importResources(client, state.snapshot, tenantId, counts)
+    );
+    await runImportStep("templates", () =>
+      importTemplates(client, state.snapshot, tenantId, counts)
+    );
+    await runImportStep("assignments", () =>
+      importAssignments(client, state.snapshot, tenantId, counts)
+    );
+    await runImportStep("student-submissions", () =>
+      importStudentSubmissions(client, state.snapshot, tenantId, counts)
+    );
+    await runImportStep("integrations", () =>
+      importIntegrations(client, state.snapshot, tenantId, counts)
+    );
+    await runImportStep("prune-missing-rows", () =>
+      pruneRowsMissingFromFullSnapshotImport(client, state.snapshot, tenantId)
+    );
+    await runImportStep("ai-safety-jobs", () =>
+      importAiSafetyAsJobs(client, state.snapshot, tenantId, counts)
+    );
+    await runImportStep("policy-decisions", () =>
+      importPolicyDecisions(client, state.snapshot, tenantId, counts)
+    );
+    await runImportStep("audit-log", () =>
+      importAuditLog(client, state.auditLog, tenantId, counts)
+    );
     counts.accessReviews = state.snapshot.accessReviews.length;
     counts.classrooms = state.snapshot.classrooms.length;
     counts.invitations = state.snapshot.invitations.length;
     counts.operationalRecords = countOperationalRecords(state.snapshot).records;
 
-    await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog, client);
-    await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot, client);
+    await runImportStep("identity-mirror", () =>
+      mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog, client)
+    );
+    await runImportStep("operational-records-mirror", () =>
+      syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot, client)
+    );
 
     return {
       counts,
@@ -1515,9 +1622,11 @@ export async function importEnterpriseStateFile(
     };
   }, getPostgresPool());
 
-  await clearEnterprisePostgresMirrorFailures(["identity", "operational", "tenant_admin"], {
-    stateFilePath
-  });
+  await runImportStep("clear-mirror-failures", () =>
+    clearEnterprisePostgresMirrorFailures(["identity", "operational", "tenant_admin"], {
+      stateFilePath
+    })
+  );
 
   return result;
 }

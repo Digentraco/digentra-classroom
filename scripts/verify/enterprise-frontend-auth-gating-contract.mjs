@@ -563,6 +563,15 @@ export function buildCurrentEnvResults(env = process.env) {
   );
   pushResult(
     results,
+    "frontend-auth-current-env-clerk-provider-enabled",
+    "Production frontend bundle must not disable the Clerk provider",
+    env.EXPO_PUBLIC_DISABLE_CLERK_PROVIDER !== "true",
+    {
+      disableFlagConfigured: Boolean(env.EXPO_PUBLIC_DISABLE_CLERK_PROVIDER?.trim())
+    }
+  );
+  pushResult(
+    results,
     "frontend-auth-current-env-no-seed-actor-id",
     "Production frontend bundle does not expose the seed demo actor id",
     !isSeedIdentity(env.EXPO_PUBLIC_ENTERPRISE_ACTOR_ID, ["user_001"]),

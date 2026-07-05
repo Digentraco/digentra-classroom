@@ -43,7 +43,9 @@ const requiredLiterals = new Map([
 
 const requiredProductionDatabaseCommands = [
   "npm run db:verify:live",
-  "npm run verify:enterprise:postgres",
+  "npm run test:unit",
+  "npm run smoke:enterprise",
+  "node scripts/verify/enterprise-production-readiness.mjs --include-postgres",
   "npm run verify:enterprise-database-completion",
   "npm run db:backup:encrypted",
   "npm run db:restore-drill -- --require-encrypted-backup",

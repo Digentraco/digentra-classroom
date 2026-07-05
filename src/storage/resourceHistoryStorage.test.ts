@@ -70,6 +70,7 @@ describe("resource history storage", () => {
     const storage = await loadStorage({
       EXPO_PUBLIC_API_BASE_URL: productionApiBaseUrl,
       EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY: productionClerkPublishableKey,
+      EXPO_PUBLIC_MOBILE_APP_VARIANT: "production",
       EXPO_PUBLIC_ENTERPRISE_SSO_HANDOFF_URL: productionSsoHandoffUrl,
       NODE_ENV: "production"
     });

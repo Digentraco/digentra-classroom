@@ -227,6 +227,10 @@ const productionReadinessPath = path.join(
 );
 const enterpriseTypesPath = path.join(rootDir, "src", "features", "enterprise", "types.ts");
 const expectedMigrationNamePattern = /^(\d{3})_[a-z0-9_]+\.sql$/;
+const liveCheckHeartbeatIntervalMs = Math.max(
+  Number(process.env.DATABASE_READINESS_HEARTBEAT_INTERVAL_MS ?? 60_000),
+  5_000
+);
 const databaseOperationsRunbook = {
   backupPolicy: "managed-postgres-pitr-plus-daily-logical-backup",
   evidence: {
@@ -379,6 +383,58 @@ function skipped(
   required = false
 ): ReadinessCheck {
   return { details, name, required, status: "skipped" };
+}
+
+function emitReadinessProgress(event: string, details: Record<string, unknown>): void {
+  console.log(
+    JSON.stringify({
+      ...details,
+      event,
+      generatedAt: new Date().toISOString()
+    })
+  );
+}
+
+async function runLiveReadinessCheck(
+  checks: ReadinessCheck[],
+  name: string,
+  callback: () => Promise<ReadinessCheck>
+): Promise<void> {
+  const startedAt = Date.now();
+
+  emitReadinessProgress("enterprise-database-live-check-start", { name });
+
+  const heartbeat = setInterval(() => {
+    emitReadinessProgress("enterprise-database-live-check-heartbeat", {
+      elapsedMs: Date.now() - startedAt,
+      name
+    });
+  }, liveCheckHeartbeatIntervalMs) as ReturnType<typeof setInterval> & {
+    unref?: () => void;
+  };
+  heartbeat.unref?.();
+
+  try {
+    const check = await callback();
+    checks.push({ ...check, name });
+    emitReadinessProgress("enterprise-database-live-check-result", {
+      durationMs: Date.now() - startedAt,
+      name,
+      status: check.status
+    });
+  } catch (error) {
+    const check = failed(name, {
+      error: error instanceof Error ? error.message : String(error)
+    });
+    checks.push(check);
+    emitReadinessProgress("enterprise-database-live-check-result", {
+      durationMs: Date.now() - startedAt,
+      name,
+      status: check.status
+    });
+  } finally {
+    clearInterval(heartbeat);
+  }
 }
 
 function unique<T>(values: T[]): T[] {
@@ -1868,18 +1924,47 @@ async function checkStateImportProjectionAtomicityContract(): Promise<ReadinessC
   );
   const transactionEnd =
     transactionStart >= 0 ? source.indexOf("}, getPostgresPool());", transactionStart) : -1;
-  const requiredFragments = [
-    "await client.query(\"SELECT set_config('app.tenant_id', $1, true)\", [expectedTenantId])",
-    "await importAuditLog(client, state.auditLog, tenantId, counts)",
-    "await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog, client)",
-    "await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot, client)"
+  const requiredFragmentGroups = [
+    {
+      fragments: [
+        "await client.query(\"SELECT set_config('app.tenant_id', $1, true)\", [expectedTenantId])"
+      ],
+      label: "transaction-local tenant context"
+    },
+    {
+      fragments: [
+        "await importAuditLog(client, state.auditLog, tenantId, counts)",
+        "importAuditLog(client, state.auditLog, tenantId, counts)"
+      ],
+      label: "audit log projection"
+    },
+    {
+      fragments: [
+        "await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog, client)",
+        "mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog, client)"
+      ],
+      label: "identity projection"
+    },
+    {
+      fragments: [
+        "await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot, client)",
+        "syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot, client)"
+      ],
+      label: "operational records projection"
+    }
   ];
-  const missingFragments = requiredFragments.filter((fragment) => !source.includes(fragment));
-  const outsideTransaction = requiredFragments.filter((fragment) => {
-    const index = source.indexOf(fragment);
+  const missingFragments = requiredFragmentGroups
+    .filter((group) => !group.fragments.some((fragment) => source.includes(fragment)))
+    .map((group) => group.label);
+  const outsideTransaction = requiredFragmentGroups
+    .filter((group) => {
+      const index = group.fragments
+        .map((fragment) => source.indexOf(fragment))
+        .find((fragmentIndex) => fragmentIndex >= 0) ?? -1;
 
-    return index < transactionStart || index > transactionEnd;
-  });
+      return index < transactionStart || index > transactionEnd;
+    })
+    .map((group) => group.label);
 
   if (
     transactionStart < 0 ||
@@ -13814,49 +13899,185 @@ async function buildLiveDatabaseReadiness(
         version: identity.version
       })
     );
-    checks.push(await checkLiveMigrationStatus(options.applyMigrations));
-    checks.push(await checkProductionRoleBootstrapReconciliation());
-    checks.push(await checkLiveRlsCoverage(tenantScopedTables));
-    checks.push(await checkLiveDatabaseRoleContract(tenantScopedTables));
-    checks.push(await checkLiveProductionGrantDrift());
-    checks.push(await checkDisposableProductionRoleDrill());
-    checks.push(await checkRuntimeTenantIsolation());
-    checks.push(await checkDatabaseObservabilitySnapshot(expectedMigrationCount, tenantScopedTables));
+    await runLiveReadinessCheck(checks, "live-migration-status", () =>
+      checkLiveMigrationStatus(options.applyMigrations)
+    );
+    await runLiveReadinessCheck(
+      checks,
+      "production-role-bootstrap-reconciliation",
+      checkProductionRoleBootstrapReconciliation
+    );
+    await runLiveReadinessCheck(checks, "live-rls-catalog", () =>
+      checkLiveRlsCoverage(tenantScopedTables)
+    );
+    await runLiveReadinessCheck(checks, "live-database-role-contract", () =>
+      checkLiveDatabaseRoleContract(tenantScopedTables)
+    );
+    await runLiveReadinessCheck(
+      checks,
+      "live-production-grant-drift",
+      checkLiveProductionGrantDrift
+    );
+    await runLiveReadinessCheck(
+      checks,
+      "disposable-production-role-drill",
+      checkDisposableProductionRoleDrill
+    );
+    await runLiveReadinessCheck(
+      checks,
+      "tenant-isolation-runtime",
+      checkRuntimeTenantIsolation
+    );
+    await runLiveReadinessCheck(checks, "database-observability-snapshot", () =>
+      checkDatabaseObservabilitySnapshot(expectedMigrationCount, tenantScopedTables)
+    );
 
     if (options.includeRestoreDrill) {
-      checks.push(await runSchemaRestoreDrill());
-      checks.push(await checkLiveProductionGrantDrift());
+      await runLiveReadinessCheck(checks, "schema-restore-drill", runSchemaRestoreDrill);
+      await runLiveReadinessCheck(
+        checks,
+        "live-production-grant-drift-after-restore",
+        checkLiveProductionGrantDrift
+      );
     }
 
     if (options.includeImportIdempotency) {
-      checks.push(await checkImportIdempotency());
-      checks.push(await checkAuditLogAppendOnlyPostgres());
-      checks.push(await checkCoreFoundationIntegrityPostgres());
-      checks.push(await checkTenantRelationshipIntegrityPostgres());
-      checks.push(await checkTenantRelationshipForeignKeyIndexCoveragePostgres());
-      checks.push(await checkLiveDataGovernanceLifecyclePostgres());
-      checks.push(await checkOperationalRecordPayloadDigestPostgres());
-      checks.push(await checkOperationalRecordPayloadDigestCoveragePostgres());
-      checks.push(await checkOperationalRecordPayloadNotNullPostgres());
-      checks.push(await checkOperationalRecordPayloadConstraintsPostgres());
-      checks.push(await checkOperationalRecordLifecycleIntegrityPostgres());
-      checks.push(await checkApiIdempotencyRequestHashPostgres());
-      checks.push(await checkOutboxDispatchStatePostgres());
-      checks.push(await checkOutboxSmokeTenantHygienePostgres());
-      checks.push(await checkWebhookEventIntegrityPostgres());
-      checks.push(await checkPolicyDecisionIntegrityPostgres());
-      checks.push(await checkIntegrationIntegrityPostgres());
-      checks.push(await checkIdentityAccessLifecycleIntegrityPostgres());
-      checks.push(await checkRosterClassroomLifecycleIntegrityPostgres());
-      checks.push(await checkLearningDeliveryLifecycleIntegrityPostgres());
-      checks.push(await checkSessionLifecycleIntegrityPostgres());
-      checks.push(await checkAiModelConfigIntegrityPostgres());
-      checks.push(await checkAiProviderCredentialIntegrityPostgres());
-      checks.push(await checkAiBudgetLedgerIntegrityPostgres());
-      checks.push(await checkAiGenerationJobIntegrityPostgres());
-      checks.push(await checkMediaAssetIntegrityPostgres());
-      checks.push(await checkCriticalTenantQueryPerformancePostgres());
-      checks.push(await checkRuntimeGeneratedResourceMirror());
+      await runLiveReadinessCheck(checks, "import-idempotency", checkImportIdempotency);
+      await runLiveReadinessCheck(
+        checks,
+        "audit-log-append-only-postgres",
+        checkAuditLogAppendOnlyPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "core-foundation-integrity-postgres",
+        checkCoreFoundationIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "tenant-relationship-integrity-postgres",
+        checkTenantRelationshipIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "tenant-relationship-fk-index-coverage-postgres",
+        checkTenantRelationshipForeignKeyIndexCoveragePostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "data-governance-lifecycle-postgres",
+        checkLiveDataGovernanceLifecyclePostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "operational-record-payload-digest-postgres",
+        checkOperationalRecordPayloadDigestPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "operational-record-payload-digest-coverage-postgres",
+        checkOperationalRecordPayloadDigestCoveragePostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "operational-record-payload-not-null-postgres",
+        checkOperationalRecordPayloadNotNullPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "operational-record-payload-constraints-postgres",
+        checkOperationalRecordPayloadConstraintsPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "operational-record-lifecycle-integrity-postgres",
+        checkOperationalRecordLifecycleIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "api-idempotency-request-hash-postgres",
+        checkApiIdempotencyRequestHashPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "outbox-dispatch-state-postgres",
+        checkOutboxDispatchStatePostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "outbox-smoke-tenant-hygiene-postgres",
+        checkOutboxSmokeTenantHygienePostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "webhook-event-integrity-postgres",
+        checkWebhookEventIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "policy-decision-integrity-postgres",
+        checkPolicyDecisionIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "integration-integrity-postgres",
+        checkIntegrationIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "identity-access-lifecycle-integrity-postgres",
+        checkIdentityAccessLifecycleIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "roster-classroom-lifecycle-integrity-postgres",
+        checkRosterClassroomLifecycleIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "learning-delivery-lifecycle-integrity-postgres",
+        checkLearningDeliveryLifecycleIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "session-lifecycle-integrity-postgres",
+        checkSessionLifecycleIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "ai-model-config-integrity-postgres",
+        checkAiModelConfigIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "ai-provider-credential-integrity-postgres",
+        checkAiProviderCredentialIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "ai-budget-ledger-integrity-postgres",
+        checkAiBudgetLedgerIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "ai-generation-job-integrity-postgres",
+        checkAiGenerationJobIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "media-asset-integrity-postgres",
+        checkMediaAssetIntegrityPostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "critical-tenant-query-performance-postgres",
+        checkCriticalTenantQueryPerformancePostgres
+      );
+      await runLiveReadinessCheck(
+        checks,
+        "runtime-generated-resource-mirror",
+        checkRuntimeGeneratedResourceMirror
+      );
     }
 
     return {
@@ -13936,7 +14157,7 @@ if (require.main === module) {
       console.error(error);
       process.exitCode = 1;
     })
-    .finally(() => {
-      void closePostgresPool();
+    .finally(async () => {
+      await closePostgresPool();
     });
 }

@@ -1,8 +1,20 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 
-export function enterpriseUiReadModelSmokeReportPath(rootDir = process.cwd()) {
-  return path.join(rootDir, "work", "e2e", "enterprise-ui-read-model-smoke-report.json");
+export function enterpriseUiReadModelSmokeReportPath(rootDir = process.cwd(), options = {}) {
+  const suffixParts = [];
+
+  if (options.surface) {
+    suffixParts.push(options.surface);
+  }
+
+  if (options.postgres || options.requirePostgres) {
+    suffixParts.push("postgres");
+  }
+
+  const suffix = suffixParts.length > 0 ? `-${suffixParts.join("-")}` : "";
+
+  return path.join(rootDir, "work", "e2e", `enterprise-ui-read-model-smoke${suffix}-report.json`);
 }
 
 function violationName(evidence, suffix) {

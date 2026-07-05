@@ -14,7 +14,9 @@ import {
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-reports-ui-report.json");
-const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir, {
+  surface: "desktop-enterprise-reports"
+});
 
 const reportsBehaviorEvidence = {
   expectedEndpoints: [
@@ -169,7 +171,8 @@ async function main() {
 
   const results = [];
   const reportsUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui", [
-    "--surface=desktop-enterprise-reports"
+    "--surface=desktop-enterprise-reports",
+    `--report=${readModelSmokeReportPath}`
   ]);
   const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
   const reportsResult = findEnterpriseUiSmokeResult(

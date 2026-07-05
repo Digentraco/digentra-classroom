@@ -49,6 +49,18 @@ describe("enterprise frontend auth-gating contract", () => {
     );
   });
 
+  it("rejects disabling Clerk provider in production frontend auth config", () => {
+    const results = buildCurrentEnvResults(
+      productionFrontendAuthEnv({
+        EXPO_PUBLIC_DISABLE_CLERK_PROVIDER: "true"
+      })
+    );
+
+    expect(resultStatus(results, "frontend-auth-current-env-clerk-provider-enabled")).toBe(
+      "failed"
+    );
+  });
+
   it("rejects local or staging frontend API and SSO origins", () => {
     const results = buildCurrentEnvResults(
       productionFrontendAuthEnv({

@@ -14,7 +14,9 @@ import {
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-billing-ui-report.json");
-const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir, {
+  surface: "desktop-billing-plan"
+});
 
 const billingBehaviorEvidence = {
   expectedEndpoints: [
@@ -129,9 +131,9 @@ function redactProcessOutput(output) {
     .replace(/(api[_-]?key|token|secret|password)=([^&\s]+)/giu, "$1=[redacted]");
 }
 
-function runPackageScript(scriptName) {
+function runPackageScript(scriptName, scriptArgs = []) {
   const command = process.platform === "win32" ? "npm.cmd" : "npm";
-  const args = ["run", scriptName];
+  const args = ["run", scriptName, ...(scriptArgs.length ? ["--", ...scriptArgs] : [])];
   const startedAt = Date.now();
   const result = spawnSync(command, args, {
     cwd: rootDir,
@@ -170,7 +172,10 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
-  const billingUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const billingUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui", [
+    "--surface=desktop-billing-plan",
+    `--report=${readModelSmokeReportPath}`
+  ]);
   const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
   const billingResult = findEnterpriseUiSmokeResult(
     readModelSmokeReport,

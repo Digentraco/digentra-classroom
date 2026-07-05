@@ -14,7 +14,9 @@ import {
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-admin-command-center-ui-report.json");
-const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir, {
+  surface: "desktop-admin-command-center"
+});
 
 const adminCommandCenterBehaviorEvidence = {
   expectedEndpoints: [
@@ -132,9 +134,9 @@ function redactProcessOutput(output) {
     .replace(/(api[_-]?key|token|secret|password)=([^&\s]+)/giu, "$1=[redacted]");
 }
 
-function runPackageScript(scriptName) {
+function runPackageScript(scriptName, scriptArgs = []) {
   const command = process.platform === "win32" ? "npm.cmd" : "npm";
-  const args = ["run", scriptName];
+  const args = ["run", scriptName, ...(scriptArgs.length ? ["--", ...scriptArgs] : [])];
   const startedAt = Date.now();
   const result = spawnSync(command, args, {
     cwd: rootDir,
@@ -173,7 +175,10 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
-  const adminCommandCenterUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const adminCommandCenterUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui", [
+    "--surface=desktop-admin-command-center",
+    `--report=${readModelSmokeReportPath}`
+  ]);
   const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
   const adminCommandCenterResult = findEnterpriseUiSmokeResult(
     readModelSmokeReport,

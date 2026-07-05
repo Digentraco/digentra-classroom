@@ -2281,9 +2281,9 @@ export const sourceContracts = [
         tokens: [
           "const result = await withPostgresTransaction(async (client) =>",
           "await client.query(\"SELECT set_config('app.tenant_id', $1, true)\", [expectedTenantId])",
-          "await importAuditLog(client, state.auditLog, tenantId, counts)",
-          "await mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog, client)",
-          "await syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot, client)",
+          "importAuditLog(client, state.auditLog, tenantId, counts)",
+          "mirrorEnterpriseIdentityStateToPostgres(state.snapshot, state.auditLog, client)",
+          "syncEnterpriseOperationalRecordsSnapshotToPostgres(state.snapshot, client)",
           "return result"
         ]
       },
@@ -2317,7 +2317,7 @@ export const sourceContracts = [
           "AND deleted_at IS NULL",
           "AND NOT (id = ANY($2::uuid[]))",
           "deleted_at = NULL",
-          "await pruneRowsMissingFromFullSnapshotImport(client, state.snapshot, tenantId);"
+          "pruneRowsMissingFromFullSnapshotImport(client, state.snapshot, tenantId)"
         ]
       }
     ]

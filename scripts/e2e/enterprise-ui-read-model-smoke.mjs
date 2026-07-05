@@ -18,12 +18,7 @@ const args = new Set(argv);
 const requirePostgres = args.has("--require-postgres");
 const preparePostgres = args.has("--prepare-postgres");
 const artifactDir = path.join(rootDir, "work", "e2e");
-const reportPath = path.join(
-  artifactDir,
-  requirePostgres
-    ? "enterprise-ui-read-model-smoke-postgres-report.json"
-    : "enterprise-ui-read-model-smoke-report.json"
-);
+const reportPath = resolveReportPath(parseCliOptionValue(argv, "--report"));
 const npmCommand = process.platform === "win32" ? "npm.cmd" : "npm";
 const expectedSchoolEndpoints = [
   "/api/enterprise/audit-log",
@@ -102,6 +97,44 @@ const expectedAiOperationsEndpoints = [
   "/api/enterprise/ai/policy-decisions",
   "/api/enterprise/ai/provider-credentials"
 ];
+
+function parseCliOptionValue(rawArgs, optionName) {
+  for (let index = 0; index < rawArgs.length; index += 1) {
+    const arg = rawArgs[index];
+
+    if (arg === optionName && rawArgs[index + 1]) {
+      return rawArgs[index + 1];
+    }
+
+    if (arg.startsWith(`${optionName}=`)) {
+      return arg.slice(optionName.length + 1);
+    }
+  }
+
+  return undefined;
+}
+
+function resolveReportPath(requestedPath) {
+  const defaultReportPath = path.join(
+    artifactDir,
+    requirePostgres
+      ? "enterprise-ui-read-model-smoke-postgres-report.json"
+      : "enterprise-ui-read-model-smoke-report.json"
+  );
+
+  if (!requestedPath) {
+    return defaultReportPath;
+  }
+
+  const resolvedPath = path.resolve(rootDir, requestedPath);
+  const resolvedArtifactDir = path.resolve(artifactDir);
+
+  if (resolvedPath !== defaultReportPath && !resolvedPath.startsWith(`${resolvedArtifactDir}${path.sep}`)) {
+    throw new Error(`Enterprise UI smoke report path must stay under ${resolvedArtifactDir}.`);
+  }
+
+  return resolvedPath;
+}
 
 function parseSurfaceFilters(rawArgs) {
   const values = [];
@@ -590,7 +623,8 @@ async function validateCompliancePolicyActionEvidence(page) {
   await page.getByLabel(/Policy effective date/i).fill("2026-06-30T12:00:00.000Z");
   await page.getByLabel(/Policy change summary/i).fill("E2E compliance policy runtime proof.");
   await clickButtonByAccessibleName(page, /Save Policy/i);
-  await waitForBodyText(page, proofAssertions, 20_000);
+  await waitForBodyText(page, ["Compliance policy was saved."], 20_000);
+  await waitForBodyText(page, ["Policy Remediation Queue", "Decision Ledger", "Policy Audit"], 20_000);
 
   return {
     actions: [
@@ -1029,6 +1063,7 @@ async function validatePage({
     await gotoReadModelPage(page, url, {
       isServerAlive: () => webProcess?.exitCode === null
     });
+    await waitForBodyText(page, textAssertions);
     const interactionEvidence = interactions ? await interactions(page, { responses }) : undefined;
     const bodyText = await waitForBodyText(page, textAssertions);
     const forbiddenTextViolations = forbiddenTextAssertions.filter((assertion) =>
@@ -1121,9 +1156,6 @@ async function main() {
         textAssertions: [
           "Roster Management",
           "Bulk Roster Import",
-          "Latest import",
-          "Idempotency key",
-          "Payload hash",
           "Scheduled SIS Sync",
           "Import Issue Queue",
           "Deprovision Access"

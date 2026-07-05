@@ -1097,7 +1097,8 @@ jobs:
           path: work
       - run: npm run verify:enterprise-signed-artifacts
       - run: npm run verify:enterprise-production-config:env
-      - run: npm run verify:enterprise:production-release
+      - name: Run protected production readiness gate
+        run: node scripts/verify/enterprise-production-readiness.mjs --include-postgres --include-audit --protected-release
       - run: npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --dry-run --outdir work/cloudflare-api-worker-dry-run
       - run: npx wrangler@latest versions list --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --json > work/cloudflare-api-worker-versions-before.json
       - run: npx wrangler@latest versions upload --config wrangler.api.jsonc --env production --name "$CLOUDFLARE_API_WORKER_NAME" --tag "$CLOUDFLARE_CHANGE_TICKET" --message "$CLOUDFLARE_CHANGE_TICKET protected api worker upload" --keep-vars --outdir work/cloudflare-api-worker-upload

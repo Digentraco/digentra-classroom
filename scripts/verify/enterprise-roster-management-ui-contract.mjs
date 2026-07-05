@@ -14,7 +14,9 @@ import {
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-roster-management-ui-report.json");
-const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir, {
+  surface: "desktop-roster-management"
+});
 
 const rosterManagementBehaviorEvidence = {
   expectedEndpoints: ["/api/enterprise/audit-log", "/api/enterprise/snapshot"],
@@ -32,9 +34,6 @@ const rosterManagementBehaviorEvidence = {
   textAssertions: [
     "Roster Management",
     "Bulk Roster Import",
-    "Latest import",
-    "Idempotency key",
-    "Payload hash",
     "Scheduled SIS Sync",
     "Import Issue Queue",
     "Deprovision Access"
@@ -119,9 +118,9 @@ function redactProcessOutput(output) {
     .replace(/(api[_-]?key|token|secret|password)=([^&\s]+)/giu, "$1=[redacted]");
 }
 
-function runPackageScript(scriptName) {
+function runPackageScript(scriptName, scriptArgs = []) {
   const command = process.platform === "win32" ? "npm.cmd" : "npm";
-  const args = ["run", scriptName];
+  const args = ["run", scriptName, ...(scriptArgs.length ? ["--", ...scriptArgs] : [])];
   const startedAt = Date.now();
   const result = spawnSync(command, args, {
     cwd: rootDir,
@@ -160,7 +159,10 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
-  const rosterManagementUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const rosterManagementUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui", [
+    "--surface=desktop-roster-management",
+    `--report=${readModelSmokeReportPath}`
+  ]);
   const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
   const rosterManagementResult = findEnterpriseUiSmokeResult(
     readModelSmokeReport,

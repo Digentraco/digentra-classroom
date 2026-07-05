@@ -341,57 +341,88 @@ async function upsertIdentityUserRows(
   tenantId: string,
   users: IdentityUserMirrorRow[]
 ): Promise<void> {
-  for (const user of users) {
-    await client.query(
-      `
-        INSERT INTO enterprise_users (
-          id, tenant_id, organization_unit_id, external_key, email, name,
-          user_type, status, metadata, created_at, updated_at, deleted_at
-        )
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, now(), now(), NULL)
-        ON CONFLICT (id) DO UPDATE SET
-          organization_unit_id = EXCLUDED.organization_unit_id,
-          external_key = EXCLUDED.external_key,
-          email = EXCLUDED.email,
-          name = EXCLUDED.name,
-          user_type = EXCLUDED.user_type,
-          status = EXCLUDED.status,
-          metadata = EXCLUDED.metadata,
-          updated_at = now(),
-          deleted_at = NULL
-      `,
-      [
-        userUuid(user.externalKey),
-        tenantId,
-        user.organizationUnitId ? orgUuid(user.organizationUnitId) : null,
-        user.externalKey,
-        user.email ?? null,
-        user.name,
-        user.userType,
-        user.status,
-        json(user.metadata)
-      ]
-    );
-
-    await client.query(
-      `
-        DELETE FROM enterprise_user_roles
-        WHERE tenant_id = $1 AND user_id = $2
-      `,
-      [tenantId, userUuid(user.externalKey)]
-    );
-
-    for (const role of user.roles) {
-      await client.query(
-        `
-          INSERT INTO enterprise_user_roles (tenant_id, user_id, role)
-          VALUES ($1, $2, $3)
-          ON CONFLICT (tenant_id, user_id, role) DO NOTHING
-        `,
-        [tenantId, userUuid(user.externalKey), role]
-      );
-    }
+  if (!users.length) {
+    return;
   }
+
+  const userValues: unknown[] = [];
+  const userPlaceholders = users.map((user) => {
+    const offset = userValues.length;
+
+    userValues.push(
+      userUuid(user.externalKey),
+      tenantId,
+      user.organizationUnitId ? orgUuid(user.organizationUnitId) : null,
+      user.externalKey,
+      user.email ?? null,
+      user.name,
+      user.userType,
+      user.status,
+      json(user.metadata)
+    );
+
+    return `($${offset + 1}, $${offset + 2}, $${offset + 3}, $${offset + 4}, $${offset + 5}, $${offset + 6}, $${offset + 7}, $${offset + 8}, $${offset + 9}, now(), now(), NULL)`;
+  });
+
+  await client.query(
+    `
+      INSERT INTO enterprise_users (
+        id, tenant_id, organization_unit_id, external_key, email, name,
+        user_type, status, metadata, created_at, updated_at, deleted_at
+      )
+      VALUES ${userPlaceholders.join(",\n")}
+      ON CONFLICT (id) DO UPDATE SET
+        organization_unit_id = EXCLUDED.organization_unit_id,
+        external_key = EXCLUDED.external_key,
+        email = EXCLUDED.email,
+        name = EXCLUDED.name,
+        user_type = EXCLUDED.user_type,
+        status = EXCLUDED.status,
+        metadata = EXCLUDED.metadata,
+        updated_at = now(),
+        deleted_at = NULL
+    `,
+    userValues
+  );
+
+  const userIds = users.map((user) => userUuid(user.externalKey));
+
+  await client.query(
+    `
+      DELETE FROM enterprise_user_roles
+      WHERE tenant_id = $1 AND user_id = ANY($2::uuid[])
+    `,
+    [tenantId, userIds]
+  );
+
+  const roleRows = users.flatMap((user) =>
+    user.roles.map((role) => ({
+      role,
+      userId: userUuid(user.externalKey)
+    }))
+  );
+
+  if (!roleRows.length) {
+    return;
+  }
+
+  const roleValues: unknown[] = [];
+  const rolePlaceholders = roleRows.map((row) => {
+    const offset = roleValues.length;
+
+    roleValues.push(tenantId, row.userId, row.role);
+
+    return `($${offset + 1}, $${offset + 2}, $${offset + 3})`;
+  });
+
+  await client.query(
+    `
+      INSERT INTO enterprise_user_roles (tenant_id, user_id, role)
+      VALUES ${rolePlaceholders.join(",\n")}
+      ON CONFLICT (tenant_id, user_id, role) DO NOTHING
+    `,
+    roleValues
+  );
 }
 
 async function softDeleteUsersOutsideCurrentMirror(

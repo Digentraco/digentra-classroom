@@ -14,7 +14,9 @@ import {
 
 const rootDir = process.cwd();
 const reportPath = path.join(rootDir, "work", "enterprise-assignment-management-ui-report.json");
-const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir);
+const readModelSmokeReportPath = enterpriseUiReadModelSmokeReportPath(rootDir, {
+  surface: "desktop-assignment-management"
+});
 
 const assignmentManagementBehaviorEvidence = {
   expectedEndpoints: ["/api/enterprise/lms-sync-queue", "/api/enterprise/snapshot"],
@@ -115,9 +117,9 @@ function redactProcessOutput(output) {
     .replace(/(api[_-]?key|token|secret|password)=([^&\s]+)/giu, "$1=[redacted]");
 }
 
-function runPackageScript(scriptName) {
+function runPackageScript(scriptName, scriptArgs = []) {
   const command = process.platform === "win32" ? "npm.cmd" : "npm";
-  const args = ["run", scriptName];
+  const args = ["run", scriptName, ...(scriptArgs.length ? ["--", ...scriptArgs] : [])];
   const startedAt = Date.now();
   const result = spawnSync(command, args, {
     cwd: rootDir,
@@ -156,7 +158,10 @@ async function main() {
   await fs.mkdir(path.dirname(reportPath), { recursive: true });
 
   const results = [];
-  const assignmentManagementUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui");
+  const assignmentManagementUiReadModelSmokeRun = runPackageScript("test:e2e:enterprise-ui", [
+    "--surface=desktop-assignment-management",
+    `--report=${readModelSmokeReportPath}`
+  ]);
   const readModelSmokeReport = await readEnterpriseUiSmokeReport(readModelSmokeReportPath);
   const assignmentManagementResult = findEnterpriseUiSmokeResult(
     readModelSmokeReport,
