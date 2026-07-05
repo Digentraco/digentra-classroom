@@ -32,6 +32,36 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commit `7fe98ed` continued the write-model extraction phase
+  of the Cloudflare Worker monolith split (Slice S2) by moving
+  `claimAiOutboxEventsInPostgres`, `recordAiOutboxDispatchResultInPostgres`,
+  `retryAiOutboxEventInPostgres`, `recordAiOutboxDispatchResultFromQueueInPostgres`,
+  and their four dedicated SQL constants out of `cloudflare/api-worker.ts`
+  into `cloudflare/api-worker/aiOutboxWriteModel.ts` as a
+  dependency-injected factory (`createAiOutboxPostgresWriteModel`),
+  preceded by 20 focused tests in `3dfba83` proving RLS-first ordering,
+  `security.manage` authorization on every HTTP-route-facing command,
+  `FOR UPDATE SKIP LOCKED` claim semantics, sent/retrying/failed SQL-branch
+  selection, not-claimable/not-retryable 404 rejection, rollback on every
+  failure point, and HTTP-vs-queue dispatch-result SQL parity. The shared
+  local types `AiOutboxEventRow`, `AiOutboxClaimInput`,
+  `AiOutboxDispatchResultInput`, and `AiOutboxDispatchResultOutcome`
+  intentionally remain in the entrypoint because `readAiOutboxEventsFromPostgres`
+  (a Wave 8 read-model candidate) and the route-level input parsers still
+  depend on them; the new module defines its own structurally-compatible
+  local types instead, per the plan's shared-dependency rule.
+  `verify:cloudflare-api-worker` gained a dedicated
+  `cloudflare-api-worker-ai-outbox-write-model-boundary` check and joined
+  the new module's source into the existing rate-limit/transaction-helper
+  function boundary check. Verification passed: focused write-model tests
+  20/20, focused write-model + route + main Worker tests 1045/1045,
+  `verify:cloudflare-api-worker` 32/32, `npm run typecheck`,
+  `npm run lint -- --max-warnings=0`, full `npm test` 571/571 files and
+  4547/4547 tests, `npm audit --audit-level=moderate` (0 vulnerabilities),
+  and `git diff --check`. No Cloudflare, Clerk, KMS, object-storage, fal.ai,
+  Datadog/Sentry/PostHog, or managed PostgreSQL resource was touched; this
+  is local-safe refactor evidence, not live production evidence.
+
 - 2026-07-06: Commit `e2be155` began the write-model extraction phase of the
   Cloudflare Worker monolith split (`docs/enterprise-worker-monolith-split-plan.md`,
   Slice S1) by moving `insertClerkWebhookEvent`, `updateClerkWebhookEventStatus`,
