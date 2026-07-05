@@ -181,6 +181,12 @@ const apiWorkerAccessControlWriteRoutesPath = path.join(
   "api-worker",
   "accessControlWriteRoutes.ts"
 );
+const apiWorkerAccessReviewCreationWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "accessReviewCreationWriteRoutes.ts"
+);
 const apiWorkerAccessReviewCompletionWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1052,6 +1058,12 @@ const apiWorkerAccessControlWriteRoutesTestPath = path.join(
   "api-worker",
   "accessControlWriteRoutes.test.ts"
 );
+const apiWorkerAccessReviewCreationWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "accessReviewCreationWriteRoutes.test.ts"
+);
 const apiWorkerAccessReviewCompletionWriteRoutesTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -1514,6 +1526,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "assignmentSubmissionReviewWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "invitationAcceptPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "accessControlWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "accessReviewCreationWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "accessReviewCompletionWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "analyticsRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "brandingWriteRoutes.test.ts"),
@@ -6712,6 +6725,7 @@ async function main() {
     apiWorkerAssignmentSubmissionWriteRoutesSource,
     apiWorkerAssignmentSubmissionReviewWriteRoutesSource,
     apiWorkerAccessControlWriteRoutesSource,
+    apiWorkerAccessReviewCreationWriteRoutesSource,
     apiWorkerAccessReviewCompletionWriteRoutesSource,
     apiWorkerAnalyticsRoutesSource,
     apiWorkerBrandingWriteRoutesSource,
@@ -6858,6 +6872,7 @@ async function main() {
     apiWorkerAssignmentSubmissionWriteRoutesTestSource,
     apiWorkerAssignmentSubmissionReviewWriteRoutesTestSource,
     apiWorkerAccessControlWriteRoutesTestSource,
+    apiWorkerAccessReviewCreationWriteRoutesTestSource,
     apiWorkerAccessReviewCompletionWriteRoutesTestSource,
     apiWorkerAnalyticsRoutesTestSource,
     apiWorkerBrandingWriteRoutesTestSource,
@@ -6964,6 +6979,7 @@ async function main() {
       fs.readFile(apiWorkerAssignmentSubmissionWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionReviewWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAccessControlWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerAccessReviewCreationWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAccessReviewCompletionWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAnalyticsRoutesPath, "utf8"),
       fs.readFile(apiWorkerBrandingWriteRoutesPath, "utf8"),
@@ -7110,6 +7126,7 @@ async function main() {
       fs.readFile(apiWorkerAssignmentSubmissionWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAssignmentSubmissionReviewWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAccessControlWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerAccessReviewCreationWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAccessReviewCompletionWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAnalyticsRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerBrandingWriteRoutesTestPath, "utf8"),
@@ -7217,6 +7234,7 @@ async function main() {
     apiWorkerAssignmentSubmissionWriteRoutesSource,
     apiWorkerAssignmentSubmissionReviewWriteRoutesSource,
     apiWorkerAccessControlWriteRoutesSource,
+    apiWorkerAccessReviewCreationWriteRoutesSource,
     apiWorkerAccessReviewCompletionWriteRoutesSource,
     apiWorkerAnalyticsRoutesSource,
     apiWorkerBrandingWriteRoutesSource,
