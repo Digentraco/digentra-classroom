@@ -81,6 +81,7 @@ import { registerWorkerTenantPlanWriteRoutes } from "./api-worker/tenantPlanWrit
 import { registerWorkerTenantSecurityPolicyWriteRoutes } from "./api-worker/tenantSecurityPolicyWriteRoutes";
 import { registerWorkerTemplateGovernanceWriteRoutes } from "./api-worker/templateGovernanceWriteRoutes";
 import { registerWorkerTemplatePublishWriteRoutes } from "./api-worker/templatePublishWriteRoutes";
+import { registerWorkerTemplateUseWriteRoutes } from "./api-worker/templateUseWriteRoutes";
 import { registerWorkerUserDeprovisionWriteRoutes } from "./api-worker/userDeprovisionWriteRoutes";
 import { registerWorkerWorkspaceModeWriteRoutes } from "./api-worker/workspaceModeWriteRoutes";
 import {
@@ -62095,107 +62096,32 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     }
   });
 
-  app.post("/api/enterprise/templates/:id/use", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.templateUseWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_template_use_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const templateId = workerPathParam(c.req.param("id"));
-      const requestBody = await templateUseInputFromRequest(c.req.raw);
-      const template = await recordTemplateUseInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        templateId,
-        tenantExternalKey
-      });
+  registerWorkerTemplateUseWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: templateUseInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    publicTemplate(template) {
       const {
         organizationUnitParentId: _organizationUnitParentId,
         ...publicTemplate
       } = template as WorkerTemplateLibraryItem & { organizationUnitParentId?: string };
 
-      return c.json({
-        result: {
-          template: publicTemplate
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "template_use_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "template_use_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+      return publicTemplate;
+    },
+    recordTemplateUse: recordTemplateUseInPostgres,
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/templates/:id/versions", async (c) => {
