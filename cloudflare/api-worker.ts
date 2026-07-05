@@ -35,6 +35,7 @@ import { registerWorkerDistrictLaunchReadRoutes } from "./api-worker/districtLau
 import { createDistrictLaunchUnitActionPostgresWriteModel } from "./api-worker/districtLaunchUnitActionWriteModel";
 import { registerWorkerDistrictLaunchUnitActionWriteRoutes } from "./api-worker/districtLaunchUnitActionWriteRoutes";
 import { registerWorkerFalWebhookWriteRoutes } from "./api-worker/falWebhookWriteRoutes";
+import { registerWorkerGenerateResourceWriteRoutes } from "./api-worker/generateResourceWriteRoutes";
 import { registerWorkerInvitationAcceptWriteRoutes } from "./api-worker/invitationAcceptWriteRoutes";
 import { registerWorkerInvitationCreateWriteRoutes } from "./api-worker/invitationCreateWriteRoutes";
 import { registerWorkerInvitationRevokeWriteRoutes } from "./api-worker/invitationRevokeWriteRoutes";
@@ -61935,103 +61936,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/generate-resource", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.generateResourceWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_generate_resource_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await generateResourceInputFromRequest(c.req.raw);
-      const result = await generateResourceInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        generateResourceText: dependencies.generateResourceText,
-        modelId: config.generateResourceTextModel,
-        now: dependencies.now?.() ?? new Date(),
-        providerKey: config.generateResourceTextProvider,
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      if (result.replayed) {
-        c.header("X-Digentra-Idempotency-Replayed", "true");
-      }
-
-      return c.json(result.responseBody, result.responseStatus as 200 | 400 | 409 | 500 | 503);
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "generate_resource_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "generate_resource_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerGenerateResourceWriteRoutes(app, {
+    dependencies,
+    generateResource: generateResourceInPostgres,
+    inputFromRequest: generateResourceInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName
   });
 
   app.post("/api/enterprise/templates", async (c) => {
