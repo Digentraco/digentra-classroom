@@ -40,7 +40,7 @@ export type WorkerMediaAssetRow = {
   tenant_external_key: unknown;
 };
 
-function mediaAssetPayloadError(): Error {
+export function mediaAssetPayloadError(): Error {
   return new Error("invalid_ai_media_asset_payload");
 }
 
