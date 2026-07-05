@@ -469,6 +469,12 @@ const apiWorkerIncidentReviewReadRoutesPath = path.join(
   "api-worker",
   "incidentReviewReadRoutes.ts"
 );
+const apiWorkerIncidentCreateWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "incidentCreateWriteRoutes.ts"
+);
 const apiWorkerIncidentUpdateWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1358,6 +1364,12 @@ const apiWorkerIncidentReviewReadRoutesTestPath = path.join(
   "api-worker",
   "incidentReviewReadRoutes.test.ts"
 );
+const apiWorkerIncidentCreateWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "incidentCreateWriteRoutes.test.ts"
+);
 const apiWorkerIncidentUpdateWriteRoutesTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -1598,6 +1610,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "implementationChecklistWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "implementationReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "incidentReviewReadRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "incidentCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "incidentUpdateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "instructionalReadRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourceWriteRoutes.test.ts"),
@@ -6802,6 +6815,7 @@ async function main() {
     apiWorkerImplementationChecklistWriteRoutesSource,
     apiWorkerImplementationReadRoutesSource,
     apiWorkerIncidentReviewReadRoutesSource,
+    apiWorkerIncidentCreateWriteRoutesSource,
     apiWorkerIncidentUpdateWriteRoutesSource,
     apiWorkerInstructionalReadRoutesSource,
     apiWorkerGenerateResourceWriteRoutesSource,
@@ -6951,6 +6965,7 @@ async function main() {
     apiWorkerImplementationChecklistWriteRoutesTestSource,
     apiWorkerImplementationReadRoutesTestSource,
     apiWorkerIncidentReviewReadRoutesTestSource,
+    apiWorkerIncidentCreateWriteRoutesTestSource,
     apiWorkerIncidentUpdateWriteRoutesTestSource,
     apiWorkerInstructionalReadRoutesTestSource,
     apiWorkerGenerateResourceWriteRoutesTestSource,
@@ -7062,6 +7077,7 @@ async function main() {
       fs.readFile(apiWorkerImplementationChecklistWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerImplementationReadRoutesPath, "utf8"),
       fs.readFile(apiWorkerIncidentReviewReadRoutesPath, "utf8"),
+      fs.readFile(apiWorkerIncidentCreateWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerIncidentUpdateWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerInstructionalReadRoutesPath, "utf8"),
       fs.readFile(apiWorkerGenerateResourceWriteRoutesPath, "utf8"),
@@ -7211,6 +7227,7 @@ async function main() {
       fs.readFile(apiWorkerImplementationChecklistWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerImplementationReadRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerIncidentReviewReadRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerIncidentCreateWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerIncidentUpdateWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerInstructionalReadRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerGenerateResourceWriteRoutesTestPath, "utf8"),
@@ -7323,6 +7340,7 @@ async function main() {
     apiWorkerImplementationChecklistWriteRoutesSource,
     apiWorkerImplementationReadRoutesSource,
     apiWorkerIncidentReviewReadRoutesSource,
+    apiWorkerIncidentCreateWriteRoutesSource,
     apiWorkerIncidentUpdateWriteRoutesSource,
     apiWorkerInstructionalReadRoutesSource,
     apiWorkerGenerateResourceWriteRoutesSource,
