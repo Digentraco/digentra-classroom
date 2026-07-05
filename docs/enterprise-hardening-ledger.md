@@ -1,6 +1,6 @@
 # Digentra Enterprise Hardening Ledger
 
-Updated: 2026-07-02
+Updated: 2026-07-06
 
 This file is the durable work ledger for moving Digentra Classroom from pilot/demo
 state toward enterprise production readiness. Keep it current after every material
@@ -31,6 +31,39 @@ context compaction.
 - Current production status: not approved beyond pilot until C1-C4 are closed.
 
 ## Latest Material Update
+
+- 2026-07-06: Commit `e2be155` began the write-model extraction phase of the
+  Cloudflare Worker monolith split (`docs/enterprise-worker-monolith-split-plan.md`,
+  Slice S1) by moving `insertClerkWebhookEvent`, `updateClerkWebhookEventStatus`,
+  `processClerkWebhookInPostgres`, the four Clerk webhook SQL constants, and the
+  `WorkerClerkWebhookRegistration` type out of `cloudflare/api-worker.ts` into
+  `cloudflare/api-worker/clerkWebhookWriteModel.ts` as a dependency-injected
+  factory (`createClerkWebhookPostgresWriteModel`), preceded by 14 focused tests
+  in `a146a4a` proving RLS-first ordering, insert/outbox/status-update statement
+  order, replay short-circuits, cross-tenant rejection, rollback on every
+  failure point, header/payload sanitization, and connection-string
+  non-leakage. The route module, Svix signature verification, and tenant-key
+  extraction were not touched; only the domain/database command moved. The
+  Worker route inventory contract is unchanged at 138 canonical routes, 138
+  moved routes, and 0 missing write routes. `verify:cloudflare-api-worker`
+  gained a dedicated `cloudflare-api-worker-clerk-webhook-write-model-boundary`
+  check that requires the entrypoint to import and wire the module and forbids
+  re-embedding the moved SQL/functions/type, and now runs 139 behavior test
+  files (1861 tests). Verification passed: focused write-model tests 14/14,
+  focused write-model + route + main Worker tests 1007/1007,
+  `verify:cloudflare-api-worker` 31/31, `npm run typecheck`,
+  `npm run lint -- --max-warnings=0`, full `npm test` 570/570 files and
+  4527/4527 tests, `npm audit --audit-level=moderate` (0 vulnerabilities), and
+  `git diff --check`. This backfill also closed a pre-existing continuity-ledger
+  gap: commits `ff73749`, `60535a5`, and `9d5c692` (verifier sync, SAST
+  zero-warning cleanup, and import/verification/UI contract tightening) had no
+  corresponding `docs/enterprise-security-baseline.md` row before this commit;
+  all three, plus `a146a4a` and `a756c48` (the plan-only commit that added
+  `docs/enterprise-worker-monolith-split-plan.md`), are now recorded there and
+  `verify:enterprise-continuity-ledger` passes 6/6. No Cloudflare, Clerk, KMS,
+  object-storage, fal.ai, Datadog/Sentry/PostHog, or managed PostgreSQL
+  resource was touched; this is local-safe refactor evidence, not live
+  production evidence.
 
 - 2026-07-02: This slice hardened the Clerk production auth config
   boundary by treating Clerk as the explicit external identity provider in
