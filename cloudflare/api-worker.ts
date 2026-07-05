@@ -71,6 +71,7 @@ import {
 import { registerWorkerAnalyticsRoutes } from "./api-worker/analyticsRoutes";
 import { registerWorkerAuditReadRoutes } from "./api-worker/auditReadRoutes";
 import { registerWorkerOperationalReadRoutes } from "./api-worker/operationalReadRoutes";
+import { registerWorkerOrganizationUnitCreateWriteRoutes } from "./api-worker/organizationUnitCreateWriteRoutes";
 import { registerWorkerOrganizationUnitUpdateWriteRoutes } from "./api-worker/organizationUnitUpdateWriteRoutes";
 import { registerWorkerPolicyViolationWorkOrderWriteRoutes } from "./api-worker/policyViolationWorkOrderWriteRoutes";
 import { registerWorkerQueueReadRoutes } from "./api-worker/queueReadRoutes";
@@ -63880,104 +63881,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     updateTenantPlan: updateTenantPlanInPostgres
   });
 
-  app.post("/api/enterprise/organization-units", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.organizationUnitCreateWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_organization_unit_create_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await organizationUnitUpdateInputFromRequest(c.req.raw);
-      const organizationUnit = await createOrganizationUnitInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json(
-        {
-          result: {
-            organizationUnit
-          },
-          success: true
-        },
-        201
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "organization_unit_create_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "organization_unit_create_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerOrganizationUnitCreateWriteRoutes(app, {
+    createOrganizationUnit: createOrganizationUnitInPostgres,
+    dependencies,
+    inputFromRequest: organizationUnitUpdateInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerOrganizationUnitUpdateWriteRoutes(app, {
