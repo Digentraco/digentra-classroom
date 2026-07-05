@@ -409,6 +409,12 @@ const apiWorkerIdpDirectoryEventRetryWriteRoutesPath = path.join(
   "api-worker",
   "idpDirectoryEventRetryWriteRoutes.ts"
 );
+const apiWorkerIdpDirectoryHardeningWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "idpDirectoryHardeningWriteRoutes.ts"
+);
 const apiWorkerLaunchWorkOrderUpdateWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1244,6 +1250,12 @@ const apiWorkerIdpDirectoryEventRetryWriteRoutesTestPath = path.join(
   "api-worker",
   "idpDirectoryEventRetryWriteRoutes.test.ts"
 );
+const apiWorkerIdpDirectoryHardeningWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "idpDirectoryHardeningWriteRoutes.test.ts"
+);
 const apiWorkerLaunchWorkOrderUpdateWriteRoutesTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -1492,6 +1504,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "idpDirectoryWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "idpDirectorySyncJobRunWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "idpDirectoryEventRetryWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "idpDirectoryHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "adoptionReadinessHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "policyReadinessHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "renewalReadinessHardeningWriteRoutes.test.ts"),
@@ -6687,6 +6700,7 @@ async function main() {
     apiWorkerIdpDirectoryWebhookWriteRoutesSource,
     apiWorkerIdpDirectorySyncJobRunWriteRoutesSource,
     apiWorkerIdpDirectoryEventRetryWriteRoutesSource,
+    apiWorkerIdpDirectoryHardeningWriteRoutesSource,
     apiWorkerAdoptionReadinessHardeningWriteRoutesSource,
     apiWorkerRenewalReadinessHardeningWriteRoutesSource,
     apiWorkerLaunchReadinessHardeningWriteRoutesSource,
@@ -6827,6 +6841,7 @@ async function main() {
     apiWorkerIdpDirectoryWebhookWriteRoutesTestSource,
     apiWorkerIdpDirectorySyncJobRunWriteRoutesTestSource,
     apiWorkerIdpDirectoryEventRetryWriteRoutesTestSource,
+    apiWorkerIdpDirectoryHardeningWriteRoutesTestSource,
     apiWorkerAdoptionReadinessHardeningWriteRoutesTestSource,
     apiWorkerRenewalReadinessHardeningWriteRoutesTestSource,
     apiWorkerLaunchReadinessHardeningWriteRoutesTestSource,
@@ -6929,6 +6944,7 @@ async function main() {
       fs.readFile(apiWorkerIdpDirectoryWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectorySyncJobRunWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryEventRetryWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerIdpDirectoryHardeningWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAdoptionReadinessHardeningWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerRenewalReadinessHardeningWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerLaunchReadinessHardeningWriteRoutesPath, "utf8"),
@@ -7069,6 +7085,7 @@ async function main() {
       fs.readFile(apiWorkerIdpDirectoryWebhookWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectorySyncJobRunWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryEventRetryWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerIdpDirectoryHardeningWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAdoptionReadinessHardeningWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerRenewalReadinessHardeningWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerLaunchReadinessHardeningWriteRoutesTestPath, "utf8"),
@@ -7172,6 +7189,7 @@ async function main() {
     apiWorkerIdpDirectoryWebhookWriteRoutesSource,
     apiWorkerIdpDirectorySyncJobRunWriteRoutesSource,
     apiWorkerIdpDirectoryEventRetryWriteRoutesSource,
+    apiWorkerIdpDirectoryHardeningWriteRoutesSource,
     apiWorkerAdoptionReadinessHardeningWriteRoutesSource,
     apiWorkerRenewalReadinessHardeningWriteRoutesSource,
     apiWorkerLaunchReadinessHardeningWriteRoutesSource,
