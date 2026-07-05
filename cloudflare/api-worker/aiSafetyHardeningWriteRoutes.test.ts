@@ -33,10 +33,10 @@ type TestAiSafetyHardeningResult = {
 };
 
 type TestEnterpriseSnapshot = {
-  aiSafetyEvaluations: Array<{
+  aiSafetyEvaluations: {
     id: string;
     status: "cleared";
-  }>;
+  }[];
   tenant: {
     id: string;
   };

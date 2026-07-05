@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import { cors } from "hono/cors";
 import { secureHeaders } from "hono/secure-headers";
-import type { Context } from "hono";
 import { Client } from "pg";
 import type { QueryResultRow } from "pg";
 import { registerWorkerAccessReviewCompletionWriteRoutes } from "./api-worker/accessReviewCompletionWriteRoutes";
@@ -118,7 +117,6 @@ import {
   nonNegativeInteger,
   requestIdFor,
   stringArray,
-  validatedTenantExternalKey,
   workerLegacyIdToUuid,
   workerPathParamPattern
 } from "./api-worker/requestPrimitives";
@@ -525,11 +523,6 @@ type ApiWorkerVariables = {
   requestId: string;
   startedAt: number;
 };
-
-type ApiWorkerHonoContext = Context<{
-  Bindings: ApiWorkerBindings;
-  Variables: ApiWorkerVariables;
-}>;
 
 type ApiWorkerConfig = {
   allowedHosts: Set<string>;
@@ -4353,7 +4346,6 @@ const securityPolicyFallback = "digentra-cloudflare-enterprise-security-2026-06-
 const operationalRecordPayloadIntegrityVersion = "canonical-json-sha256-v1";
 const aiJobSubmissionOperationKey = "enterprise.ai.jobs.submit";
 const aiJobSubmissionRoutePath = "/api/enterprise/ai/jobs";
-const aiOutboxClaimRoutePath = "/api/enterprise/ai/outbox-events/claim";
 const serviceHealthStatuses = new Set<ServiceHealthStatus>([
   "operational",
   "degraded",

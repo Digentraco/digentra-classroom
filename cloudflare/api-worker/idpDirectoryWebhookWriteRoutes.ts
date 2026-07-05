@@ -65,7 +65,6 @@ type IdpDirectoryWebhookResult<Event, Job, SyncRun extends { status: string }> =
 };
 
 export type WorkerIdpDirectoryWebhookWriteRoutesOptions<
-  Config extends WorkerIdpDirectoryWebhookWriteRoutesConfig,
   Dependencies extends WorkerIdpDirectoryWebhookWriteRoutesDependencies,
   RequestBody,
   Result extends IdpDirectoryWebhookResult<unknown, unknown, { status: string }>
@@ -182,7 +181,7 @@ export function registerWorkerIdpDirectoryWebhookWriteRoutes<
   Result extends IdpDirectoryWebhookResult<unknown, unknown, { status: string }>
 >(
   app: WorkerIdpDirectoryWebhookWriteRoutesApp<Config>,
-  input: WorkerIdpDirectoryWebhookWriteRoutesOptions<Config, Dependencies, RequestBody, Result>
+  input: WorkerIdpDirectoryWebhookWriteRoutesOptions<Dependencies, RequestBody, Result>
 ): void {
   app.post("/api/enterprise/security/idp-directory-sync/webhook/:jobId", async (c) => {
     const requestId = c.get("requestId");

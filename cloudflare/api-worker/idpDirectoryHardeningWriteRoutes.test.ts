@@ -30,9 +30,9 @@ type TestHardeningResult = {
 };
 
 type TestEnterpriseSnapshot = {
-  idpDirectorySyncRuns: Array<{
+  idpDirectorySyncRuns: {
     id: string;
-  }>;
+  }[];
 };
 
 class TestRouteError extends Error {

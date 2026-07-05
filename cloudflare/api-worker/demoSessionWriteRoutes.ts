@@ -31,7 +31,6 @@ export type WorkerDemoSessionWriteAuthorizationError = {
 };
 
 export type WorkerDemoSessionWriteRoutesOptions<
-  Config extends WorkerDemoSessionWriteRoutesConfig,
   RequestBody
 > = {
   inputFromRequest(request: Request): Promise<RequestBody>;
@@ -105,7 +104,7 @@ export function registerWorkerDemoSessionWriteRoutes<
   RequestBody
 >(
   app: WorkerDemoSessionWriteRoutesApp<Config>,
-  input: WorkerDemoSessionWriteRoutesOptions<Config, RequestBody>
+  input: WorkerDemoSessionWriteRoutesOptions<RequestBody>
 ): void {
   app.post("/api/enterprise/auth/demo-session", async (c) => {
     const requestId = c.get("requestId");

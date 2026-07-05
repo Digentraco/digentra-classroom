@@ -32,9 +32,9 @@ type TestAccessReviewHardeningResult = {
 };
 
 type TestEnterpriseSnapshot = {
-  accessReviews: Array<{
+  accessReviews: {
     id: string;
-  }>;
+  }[];
 };
 
 class TestRouteError extends Error {

@@ -14,10 +14,10 @@ type TestWebhookInput = {
   jobId: string;
   signature: string;
   timestamp: string;
-  users: Array<{
+  users: {
     email: string;
     status: "active" | "suspended";
-  }>;
+  }[];
 };
 
 type TestIdpDirectoryEvent = {

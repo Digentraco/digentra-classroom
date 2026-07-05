@@ -26,9 +26,9 @@ type TestHardeningResult = {
 };
 
 type TestEnterpriseSnapshot = {
-  dataSubjectRequests: Array<{
+  dataSubjectRequests: {
     id: string;
-  }>;
+  }[];
 };
 
 class TestRouteError extends Error {

@@ -21,10 +21,10 @@ type TestLaunchWorkOrderSlaReviewResult = {
   breachedCount: number;
   dueSoonCount: number;
   reviewedCount: number;
-  workOrders: Array<{
+  workOrders: {
     id: string;
     slaStatus: string;
-  }>;
+  }[];
 };
 
 class TestRouteError extends Error {

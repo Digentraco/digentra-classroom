@@ -62,7 +62,6 @@ type ProcessFalWebhookInput<
 };
 
 export type WorkerFalWebhookWriteRoutesOptions<
-  Config extends WorkerFalWebhookWriteRoutesConfig,
   Dependencies extends WorkerFalWebhookWriteRoutesDependencies,
   Payload,
   Result
@@ -179,7 +178,7 @@ export function registerWorkerFalWebhookWriteRoutes<
   Result
 >(
   app: WorkerFalWebhookWriteRoutesApp<Config>,
-  input: WorkerFalWebhookWriteRoutesOptions<Config, Dependencies, Payload, Result>
+  input: WorkerFalWebhookWriteRoutesOptions<Dependencies, Payload, Result>
 ): void {
   app.post("/api/enterprise/ai/webhooks/fal", async (c) => {
     const requestId = c.get("requestId");

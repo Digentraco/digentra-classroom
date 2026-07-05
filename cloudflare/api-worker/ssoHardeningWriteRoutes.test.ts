@@ -18,10 +18,10 @@ type TestSsoHardeningRequestBody = {
 };
 
 type TestSsoHardeningResult = {
-  mappings: Array<{
+  mappings: {
     id: string;
     matchType: string;
-  }>;
+  }[];
   sso: {
     provider: string;
     status: "connected" | "not_connected";

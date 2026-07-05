@@ -21,10 +21,10 @@ type TestPolicyViolationWorkOrderResult = {
     visibleScope: "tenant" | "organization_unit";
   };
   skippedViolationIds: string[];
-  workOrders: Array<{
+  workOrders: {
     id: string;
     status: "open" | "in_progress";
-  }>;
+  }[];
 };
 
 type TestSnapshot = {

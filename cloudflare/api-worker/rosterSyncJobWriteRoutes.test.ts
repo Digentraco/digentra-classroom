@@ -24,9 +24,9 @@ type TestRosterSyncJob = {
 };
 
 type TestEnterpriseSnapshot = {
-  rosterSyncJobs: Array<{
+  rosterSyncJobs: {
     id: string;
-  }>;
+  }[];
 };
 
 class TestRouteError extends Error {

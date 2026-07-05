@@ -32,10 +32,10 @@ type TestSnapshot = {
 };
 
 type TestDistrictConsole = {
-  units: Array<{
+  units: {
     id: string;
     status: "active" | "implementation";
-  }>;
+  }[];
 };
 
 class TestRouteError extends Error {

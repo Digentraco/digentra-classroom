@@ -25,9 +25,9 @@ type TestRosterImportRun = {
 };
 
 type TestEnterpriseSnapshot = {
-  rosterImportRuns: Array<{
+  rosterImportRuns: {
     id: string;
-  }>;
+  }[];
 };
 
 class TestRouteError extends Error {

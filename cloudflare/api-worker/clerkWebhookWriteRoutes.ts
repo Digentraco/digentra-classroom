@@ -68,7 +68,6 @@ type ProcessClerkWebhookInput<
 };
 
 export type WorkerClerkWebhookWriteRoutesOptions<
-  Config extends WorkerClerkWebhookWriteRoutesConfig,
   Dependencies extends WorkerClerkWebhookWriteRoutesDependencies,
   Payload extends ClerkWebhookPayload<Payload["event"]>,
   Result
@@ -162,7 +161,7 @@ export function registerWorkerClerkWebhookWriteRoutes<
   Result
 >(
   app: WorkerClerkWebhookWriteRoutesApp<Config>,
-  input: WorkerClerkWebhookWriteRoutesOptions<Config, Dependencies, Payload, Result>
+  input: WorkerClerkWebhookWriteRoutesOptions<Dependencies, Payload, Result>
 ): void {
   app.post("/api/enterprise/clerk/webhook", async (c) => {
     const requestId = c.get("requestId");

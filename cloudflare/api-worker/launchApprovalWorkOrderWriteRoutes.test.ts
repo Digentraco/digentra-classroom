@@ -19,10 +19,10 @@ type TestLaunchApprovalWorkOrderResult = {
   approvalGate: {
     status: "approved" | "blocked" | "pending";
   };
-  workOrders: Array<{
+  workOrders: {
     id: string;
     status: "open" | "in_progress";
-  }>;
+  }[];
 };
 
 type TestSnapshot = {

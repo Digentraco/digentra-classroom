@@ -30,11 +30,11 @@ type TestIdpDirectorySyncJobInput = {
 };
 
 type TestEnterpriseSnapshot = {
-  idpDirectorySyncJobs: Array<{
+  idpDirectorySyncJobs: {
     id: string;
     providerName: string;
     status: "scheduled" | "paused";
-  }>;
+  }[];
 };
 
 class TestRouteError extends Error {
