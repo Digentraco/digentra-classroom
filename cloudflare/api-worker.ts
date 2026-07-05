@@ -77,6 +77,7 @@ import { registerWorkerRiskRegisterRoutes } from "./api-worker/riskRegisterRoute
 import { registerWorkerRosterImportIssueWriteRoutes } from "./api-worker/rosterImportIssueWriteRoutes";
 import { registerWorkerSecurityReadinessRoutes } from "./api-worker/securityReadinessRoutes";
 import { registerWorkerSessionPolicyExceptionApprovalWriteRoutes } from "./api-worker/sessionPolicyExceptionApprovalWriteRoutes";
+import { registerWorkerSessionPolicyExceptionStatusWriteRoutes } from "./api-worker/sessionPolicyExceptionStatusWriteRoutes";
 import { registerWorkerSessionRevokeWriteRoutes } from "./api-worker/sessionRevokeWriteRoutes";
 import { registerWorkerSsoClaimMappingWriteRoutes } from "./api-worker/ssoClaimMappingWriteRoutes";
 import { registerWorkerSsoClaimsEvaluationWriteRoutes } from "./api-worker/ssoClaimsEvaluationWriteRoutes";
@@ -62710,104 +62711,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/session-policy-exceptions/:id/status", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.sessionPolicyExceptionStatusWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_session_policy_exception_status_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const approvalId = workerPathParam(c.req.param("id"));
-      const requestBody = await sessionPolicyExceptionStatusInputFromRequest(c.req.raw);
-      const approval = await updateSessionPolicyExceptionStatusInPostgres({
-        approvalId,
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestId,
-        reviewerNote: requestBody.reviewerNote,
-        status: requestBody.status,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result: {
-          approval
-        },
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "session_policy_exception_status_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "session_policy_exception_status_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerSessionPolicyExceptionStatusWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: sessionPolicyExceptionStatusInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    pathParam: workerPathParam,
+    safeErrorType,
+    serviceName,
+    updateStatus: updateSessionPolicyExceptionStatusInPostgres
   });
 
   registerWorkerImplementationChecklistWriteRoutes(app, {

@@ -529,6 +529,12 @@ const apiWorkerSessionPolicyExceptionApprovalWriteRoutesPath = path.join(
   "api-worker",
   "sessionPolicyExceptionApprovalWriteRoutes.ts"
 );
+const apiWorkerSessionPolicyExceptionStatusWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "sessionPolicyExceptionStatusWriteRoutes.ts"
+);
 const apiWorkerSessionRevokeWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1370,6 +1376,12 @@ const apiWorkerSessionPolicyExceptionApprovalWriteRoutesTestPath = path.join(
   "api-worker",
   "sessionPolicyExceptionApprovalWriteRoutes.test.ts"
 );
+const apiWorkerSessionPolicyExceptionStatusWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "sessionPolicyExceptionStatusWriteRoutes.test.ts"
+);
 const apiWorkerSessionRevokeWriteRoutesTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -1524,6 +1536,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "riskRemediationPlanWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "securityReadinessRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "sessionPolicyExceptionApprovalWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "sessionPolicyExceptionStatusWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "sessionRevokeWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "ssoClaimMappingWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "ssoClaimsEvaluationWriteRoutes.test.ts"),
@@ -6719,6 +6732,7 @@ async function main() {
     apiWorkerRiskRemediationPlanWriteRoutesSource,
     apiWorkerSecurityReadinessRoutesSource,
     apiWorkerSessionPolicyExceptionApprovalWriteRoutesSource,
+    apiWorkerSessionPolicyExceptionStatusWriteRoutesSource,
     apiWorkerSessionRevokeWriteRoutesSource,
     apiWorkerSsoClaimMappingWriteRoutesSource,
     apiWorkerSsoClaimsEvaluationWriteRoutesSource,
@@ -6860,6 +6874,7 @@ async function main() {
     apiWorkerRiskRemediationPlanWriteRoutesTestSource,
     apiWorkerSecurityReadinessRoutesTestSource,
     apiWorkerSessionPolicyExceptionApprovalWriteRoutesTestSource,
+    apiWorkerSessionPolicyExceptionStatusWriteRoutesTestSource,
     apiWorkerSessionRevokeWriteRoutesTestSource,
     apiWorkerSsoClaimMappingWriteRoutesTestSource,
     apiWorkerSsoClaimsEvaluationWriteRoutesTestSource,
@@ -6963,6 +6978,7 @@ async function main() {
       fs.readFile(apiWorkerRiskRemediationPlanWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerSecurityReadinessRoutesPath, "utf8"),
       fs.readFile(apiWorkerSessionPolicyExceptionApprovalWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerSessionPolicyExceptionStatusWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerSessionRevokeWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerSsoClaimMappingWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerSsoClaimsEvaluationWriteRoutesPath, "utf8"),
@@ -7104,6 +7120,7 @@ async function main() {
       fs.readFile(apiWorkerRiskRemediationPlanWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerSecurityReadinessRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerSessionPolicyExceptionApprovalWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerSessionPolicyExceptionStatusWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerSessionRevokeWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerSsoClaimMappingWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerSsoClaimsEvaluationWriteRoutesTestPath, "utf8"),
@@ -7208,6 +7225,7 @@ async function main() {
     apiWorkerRiskRemediationPlanWriteRoutesSource,
     apiWorkerSecurityReadinessRoutesSource,
     apiWorkerSessionPolicyExceptionApprovalWriteRoutesSource,
+    apiWorkerSessionPolicyExceptionStatusWriteRoutesSource,
     apiWorkerSessionRevokeWriteRoutesSource,
     apiWorkerSsoClaimMappingWriteRoutesSource,
     apiWorkerSsoClaimsEvaluationWriteRoutesSource,
