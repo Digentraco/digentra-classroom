@@ -97,7 +97,7 @@ const aiJobPayloadInlineDataUrlPattern = /^data:[^;,\s]+;base64,/i;
 const aiJobPayloadMaxDepth = 6;
 const aiJobPayloadMaxEntries = 200;
 
-function aiJobPayloadError(): Error {
+export function aiJobPayloadError(): Error {
   return new Error("invalid_ai_job_payload");
 }
 
