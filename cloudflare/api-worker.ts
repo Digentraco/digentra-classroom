@@ -150,6 +150,7 @@ import {
   type InvitationAcceptPersistenceErrorCode
 } from "./api-worker/invitationAcceptPrimitives";
 import { registerWorkerLaunchWorkOrderUpdateWriteRoutes } from "./api-worker/launchWorkOrderUpdateWriteRoutes";
+import { registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes } from "./api-worker/launchWorkOrderSlaMonitorWriteRoutes";
 import { registerWorkerLaunchWorkOrderSlaReviewWriteRoutes } from "./api-worker/launchWorkOrderSlaReviewWriteRoutes";
 import { registerWorkerLaunchOperationsPolicyWriteRoutes } from "./api-worker/launchOperationsPolicyWriteRoutes";
 import {
@@ -64077,99 +64078,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/launch-work-orders/sla-monitor", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.launchWorkOrderSlaMonitorWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_launch_work_order_sla_monitor_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await launchSlaMonitorInputFromRequest(c.req.raw);
-      const result = await runLaunchSlaMonitorInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "launch_sla_monitor_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "launch_sla_monitor_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: launchSlaMonitorInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    runLaunchSlaMonitor: runLaunchSlaMonitorInPostgres,
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerLaunchWorkOrderUpdateWriteRoutes(app, {
