@@ -42,6 +42,7 @@ import { registerWorkerDistrictLaunchUnitActionWriteRoutes } from "./api-worker/
 import { registerWorkerFalWebhookWriteRoutes } from "./api-worker/falWebhookWriteRoutes";
 import { registerWorkerGenerateResourceWriteRoutes } from "./api-worker/generateResourceWriteRoutes";
 import { registerWorkerIdpDirectoryEventRetryWriteRoutes } from "./api-worker/idpDirectoryEventRetryWriteRoutes";
+import { registerWorkerIdpDirectorySyncWriteRoutes } from "./api-worker/idpDirectorySyncWriteRoutes";
 import { registerWorkerIdpDirectorySyncJobRunWriteRoutes } from "./api-worker/idpDirectorySyncJobRunWriteRoutes";
 import { registerWorkerIdpDirectorySyncJobWriteRoutes } from "./api-worker/idpDirectorySyncJobWriteRoutes";
 import { registerWorkerInvitationAcceptWriteRoutes } from "./api-worker/invitationAcceptWriteRoutes";
@@ -62516,111 +62517,24 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/security/idp-directory-sync", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.idpDirectorySyncWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_idp_directory_sync_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const requestBody = await runIdpDirectorySyncInputFromRequest(c.req.raw);
-      const syncRun = await runIdpDirectorySyncInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-      const snapshot = await readEnterpriseSnapshotForWorkerResponse({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        dependencies,
-        request: c.req.raw,
-        tenantExternalKey
-      });
-
-      return c.json(
-        {
-          snapshot,
-          success: true,
-          syncRun
-        },
-        requestBody.mode === "apply" && syncRun.status === "completed" ? 201 : 200
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "idp_directory_sync_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "idp_directory_sync_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerIdpDirectorySyncWriteRoutes(app, {
+    dependencies,
+    inputFromRequest: runIdpDirectorySyncInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    readEnterpriseSnapshot: readEnterpriseSnapshotForWorkerResponse,
+    runIdpDirectorySync: runIdpDirectorySyncInPostgres,
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerIdpDirectorySyncJobWriteRoutes(app, {
