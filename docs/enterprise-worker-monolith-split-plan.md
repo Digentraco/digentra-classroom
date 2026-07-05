@@ -1,0 +1,561 @@
+# Cloudflare API Worker Monolith Split — End-to-End Execution Plan
+
+> **For agentic workers:** execute this plan slice-by-slice using the Slice
+> Protocol in section 6. Every slice is an atomic, reviewable, `main`-pushable
+> unit. Never batch multiple slices into one commit.
+
+**Goal:** Reduce `cloudflare/api-worker.ts` from a 64k-line monolith to a thin
+wiring shell by extracting every remaining PostgreSQL write command, read
+model, and shared helper into focused, individually tested modules under
+`cloudflare/api-worker/` — without changing any route contract, security
+control, or side-effect ordering.
+
+**Architecture:** Strangler-style module extraction inside a single deployed
+Worker bundle. Route modules (already extracted, 113 register calls) keep HTTP
+guard order; new write-model modules own transaction/RLS/replay semantics; the
+entrypoint shrinks to dependency wiring. The contract verifier
+(`scripts/verify/cloudflare-api-worker-contract.mjs`) enforces each boundary
+and a monotonic line-count ratchet.
+
+**Tech stack:** Hono + Cloudflare Workers, `pg` over Hyperdrive, Vitest with
+fake PostgreSQL clients, Node contract verifiers, GitHub Actions CI gates.
+
+**Model workflow:** plan/review-of-plan = Fable 5 thinking xhigh;
+implementation = Sonnet 5 thinking xhigh; independent diff review =
+GPT-5.5 extra high. Review model must check every slice against section 5
+invariants and section 7 test standard before push.
+
+---
+
+## 1. Purpose and scope
+
+In scope:
+
+- Extraction of all remaining PostgreSQL **write commands** (`*InPostgres`)
+  from `cloudflare/api-worker.ts` into `*WriteModel.ts` modules.
+- Extraction of all remaining PostgreSQL **read models**
+  (`read*FromPostgres`) into `*ReadModel.ts` modules.
+- Extraction/consolidation of remaining **shared helpers** (session
+  authority, idempotency, outbox enqueue, legacy-id mapping) used by the
+  moved code.
+- Migration of the ~289 route/domain **SQL constants** together with the
+  functions that use them (SQL moves with its owner, never separately).
+- Verifier boundary checks, behavior-test registration, and a line-count
+  **ratchet gate** for the entrypoint.
+- Ledger/docs reconciliation for the boundaries created by this plan.
+
+Out of scope (do not touch during this plan):
+
+- Production feature-flag enablement, live Cloudflare/Hyperdrive/Clerk/IdP
+  evidence, store promotion, or any remote resource mutation.
+- Express origin retirement decisions.
+- Refactoring the verifier script itself (it is large but stable).
+- Any strengthening or weakening of security controls (see section 5).
+
+## 2. Truth and freshness rules
+
+1. **This document never overrides the verifier.** Route counts, moved-route
+   counts, and boundary status come from
+   `npm run verify:cloudflare-api-worker` +
+   `work/cloudflare-api-worker-contract-report.json`, regenerated at slice
+   start.
+2. **Line anchors drift.** All line numbers in this plan are anchors as of
+   commit `5eaab010` (2026-07-05). Every slice MUST re-locate its functions
+   with `rg` before editing. Names are stable; lines are not.
+3. If this plan and the codebase disagree, the codebase wins; update this
+   plan in the same commit that exposes the disagreement.
+
+## 3. Baseline inventory (2026-07-05, commit `5eaab010`)
+
+| Metric | Value | Source |
+| --- | --- | --- |
+| `cloudflare/api-worker.ts` lines | 64,054 | `wc -l` |
+| Total functions in entrypoint | 1,341 | `rg -c '^(async )?function '` |
+| Write commands `*InPostgres` still inline | 97 | `rg -c '^async function \w+InPostgres\('` |
+| Read models `read*FromPostgres` still inline | 40 | `rg -c` |
+| SQL constants `*Sql` still inline | 289 | `rg -c '^const \w+Sql = '` |
+| Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
+| Files under `cloudflare/api-worker/` | 276 | `ls` |
+| Existing write-model reference | `districtLaunchUnitActionWriteModel.ts` + `.test.ts` | pattern source |
+| Worker behavior tests | 138 files / 1,847 tests, all green | contract report |
+| Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report |
+
+The route layer is done. This plan is exclusively about the **command/query
+layer and the shell**.
+
+## 4. Target architecture
+
+```
+cloudflare/api-worker.ts            ← wiring shell only (target ≤ 2,000 lines, ratcheted)
+cloudflare/api-worker/
+  *WriteRoutes.ts / *ReadRoutes.ts  ← HTTP guard order (done, unchanged)
+  *WriteModel.ts                    ← NEW: transaction + RLS + replay + audit chain
+  *ReadModel.ts                     ← NEW: tenant-scoped read queries + row projection
+  *Primitives.ts                    ← validation/projection (done, extended only when a
+                                      write model needs a projection that is still inline)
+  postgresTransaction.ts            ← shared BEGIN/COMMIT/ROLLBACK (done)
+  sessionAuthority.ts               ← NEW (Wave 9): authorizeWorkerSessionForRoute et al.
+  idempotency.ts                    ← NEW (Wave 9): claim/complete idempotency key
+  outboxEnqueue.ts                  ← NEW (Wave 9): enqueueFalAiOutboxEvent
+```
+
+Write-model module contract (mirrors `districtLaunchUnitActionWriteModel.ts`):
+
+- Exports a factory `create<Domain>PostgresWriteModel(dependencies)` returning
+  the command function(s), OR standalone exported command functions taking an
+  explicit dependencies argument — match the reference factory style.
+- Owns: its SQL constants, tenant RLS `set_config('app.tenant_id', $1, true)`
+  as first statement, row locking, status/temporal invariants, operational
+  record + audit appends, digest sealing, rollback semantics via
+  `withWorkerPostgresTransaction`.
+- Receives via DI (never imports from the entrypoint):
+  `workerLegacyIdToUuid`, `authorizeWorkerSessionForRoute` (or narrower
+  authority seam), `enqueueFalAiOutboxEvent`, idempotency helpers,
+  authorization-error factory, `now()`.
+- May import directly: `postgresTransaction`, `requestPrimitives`,
+  domain primitives (`clerkWebhookPrimitives`, `webhookEventPrimitives`, …),
+  `pg` types.
+- The entrypoint imports the module and wires real dependencies; the verifier
+  forbids re-embedding the moved fragments.
+
+## 5. Non-negotiable invariants (every slice, every commit)
+
+1. **Behavior-preserving move.** Functions move verbatim; the only permitted
+   edits are dependency access (direct reference → injected dependency) and
+   import paths. No logic, SQL, error-code, status-code, or ordering changes.
+2. **Refactor ≠ security sprint.** Controls stay at the same level — neither
+   strengthened nor weakened. If you find a real vulnerability, stop the
+   slice, report it, and handle it as a separate security slice.
+3. **Route contracts frozen.** `expectedEnterpriseApiRouteCounts` (138/138/0)
+   must not change in any slice of this plan.
+4. **Every pushed commit is green.** RED test runs happen locally; a pushed
+   commit never contains a failing test or a broken verifier.
+5. **Atomic slices.** One domain write-model (or read-model group) = one
+   slice = the commit trio in section 6. Never mix domains.
+6. **Tests move/extend with code in the same slice.** Never split code first.
+7. **SQL moves with its owner.** A SQL constant leaves the entrypoint only in
+   the slice that moves the function using it; shared SQL stays until its
+   last user moves, then moves in that final slice.
+8. **No new env vars, no flag changes, no schema changes.**
+9. **Fail closed.** Guard order in route modules (`config flag →
+   hyperdrive-cache posture → binding → tenant header → body parse → command`)
+   is untouched.
+10. **Never log or persist spoofable identity headers, connection strings, or
+    secret material** — the moved tests must keep asserting redaction.
+
+## 6. Slice Protocol (the repeatable recipe)
+
+Every slice follows exactly these steps. Steps 1–3 are local; commits in
+steps 4–6 go to `main` in order.
+
+**Step 0 — Anchor refresh (2 min).**
+```bash
+rg -n '^async function <fnName>InPostgres\(' cloudflare/api-worker.ts
+rg -n '<domainPrefix>\w*Sql' cloudflare/api-worker.ts
+npm run verify:cloudflare-api-worker   # must be green before starting
+```
+
+**Step 1 — RED: focused write-model test (local only).**
+Create `cloudflare/api-worker/<domain>WriteModel.test.ts` importing from the
+not-yet-existing `./<domain>WriteModel`. Model it on
+`districtLaunchUnitActionWriteModel.test.ts`: fake PostgreSQL client that
+records `{ text, values }` per query and returns scripted rows. Run:
+```bash
+npm run test:unit -- --run cloudflare/api-worker/<domain>WriteModel.test.ts
+```
+Expected: FAIL (module not found). This proves the boundary is new.
+
+**Step 2 — Extract module.**
+Create `cloudflare/api-worker/<domain>WriteModel.ts`; move the functions, their
+SQL constants, and domain-local types verbatim; convert entrypoint-internal
+references to injected dependencies. In `cloudflare/api-worker.ts`: delete the
+moved code, add the import, wire dependencies at the existing call sites.
+
+**Step 3 — GREEN: full local gate set.**
+```bash
+npm run test:unit -- --run cloudflare/api-worker/<domain>WriteModel.test.ts \
+  cloudflare/api-worker/<domain>WriteRoutes.test.ts cloudflare/api-worker.test.ts
+npm run verify:cloudflare-api-worker
+npm run typecheck
+npm run lint -- --max-warnings=0
+npm test
+npm audit --audit-level=moderate
+git diff --check
+npm run verify:enterprise-security-baseline
+npm run verify:enterprise-continuity-ledger
+```
+All green. Verifier changes required for green are part of Step 2's edit set
+(section 8).
+
+**Step 4 — Commit 1 (tests + module):**
+```bash
+git add cloudflare/api-worker/<domain>WriteModel.ts \
+        cloudflare/api-worker/<domain>WriteModel.test.ts
+git commit -m "test: add <domain> write model coverage"
+```
+(The module ships with its test so the commit is green; the entrypoint still
+contains the old code at this commit — the module is additive until the next
+commit swaps the wiring. This matches the observed repo trio pattern.)
+
+**Step 5 — Commit 2 (the move):**
+```bash
+git add cloudflare/api-worker.ts scripts/verify/cloudflare-api-worker-contract.mjs
+git commit -m "refactor: extract <domain> write model"
+```
+
+**Step 6 — Commit 3 (ledger):**
+Update `docs/enterprise-security-baseline.md` (boundary row) and
+`docs/enterprise-hardening-ledger.md` (dated entry, local-evidence wording).
+```bash
+git commit -m "docs: record <domain> write model boundary"
+git push origin main
+```
+
+**Step 7 — Review.** Independent review (GPT-5.5) of the pushed trio against
+sections 5 and 7. Findings become a follow-up fix slice, never an amend.
+
+## 7. Write-model test standard (mandatory per slice)
+
+Every `<domain>WriteModel.test.ts` MUST cover, with a fake recording client:
+
+1. **RLS first:** `set_config('app.tenant_id', …, true)` is the first query
+   inside the transaction, with the tenant UUID from `workerLegacyIdToUuid`.
+2. **SQL order:** the exact statement sequence (insert → status update →
+   outbox → audit …) matches the pre-move order; assert on recorded
+   `{ text, values }`.
+3. **Authorization seam:** the injected authority/permission check is invoked
+   with the expected permission string **before** any mutating statement
+   (where the command performs authorization).
+4. **Rollback per failure point:** for each mutating statement, a scripted
+   failure produces ROLLBACK + the module's redacted error code; nothing after
+   the failure point executes.
+5. **Cross-tenant rejection:** rows returned with a foreign tenant key raise
+   the domain's 403/404 authorization error.
+6. **Replay/idempotency:** where the command has a replay path (webhooks,
+   idempotency keys), test both replayed short-circuit and non-replayed flow.
+7. **Secret rejection:** where payloads persist, secret-field payloads raise
+   before any write (reuse the primitives' negative fixtures).
+8. **Temporal/status invariants:** where the domain has them (processed vs
+   received, completed vs due, …).
+9. **No leakage:** thrown errors never contain the connection string or raw
+   header/payload secret material.
+10. **Committed-transaction semantics:** honor
+    `WorkerPostgresCommittedTransactionError` replay behavior where the
+    command commits before post-commit work.
+
+Route-module tests stay mock-based and unchanged (they already prove guard
+order). `cloudflare/api-worker.test.ts` integration tests stay untouched and
+must remain green — they are the regression net proving the wiring.
+
+## 8. Verifier update protocol (per slice)
+
+In `scripts/verify/cloudflare-api-worker-contract.mjs`:
+
+1. Add path constants for `<domain>WriteModel.ts` and its test (follow
+   `apiWorkerDistrictLaunchUnitActionWriteModelPath`, line ~418).
+2. Add a boundary check function (follow the
+   `districtLaunchUnitActionWriteModel` wiring at lines ~6266/6434/6603/6766):
+   - module source must export the moved function names;
+   - entrypoint must import the module;
+   - entrypoint must NOT re-embed the moved fragments (function signatures and
+     SQL constant declarations);
+   - route-inventory scan input includes `[apiWorkerSource, moduleSource]`
+     joined, so rate-limit/function-presence checks keep passing.
+3. Move the affected names out of entrypoint-scoped `requiredWorkerFragments`
+   (line ~5701) into the module's required-fragment list. Keep the
+   rate-limited-function group lists (e.g.
+   `enterpriseLaunchApprovalWriteRateLimitedFunctions`, line ~5649) pointing at
+   names that are still resolvable in the joined source.
+4. Register `<domain>WriteModel.test.ts` in the behavior test command list
+   (the `behaviorReport` file set).
+5. Do NOT touch `expectedEnterpriseApiRouteCounts`.
+
+## 9. Documentation protocol (per slice)
+
+- `docs/enterprise-security-baseline.md`: one boundary row (commit hash, what
+  moved, what intentionally stayed, verification numbers) — same style as the
+  existing `f9bfdfd` district-launch write-model row.
+- `docs/enterprise-hardening-ledger.md`: dated entry; explicitly state this is
+  local/static refactor evidence, not live provider evidence; state that no
+  Cloudflare/Clerk/KMS/managed-PostgreSQL remote resource was touched.
+- No OpenAPI regeneration needed (routes unchanged); if any route file is
+  touched beyond wiring, run `npm run contract:enterprise-api` and commit the
+  diff or prove there is none.
+
+## 10. Wave roadmap
+
+Anchors are commit-`5eaab010` line numbers; refresh per section 2. Function
+counts per module are the slice scope; SQL constants and domain-local helper
+types move with them.
+
+### Wave 1 — Agreed starters (AI/webhook core)
+
+| Slice | Module | Functions (anchor) |
+| --- | --- | --- |
+| S1 | `clerkWebhookWriteModel.ts` | `insertClerkWebhookEvent` (54429), `updateClerkWebhookEventStatus` (54502), `processClerkWebhookInPostgres` (54526) |
+| S2 | `aiOutboxWriteModel.ts` | `claimAiOutboxEventsInPostgres` (60032), `recordAiOutboxDispatchResultInPostgres` (60078), `retryAiOutboxEventInPostgres` (60137), `recordAiOutboxDispatchResultFromQueueInPostgres` (60186) |
+| S3 | `aiJobSubmissionWriteModel.ts` | `submitAiGenerationJobToPostgres` (58975) |
+
+### Wave 2 — AI generation, media, provider config
+
+| Slice | Module | Functions (anchor) |
+| --- | --- | --- |
+| S4 | `falWebhookWriteModel.ts` | `processFalAiWebhookInPostgres` (54729) + its private job readers `readFalAiJobByExternalRequestId` (54605), `readFalAiJobById` (54624) |
+| S5 | `generateResourceWriteModel.ts` | `initializeGenerateResourceInPostgres` (59185), `completeGenerateResourceInPostgres` (59459), `generateResourceInPostgres` (59572) |
+| S6 | `aiMediaLifecycleWriteModel.ts` | `mutateAiMediaAssetLifecycleInPostgres` (59881) |
+| S7 | `aiProviderConfigWriteModel.ts` | `upsertAiModelConfigInPostgres` (60864), `rollbackAiModelConfigPolicyInPostgres` (60932), `upsertAiProviderCredentialInPostgres` (61044) |
+| S8 | `aiSafetyHardeningWriteModel.ts` | `hardenAiSafetyReadinessInPostgres` (58503) |
+
+### Wave 3 — Identity & access
+
+| Slice | Module | Functions (anchor) |
+| --- | --- | --- |
+| S9 | `ssoSessionWriteModel.ts` | `createEnterpriseSsoSessionInPostgres` (42554) |
+| S10 | `invitationWriteModel.ts` | `createEnterpriseInvitationInPostgres` (42912), `acceptEnterpriseInvitationInPostgres` (43140), `revokeEnterpriseInvitationInPostgres` (43882) |
+| S11 | `rosterIdentityWriteModel.ts` | `createTeacherSeatInPostgres` (43459), `createClassroomInPostgres` (43604), `createStudentInPostgres` (43713) |
+| S12 | `accessReviewWriteModel.ts` | `createAccessReviewInPostgres` (43985), `completeAccessReviewInPostgres` (44032), `hardenAccessReviewReadinessInPostgres` (44100) |
+| S13 | `userAccessControlWriteModel.ts` | `updateUserRolesInPostgres` (44470), `deprovisionEnterpriseUserInPostgres` (44586), `updateRolePermissionsInPostgres` (44775), `revokeEnterpriseSessionInPostgres` (39059) |
+| S14 | `sessionPolicyExceptionWriteModel.ts` | `createSessionPolicyExceptionApprovalInPostgres` (49501), `updateSessionPolicyExceptionStatusInPostgres` (49645) |
+| S15 | `ssoGovernanceWriteModel.ts` | `upsertSsoClaimMappingInPostgres` (56259), `hardenSsoReadinessInPostgres` (56478), `evaluateSsoClaimsInPostgres` (56753), `updateSsoConfigurationInPostgres` (57309) |
+
+### Wave 4 — Templates, assignments, approvals
+
+| Slice | Module | Functions (anchor) |
+| --- | --- | --- |
+| S16 | `templateWriteModel.ts` | `publishTemplateFromApprovalInPostgres` (22795), `updateTemplateGovernanceInPostgres` (22941), `recordTemplateUseInPostgres` (23057), `createTemplateVersionInPostgres` (23761), `rollbackTemplateVersionInPostgres` (23938) |
+| S17 | `assignmentWriteModel.ts` | `createAssignmentInPostgres` (23159), `createTemplateAssignmentInPostgres` (23389), `upsertAssignmentRubricInPostgres` (34530) |
+| S18 | `submissionWriteModel.ts` | `createAssignmentSubmissionInPostgres` (35994), `reviewAssignmentSubmissionInPostgres` (36170), `updateAssignmentDeliveryInPostgres` (36331) |
+| S19 | `lmsSyncWriteModel.ts` | `syncAssignmentToLmsInPostgres` (36672), `retryLmsSyncRunInPostgres` (36840), `hardenLmsReadinessInPostgres` (37567) |
+| S20 | `approvalsWriteModel.ts` | `createApprovalSubmissionInPostgres` (49939), `updateApprovalStatusInPostgres` (50077) |
+| S21 | `curriculumWriteModel.ts` | `createCurriculumStandardInPostgres` (49309), `updateCurriculumStandardInPostgres` (49394) |
+
+### Wave 5 — Roster operations & IdP directory
+
+| Slice | Module | Functions (anchor) |
+| --- | --- | --- |
+| S22 | `rosterOperationsWriteModel.ts` | `updateRosterImportIssueStatusInPostgres` (39155), `upsertRosterSyncJobInPostgres` (39240), `runRosterSyncJobInPostgres` (39326), `runRosterImportInPostgres` (39822), `updateAdminNotificationStatusInPostgres` (40028), `updateImplementationChecklistItemInPostgres` (40112) |
+| S23 | `idpDirectoryWriteModel.ts` | `runIdpDirectorySyncInPostgres` (17987), `upsertIdpDirectorySyncJobInPostgres` (18037), `runIdpDirectorySyncJobInPostgres` (18149), `runIdpDirectoryWebhookInPostgres` (18319), `runIdpDirectoryEventRetryInPostgres` (18582), `hardenIdpDirectoryReadinessInPostgres` (58623) |
+
+### Wave 6 — Data governance
+
+| Slice | Module | Functions (anchor) |
+| --- | --- | --- |
+| S24 | `dataGovernanceWriteModel.ts` | `createDataRetentionRunInPostgres` (40196), `createDataExportInPostgres` (40296), `createReportExportInPostgres` (40390), `createDataSubjectRequestInPostgres` (40488), `updateDataSubjectRequestStatusInPostgres` (40566), `hardenDataGovernanceReadinessInPostgres` (40654) |
+
+### Wave 7 — Tenant admin, launch, compliance
+
+| Slice | Module | Functions (anchor) |
+| --- | --- | --- |
+| S25 | `tenantSettingsWriteModel.ts` | `updateTenantPlanInPostgres` (56854), `createOrganizationUnitInPostgres` (57021), `updateOrganizationUnitInPostgres` (57118), `updateTenantSecurityPolicyInPostgres` (57230), `updateSchoolBrandingInPostgres` (57382), `updateWorkspaceModeInPostgres` (57446), `updateTenantExportPolicyInPostgres` (57541), `updateLaunchOperationsPolicyInPostgres` (57609) |
+| S26 | `launchWorkOrderWriteModel.ts` | `updateLaunchWorkOrderInPostgres` (55691), `reviewLaunchWorkOrderSlaInPostgres` (57676), `runLaunchSlaMonitorInPostgres` (57829) |
+| S27 | `launchReadinessWriteModel.ts` | `hardenLaunchReadinessInPostgres` (46427), `hardenLaunchApprovalInPostgres` (47290), `hardenAdoptionReadinessInPostgres` (47469), `hardenRenewalReadinessInPostgres` (48117), `hardenPolicyReadinessInPostgres` (48293), `createLaunchApprovalWorkOrdersInPostgres` (48625), `activateTenantLaunchInPostgres` (48868), `signOffTenantLaunchInPostgres` (49071) |
+| S28 | `customerComplianceWriteModel.ts` | `reviewTenantHealthInPostgres` (45490), `updateCustomerSuccessMilestoneInPostgres` (45592), `updateCompliancePolicyRuleInPostgres` (45761), `updatePolicyViolationStatusInPostgres` (45871), `createPolicyViolationWorkOrdersInPostgres` (45967) |
+| S29 | `incidentWriteModel.ts` | `createEnterpriseIncidentInPostgres` (58086), `updateEnterpriseIncidentInPostgres` (58245) |
+| S30 | `riskRemediationWriteModel.ts` | `createRiskRemediationPlanInPostgres` (51285) |
+
+Large slices (S25, S27) may be split into two commit-trios at the
+implementer's discretion, but never across domains.
+
+### Wave 8 — Read models (40 functions → grouped by consuming ReadRoutes)
+
+| Slice | Module | Functions (anchor) |
+| --- | --- | --- |
+| S31 | `operationalSummaryReadModel.ts` | `readServiceHealthSummaryFromPostgres` (54932), `readContinuitySummaryFromPostgres` (54976), `readSupportSlaSummaryFromPostgres` (55028), `readAccessibilitySummaryFromPostgres` (55070), `readLegalPrivacySummaryFromPostgres` (55114) |
+| S32 | `auditReadModel.ts` | `readAuditLogFromPostgres` (55158), `readAuditLogIntegrityFromPostgres` (55195) |
+| S33 | `trustReadinessReadModel.ts` | `readProcurementReadinessFromPostgres` (55232), `readSsoReadinessFromPostgres` (55364), `readIdpDirectoryReadinessFromPostgres` (55421), `readTrustEvidenceFromPostgres` (55465) |
+| S34 | `queueReadModel.ts` | `readLmsSyncQueueFromPostgres` (55597), `readLaunchWorkOrderQueueFromPostgres` (55640), `readEnterpriseIncidentQueueFromPostgres` (58039), `readReviewTaskQueueFromPostgres` (58417) |
+| S35 | `aiGovernanceReadModel.ts` | `readAiSafetyEvaluationSummaryFromPostgres` (58461), `readAiEvaluationRegressionReportFromPostgres` (58771), `readAiPolicyDecisionsFromPostgres` (58813), `readAiProviderCredentialsFromPostgres` (58858), `readAiOperationsEvidenceFromPostgres` (58906), `readAiProviderObservabilityFromPostgres` (61190) |
+| S36 | `aiJobsMediaReadModel.ts` | `readAiGenerationJobsFromPostgres` (59695), `readAiGenerationJobFromPostgres` (59738), `readAiMediaAssetsFromPostgres` (59785), `readAiMediaAssetForAccessFromPostgres` (59828), `readAiOutboxEventsFromPostgres` (59988), `readAiBudgetFromPostgres` (60772), `readAiModelConfigsFromPostgres` (60819) |
+| S37 | `launchAnalyticsReadModel.ts` | `readAnalyticsFromPostgres` (60229), `readImplementationReadinessFromPostgres` (60272), `readLaunchEvidenceFromPostgres` (60312), `readDistrictLaunchConsoleFromPostgres` (60405), `readRenewalEvidenceFromPostgres` (60488) |
+| S38 | `instructionalReadModel.ts` | `readCurriculumCoverageFromPostgres` (51158), `readRiskRegisterFromPostgres` (51218), `readProgressAnalyticsFromPostgres` (51423), `readStudentAssignmentsFromPostgres` (51490), `readTemplateLineageFromPostgres` (51587) |
+| S39 | `reportReadModel.ts` | `readGeneratedResourcesFromPostgres` (60648), `readUsageReportFromPostgres` (60691) |
+
+Read-model tests: same fake-client standard, minus mutation/rollback cases;
+mandatory cases are tenant scoping, cross-tenant row rejection, projection
+correctness, connection-string redaction, and read-audit failure behavior
+where the read appends audit evidence.
+
+### Wave 9 — Shared helper consolidation
+
+Only after all consumers are modular (helpers move last so DI seams are
+proven):
+
+| Slice | Module | Contents |
+| --- | --- | --- |
+| S40 | `sessionAuthority.ts` | `requiredWorkerSessionProof`, `authorizeWorkerSessionForRoute`, `authorizeWorkerSessionForAnyRoute` + their SQL |
+| S41 | `idempotency.ts` | `claimWorkerIdempotencyKey`, `completeWorkerIdempotencyKey`, `workerEnterpriseRequestHash`, `workerIdempotencyKeyFromRequest` |
+| S42 | `outboxEnqueue.ts` | `enqueueFalAiOutboxEvent`, `assertNoOutboxSecretFields` wiring, `workerLegacyIdToUuid` |
+
+After Wave 9, write models may switch from DI of these helpers to direct
+module imports **in a dedicated slice** (S43), updating verifier fragments
+accordingly — still behavior-preserving.
+
+### Wave 10 — Shell reduction, ratchet finalization, ledger reconciliation
+
+- S44: sweep remaining inline helpers/types that now have zero entrypoint
+  consumers; entrypoint becomes imports + config + middleware + register
+  calls + queue consumer wiring.
+- S45: set the final line budget (target ≤ 2,000; if wiring alone exceeds it,
+  record the measured floor and set the ratchet to that floor + 5%), update
+  `AGENTS.md` bundle-budget wording to match reality.
+- S46: hardening-ledger batch entry summarizing Waves 1–10 with commit ranges;
+  security-baseline checkpoint row; regenerate
+  `work/cloudflare-api-worker-contract-report.json` and reference by digest.
+
+## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
+
+Add to `scripts/verify/cloudflare-api-worker-contract.mjs` a check
+`api-worker-entrypoint-line-budget`:
+
+```js
+const apiWorkerMaxLines = 64100; // ratchet: lower after each wave, never raise
+```
+
+- Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
+- Every wave-closing slice lowers the constant to the then-current line count
+  (rounded up to the next 100). Raising the constant is forbidden and must be
+  treated as a broken gate, not a config tweak.
+- Expected trajectory (indicative, not contractual): W1 ≈ 62k, W2 ≈ 59k,
+  W3 ≈ 55k, W4 ≈ 48k, W5–W7 ≈ 38k, W8 ≈ 30k, W9 ≈ 26k, W10 = measured floor.
+
+## 12. Slice S1 — Clerk webhook write model (fully specified)
+
+**Files:**
+- Create: `cloudflare/api-worker/clerkWebhookWriteModel.ts`
+- Create: `cloudflare/api-worker/clerkWebhookWriteModel.test.ts`
+- Modify: `cloudflare/api-worker.ts` (delete moved code; import + wire)
+- Modify: `scripts/verify/cloudflare-api-worker-contract.mjs`
+- Modify: `docs/enterprise-security-baseline.md`,
+  `docs/enterprise-hardening-ledger.md`
+
+**Moves (verbatim):**
+- `insertClerkWebhookEvent` (anchor 54429) — insert, replay select,
+  cross-tenant replay rejection, replay reset.
+- `updateClerkWebhookEventStatus` (anchor 54502).
+- `processClerkWebhookInPostgres` (anchor 54526) — RLS set_config → sanitize
+  (via primitives) → insert/replay → replayed short-circuit → outbox enqueue →
+  status update → result.
+- SQL constants: `clerkWebhookEventInsertSql` (6208),
+  `clerkWebhookEventReplaySelectSql` (6219),
+  `clerkWebhookEventReplayResetSql` (6232),
+  `clerkWebhookEventStatusUpdateSql` (6248).
+- Type: `WorkerClerkWebhookRegistration` (3124).
+
+**Stays in place (import, don't move):** everything in
+`clerkWebhookPrimitives.ts` (`sanitizeClerkWebhookHeadersForPersistence`,
+`sanitizeClerkWebhookPayloadForPersistence`, `clerkWebhookOutboxPayload`,
+`clerkWebhookDataId`, `WorkerClerkWebhookEvent`); `webhookEventFromRow` +
+`WebhookEventRow` from `webhookEventPrimitives.ts`;
+`withWorkerPostgresTransaction` from `postgresTransaction.ts`; the route module
+`clerkWebhookWriteRoutes.ts` (unchanged).
+
+**Dependency injection (factory input):**
+
+```ts
+export type ClerkWebhookPostgresWriteModelDependencies = {
+  authorizationError(status: 400 | 403 | 404 | 409, code: string): Error;
+  enqueueOutboxEvent(input: EnqueueClerkOutboxEventInput): Promise<EnterpriseOutboxEvent>;
+  legacyIdToUuid(kind: "enterprise_tenant", externalKey: string): Promise<string>;
+  serviceName: string;
+};
+
+export function createClerkWebhookPostgresWriteModel(
+  dependencies: ClerkWebhookPostgresWriteModelDependencies
+): {
+  insertClerkWebhookEvent: typeof insertClerkWebhookEvent;
+  processClerkWebhookInPostgres: typeof processClerkWebhookInPostgres;
+  updateClerkWebhookEventStatus: typeof updateClerkWebhookEventStatus;
+};
+```
+
+Entrypoint wiring keeps `WorkerAuthorizationError` construction and
+`enqueueFalAiOutboxEvent`/`workerLegacyIdToUuid` on the monolith side until
+Wave 9. The route module's `processWebhook` option now receives the factory
+product instead of the inline function — same signature, no route edit beyond
+the wiring object.
+
+**Test cases (minimum 13, fake recording client):**
+1. RLS `set_config` first with tenant UUID from `legacyIdToUuid`.
+2. Happy path SQL order: insert → outbox enqueue → status update to
+   `processed`; response contains `webhookEvent`, `outboxEvents[1]`, empty
+   `mediaAssets`.
+3. Insert-conflict + replay select returns `processed` event → replayed
+   short-circuit: no outbox enqueue, no status update, `replayed` result shape.
+4. Replay select returns `ignored` event → same short-circuit.
+5. Replay select returns cross-tenant row → 403
+   `clerk_webhook_replay_cross_tenant`, no further statements.
+6. Replay select empty → 409 `clerk_webhook_replay_unavailable`.
+7. Replay reset path: non-terminal existing event → reset SQL runs with
+   expected values; reset returning no row → 409
+   `clerk_webhook_replay_reset_failed`.
+8. Status update returning no row → 404 `clerk_webhook_event_not_found`.
+9. Outbox enqueue failure → transaction rolls back (ROLLBACK recorded), error
+   surfaces, status update never runs.
+10. Status-update failure → ROLLBACK recorded, error surfaces.
+11. Sanitizers invoked before insert (headers/payload fixtures pass through
+    primitives; assert insert values are the sanitized outputs).
+12. Thrown errors never include the connection string (assert on message for
+    scripted failures).
+13. Factory purity: no imports from the entrypoint; the module works with only
+    injected deps (structurally enforced by the verifier fragment check, still
+    asserted in the test via a fully-faked dependency set).
+
+**Verifier edits:** per section 8 — add module/test paths, boundary check
+(exports `processClerkWebhookInPostgres`, entrypoint imports
+`./api-worker/clerkWebhookWriteModel`, entrypoint no longer contains
+`async function processClerkWebhookInPostgres(` /
+`const clerkWebhookEventInsertSql`), register the test file, and add the
+S1 ratchet constant (section 11) in the same commit.
+
+**Gates + commits:** exactly section 6 with `<domain>` = `clerk webhook`.
+
+## 13. Slice S2 / S3 summaries (full detail at slice start, per section 2)
+
+- **S2 `aiOutboxWriteModel.ts`:** all four outbox lifecycle commands move
+  together (HTTP claim/dispatch-result/retry + queue-consumer record variant)
+  so the queue path can never drift from the HTTP path. Extra test cases:
+  claim window/stale-processing selection values, `sent` vs failure SQL
+  branch, `ai_outbox_event_not_claimable` 404, queue-variant behavior parity
+  with HTTP variant on the same fixtures.
+- **S3 `aiJobSubmissionWriteModel.ts`:** the most complex single command:
+  session authority (`resource.generate`), idempotency claim/replay/complete,
+  governance evaluation, budget reservation, credential last-used update
+  (409 on missing), outbox insert with secret-field assertion, read-back.
+  Governance/idempotency helpers are injected; they move in Wave 9. Extra
+  test cases: idempotency replay short-circuit before governance; budget
+  metadata composition; `ai_provider_credential_missing` 409; secret-field
+  rejection before any insert; 202 response envelope with
+  `completeWorkerIdempotencyKey` recorded before COMMIT.
+
+## 14. Risks and mitigations
+
+| Risk | Mitigation |
+| --- | --- |
+| Silent behavior drift during move | Verbatim-move rule + SQL-order tests + untouched integration suite (1,847 tests) + independent review model |
+| Verifier fragment lists go stale | Section 8 protocol is part of the same commit as the move; verifier green is a push precondition |
+| Queue consumer path forgotten | S2 explicitly includes `recordAiOutboxDispatchResultFromQueueInPostgres`; queue wiring covered by existing `aiOutboxQueue.test.ts` |
+| Shared SQL moved too early | Section 5 rule 7: SQL moves with its last inline consumer |
+| Line ratchet blocks hotfixes | Ratchet only guards `api-worker.ts`; hotfixes adding lines must extract equivalent lines or land as their own reviewed exception commit that documents the raise as a gate change |
+| Context loss between sessions | This plan + ledger entries per slice + section 2 freshness rules; resume = read baseline ledger, run verifier, pick next unchecked slice |
+| Evidence-chain invalidation | Refactor ≠ security sprint rule; no control levels change; ledger wording keeps local-evidence vs live-evidence distinction |
+
+## 15. Definition of done
+
+1. All S1–S46 slices merged to `main`, each with its commit trio and green
+   gate set.
+2. `rg -c '^async function \w+InPostgres\(' cloudflare/api-worker.ts` → 0;
+   `rg -c '^async function read\w+FromPostgres\('` → 0;
+   `rg -c '^const \w+Sql = '` → 0 (or documented residue with justification
+   in the S46 ledger entry).
+3. Entrypoint at or below the final ratchet value; ratchet constant equals
+   measured floor.
+4. `verify:cloudflare-api-worker` green with all new boundary checks;
+   full `npm test` green; route counts unchanged at 138/138/0.
+5. `AGENTS.md` bundle-budget line reflects the enforced gate.
+6. Security baseline + hardening ledger contain the S46 reconciliation
+   entries; no stale "monolith refactor pending" wording remains.
+
+---
+
+_Plan owner: Fable 5 (planning). Implementation: Sonnet 5. Review: GPT-5.5._
+_Created 2026-07-05 against commit `5eaab010`. Update in-place per section 2._
