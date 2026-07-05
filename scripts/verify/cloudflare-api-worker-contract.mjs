@@ -127,6 +127,12 @@ const apiWorkerAiOutboxWriteModelPath = path.join(
   "api-worker",
   "aiOutboxWriteModel.ts"
 );
+const apiWorkerAiJobSubmissionWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiJobSubmissionWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1010,6 +1016,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiOutboxDispatchWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxRetryWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "aiJobSubmissionWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "clerkWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "clerkWebhookWriteModel.test.ts"),
@@ -3457,6 +3464,58 @@ function checkApiWorkerAiOutboxWriteModelBoundary(
   });
 }
 
+function checkApiWorkerAiJobSubmissionWriteModelBoundary(
+  apiWorkerSource,
+  aiJobSubmissionWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiJobSubmissionWriteModel",
+    "createAiJobSubmissionPostgresWriteModel",
+    "submitAiGenerationJobToPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createAiJobSubmissionPostgresWriteModel",
+    "jobSubmissionInsertSql",
+    "jobBudgetReservationInsertSql",
+    "jobCredentialLastUsedUpdateSql",
+    "jobReadModelSql",
+    "aiJobSubmissionOutboxInsertSql",
+    "ai_provider_credential_missing",
+    "ai_job_submission_insert_failed",
+    "ai_job_submission_outbox_insert_failed",
+    "ai_job_submission_readback_failed"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function submitAiGenerationJobToPostgres(",
+    "const aiJobSubmissionOutboxInsertSql ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !aiJobSubmissionWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-job-submission-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-job-submission-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerAiJobSubmissionWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -4732,13 +4791,16 @@ function checkApiWorkerAiModelConfigPrimitivesBoundary(
 function checkApiWorkerAiJobPrimitivesBoundary(
   apiWorkerSource,
   aiJobPrimitivesSource,
-  aiJobPrimitivesTestSource
+  aiJobPrimitivesTestSource,
+  aiJobSubmissionWriteModelSource
 ) {
   const requiredWorkerFragments = [
     "./api-worker/aiJobPrimitives",
     "submitAiJobInputFromRequestPrimitive(request, aiJobSubmissionInputError)",
-    "workerDefaultProviderForModality(input.jobInput.modality)",
     "aiJobFromRow(row as AiJobRow, input.tenantExternalKey)"
+  ];
+  const requiredAiJobSubmissionWriteModelFragments = [
+    "workerDefaultProviderForModality(input.jobInput.modality)"
   ];
   const forbiddenWorkerFragments = [
     "function aiJobStatus(",
@@ -4811,16 +4873,22 @@ function checkApiWorkerAiJobPrimitivesBoundary(
   const missingAiJobPrimitivesTestFragments = requiredAiJobPrimitivesTestFragments.filter(
     (fragment) => !aiJobPrimitivesTestSource.includes(fragment)
   );
+  const missingAiJobSubmissionWriteModelFragments =
+    requiredAiJobSubmissionWriteModelFragments.filter(
+      (fragment) => !aiJobSubmissionWriteModelSource.includes(fragment)
+    );
 
   if (
     missingWorkerFragments.length ||
     unsafeWorkerFragments.length ||
     missingAiJobPrimitivesFragments.length ||
-    missingAiJobPrimitivesTestFragments.length
+    missingAiJobPrimitivesTestFragments.length ||
+    missingAiJobSubmissionWriteModelFragments.length
   ) {
     return failed("cloudflare-api-worker-ai-job-primitives-boundary", {
       missingAiJobPrimitivesFragments,
       missingAiJobPrimitivesTestFragments,
+      missingAiJobSubmissionWriteModelFragments,
       missingWorkerFragments,
       unsafeWorkerFragments
     });
@@ -6342,6 +6410,7 @@ async function main() {
     apiWorkerAiOutboxDispatchWriteRoutesSource,
     apiWorkerAiOutboxRetryWriteRoutesSource,
     apiWorkerAiOutboxWriteModelSource,
+    apiWorkerAiJobSubmissionWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -6512,6 +6581,7 @@ async function main() {
       fs.readFile(apiWorkerAiOutboxDispatchWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxRetryWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerAiJobSubmissionWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -6683,6 +6753,7 @@ async function main() {
     apiWorkerAiOutboxDispatchWriteRoutesSource,
     apiWorkerAiOutboxRetryWriteRoutesSource,
     apiWorkerAiOutboxWriteModelSource,
+    apiWorkerAiJobSubmissionWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -6799,6 +6870,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerAiOutboxWriteModelSource
     ),
+    checkApiWorkerAiJobSubmissionWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerAiJobSubmissionWriteModelSource
+    ),
     checkApiWorkerRequestPrimitivesBoundary(
       apiWorkerSource,
       apiWorkerRequestPrimitivesSource,
@@ -6883,7 +6958,8 @@ async function main() {
     checkApiWorkerAiJobPrimitivesBoundary(
       apiWorkerSource,
       apiWorkerAiJobPrimitivesSource,
-      apiWorkerAiJobPrimitivesTestSource
+      apiWorkerAiJobPrimitivesTestSource,
+      apiWorkerAiJobSubmissionWriteModelSource
     ),
     checkApiWorkerAiOperationsEvidencePrimitivesBoundary(
       apiWorkerSource,
@@ -6911,7 +6987,8 @@ async function main() {
         apiWorkerSource,
         apiWorkerDistrictLaunchUnitActionWriteModelSource,
         apiWorkerClerkWebhookWriteModelSource,
-        apiWorkerAiOutboxWriteModelSource
+        apiWorkerAiOutboxWriteModelSource,
+        apiWorkerAiJobSubmissionWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,

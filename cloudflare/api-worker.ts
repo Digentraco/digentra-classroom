@@ -35,6 +35,7 @@ import { registerWorkerClassroomCreateWriteRoutes } from "./api-worker/classroom
 import { registerWorkerClerkWebhookWriteRoutes } from "./api-worker/clerkWebhookWriteRoutes";
 import { createClerkWebhookPostgresWriteModel } from "./api-worker/clerkWebhookWriteModel";
 import { createAiOutboxPostgresWriteModel } from "./api-worker/aiOutboxWriteModel";
+import { createAiJobSubmissionPostgresWriteModel } from "./api-worker/aiJobSubmissionWriteModel";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
 import { registerWorkerCustomerSuccessMilestoneWriteRoutes } from "./api-worker/customerSuccessMilestoneWriteRoutes";
@@ -195,7 +196,6 @@ import {
 import {
   aiJobFromRow,
   submitAiJobInputFromRequest as submitAiJobInputFromRequestPrimitive,
-  workerDefaultProviderForModality,
   type WorkerAiJob as EnterpriseAiJob,
   type WorkerAiJobRow as AiJobRow,
   type WorkerSubmitAiJobInput as SubmitEnterpriseAiJobInput
@@ -2155,11 +2155,6 @@ type EnterpriseAiModelPolicyRollbackResult = {
     rolledBackByExternalKey: string;
     targetStatus: EnterpriseAiModelConfigStatus;
   };
-};
-
-type SubmitEnterpriseAiJobResult = {
-  job: EnterpriseAiJob;
-  submitted: boolean;
 };
 
 type WorkerAiJobGovernanceDecision = {
@@ -6136,13 +6131,6 @@ SET status = 'released',
 WHERE generation_job_id::text = $1
   AND tenant_id = $3
   AND status <> 'committed'
-RETURNING id::text AS id
-`;
-const aiJobSubmissionOutboxInsertSql = `
-INSERT INTO enterprise_outbox_events (
-  tenant_id, aggregate_type, aggregate_id, event_type, payload, status
-)
-VALUES ($1, 'ai_generation_job', $2, 'ai.generation.queued', $3::jsonb, 'pending')
 RETURNING id::text AS id
 `;
 const falWebhookEventInsertSql = `
@@ -58621,191 +58609,6 @@ async function readAiOperationsEvidenceFromPostgres(input: {
   });
 }
 
-async function submitAiGenerationJobToPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  jobInput: SubmitEnterpriseAiJobInput;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}): Promise<{ replayed: boolean; responseBody: Record<string, unknown>; responseStatus: number }> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const idempotencyKey = workerIdempotencyKeyFromRequest(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  const requestHash = await workerEnterpriseRequestHash({
-    body: input.jobInput,
-    operationKey: aiJobSubmissionOperationKey,
-    requestMethod: "POST",
-    requestPath: aiJobSubmissionRoutePath
-  });
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "ai_job_submission_write_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "ai_job_submission_write_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      const authority = await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "resource.generate",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const idempotencyClaim = await claimWorkerIdempotencyKey({
-        actorUserUuid: authority.userUuid,
-        client,
-        idempotencyKey,
-        requestHash,
-        tenantUuid
-      });
-
-      if (idempotencyClaim.status === "replayed") {
-        return {
-          replayed: true,
-          responseBody: idempotencyClaim.responseBody,
-          responseStatus: idempotencyClaim.responseStatus
-        };
-      }
-
-      const providerKey = input.jobInput.providerKey ??
-        workerDefaultProviderForModality(input.jobInput.modality);
-      const governance = await evaluateWorkerAiJobGovernance({
-        client,
-        jobInput: input.jobInput,
-        providerKey,
-        tenantUuid
-      });
-      const promptHash = await workerAiJobPromptHash({
-        input: input.jobInput,
-        providerKey
-      });
-      const metadata = {
-        ...(input.jobInput.metadata ?? {}),
-        aiBudget: {
-          estimatedCostCents: governance.estimatedCostCents,
-          limitCents: governance.budgetLimitCents,
-          periodEnd: governance.budgetPeriod.end,
-          periodStart: governance.budgetPeriod.start
-        },
-        aiModelConfigId: governance.modelConfigId,
-        aiProviderAuthRecordId: governance.credentialId,
-        modality: input.jobInput.modality,
-        providerMode: "queue",
-        queuedBy: "cloudflare-worker",
-        ...(input.jobInput.priority ? { priority: input.jobInput.priority } : {}),
-        ...(input.jobInput.startTimeoutSeconds
-          ? { startTimeoutSeconds: input.jobInput.startTimeoutSeconds }
-          : {}),
-        ...(input.jobInput.webhookUrl ? { webhookUrl: input.jobInput.webhookUrl } : {})
-      };
-
-      assertNoOutboxSecretFields(input.jobInput.input, aiJobPayloadError);
-      assertNoOutboxSecretFields(metadata, aiJobPayloadError);
-
-      const insertResult = await client.query(aiJobSubmissionInsertSql, [
-        tenantUuid,
-        authority.userUuid,
-        providerKey,
-        input.jobInput.modelId,
-        promptHash,
-        input.jobInput.input,
-        metadata
-      ]);
-      const jobId = nonEmptyString(insertResult.rows[0]?.id);
-
-      if (!jobId) {
-        throw new Error("ai_job_submission_insert_failed");
-      }
-
-      await client.query(aiJobBudgetReservationInsertSql, [
-        tenantUuid,
-        jobId,
-        providerKey,
-        input.jobInput.modelId,
-        input.jobInput.modality,
-        governance.estimatedCostCents,
-        governance.budgetPeriod.start,
-        governance.budgetPeriod.end,
-        {
-          budgetLimitCents: governance.budgetLimitCents,
-          credentialId: governance.credentialId,
-          modelConfigId: governance.modelConfigId
-        }
-      ]);
-
-      const credentialUpdate = await client.query(aiJobCredentialLastUsedUpdateSql, [
-        tenantUuid,
-        governance.credentialId
-      ]);
-
-      if (!credentialUpdate.rows[0]) {
-        throw new WorkerAuthorizationError(409, "ai_provider_credential_missing");
-      }
-
-      const outboxPayload = {
-        jobId,
-        modality: input.jobInput.modality,
-        modelId: input.jobInput.modelId,
-        providerKey,
-        queuedAt: new Date().toISOString(),
-        tenantId: input.tenantExternalKey
-      };
-
-      assertNoOutboxSecretFields(outboxPayload);
-      const outboxInsert = await client.query(aiJobSubmissionOutboxInsertSql, [
-        tenantUuid,
-        jobId,
-        outboxPayload
-      ]);
-
-      if (!outboxInsert.rows[0]) {
-        throw new Error("ai_job_submission_outbox_insert_failed");
-      }
-
-      const jobResult = await client.query(aiGenerationJobReadModelSql, [
-        tenantUuid,
-        jobId
-      ]);
-      const jobRow = jobResult.rows[0];
-
-      if (!jobRow) {
-        throw new Error("ai_job_submission_readback_failed");
-      }
-
-      const responseBody = {
-        result: {
-          job: aiJobFromRow(jobRow as AiJobRow, input.tenantExternalKey),
-          submitted: false
-        } satisfies SubmitEnterpriseAiJobResult,
-        success: true
-      };
-
-      await completeWorkerIdempotencyKey({
-        client,
-        recordId: idempotencyClaim.recordId,
-        responseBody,
-        responseStatus: 202,
-        tenantUuid
-      });
-
-      return {
-        replayed: false,
-        responseBody,
-        responseStatus: 202
-      };
-    }
-  });
-}
 
 type WorkerGenerateResourceInitialization = {
   authority: WorkerSessionAuthority;
@@ -60987,6 +60790,28 @@ const {
   createAuthorizationError(status, code) {
     return new WorkerAuthorizationError(status, code);
   },
+  requiredSessionProof: requiredWorkerSessionProof,
+  serviceName,
+  tenantExternalKeyToUuid: workerLegacyIdToUuid
+});
+
+const { submitAiGenerationJobToPostgres } = createAiJobSubmissionPostgresWriteModel<
+  ApiWorkerConfig
+>({
+  authorizeWorkerSessionForRoute,
+  claimIdempotencyKey: claimWorkerIdempotencyKey,
+  completeIdempotencyKey: completeWorkerIdempotencyKey,
+  createAuthorizationError(status, code) {
+    return new WorkerAuthorizationError(status, code);
+  },
+  evaluateAiJobGovernance: evaluateWorkerAiJobGovernance,
+  hashAiJobPrompt: workerAiJobPromptHash,
+  hashRequestForIdempotency: workerEnterpriseRequestHash,
+  idempotencyKeyFromRequest: workerIdempotencyKeyFromRequest,
+  jobBudgetReservationInsertSql: aiJobBudgetReservationInsertSql,
+  jobCredentialLastUsedUpdateSql: aiJobCredentialLastUsedUpdateSql,
+  jobReadModelSql: aiGenerationJobReadModelSql,
+  jobSubmissionInsertSql: aiJobSubmissionInsertSql,
   requiredSessionProof: requiredWorkerSessionProof,
   serviceName,
   tenantExternalKeyToUuid: workerLegacyIdToUuid
