@@ -70,6 +70,7 @@ import { registerWorkerOperationalReadRoutes } from "./api-worker/operationalRea
 import { registerWorkerOrganizationUnitUpdateWriteRoutes } from "./api-worker/organizationUnitUpdateWriteRoutes";
 import { registerWorkerPolicyViolationWorkOrderWriteRoutes } from "./api-worker/policyViolationWorkOrderWriteRoutes";
 import { registerWorkerQueueReadRoutes } from "./api-worker/queueReadRoutes";
+import { registerWorkerReportExportCreateWriteRoutes } from "./api-worker/reportExportCreateWriteRoutes";
 import { registerWorkerReportReadRoutes } from "./api-worker/reportReadRoutes";
 import { registerWorkerRenewalReadinessHardeningWriteRoutes } from "./api-worker/renewalReadinessHardeningWriteRoutes";
 import { registerWorkerRiskRemediationPlanWriteRoutes } from "./api-worker/riskRemediationPlanWriteRoutes";
@@ -62400,105 +62401,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/reports/exports", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.reportExportCreateWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_report_export_create_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      const now = dependencies.now?.() ?? new Date();
-      const requestBody = await reportExportCreateInputFromRequest(c.req.raw, now);
-      const reportExport = await createReportExportInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now,
-        request: c.req.raw,
-        requestBody,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json(
-        {
-          result: {
-            reportExport
-          },
-          success: true
-        },
-        201
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "report_export_create_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "report_export_create_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerReportExportCreateWriteRoutes(app, {
+    createReportExport: createReportExportInPostgres,
+    dependencies,
+    inputFromRequest: reportExportCreateInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerSecurityReadinessRoutes(app, {
