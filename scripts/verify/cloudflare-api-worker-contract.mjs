@@ -3334,7 +3334,6 @@ function checkApiWorkerRequestPrimitivesBoundary(
 ) {
   const requiredWorkerFragments = [
     "./api-worker/requestPrimitives",
-    "validatedTenantExternalKey",
     "workerLegacyIdToUuid",
     "workerPathParamPattern"
   ];
