@@ -31,6 +31,7 @@ import { registerWorkerClassroomCreateWriteRoutes } from "./api-worker/classroom
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
 import { registerWorkerCustomerSuccessMilestoneWriteRoutes } from "./api-worker/customerSuccessMilestoneWriteRoutes";
+import { registerWorkerTenantHealthReviewWriteRoutes } from "./api-worker/tenantHealthReviewWriteRoutes";
 import { registerWorkerDataExportCreateWriteRoutes } from "./api-worker/dataExportCreateWriteRoutes";
 import { registerWorkerDataRetentionRunWriteRoutes } from "./api-worker/dataRetentionRunWriteRoutes";
 import { registerWorkerDataSubjectRequestStatusWriteRoutes } from "./api-worker/dataSubjectRequestStatusWriteRoutes";
@@ -65273,98 +65274,23 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     updateCompliancePolicyRule: updateCompliancePolicyRuleInPostgres
   });
 
-  app.post("/api/enterprise/customer-success/health-review", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.tenantHealthReviewWriteModelEnabled) {
-      return c.json(
-        {
-          error: "worker_tenant_health_review_write_model_route_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    const tenantExternalKey = validatedTenantExternalKey(c.req.raw);
-
-    if (!tenantExternalKey) {
-      return c.json(
-        {
-          error: "tenant_header_required",
-          success: false
-        },
-        400
-      );
-    }
-
-    try {
-      await emptyJsonObjectInputFromRequest(c.req.raw);
-      const result = await reviewTenantHealthInPostgres({
-        audience: config.sessionTokenAudience,
-        config,
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        now: dependencies.now?.() ?? new Date(),
-        request: c.req.raw,
-        requestId,
-        tenantExternalKey
-      });
-
-      return c.json({
-        result,
-        success: true
-      });
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "tenant_health_review_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "tenant_health_review_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
-    }
+  registerWorkerTenantHealthReviewWriteRoutes(app, {
+    dependencies,
+    emptyInputFromRequest: emptyJsonObjectInputFromRequest,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    now() {
+      return dependencies.now?.() ?? new Date();
+    },
+    reviewTenantHealth: reviewTenantHealthInPostgres,
+    safeErrorType,
+    serviceName
   });
 
   registerWorkerCustomerSuccessMilestoneWriteRoutes(app, {
