@@ -33,6 +33,7 @@ import { registerWorkerAssignmentSubmissionReviewWriteRoutes } from "./api-worke
 import { registerWorkerAssignmentSubmissionWriteRoutes } from "./api-worker/assignmentSubmissionWriteRoutes";
 import { registerWorkerBrandingWriteRoutes } from "./api-worker/brandingWriteRoutes";
 import { registerWorkerClassroomCreateWriteRoutes } from "./api-worker/classroomCreateWriteRoutes";
+import { registerWorkerClerkWebhookWriteRoutes } from "./api-worker/clerkWebhookWriteRoutes";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
 import { registerWorkerCustomerSuccessMilestoneWriteRoutes } from "./api-worker/customerSuccessMilestoneWriteRoutes";
@@ -63741,129 +63742,48 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     serviceName
   });
 
-  app.post("/api/enterprise/clerk/webhook", async (c) => {
-    const config = c.get("config");
-    const requestId = c.get("requestId");
-
-    if (!config.tenantDataHyperdriveCacheDisabled) {
-      return c.json(
-        {
-          error: "tenant_data_hyperdrive_cache_must_be_disabled",
-          success: false
-        },
-        503
-      );
-    }
-
-    if (!hyperdriveConfigured(c.env)) {
-      return c.json(
-        {
-          error: "hyperdrive_binding_required",
-          success: false
-        },
-        503
-      );
-    }
-
-    try {
-      const svixId = requiredWorkerSignedWebhookHeader(
-        c.req.raw,
-        "svix-id",
-        workerClerkWebhookSvixIdPattern,
-        "clerk_webhook_svix_id_required",
-        "clerk_webhook_svix_id_invalid",
-        (status, code) => new WorkerAuthorizationError(status, code)
-      );
-      const svixTimestamp = requiredWorkerSignedWebhookHeader(
-        c.req.raw,
-        "svix-timestamp",
-        workerClerkWebhookSvixTimestampPattern,
-        "clerk_webhook_timestamp_required",
-        "clerk_webhook_timestamp_invalid",
-        (status, code) => new WorkerAuthorizationError(status, code)
-      );
-      const svixSignature = requiredWorkerSignedWebhookHeader(
-        c.req.raw,
-        "svix-signature",
-        workerClerkWebhookSvixSignaturePattern,
-        "clerk_webhook_signature_required",
-        "clerk_webhook_signature_invalid",
-        (status, code) => new WorkerAuthorizationError(status, code)
-      );
-      const payload = await clerkWebhookPayloadFromRequest(
-        c.req.raw,
+  registerWorkerClerkWebhookWriteRoutes(app, {
+    dependencies,
+    isAuthorizationError(error) {
+      return error instanceof WorkerAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : undefined;
+    },
+    payloadFromRequest(request) {
+      return clerkWebhookPayloadFromRequest(
+        request,
         () => new WorkerAuthorizationError(400, "invalid_clerk_webhook_payload")
       );
-
-      await verifyWorkerClerkWebhookSignature({
+    },
+    processWebhook: processClerkWebhookInPostgres,
+    requiredSignedWebhookHeader(input) {
+      return requiredWorkerSignedWebhookHeader(
+        input.request,
+        input.headerName,
+        input.pattern,
+        input.requiredErrorCode,
+        input.invalidErrorCode,
+        (status, code) => new WorkerAuthorizationError(status, code)
+      );
+    },
+    safeErrorType,
+    serviceName,
+    svixIdPattern: workerClerkWebhookSvixIdPattern,
+    svixSignaturePattern: workerClerkWebhookSvixSignaturePattern,
+    svixTimestampPattern: workerClerkWebhookSvixTimestampPattern,
+    tenantExternalKeyFromEvent: clerkWebhookTenantExternalKey,
+    verifyWebhookSignature(input) {
+      return verifyWorkerClerkWebhookSignature({
         createError: (status, code) => new WorkerAuthorizationError(status, code),
-        rawBody: payload.rawBody,
-        secret: c.env.CLERK_WEBHOOK_SECRET,
-        svixId,
-        svixSignature,
-        svixTimestamp
+        rawBody: input.rawBody,
+        secret: input.secret,
+        svixId: input.svixId,
+        svixSignature: input.svixSignature,
+        svixTimestamp: input.svixTimestamp
       });
-
-      const tenantExternalKey = clerkWebhookTenantExternalKey(payload.event);
-
-      if (!tenantExternalKey) {
-        return c.json(
-          {
-            result: {
-              ignored: true,
-              reason: "clerk_webhook_tenant_metadata_missing"
-            },
-            success: true
-          },
-          202
-        );
-      }
-
-      const result = await processClerkWebhookInPostgres({
-        connectionString: c.env.HYPERDRIVE?.connectionString ?? "",
-        createPostgresClient: dependencies.createPostgresClient,
-        event: payload.event,
-        headers: c.req.raw.headers,
-        rawBody: payload.rawBody,
-        svixId,
-        tenantExternalKey
-      });
-
-      return c.json(
-        {
-          result,
-          success: true
-        },
-        202
-      );
-    } catch (error) {
-      if (error instanceof WorkerAuthorizationError) {
-        return c.json(
-          {
-            error: error.code,
-            success: false
-          },
-          error.status
-        );
-      }
-
-      console.error(
-        JSON.stringify({
-          error: "clerk_webhook_write_model_failed",
-          errorType: safeErrorType(error),
-          requestId,
-          service: serviceName
-        })
-      );
-
-      return c.json(
-        {
-          error: "clerk_webhook_unavailable",
-          requestId,
-          success: false
-        },
-        503
-      );
     }
   });
 

@@ -109,6 +109,12 @@ const apiWorkerFalWebhookWriteRoutesPath = path.join(
   "api-worker",
   "falWebhookWriteRoutes.ts"
 );
+const apiWorkerClerkWebhookWriteRoutesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "clerkWebhookWriteRoutes.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1064,6 +1070,12 @@ const apiWorkerFalWebhookWriteRoutesTestPath = path.join(
   "api-worker",
   "falWebhookWriteRoutes.test.ts"
 );
+const apiWorkerClerkWebhookWriteRoutesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "clerkWebhookWriteRoutes.test.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesTestPath = path.join(
   rootDir,
   "cloudflare",
@@ -1670,6 +1682,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiOutboxDispatchWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiOutboxRetryWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "clerkWebhookWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "invitationAcceptWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "invitationCreateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "invitationRevokeWriteRoutes.test.ts"),
@@ -6884,6 +6897,7 @@ async function main() {
     apiWorkerAiOutboxDispatchWriteRoutesSource,
     apiWorkerAiOutboxRetryWriteRoutesSource,
     apiWorkerFalWebhookWriteRoutesSource,
+    apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerInvitationAcceptWriteRoutesSource,
     apiWorkerInvitationCreateWriteRoutesSource,
     apiWorkerInvitationRevokeWriteRoutesSource,
@@ -7044,6 +7058,7 @@ async function main() {
     apiWorkerAiOutboxDispatchWriteRoutesTestSource,
     apiWorkerAiOutboxRetryWriteRoutesTestSource,
     apiWorkerFalWebhookWriteRoutesTestSource,
+    apiWorkerClerkWebhookWriteRoutesTestSource,
     apiWorkerInvitationAcceptWriteRoutesTestSource,
     apiWorkerInvitationCreateWriteRoutesTestSource,
     apiWorkerInvitationRevokeWriteRoutesTestSource,
@@ -7164,6 +7179,7 @@ async function main() {
       fs.readFile(apiWorkerAiOutboxDispatchWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxRetryWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
+      fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerInvitationAcceptWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerInvitationCreateWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerInvitationRevokeWriteRoutesPath, "utf8"),
@@ -7324,6 +7340,7 @@ async function main() {
       fs.readFile(apiWorkerAiOutboxDispatchWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerAiOutboxRetryWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesTestPath, "utf8"),
+      fs.readFile(apiWorkerClerkWebhookWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerInvitationAcceptWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerInvitationCreateWriteRoutesTestPath, "utf8"),
       fs.readFile(apiWorkerInvitationRevokeWriteRoutesTestPath, "utf8"),
@@ -7445,6 +7462,7 @@ async function main() {
     apiWorkerAiOutboxDispatchWriteRoutesSource,
     apiWorkerAiOutboxRetryWriteRoutesSource,
     apiWorkerFalWebhookWriteRoutesSource,
+    apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerInvitationAcceptWriteRoutesSource,
     apiWorkerInvitationCreateWriteRoutesSource,
     apiWorkerInvitationRevokeWriteRoutesSource,
