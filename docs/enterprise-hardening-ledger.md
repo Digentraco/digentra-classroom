@@ -32,6 +32,70 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commit `71c05e1` opened Wave 3 (Identity & access) of the
+  Cloudflare Worker monolith split (Slice S9) by moving
+  `createEnterpriseSsoSessionInPostgres` and its exclusive helpers
+  (`ssoSessionCreatedAuditMetadata`, `ssoSessionBlockedAuditMetadata`,
+  `generatedWorkerSsoTeacherExternalKey`, and the inlined logic
+  previously factored as `assertWorkerSsoSessionStaffPersisted`,
+  `assertWorkerSsoSessionPersisted`, and `ssoSessionRolesForPersistence`)
+  plus three exclusive SQL constants
+  (`ssoSessionTenantProfileForUpdateSql`, `enterpriseSsoSessionUserUpsertSql`,
+  `enterpriseSsoSessionInsertSql`) out of `cloudflare/api-worker.ts` into
+  `cloudflare/api-worker/ssoSessionWriteModel.ts` as a
+  dependency-injected factory (`createSsoSessionWriteModel`), preceded by
+  22 focused tests in `93c5858` proving RLS-first ordering, the
+  email-lock-before-tenant-read sequencing, the 404 tenant-not-found
+  guard, the blocked-and-audited short-circuit when SSO is not
+  connected or the claim mapping denies access or the matched staff is
+  deprovisioned, organization-unit resolution only when requested,
+  zero-vs-one additional-seat accounting based on existing staff
+  status, the 503 plan-usage guard, owner-role merging on persistence,
+  JIT external-key generation for brand-new staff, staff- and
+  role-persistence verification with 409 rejection on mismatch, session
+  persistence verification with 409 rejection on mismatch, the
+  session.created and sso.claims.evaluated audit entries, connection-string
+  redaction, and rollback on failure. This is the most heavily
+  dependency-injected write model yet (18 injected functions/SQL
+  strings): `appendAuditLogEntry`, `assertInvitationEmailDomain`,
+  `assertInvitationSeatCapacity`, `buildSsoClaimsEvaluation`,
+  `claimsEvaluatedAuditMetadata`, `emailLockSql`, `enterpriseSessionFromRow`,
+  `existingStaffForUpdateSql`, `existingStaffFromRow`,
+  `normalizeStaffRoles`, `operationalRecordRowFromQueryRow`,
+  `planUsageFromRow`, `planUsageSql`, `readSsoClaimMappingsForEvaluation`,
+  `requestIpAddressForSession`, `requestUserAgentForAudit`,
+  `resolveSsoClaimMappingOrganizationUnit`, `securityPolicyFromRow`,
+  `tenantProfileFromRow`, and `userRoleFromRow` are all shared with
+  dozens of other still-inline monolith read routes and flows and stay
+  in the entrypoint. Because most of these dependencies' return values
+  (the security policy, claim mappings, plan-usage row, and resolved
+  plan usage snapshot) are never read by this module's own logic — they
+  only flow from one injected function into another — they are typed
+  as `unknown` instead of duplicating their large monolith-local
+  shapes, while `WorkerSessionAuthority`-derived `WorkerAuditAuthority`,
+  the minimal `SsoSessionTenantProfile` (`{ ssoStatus: string }`), and
+  the full `WorkerCreateSsoSessionInput`/`WorkerSsoClaimsEvaluation`/
+  `EnterpriseSession`/`WorkerInvitationExistingStaff` shapes are
+  structurally-compatible local copies per the Slice S2 rule.
+  `issueWorkerDatabaseSessionProof`, `enterpriseDeviceTrustLevelFromDeviceName`,
+  and `WorkerPostgresCommittedTransactionError` are already-exported
+  primitives (from `sessionPrimitives.ts`,
+  `src/features/enterprise/enterpriseSessionSecurityPolicy.ts`, and
+  `postgresTransaction.ts` respectively) and are imported directly
+  rather than injected. `verify:cloudflare-api-worker` gained a
+  dedicated `cloudflare-api-worker-sso-session-write-model-boundary`
+  check, joined the new module's source into the existing
+  route-inventory and rate-limit/transaction-helper function boundary
+  checks, and now runs 148 behavior test files (2060 tests, up from
+  147/2038). Verification passed: focused module tests 22/22, focused
+  module + route + main Worker tests 1015/1015,
+  `verify:cloudflare-api-worker` 40/40, `npm run typecheck`,
+  `npm run lint -- --max-warnings=0`, full `npm test` 579/579 files
+  and 4726/4726 tests, `npm audit --omit=dev` (0 vulnerabilities), and
+  `git diff --check`. No Cloudflare, Clerk, KMS, object-storage, fal.ai,
+  Datadog/Sentry/PostHog, or managed PostgreSQL resource was touched;
+  this is local-safe refactor evidence, not live production evidence.
+
 - 2026-07-06: Commit `601649b` continued the write-model extraction
   phase of the Cloudflare Worker monolith split (Slice S8, closing
   Wave 2) by moving `hardenAiSafetyReadinessInPostgres` and its two
