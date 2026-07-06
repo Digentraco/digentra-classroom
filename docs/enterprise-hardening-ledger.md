@@ -32,6 +32,49 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commit `438ea35` continued the write-model extraction
+  phase of the Cloudflare Worker monolith split (Slice S6) by moving
+  `mutateAiMediaAssetLifecycleInPostgres`, its exclusive
+  `EnterpriseMediaAssetLifecycleAction` type, and its three exclusive
+  SQL constants (`aiMediaAssetQuarantineMutationSql`,
+  `aiMediaAssetDeleteMutationSql`, `aiMediaAssetLifecycleOutboxInsertSql`)
+  out of `cloudflare/api-worker.ts` into
+  `cloudflare/api-worker/aiMediaLifecycleWriteModel.ts` as a
+  dependency-injected factory (`createAiMediaLifecycleWriteModel`),
+  preceded by 14 focused tests in `cf1c443` proving RLS-first
+  ordering, `security.manage` session authorization before reading the
+  existing asset, quarantine/delete mutation with lifecycle-metadata
+  recording and outbox event fan-out, delete short-circuit when the
+  asset is already deleted, quarantine rejection on an already-deleted
+  asset, not-found rejection at both the initial lookup and the
+  mutation readback, plain-error propagation when the outbox insert
+  returns no row, secret-field rejection, and rollback on every
+  failure point. `aiMediaAssetReadModelSql` stays in the entrypoint
+  and is injected, matching the shared-dependency pattern used by
+  every prior slice, because the AI media asset read routes also
+  depend on it; `EnterpriseMediaAssetLifecycleInput` is likewise
+  shared with the route-level request parser and stays in the
+  entrypoint, with the new module defining its own
+  structurally-compatible local type per the Slice S2 rule. The commit
+  also removed the now-fully-dead local `mediaAssetPayloadError`
+  function from the entrypoint (its only remaining call site was the
+  extracted function; Slice S4 had already exported the canonical
+  version from `mediaAssetPrimitives.ts`, which this module now also
+  imports). `verify:cloudflare-api-worker` gained a dedicated
+  `cloudflare-api-worker-ai-media-lifecycle-write-model-boundary`
+  check, joined the new module's source into the existing
+  route-inventory and rate-limit/transaction-helper function boundary
+  checks, and now runs 145 behavior test files (1997 tests, up from
+  144/1983). Verification passed: focused module tests 14/14, focused
+  module + route + main Worker tests 1004/1004,
+  `verify:cloudflare-api-worker` 37/37, `npm run typecheck`,
+  `npm run lint -- --max-warnings=0`, full `npm test` 576/576 files
+  and 4663/4663 tests, `npm audit --audit-level=moderate`
+  (0 vulnerabilities), and `git diff --check`. No Cloudflare, Clerk,
+  KMS, object-storage, fal.ai, Datadog/Sentry/PostHog, or managed
+  PostgreSQL resource was touched; this is local-safe refactor
+  evidence, not live production evidence.
+
 - 2026-07-06: Commit `bb81fb1` continued the write-model extraction
   phase of the Cloudflare Worker monolith split (Slice S5) by moving
   the entire synchronous `/api/generate-resource` pipeline out of
