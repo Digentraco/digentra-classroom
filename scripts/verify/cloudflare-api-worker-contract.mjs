@@ -185,6 +185,12 @@ const apiWorkerRosterIdentityWriteModelPath = path.join(
   "api-worker",
   "rosterIdentityWriteModel.ts"
 );
+const apiWorkerAccessReviewWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "accessReviewWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1212,7 +1218,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiSafetyHardeningWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "ssoSessionWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "invitationWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "rosterIdentityWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "rosterIdentityWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "accessReviewWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -4236,6 +4243,91 @@ function checkApiWorkerRosterIdentityWriteModelBoundary(
   });
 }
 
+function checkApiWorkerAccessReviewWriteModelBoundary(
+  apiWorkerSource,
+  accessReviewWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/accessReviewWriteModel",
+    "createAccessReviewWriteModel",
+    "createAccessReviewInPostgres",
+    "completeAccessReviewInPostgres",
+    "hardenAccessReviewReadinessInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createAccessReviewWriteModel",
+    "const accessReviewCountsSql",
+    "const accessReviewSessionsSql",
+    "const accessReviewUsersSql",
+    "const accessReviewExpiredInvitationsSql",
+    "const accessReviewPrivilegedRolePermissionsSql",
+    "const accessReviewInsertSql",
+    "const accessReviewForCompletionForUpdateSql",
+    "const accessReviewCompleteSql",
+    "const accessReviewReadinessCandidateForUpdateSql",
+    "async function buildWorkerAccessReview",
+    "function workerAccessReviewFromRow",
+    "async function createAccessReviewInTransaction",
+    "async function completeAccessReviewInTransaction",
+    "access_review_not_persisted",
+    "access_review_already_completed",
+    "access_review_critical_findings_open",
+    "access_review_completion_not_persisted"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function createAccessReviewInTransaction(",
+    "async function completeAccessReviewInTransaction(",
+    "async function createAccessReviewInPostgres(",
+    "async function completeAccessReviewInPostgres(",
+    "async function hardenAccessReviewReadinessInPostgres(",
+    "async function buildWorkerAccessReview(",
+    "function workerAccessReviewFromRow(",
+    "function accessReviewCountsFromRow(",
+    "function accessReviewAuthorityText(",
+    "function accessReviewFindingsFromRow(",
+    "function assertAccessReviewPersisted(",
+    "function assertWorkerAccessReviewCompletionAllowed(",
+    "function assertAccessReviewCompletionPersisted(",
+    "const accessReviewCountsSql =",
+    "const accessReviewSessionsSql =",
+    "const accessReviewUsersSql =",
+    "const accessReviewExpiredInvitationsSql =",
+    "const accessReviewPrivilegedRolePermissionsSql =",
+    "const accessReviewInsertSql =",
+    "const accessReviewForCompletionForUpdateSql =",
+    "const accessReviewCompleteSql =",
+    "const accessReviewReadinessCandidateForUpdateSql =",
+    "const workerPrivilegedReviewPermissionSet =",
+    "const workerAccessReviewFindingSeverities =",
+    "const workerAccessReviewFindingUserTypes ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !accessReviewWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-access-review-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-access-review-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerAccessReviewWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -7179,6 +7271,7 @@ async function main() {
     apiWorkerSsoSessionWriteModelSource,
     apiWorkerInvitationWriteModelSource,
     apiWorkerRosterIdentityWriteModelSource,
+    apiWorkerAccessReviewWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7360,6 +7453,7 @@ async function main() {
       fs.readFile(apiWorkerSsoSessionWriteModelPath, "utf8"),
       fs.readFile(apiWorkerInvitationWriteModelPath, "utf8"),
       fs.readFile(apiWorkerRosterIdentityWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerAccessReviewWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -7542,6 +7636,7 @@ async function main() {
     apiWorkerSsoSessionWriteModelSource,
     apiWorkerInvitationWriteModelSource,
     apiWorkerRosterIdentityWriteModelSource,
+    apiWorkerAccessReviewWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7815,6 +7910,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerRosterIdentityWriteModelSource
     ),
+    checkApiWorkerAccessReviewWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerAccessReviewWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -7830,7 +7929,8 @@ async function main() {
         apiWorkerAiSafetyHardeningWriteModelSource,
         apiWorkerSsoSessionWriteModelSource,
         apiWorkerInvitationWriteModelSource,
-        apiWorkerRosterIdentityWriteModelSource
+        apiWorkerRosterIdentityWriteModelSource,
+        apiWorkerAccessReviewWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
