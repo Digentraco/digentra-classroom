@@ -254,7 +254,7 @@ export type SessionPolicyExceptionWriteModelDependencies<Config> = {
     createdAt: Date;
     entityId: string;
     entityType: string;
-    metadata: Record<string, unknown>;
+    metadata: Record<string, string | number | boolean | null>;
     request: Request;
     requestId: string;
     tenantExternalKey: string;

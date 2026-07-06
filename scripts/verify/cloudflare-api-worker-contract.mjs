@@ -197,6 +197,12 @@ const apiWorkerUserAccessControlWriteModelPath = path.join(
   "api-worker",
   "userAccessControlWriteModel.ts"
 );
+const apiWorkerSessionPolicyExceptionWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "sessionPolicyExceptionWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1226,7 +1232,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "invitationWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "rosterIdentityWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "accessReviewWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "userAccessControlWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "userAccessControlWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "sessionPolicyExceptionWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -4427,6 +4434,78 @@ function checkApiWorkerUserAccessControlWriteModelBoundary(
   });
 }
 
+function checkApiWorkerSessionPolicyExceptionWriteModelBoundary(
+  apiWorkerSource,
+  sessionPolicyExceptionWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/sessionPolicyExceptionWriteModel",
+    "createSessionPolicyExceptionWriteModel",
+    "createSessionPolicyExceptionApprovalInPostgres",
+    "updateSessionPolicyExceptionStatusInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createSessionPolicyExceptionWriteModel",
+    "const sessionPolicyExceptionActiveApprovalForUpdateSql",
+    "const sessionPolicyExceptionApprovalForStatusForUpdateSql",
+    "function sessionPolicyExceptionDueHours",
+    "function sessionPolicyExceptionTtlHours",
+    "function sessionPolicyExceptionApprovalPayloadError",
+    "async function sessionPolicyExceptionApprovalFromOperationalRow",
+    "async function buildWorkerSessionPolicyExceptionApprovalArtifacts",
+    "function buildWorkerSessionPolicyExceptionStatusArtifacts",
+    "session_policy_exception_session_not_active",
+    "session_policy_exception_approval_exists",
+    "session_policy_exception_approval_already_reviewed",
+    "session_policy_exception_approval_not_found"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function createSessionPolicyExceptionApprovalInPostgres(",
+    "async function updateSessionPolicyExceptionStatusInPostgres(",
+    "function sessionPolicyExceptionDueHours(",
+    "function sessionPolicyExceptionTtlHours(",
+    "function sessionPolicyExceptionPriority(",
+    "function sessionPolicyExceptionSeverity(",
+    "function sessionPolicyExceptionApprovalPayloadError(",
+    "function sessionPolicyExceptionApprovalString(",
+    "function sessionPolicyExceptionApprovalBoolean(",
+    "function sessionPolicyExceptionApprovalRiskLevel(",
+    "function sessionPolicyExceptionApprovalStatusValue(",
+    "function sessionPolicyExceptionApprovalBoundedInteger(",
+    "async function sessionPolicyExceptionApprovalFromOperationalRow(",
+    "async function buildWorkerSessionPolicyExceptionApprovalArtifacts(",
+    "function buildWorkerSessionPolicyExceptionStatusArtifacts(",
+    "const sessionPolicyExceptionActiveApprovalForUpdateSql =",
+    "const sessionPolicyExceptionApprovalForStatusForUpdateSql =",
+    "const sessionPolicyExceptionApprovalStatuses ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !sessionPolicyExceptionWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-session-policy-exception-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-session-policy-exception-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerSessionPolicyExceptionWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -7372,6 +7451,7 @@ async function main() {
     apiWorkerRosterIdentityWriteModelSource,
     apiWorkerAccessReviewWriteModelSource,
     apiWorkerUserAccessControlWriteModelSource,
+    apiWorkerSessionPolicyExceptionWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7555,6 +7635,7 @@ async function main() {
       fs.readFile(apiWorkerRosterIdentityWriteModelPath, "utf8"),
       fs.readFile(apiWorkerAccessReviewWriteModelPath, "utf8"),
       fs.readFile(apiWorkerUserAccessControlWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerSessionPolicyExceptionWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -7739,6 +7820,7 @@ async function main() {
     apiWorkerRosterIdentityWriteModelSource,
     apiWorkerAccessReviewWriteModelSource,
     apiWorkerUserAccessControlWriteModelSource,
+    apiWorkerSessionPolicyExceptionWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8020,6 +8102,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerUserAccessControlWriteModelSource
     ),
+    checkApiWorkerSessionPolicyExceptionWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerSessionPolicyExceptionWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -8037,7 +8123,8 @@ async function main() {
         apiWorkerInvitationWriteModelSource,
         apiWorkerRosterIdentityWriteModelSource,
         apiWorkerAccessReviewWriteModelSource,
-        apiWorkerUserAccessControlWriteModelSource
+        apiWorkerUserAccessControlWriteModelSource,
+        apiWorkerSessionPolicyExceptionWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
