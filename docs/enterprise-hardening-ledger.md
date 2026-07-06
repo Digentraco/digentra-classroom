@@ -32,6 +32,72 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commits `e180b08` (test) and `db77d75` (refactor) landed
+  Slice S13 of the Cloudflare Worker monolith split (Wave 3 closes) by
+  moving `updateUserRolesInPostgres`, `deprovisionEnterpriseUserInPostgres`,
+  `updateRolePermissionsInPostgres`, and `revokeEnterpriseSessionInPostgres`
+  plus their exclusive helpers (`rolePermissionPayloadError`,
+  `requiredRolePermissionText`, `rolePermissionRole`, `rolePermissionPermissions`,
+  `rolePermissionFromOperationalRow`, `applyWorkerRolePermissionsUpdate`,
+  `workerRolePermissionRecordWrite`, `rolePermissionsAuditMetadata`,
+  `userRoleAccountText`, `userRoleAccountType`, `workerUserRoleAccountFromRow`,
+  `workerUserRoleAccountResponse`, `userRolesAuditMetadata`, `userDeprovisionError`,
+  `userDeprovisionTargetFromRow`, `assertUserDeprovisionTargetAllowed`,
+  `assignmentIdsFromRows`, `deprovisionNotificationRecord`,
+  `userDeprovisionMetadataPatch`, `assertUserDeprovisionPersisted`,
+  `deprovisionedAuditMetadata`, `deprovisionedSessionAuditMetadata`) plus
+  eight exclusive SQL constants (`rolePermissionForUpdateSql`,
+  `userRoleAccountForUpdateSql`, `userRolesForUpdateSql`,
+  `userDeprovisionTargetForUpdateSql`, `userDeprovisionTeacherAffectedAssignmentsSql`,
+  `userDeprovisionStudentAffectedAssignmentsSql`, `userDeprovisionActiveSessionsForUpdateSql`,
+  `enterpriseSessionRevokeSql`) out of `cloudflare/api-worker.ts` (three
+  non-contiguous source ranges — the four routes were spread across the
+  file, unlike prior slices' single contiguous block) into
+  `cloudflare/api-worker/userAccessControlWriteModel.ts` (37 unit tests:
+  RLS ordering, `security.manage` authorization ordering, staff/student
+  account-type guards, tenant-owner-role-required guard, self-deprovision
+  and already-deprovisioned guards, cascading session revocation on
+  deprovision with a not-all-revoked guard, role-permission owner-lock
+  and locked-record guards, session not-found/not-revocable guards,
+  persistence assertions, rollback-per-mutating-statement coverage for
+  all four commands, and connection string redaction). Every one of the
+  eight SQL constants was diffed programmatically against the monolith's
+  verbatim text before commit, per the process lesson from Slice S12.
+  `userRoleFromRow`, `normalizeWorkerStaffRoles`, `normalizeWorkerRolePermissions`,
+  `upsertWorkerOperationalRecord`, `workerAdminNotificationRecordWrite`,
+  `assertOperationalRecordPayloadDigest`, and five shared SQL constants
+  (`userRolesDeleteSql`, `userRolesInsertSql`, `userDeprovisionUpdateSql`,
+  `userDeprovisionSessionsRevokeSql`, `enterpriseSessionForRevokeSql`)
+  stay injected because they are reused by the S9-S12 factories and the
+  still-inline IdP directory sync bulk-role-update/deprovision flow
+  (Wave 5 scope). The three request-body input types
+  (`WorkerRolePermissionsInput`, `WorkerUserRolesInput`,
+  `WorkerDeprovisionUserInput`) stay duplicated in the monolith (matching
+  the S10-S12 precedent) because the still-inline route-layer parsers
+  need them as return types. Added a dedicated
+  `cloudflare-api-worker-user-access-control-write-model-boundary` check
+  with a 34-entry forbidden-fragment list. Monolith shrinks from 57,172
+  to 56,161 lines (3,328 lines of ratchet headroom before this slice;
+  now 4,339 lines of headroom under the 60,500 ceiling). `verify:cloudflare-api-worker`
+  runs 45/45 checks (up from 44/44); full Vitest suite 583 files / 4856
+  tests pass; `npm audit --omit=dev` reports 0 vulnerabilities;
+  `verify:enterprise-security-baseline` and `verify:enterprise-continuity-ledger`
+  both pass. No Cloudflare, Clerk, KMS, object-storage, fal.ai,
+  Datadog/Sentry/PostHog, or managed PostgreSQL resource was touched;
+  this is a local code-extraction slice, not live production evidence.
+
+  **Process note:** the initial extraction attempt accidentally removed
+  the shared `userRoleFromRow` function (injected into the S9-S11
+  factories and reused by the still-inline IdP directory sync
+  bulk-role-update flow) because its definition had shifted into the
+  same source range as S13's exclusive code after prior slices removed
+  surrounding lines — the same class of mistake first caught in Slice
+  S11. `npm run typecheck` caught the resulting `TS2304` errors before
+  any commit; the function was restored next to the other still-shared
+  session/role helpers (`requestIpAddressForSession`), and typecheck,
+  lint, and the full test suite were re-verified green before this
+  ledger entry. No broken state was ever committed or pushed.
+
 - 2026-07-06: Commits `9538a6c` (test) and `245e641` (refactor) landed
   Slice S12 of the Cloudflare Worker monolith split (Wave 3 continues) by
   moving `createAccessReviewInPostgres`, `completeAccessReviewInPostgres`,
