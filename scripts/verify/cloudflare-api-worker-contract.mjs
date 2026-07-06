@@ -191,6 +191,12 @@ const apiWorkerAccessReviewWriteModelPath = path.join(
   "api-worker",
   "accessReviewWriteModel.ts"
 );
+const apiWorkerUserAccessControlWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "userAccessControlWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1219,7 +1225,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "ssoSessionWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "invitationWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "rosterIdentityWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "accessReviewWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "accessReviewWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "userAccessControlWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -4328,6 +4335,98 @@ function checkApiWorkerAccessReviewWriteModelBoundary(
   });
 }
 
+function checkApiWorkerUserAccessControlWriteModelBoundary(
+  apiWorkerSource,
+  userAccessControlWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/userAccessControlWriteModel",
+    "createUserAccessControlWriteModel",
+    "updateUserRolesInPostgres",
+    "deprovisionEnterpriseUserInPostgres",
+    "updateRolePermissionsInPostgres",
+    "revokeEnterpriseSessionInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createUserAccessControlWriteModel",
+    "const rolePermissionForUpdateSql",
+    "const userRoleAccountForUpdateSql",
+    "const userRolesForUpdateSql",
+    "const userDeprovisionTargetForUpdateSql",
+    "const userDeprovisionTeacherAffectedAssignmentsSql",
+    "const userDeprovisionStudentAffectedAssignmentsSql",
+    "const userDeprovisionActiveSessionsForUpdateSql",
+    "const enterpriseSessionRevokeSql",
+    "function userRoleAccountText",
+    "function workerUserRoleAccountFromRow",
+    "user_deprovision_self_blocked",
+    "user_already_deprovisioned",
+    "role_permissions_locked",
+    "session_not_revocable"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function updateUserRolesInPostgres(",
+    "async function deprovisionEnterpriseUserInPostgres(",
+    "async function updateRolePermissionsInPostgres(",
+    "async function revokeEnterpriseSessionInPostgres(",
+    "function rolePermissionPayloadError(",
+    "function requiredRolePermissionText(",
+    "function rolePermissionRole(",
+    "function rolePermissionPermissions(",
+    "async function rolePermissionFromOperationalRow(",
+    "function applyWorkerRolePermissionsUpdate(",
+    "function workerRolePermissionRecordWrite(",
+    "function rolePermissionsAuditMetadata(",
+    "function userRoleAccountText(",
+    "function userRoleAccountType(",
+    "function workerUserRoleAccountFromRow(",
+    "function workerUserRoleAccountResponse(",
+    "function userRolesAuditMetadata(",
+    "function userDeprovisionError(",
+    "function userDeprovisionTargetFromRow(",
+    "function assertUserDeprovisionTargetAllowed(",
+    "function assignmentIdsFromRows(",
+    "async function deprovisionNotificationRecord(",
+    "function userDeprovisionMetadataPatch(",
+    "function assertUserDeprovisionPersisted(",
+    "function deprovisionedAuditMetadata(",
+    "function deprovisionedSessionAuditMetadata(",
+    "const rolePermissionForUpdateSql =",
+    "const userRoleAccountForUpdateSql =",
+    "const userRolesForUpdateSql =",
+    "const userDeprovisionTargetForUpdateSql =",
+    "const userDeprovisionTeacherAffectedAssignmentsSql =",
+    "const userDeprovisionStudentAffectedAssignmentsSql =",
+    "const userDeprovisionActiveSessionsForUpdateSql =",
+    "const enterpriseSessionRevokeSql ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !userAccessControlWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-user-access-control-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-user-access-control-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerUserAccessControlWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -7272,6 +7371,7 @@ async function main() {
     apiWorkerInvitationWriteModelSource,
     apiWorkerRosterIdentityWriteModelSource,
     apiWorkerAccessReviewWriteModelSource,
+    apiWorkerUserAccessControlWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7454,6 +7554,7 @@ async function main() {
       fs.readFile(apiWorkerInvitationWriteModelPath, "utf8"),
       fs.readFile(apiWorkerRosterIdentityWriteModelPath, "utf8"),
       fs.readFile(apiWorkerAccessReviewWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerUserAccessControlWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -7637,6 +7738,7 @@ async function main() {
     apiWorkerInvitationWriteModelSource,
     apiWorkerRosterIdentityWriteModelSource,
     apiWorkerAccessReviewWriteModelSource,
+    apiWorkerUserAccessControlWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7914,6 +8016,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerAccessReviewWriteModelSource
     ),
+    checkApiWorkerUserAccessControlWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerUserAccessControlWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -7930,7 +8036,8 @@ async function main() {
         apiWorkerSsoSessionWriteModelSource,
         apiWorkerInvitationWriteModelSource,
         apiWorkerRosterIdentityWriteModelSource,
-        apiWorkerAccessReviewWriteModelSource
+        apiWorkerAccessReviewWriteModelSource,
+        apiWorkerUserAccessControlWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
