@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commit `d0c5e30` closed findings from an independent
+  GPT-5.5 Extra High review of Slice S15. No behavior-preservation bug
+  was found (both moved SQL constants and all moved logic confirmed
+  byte-identical/equivalent to the pre-move monolith), but two Medium
+  Section 7 test-standard gaps were found and fixed here as a follow-up,
+  not an amend:
+
+  1. `hardenSsoReadinessInPostgres` rolls back correctly for both
+     mutating statements in each iteration of its two-seed loop, but the
+     tests only exercised failure on the first seed's
+     `upsertOperationalRecord` call and first seed's audit append (this
+     alone earned the function a FAIL verdict). Added dedicated rollback
+     tests for the second seed's operational record upsert and second
+     seed's `sso.claim_mapping.upserted` audit append.
+  2. All four commands asserted RLS-first and authorization-before-
+     mutation individually but never the complete interleaved statement
+     sequence. Added one "records the exact statement and dependency
+     call sequence" test per command using a shared call-order tracker
+     wired into the fake postgres client and the relevant mocked
+     dependencies.
+
+  `npm test` now runs 585 files / 4,936 tests (up from 4,930);
+  `verify:cloudflare-api-worker` still 47/47; `npm run typecheck` and
+  `npm run lint -- --max-warnings=0` both clean.
+
 - 2026-07-06: Commits `8d0b609` (test) and `2ef8bec` (refactor) landed
   Slice S15 (`docs/enterprise-worker-monolith-split-plan.md` Wave 3),
   extracting `upsertSsoClaimMappingInPostgres`, `hardenSsoReadinessInPostgres`,
