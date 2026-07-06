@@ -32,6 +32,58 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commit `6b410a1` continued the write-model extraction
+  phase of the Cloudflare Worker monolith split (Slice S7) by moving
+  `upsertAiModelConfigInPostgres`, `rollbackAiModelConfigPolicyInPostgres`,
+  and `upsertAiProviderCredentialInPostgres`, plus their exclusive
+  `aiModelProviderDefaults` helper, exclusive
+  `EnterpriseAiModelPolicyRollbackResult` type, and nine exclusive SQL
+  constants (`aiModelProviderUpsertSql`, `aiModelConfigUpsertSql`,
+  `aiModelConfigReadbackSql`, `aiModelConfigByIdForUpdateSql`,
+  `aiModelConfigPolicyRollbackUpdateSql`, `aiModelConfigByIdReadbackSql`,
+  `aiProviderCredentialPreviousForUpdateSql`,
+  `aiProviderCredentialUpsertSql`, `aiProviderCredentialDisablePreviousSql`)
+  out of `cloudflare/api-worker.ts` into
+  `cloudflare/api-worker/aiProviderConfigWriteModel.ts` as a
+  dependency-injected factory (`createAiProviderConfigWriteModel`),
+  preceded by 30 focused tests in `8570ab2` proving RLS-first ordering,
+  `security.manage` session authorization before every mutation,
+  provider-row upsert with modality/status defaults, model-config upsert
+  and not-found rejection at readback, policy-rollback status
+  carry-forward and explicit-override behavior with rollback-metadata
+  capture, provider-credential upsert with default external-key/status
+  derivation, the full credential-rotation guard chain (400 when the
+  rotated status is not active or no new external key is supplied, 404
+  when the credential to rotate is missing, 409 when it is already
+  disabled or the new external key repeats the old one), disabling the
+  previous credential after a successful rotation, connection-string
+  redaction on every failure path, and rollback on transaction failure.
+  `AiModelConfigWriteInput`, `AiModelConfigPolicyRollbackInput`, and
+  `AiProviderCredentialWriteInput` are shared with the route-level
+  request parsers that stay in the entrypoint, so the new module defines
+  its own structurally-compatible local copies per the Slice S2 rule;
+  `EnterpriseAiModelConfig`/`AiModelConfigRow`/`EnterpriseAiModelConfigStatus`
+  and `EnterpriseAiProviderCredentialResponse`/`WorkerAiProviderCredentialRow`
+  are imported directly from the already-extracted
+  `aiModelConfigPrimitives.ts` and `aiProviderCredentialPrimitives.ts`
+  modules instead of being duplicated. `verify:cloudflare-api-worker`
+  gained a dedicated
+  `cloudflare-api-worker-ai-provider-config-write-model-boundary` check,
+  joined the new module's source into the existing route-inventory and
+  rate-limit/transaction-helper function boundary checks, moved the
+  `previousResult.rows[0] as WorkerAiProviderCredentialRow` fragment
+  check in `cloudflare-api-worker-ai-provider-credential-primitives-boundary`
+  from the monolith source to the new module's source, and now runs 146
+  behavior test files (2027 tests, up from 145/1997). Verification
+  passed: focused module tests 30/30, focused module + route + main
+  Worker tests 1027/1027, `verify:cloudflare-api-worker` 38/38,
+  `npm run typecheck`, `npm run lint -- --max-warnings=0`, full `npm test`
+  577/577 files and 4693/4693 tests, `npm audit --omit=dev`
+  (0 vulnerabilities), and `git diff --check`. No Cloudflare, Clerk, KMS,
+  object-storage, fal.ai, Datadog/Sentry/PostHog, or managed PostgreSQL
+  resource was touched; this is local-safe refactor evidence, not live
+  production evidence.
+
 - 2026-07-06: Commit `438ea35` continued the write-model extraction
   phase of the Cloudflare Worker monolith split (Slice S6) by moving
   `mutateAiMediaAssetLifecycleInPostgres`, its exclusive
