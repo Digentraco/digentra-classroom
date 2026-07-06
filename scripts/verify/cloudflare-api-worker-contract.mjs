@@ -203,6 +203,12 @@ const apiWorkerSessionPolicyExceptionWriteModelPath = path.join(
   "api-worker",
   "sessionPolicyExceptionWriteModel.ts"
 );
+const apiWorkerSsoGovernanceWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "ssoGovernanceWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1233,7 +1239,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "rosterIdentityWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "accessReviewWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "userAccessControlWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "sessionPolicyExceptionWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "sessionPolicyExceptionWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "ssoGovernanceWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -4506,6 +4513,72 @@ function checkApiWorkerSessionPolicyExceptionWriteModelBoundary(
   });
 }
 
+function checkApiWorkerSsoGovernanceWriteModelBoundary(apiWorkerSource, ssoGovernanceWriteModelSource) {
+  const requiredWorkerFragments = [
+    "./api-worker/ssoGovernanceWriteModel",
+    "createSsoGovernanceWriteModel",
+    "upsertSsoClaimMappingInPostgres",
+    "hardenSsoReadinessInPostgres",
+    "evaluateSsoClaimsInPostgres",
+    "updateSsoConfigurationInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createSsoGovernanceWriteModel",
+    "const ssoConfigurationUpdateSql",
+    "const ssoClaimsTenantSettingsForUpdateSql",
+    "function buildWorkerSsoClaimMapping",
+    "function workerSsoReadinessMappingFromSeed",
+    "function workerSsoHardeningMappingId",
+    "sso_claim_mapping_write_model_rollback_failed",
+    "sso_hardening_write_model_rollback_failed",
+    "sso_claims_evaluation_write_model_rollback_failed",
+    "sso_configuration_write_model_rollback_failed"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function upsertSsoClaimMappingInPostgres(",
+    "async function hardenSsoReadinessInPostgres(",
+    "async function evaluateSsoClaimsInPostgres(",
+    "async function updateSsoConfigurationInPostgres(",
+    "function buildWorkerSsoClaimMapping(",
+    "function workerSsoClaimMappingRecordWrite(",
+    "function ssoClaimMappingUpsertedAuditMetadata(",
+    "function workerSsoHardeningMappingId(",
+    "function workerSsoReadinessMappingFromSeed(",
+    "function workerSsoReadinessRowsFromMappings(",
+    "function ssoHardeningUpdatedAuditMetadata(",
+    "function ssoClaimMappingHardeningAuditMetadata(",
+    "function ssoConfigurationUpdatedAuditMetadata(",
+    "function workerSsoClaimMappingExternalKey(",
+    "const ssoConfigurationUpdateSql =",
+    "const ssoClaimsTenantSettingsForUpdateSql ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !ssoGovernanceWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-sso-governance-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-sso-governance-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerSsoGovernanceWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -7452,6 +7525,7 @@ async function main() {
     apiWorkerAccessReviewWriteModelSource,
     apiWorkerUserAccessControlWriteModelSource,
     apiWorkerSessionPolicyExceptionWriteModelSource,
+    apiWorkerSsoGovernanceWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7636,6 +7710,7 @@ async function main() {
       fs.readFile(apiWorkerAccessReviewWriteModelPath, "utf8"),
       fs.readFile(apiWorkerUserAccessControlWriteModelPath, "utf8"),
       fs.readFile(apiWorkerSessionPolicyExceptionWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerSsoGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -7821,6 +7896,7 @@ async function main() {
     apiWorkerAccessReviewWriteModelSource,
     apiWorkerUserAccessControlWriteModelSource,
     apiWorkerSessionPolicyExceptionWriteModelSource,
+    apiWorkerSsoGovernanceWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8106,6 +8182,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerSessionPolicyExceptionWriteModelSource
     ),
+    checkApiWorkerSsoGovernanceWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerSsoGovernanceWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -8124,7 +8204,8 @@ async function main() {
         apiWorkerRosterIdentityWriteModelSource,
         apiWorkerAccessReviewWriteModelSource,
         apiWorkerUserAccessControlWriteModelSource,
-        apiWorkerSessionPolicyExceptionWriteModelSource
+        apiWorkerSessionPolicyExceptionWriteModelSource,
+        apiWorkerSsoGovernanceWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,

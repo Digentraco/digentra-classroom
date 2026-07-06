@@ -137,7 +137,7 @@ function createFakeClient(options: FakeClientOptions = {}) {
 }
 
 function createHarness(
-  overrides: Partial<SsoGovernanceWriteModelDependencies<TestConfig>> = {}
+  overrides: Partial<SsoGovernanceWriteModelDependencies<TestConfig, unknown>> = {}
 ) {
   const appendAuditLogEntry = vi.fn(async () => undefined);
   const upsertOperationalRecord = vi.fn(async () => undefined);
@@ -157,7 +157,7 @@ function createHarness(
     | WorkerSsoClaimMappingOrganizationUnit
     | undefined);
 
-  const dependencies: SsoGovernanceWriteModelDependencies<TestConfig> = {
+  const dependencies: SsoGovernanceWriteModelDependencies<TestConfig, unknown> = {
     appendAuditLogEntry,
     assignedRoles: (roles) => Array.from(new Set(roles)),
     authorizeWorkerSessionForRoute,
@@ -326,7 +326,7 @@ describe("upsertSsoClaimMappingInPostgres", () => {
     const existing = claimMapping({ id: "sso_map_existing", status: "disabled" });
     const { upsertSsoClaimMappingInPostgres } = createHarness({
       readSsoClaimMappingsForEvaluation: vi.fn(async () => [existing])
-    } as unknown as Partial<SsoGovernanceWriteModelDependencies<TestConfig>>);
+    } as unknown as Partial<SsoGovernanceWriteModelDependencies<TestConfig, unknown>>);
 
     const result = await upsertSsoClaimMappingInPostgres({
       ...baseInput({ requestBody: requestBody({ id: "sso_map_existing", status: "enabled" }) }),
@@ -496,7 +496,7 @@ describe("hardenSsoReadinessInPostgres", () => {
     });
     const { appendAuditLogEntry, hardenSsoReadinessInPostgres, upsertOperationalRecord } = createHarness({
       readSsoClaimMappingsForEvaluation: vi.fn(async () => [existingStaffMapping, existingAdminMapping])
-    } as unknown as Partial<SsoGovernanceWriteModelDependencies<TestConfig>>);
+    } as unknown as Partial<SsoGovernanceWriteModelDependencies<TestConfig, unknown>>);
 
     const result = await hardenSsoReadinessInPostgres({
       ...baseInput({ requestBody: { adminGroup: "northview-admins", staffEmailDomain: "northview.edu" } }),
@@ -647,7 +647,7 @@ describe("evaluateSsoClaimsInPostgres", () => {
     const mapping = claimMapping();
     const { appendAuditLogEntry, evaluateSsoClaimsInPostgres } = createHarness({
       readSsoClaimMappingsForEvaluation: vi.fn(async () => [mapping])
-    } as unknown as Partial<SsoGovernanceWriteModelDependencies<TestConfig>>);
+    } as unknown as Partial<SsoGovernanceWriteModelDependencies<TestConfig, unknown>>);
 
     const result = await evaluateSsoClaimsInPostgres({
       ...baseInput({ requestBody: requestBody() }),

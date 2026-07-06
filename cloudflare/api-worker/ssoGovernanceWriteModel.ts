@@ -316,9 +316,13 @@ function ssoHardeningUpdatedAuditMetadata(input: {
  * Every dependency below is shared with dozens of other still-inline
  * monolith read routes and flows, so it follows the same
  * shared-dependency-injection pattern used by every prior write-model
- * slice.
+ * slice. `TenantProfile` connects `procurementTenantProfileFromRow`'s
+ * return type to `buildSsoReadinessSummary`'s `tenantProfile` parameter
+ * (this module never reads either shape itself, only forwards one into the
+ * other), the same generic-passthrough pattern used for `EvidencePackets`
+ * in `accessReviewWriteModel.ts` (Slice S12).
  */
-export type SsoGovernanceWriteModelDependencies<Config> = {
+export type SsoGovernanceWriteModelDependencies<Config, TenantProfile> = {
   appendAuditLogEntry(input: {
     action: string;
     authority: WorkerSessionAuthority;
@@ -355,14 +359,14 @@ export type SsoGovernanceWriteModelDependencies<Config> = {
     auditSignalsRow: QueryResultRow | undefined;
     mappingRows: QueryResultRow[];
     tenantExternalKey: string;
-    tenantProfile: unknown;
+    tenantProfile: TenantProfile;
   }): unknown;
   claimsEvaluatedAuditMetadata(
     evaluation: WorkerSsoClaimsEvaluation
   ): Record<string, string | number | boolean | null>;
   createAuthorizationError(status: 400 | 404 | 503, code: string): Error;
   nonNegativeInteger(value: unknown, fallback: number): number;
-  procurementTenantProfileFromRow(row: QueryResultRow | undefined, tenantExternalKey: string): unknown;
+  procurementTenantProfileFromRow(row: QueryResultRow | undefined, tenantExternalKey: string): TenantProfile;
   procurementTenantProfileSql: string;
   readSsoClaimMappingsForEvaluation(input: {
     client: PostgresClientLike;
@@ -396,8 +400,8 @@ export type SsoGovernanceWriteModelDependencies<Config> = {
   }): Promise<void>;
 };
 
-export function createSsoGovernanceWriteModel<Config>(
-  dependencies: SsoGovernanceWriteModelDependencies<Config>
+export function createSsoGovernanceWriteModel<Config, TenantProfile>(
+  dependencies: SsoGovernanceWriteModelDependencies<Config, TenantProfile>
 ): {
   evaluateSsoClaimsInPostgres(input: {
     audience: string;
