@@ -165,8 +165,12 @@ When refactoring (e.g. breaking monoliths, splitting modules), preserve these:
    `ApiWorkerBindings`, and the corresponding `verify:*` gate.
 5. **No bypass routes** — never add a route that skips `getEnterpriseActorWithPermission`.
 6. **Type-safety preserved** — keep Zod validation at every route boundary.
-7. **Bundle budget** — `cloudflare/api-worker.ts` ≤ 2000 lines (CI enforced).
-   Add the gate when refactor starts.
+7. **Bundle budget** — `cloudflare/api-worker.ts` final target ≤ 2,000 lines
+   (Wave 10 of `docs/enterprise-worker-monolith-split-plan.md`). CI enforces a
+   monotonic ratchet today via `checkApiWorkerEntrypointLineBudget` in
+   `scripts/verify/cloudflare-api-worker-contract.mjs`
+   (`apiWorkerMaxLines`, currently 60500) — the constant is lowered at every
+   wave-closing slice and must never be raised.
 8. **Backward-compatible API** — `success: true` envelope must remain.
    New clients prefer `errorInfo.code / requestId / details` but legacy keeps working.
 9. **Schema migrations** are append-only. Never drop a column without
