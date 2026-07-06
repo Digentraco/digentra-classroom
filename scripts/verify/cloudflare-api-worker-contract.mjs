@@ -145,6 +145,12 @@ const apiWorkerGenerateResourceWriteModelPath = path.join(
   "api-worker",
   "generateResourceWriteModel.ts"
 );
+const apiWorkerAiMediaLifecycleWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiMediaLifecycleWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1166,7 +1172,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "approvalSubmissionPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourcePrimitives.test.ts"),
-  path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "aiMediaLifecycleWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -3771,6 +3778,59 @@ function checkApiWorkerGenerateResourceWriteModelBoundary(
 
   return passed("cloudflare-api-worker-generate-resource-write-model-boundary", {
     boundary: path.relative(rootDir, apiWorkerGenerateResourceWriteModelPath)
+  });
+}
+
+function checkApiWorkerAiMediaLifecycleWriteModelBoundary(
+  apiWorkerSource,
+  aiMediaLifecycleWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiMediaLifecycleWriteModel",
+    "createAiMediaLifecycleWriteModel",
+    "mutateAiMediaAssetLifecycleInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createAiMediaLifecycleWriteModel",
+    "aiMediaAssetQuarantineMutationSql",
+    "aiMediaAssetDeleteMutationSql",
+    "aiMediaAssetLifecycleOutboxInsertSql",
+    "aiMediaAssetReadModelSql",
+    "ai_media_asset_not_found",
+    "ai_media_asset_already_deleted",
+    "ai_media_asset_lifecycle_outbox_insert_failed"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function mutateAiMediaAssetLifecycleInPostgres(",
+    "const aiMediaAssetQuarantineMutationSql =",
+    "const aiMediaAssetDeleteMutationSql =",
+    "const aiMediaAssetLifecycleOutboxInsertSql =",
+    "type EnterpriseMediaAssetLifecycleAction ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !aiMediaLifecycleWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-media-lifecycle-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-media-lifecycle-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerAiMediaLifecycleWriteModelPath)
   });
 }
 
@@ -6694,6 +6754,7 @@ async function main() {
     apiWorkerAiJobSubmissionWriteModelSource,
     apiWorkerFalWebhookWriteModelSource,
     apiWorkerGenerateResourceWriteModelSource,
+    apiWorkerAiMediaLifecycleWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -6869,6 +6930,7 @@ async function main() {
       fs.readFile(apiWorkerAiJobSubmissionWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteModelPath, "utf8"),
       fs.readFile(apiWorkerGenerateResourceWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerAiMediaLifecycleWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -7045,6 +7107,7 @@ async function main() {
     apiWorkerAiJobSubmissionWriteModelSource,
     apiWorkerFalWebhookWriteModelSource,
     apiWorkerGenerateResourceWriteModelSource,
+    apiWorkerAiMediaLifecycleWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7289,6 +7352,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerGenerateResourceWriteModelSource
     ),
+    checkApiWorkerAiMediaLifecycleWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerAiMediaLifecycleWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -7298,7 +7365,8 @@ async function main() {
         apiWorkerAiOutboxWriteModelSource,
         apiWorkerAiJobSubmissionWriteModelSource,
         apiWorkerFalWebhookWriteModelSource,
-        apiWorkerGenerateResourceWriteModelSource
+        apiWorkerGenerateResourceWriteModelSource,
+        apiWorkerAiMediaLifecycleWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,

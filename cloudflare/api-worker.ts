@@ -38,6 +38,7 @@ import { createAiOutboxPostgresWriteModel } from "./api-worker/aiOutboxWriteMode
 import { createAiJobSubmissionPostgresWriteModel } from "./api-worker/aiJobSubmissionWriteModel";
 import { createFalWebhookPostgresWriteModel } from "./api-worker/falWebhookWriteModel";
 import { createGenerateResourceWriteModel } from "./api-worker/generateResourceWriteModel";
+import { createAiMediaLifecycleWriteModel } from "./api-worker/aiMediaLifecycleWriteModel";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
@@ -2162,8 +2163,6 @@ type WorkerIdempotencyClaim =
 type EnterpriseMediaAssetLifecycleInput = {
   reason?: string;
 };
-
-type EnterpriseMediaAssetLifecycleAction = "delete" | "quarantine";
 
 type EnterpriseOutboxEvent = {
   aggregateId?: string;
@@ -6089,74 +6088,6 @@ LEFT JOIN enterprise_users creators
 WHERE assets.tenant_id = $1
   AND assets.id::text = $2
 LIMIT 1
-`;
-const aiMediaAssetQuarantineMutationSql = `
-WITH updated AS (
-  UPDATE enterprise_media_assets assets
-  SET status = 'quarantined',
-    metadata = assets.metadata || $3::jsonb,
-    deleted_at = NULL
-  WHERE assets.tenant_id = $1
-    AND assets.id::text = $2
-  RETURNING assets.id, assets.tenant_id, assets.created_by_user_id,
-    assets.generation_job_id, assets.storage_provider, assets.storage_key,
-    assets.content_type, assets.byte_size, assets.checksum, assets.status,
-    assets.metadata, assets.created_at, assets.deleted_at
-)
-SELECT updated.id::text AS id, tenants.external_key AS tenant_external_key,
-  creators.external_key AS created_by_external_key,
-  updated.generation_job_id::text AS generation_job_id,
-  updated.storage_provider, updated.storage_key,
-  updated.content_type, updated.byte_size, updated.checksum, updated.status,
-  updated.metadata, updated.created_at, updated.deleted_at
-FROM updated
-JOIN enterprise_tenants tenants
-  ON tenants.id = updated.tenant_id
-  AND tenants.deleted_at IS NULL
-LEFT JOIN enterprise_users creators
-  ON creators.id = updated.created_by_user_id
-  AND creators.tenant_id = updated.tenant_id
-  AND creators.deleted_at IS NULL
-LIMIT 1
-`;
-const aiMediaAssetDeleteMutationSql = `
-WITH updated AS (
-  UPDATE enterprise_media_assets assets
-  SET status = 'deleted',
-    metadata = assets.metadata || $3::jsonb,
-    deleted_at = now()
-  WHERE assets.tenant_id = $1
-    AND assets.id::text = $2
-  RETURNING assets.id, assets.tenant_id, assets.created_by_user_id,
-    assets.generation_job_id, assets.storage_provider, assets.storage_key,
-    assets.content_type, assets.byte_size, assets.checksum, assets.status,
-    assets.metadata, assets.created_at, assets.deleted_at
-)
-SELECT updated.id::text AS id, tenants.external_key AS tenant_external_key,
-  creators.external_key AS created_by_external_key,
-  updated.generation_job_id::text AS generation_job_id,
-  updated.storage_provider, updated.storage_key,
-  updated.content_type, updated.byte_size, updated.checksum, updated.status,
-  updated.metadata, updated.created_at, updated.deleted_at
-FROM updated
-JOIN enterprise_tenants tenants
-  ON tenants.id = updated.tenant_id
-  AND tenants.deleted_at IS NULL
-LEFT JOIN enterprise_users creators
-  ON creators.id = updated.created_by_user_id
-  AND creators.tenant_id = updated.tenant_id
-  AND creators.deleted_at IS NULL
-LIMIT 1
-`;
-const aiMediaAssetLifecycleOutboxInsertSql = `
-INSERT INTO enterprise_outbox_events (
-  tenant_id, aggregate_type, aggregate_id, event_type, payload
-)
-SELECT $1, 'media_asset', assets.id, $3, $4::jsonb
-FROM enterprise_media_assets assets
-WHERE assets.tenant_id = $1
-  AND assets.id::text = $2
-RETURNING id::text AS id
 `;
 const aiPolicyDecisionsReadModelSql = `
 SELECT decisions.id::text AS id, decisions.external_key,
@@ -53432,10 +53363,6 @@ async function evaluateWorkerAiJobGovernance(input: {
   };
 }
 
-function mediaAssetPayloadError(): Error {
-  return new Error("invalid_ai_media_asset_payload");
-}
-
 
 function aiOutboxEventLimit(limit: number | undefined): number {
   return Number.isFinite(limit)
@@ -57680,112 +57607,6 @@ async function readAiMediaAssetForAccessFromPostgres(input: {
   });
 }
 
-async function mutateAiMediaAssetLifecycleInPostgres(input: {
-  action: EnterpriseMediaAssetLifecycleAction;
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  lifecycle: EnterpriseMediaAssetLifecycleInput;
-  mediaAssetId: string;
-  now: Date;
-  request: Request;
-  tenantExternalKey: string;
-}): Promise<EnterpriseMediaAsset> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "ai_media_asset_lifecycle_write_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "ai_media_asset_lifecycle_write_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      const authority = await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "security.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const existingResult = await client.query(aiMediaAssetReadModelSql, [
-        tenantUuid,
-        input.mediaAssetId
-      ]);
-      const existing = existingResult.rows[0]
-        ? mediaAssetFromRow(existingResult.rows[0] as MediaAssetRow, input.tenantExternalKey)
-        : undefined;
-
-      if (!existing) {
-        throw new WorkerAuthorizationError(404, "ai_media_asset_not_found");
-      }
-
-      if (input.action === "quarantine" && existing.status === "deleted") {
-        throw new WorkerAuthorizationError(409, "ai_media_asset_already_deleted");
-      }
-
-      if (input.action === "delete" && existing.status === "deleted") {
-        return existing;
-      }
-
-      const changedAt = input.now.toISOString();
-      const metadataPatch = {
-        lifecycle: {
-          action: input.action,
-          actorExternalKey: authority.userExternalKey,
-          ...(input.lifecycle.reason ? { reason: input.lifecycle.reason } : {}),
-          updatedAt: changedAt
-        }
-      };
-      const mutationSql = input.action === "quarantine"
-        ? aiMediaAssetQuarantineMutationSql
-        : aiMediaAssetDeleteMutationSql;
-      const mutationResult = await client.query(mutationSql, [
-        tenantUuid,
-        input.mediaAssetId,
-        metadataPatch
-      ]);
-      const mediaAsset = mutationResult.rows[0]
-        ? mediaAssetFromRow(mutationResult.rows[0] as MediaAssetRow, input.tenantExternalKey)
-        : undefined;
-
-      if (!mediaAsset) {
-        throw new WorkerAuthorizationError(404, "ai_media_asset_not_found");
-      }
-
-      const outboxPayload = {
-        assetId: mediaAsset.id,
-        ...(input.lifecycle.reason ? { reason: input.lifecycle.reason } : {}),
-        storageKey: mediaAsset.storageKey,
-        updatedAt: changedAt
-      };
-
-      assertNoOutboxSecretFields(outboxPayload, mediaAssetPayloadError);
-
-      const outboxResult = await client.query(aiMediaAssetLifecycleOutboxInsertSql, [
-        tenantUuid,
-        mediaAsset.id,
-        input.action === "quarantine"
-          ? "ai.media_asset.quarantined"
-          : "ai.media_asset.deleted",
-        outboxPayload
-      ]);
-
-      if (!outboxResult.rows[0]) {
-        throw new Error("ai_media_asset_lifecycle_outbox_insert_failed");
-      }
-
-      return mediaAsset;
-    }
-  });
-}
 
 async function readAiOutboxEventsFromPostgres(input: {
   audience: string;
@@ -59185,6 +59006,17 @@ const { generateResourceInPostgres } = createGenerateResourceWriteModel<ApiWorke
   jobSubmissionInsertSql: aiJobSubmissionInsertSql,
   requiredSessionProof: requiredWorkerSessionProof,
   safeErrorType,
+  serviceName,
+  tenantExternalKeyToUuid: workerLegacyIdToUuid
+});
+
+const { mutateAiMediaAssetLifecycleInPostgres } = createAiMediaLifecycleWriteModel<ApiWorkerConfig>({
+  aiMediaAssetReadModelSql,
+  authorizeWorkerSessionForRoute,
+  createAuthorizationError(status, code) {
+    return new WorkerAuthorizationError(status, code);
+  },
+  requiredSessionProof: requiredWorkerSessionProof,
   serviceName,
   tenantExternalKeyToUuid: workerLegacyIdToUuid
 });
