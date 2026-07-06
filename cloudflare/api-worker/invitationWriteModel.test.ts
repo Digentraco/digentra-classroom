@@ -1,0 +1,931 @@
+import { describe, expect, it, vi } from "vitest";
+import {
+  createInvitationWriteModel,
+  type EnterpriseRole,
+  type EnterpriseSession,
+  type InvitationWriteModelDependencies,
+  type WorkerInvitationExistingStaff,
+  type WorkerInvitationOrganizationUnit
+} from "./invitationWriteModel";
+import type { PostgresClientLike, PostgresQueryResult } from "./postgresTransaction";
+
+type QueryCall = {
+  text: string;
+  values?: readonly unknown[];
+};
+
+type TestConfig = {
+  sessionTokenAudience: string;
+};
+
+class TestAuthorizationError extends Error {
+  constructor(
+    public readonly status: 403 | 404 | 409 | 503,
+    public readonly code: string
+  ) {
+    super(code);
+    this.name = "TestAuthorizationError";
+  }
+}
+
+const now = new Date("2024-01-01T00:00:00.000Z");
+const tenantUuid = "11111111-1111-1111-1111-111111111111";
+const tenantExternalKey = "tenant_northview";
+const userUuid = "22222222-2222-2222-2222-222222222222";
+const userExternalKey = "user_001";
+const emailLockSql = "EMAIL_LOCK_SQL";
+const existingStaffForUpdateSql = "EXISTING_STAFF_FOR_UPDATE_SQL";
+const invitationOrganizationUnitForUpdateSql = "INVITATION_ORGANIZATION_UNIT_FOR_UPDATE_SQL";
+const planUsageSql = "PLAN_USAGE_SQL";
+const tenantProfileSql = "TENANT_PROFILE_SQL";
+const userRolesDeleteSql = "USER_ROLES_DELETE_SQL";
+const userRolesInsertSql = "USER_ROLES_INSERT_SQL";
+
+function existingStaff(overrides: Partial<WorkerInvitationExistingStaff> = {}): WorkerInvitationExistingStaff {
+  return {
+    createdAt: now.toISOString(),
+    email: "teacher@northview.edu",
+    externalKey: "teacher_001",
+    metadata: {},
+    name: "Ada Lovelace",
+    roles: ["teacher"],
+    status: "active",
+    userUuid: "33333333-3333-3333-3333-333333333333",
+    ...overrides
+  };
+}
+
+function organizationUnit(overrides: Partial<WorkerInvitationOrganizationUnit> = {}): WorkerInvitationOrganizationUnit {
+  return {
+    externalKey: "ou_001",
+    name: "Northview High",
+    status: "active",
+    type: "school",
+    uuid: "44444444-4444-4444-4444-444444444444",
+    ...overrides
+  };
+}
+
+function persistedSession(overrides: Partial<EnterpriseSession> = {}): EnterpriseSession {
+  return {
+    createdAt: now.toISOString(),
+    deviceName: "Chrome on macOS",
+    expiresAt: new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString(),
+    id: "session_001",
+    ipAddress: "203.0.113.10",
+    lastSeenAt: now.toISOString(),
+    roles: ["teacher"],
+    status: "active",
+    tenantId: tenantExternalKey,
+    userId: "teacher_001",
+    userName: "Ada Lovelace",
+    ...overrides
+  };
+}
+
+type FakeClientOptions = {
+  existingStaffRow?: Record<string, unknown> | null;
+  invitationCreateRow?: Record<string, unknown> | null;
+  organizationUnitRow?: Record<string, unknown> | null;
+  planUsageRow?: Record<string, unknown> | null;
+  rolesInsertThrows?: Error;
+  sessionInsertRow?: Record<string, unknown> | null;
+  staffUpsertRow?: Record<string, unknown> | null;
+  tenantRow?: Record<string, unknown> | null;
+};
+
+function createFakeClient(
+  options: FakeClientOptions = {}
+): PostgresClientLike & { queries: QueryCall[] } {
+  const queries: QueryCall[] = [];
+
+  return {
+    queries,
+    async connect() {
+      return undefined;
+    },
+    async end() {
+      return undefined;
+    },
+    async query(text: string, values?: readonly unknown[]): Promise<PostgresQueryResult> {
+      const call = { text, values };
+      queries.push(call);
+
+      if (text === "BEGIN" || text === "COMMIT" || text === "ROLLBACK") {
+        return { rows: [] };
+      }
+
+      if (text === "SELECT set_config('app.tenant_id', $1, true)") {
+        return { rows: [] };
+      }
+
+      if (text === emailLockSql) {
+        return { rows: [] };
+      }
+
+      if (text === tenantProfileSql) {
+        return { rows: options.tenantRow === undefined ? [{ external_key: tenantExternalKey }] : options.tenantRow ? [options.tenantRow] : [] };
+      }
+
+      if (text === invitationOrganizationUnitForUpdateSql) {
+        return { rows: options.organizationUnitRow === undefined ? [] : options.organizationUnitRow ? [options.organizationUnitRow] : [] };
+      }
+
+      if ((text.includes("lower(invitations.email::text) = $2") && text.includes("status = 'pending'"))) {
+        return { rows: [] };
+      }
+
+      if (text === existingStaffForUpdateSql) {
+        return { rows: options.existingStaffRow === undefined ? [] : options.existingStaffRow ? [options.existingStaffRow] : [] };
+      }
+
+      if (text === planUsageSql) {
+        return { rows: options.planUsageRow === undefined ? [{ payload: {} }] : options.planUsageRow ? [options.planUsageRow] : [] };
+      }
+
+      if (text.includes("INSERT INTO enterprise_users") && text.includes("'invited'")) {
+        return {
+          rows:
+            options.staffUpsertRow === undefined
+              ? [
+                  {
+                    email: values?.[4],
+                    external_key: values?.[3],
+                    metadata: values?.[6],
+                    name: values?.[5],
+                    status: "invited"
+                  }
+                ]
+              : options.staffUpsertRow
+                ? [options.staffUpsertRow]
+                : []
+        };
+      }
+
+      if (text.includes("INSERT INTO enterprise_users") && text.includes("'active'")) {
+        return {
+          rows:
+            options.staffUpsertRow === undefined
+              ? [
+                  {
+                    email: values?.[4],
+                    external_key: values?.[3],
+                    metadata: values?.[6],
+                    name: values?.[5],
+                    status: "active"
+                  }
+                ]
+              : options.staffUpsertRow
+                ? [options.staffUpsertRow]
+                : []
+        };
+      }
+
+      if (text === userRolesDeleteSql) {
+        return { rows: [] };
+      }
+
+      if (text === userRolesInsertSql) {
+        if (options.rolesInsertThrows) {
+          throw options.rolesInsertThrows;
+        }
+
+        return { rows: (values?.[4] as string[] | undefined)?.map((role) => ({ role })) ?? [] };
+      }
+
+      if (text.includes("INSERT INTO enterprise_invitations")) {
+        return {
+          rows:
+            options.invitationCreateRow === undefined
+              ? [
+                  {
+                    email: values?.[5],
+                    expires_at: values?.[9],
+                    external_key: values?.[4],
+                    status: "pending"
+                  }
+                ]
+              : options.invitationCreateRow
+                ? [options.invitationCreateRow]
+                : []
+        };
+      }
+
+      if (text.includes("FOR UPDATE OF invitations")) {
+        return { rows: [{ external_key: values?.[1], status: "pending" }] };
+      }
+
+      if (text.includes("enterprise_invitation_expire_update") || text.includes("status = 'expired'")) {
+        return { rows: [{}] };
+      }
+
+      if (text.includes("enterprise_invitation_accept_update") || text.includes("status = 'accepted'")) {
+        return {
+          rows: [
+            {
+              accepted_at: values?.[3],
+              external_key: values?.[1],
+              status: "accepted"
+            }
+          ]
+        };
+      }
+
+      if (text.includes("status = 'revoked'")) {
+        return {
+          rows: [
+            {
+              external_key: values?.[1],
+              metadata: values?.[3],
+              revoked_at: values?.[2],
+              status: "revoked"
+            }
+          ]
+        };
+      }
+
+      if (text.includes("enterprise_invitation_accept_session_insert") || text.includes("INSERT INTO enterprise_sessions")) {
+        return {
+          rows:
+            options.sessionInsertRow === undefined
+              ? [{ raw: "session_row" }]
+              : options.sessionInsertRow
+                ? [options.sessionInsertRow]
+                : []
+        };
+      }
+
+      throw new Error(`unexpected query: ${text}`);
+    }
+  };
+}
+
+function createHarness(overrides: Partial<InvitationWriteModelDependencies<TestConfig>> = {}) {
+  const appendAuditLogEntry = vi.fn(
+    async (_input: Parameters<InvitationWriteModelDependencies<TestConfig>["appendAuditLogEntry"]>[0]) =>
+      undefined
+  );
+  const assertInvitationEmailDomain = vi.fn();
+  const assertInvitationOrganizationUnitAllowed = vi.fn(
+    (input: { organizationUnit: WorkerInvitationOrganizationUnit | undefined }) => input.organizationUnit
+  );
+  const assertInvitationSeatCapacity = vi.fn();
+  const authorizeWorkerSessionForRoute = vi.fn(async () => ({
+    expiresAt: now.toISOString(),
+    externalKey: "session_proof_001",
+    roles: ["security.manage"],
+    userExternalKey,
+    userName: "Ada Lovelace",
+    userUuid
+  }));
+  const enterpriseSessionFromRow = vi.fn((row: unknown) => {
+    if (row && typeof row === "object" && "id" in (row as Record<string, unknown>)) {
+      return row as unknown as EnterpriseSession;
+    }
+
+    return persistedSession();
+  });
+  const existingStaffFromRow = vi.fn((row: unknown) => {
+    if (!row) {
+      return undefined;
+    }
+
+    if (row && typeof row === "object" && "externalKey" in (row as Record<string, unknown>)) {
+      return row as unknown as WorkerInvitationExistingStaff;
+    }
+
+    return existingStaff();
+  });
+  const invitationOrganizationUnitFromRow = vi.fn((row: unknown) => {
+    if (!row) {
+      return undefined;
+    }
+
+    return organizationUnit();
+  });
+  const invitationRoles = vi.fn((value: unknown): EnterpriseRole[] =>
+    Array.isArray(value) && value.length ? (value as EnterpriseRole[]) : ["teacher"]
+  );
+  const invitationMetadata = vi.fn((value: unknown) =>
+    value && typeof value === "object" ? (value as Record<string, unknown>) : {}
+  );
+  const invitationRowText = vi.fn((value: unknown, authorityName: string) => {
+    if (typeof value === "string" && value.length) {
+      return value;
+    }
+
+    if (authorityName === "invitation_external_key") {
+      return "invite_001";
+    }
+
+    if (authorityName === "invitation_email") {
+      return "teacher@northview.edu";
+    }
+
+    if (authorityName === "invitation_token_preview") {
+      return "ABCD1234";
+    }
+
+    return "invitation_row_text_value";
+  });
+  const invitationRowOptionalText = vi.fn((value: unknown) =>
+    typeof value === "string" && value.length ? value : undefined
+  );
+  const invitationRowIso = vi.fn((value: unknown, authorityName: string) => {
+    if (typeof value === "string") {
+      const parsed = Date.parse(value);
+
+      if (Number.isFinite(parsed)) {
+        return new Date(parsed).toISOString();
+      }
+    }
+
+    if (authorityName === "invitation_expires_at") {
+      return new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    }
+
+    return now.toISOString();
+  });
+  const invitationRowOptionalIso = vi.fn((value: unknown) => {
+    if (typeof value === "string") {
+      const parsed = Date.parse(value);
+
+      if (Number.isFinite(parsed)) {
+        return new Date(parsed).toISOString();
+      }
+    }
+
+    return undefined;
+  });
+  const operationalRecordRowFromQueryRow = vi.fn((row: unknown) => row);
+  const planUsageFromRow = vi.fn(async () => ({ ok: true }));
+  const tenantProfileFromRow = vi.fn(() => ({ ssoEnforcedForStaff: false, ssoStatus: "connected" }));
+  const timestampMs = vi.fn((value: unknown) => {
+    if (typeof value === "string") {
+      const parsed = Date.parse(value);
+
+      return Number.isFinite(parsed) ? parsed : undefined;
+    }
+
+    return undefined;
+  });
+  const userRoleFromRow = vi.fn((row: unknown) => (row as { role: EnterpriseRole }).role);
+  const dependencies: InvitationWriteModelDependencies<TestConfig> = {
+    appendAuditLogEntry,
+    assertInvitationEmailDomain,
+    assertInvitationOrganizationUnitAllowed,
+    assertInvitationSeatCapacity,
+    authorizeWorkerSessionForRoute,
+    createAuthorizationError(status, code) {
+      return new TestAuthorizationError(status, code);
+    },
+    emailLockSql,
+    enterpriseSessionFromRow,
+    existingStaffForUpdateSql,
+    existingStaffFromRow,
+    generatedInvitedTeacherExternalKey: vi.fn((nowArg: Date) => `teacher_${nowArg.getTime()}_generated`),
+    invitationMetadata,
+    invitationOrganizationUnitForUpdateSql,
+    invitationOrganizationUnitFromRow,
+    invitationRoles,
+    invitationRowIso,
+    invitationRowOptionalIso,
+    invitationRowOptionalText,
+    invitationRowText,
+    operationalRecordRowFromQueryRow,
+    planUsageFromRow,
+    planUsageSql,
+    requestIpAddressForSession: vi.fn(() => "203.0.113.10"),
+    requestUserAgentForAudit: vi.fn(() => "Chrome"),
+    requiredSessionProof: vi.fn(() => "session_proof_001"),
+    serviceName: "digentra-classroom-api-test",
+    tenantExternalKeyToUuid: vi.fn(async () => tenantUuid),
+    tenantProfileFromRow,
+    tenantProfileSql,
+    timestampMs,
+    userRoleFromRow,
+    userRolesDeleteSql,
+    userRolesInsertSql,
+    ...overrides
+  };
+
+  return {
+    appendAuditLogEntry,
+    assertInvitationEmailDomain,
+    assertInvitationOrganizationUnitAllowed,
+    assertInvitationSeatCapacity,
+    authorizeWorkerSessionForRoute,
+    dependencies,
+    existingStaffFromRow,
+    invitationRowIso,
+    invitationRowOptionalIso,
+    invitationRowOptionalText,
+    invitationRowText,
+    tenantProfileFromRow,
+    ...createInvitationWriteModel(dependencies)
+  };
+}
+
+function createInput(overrides: Record<string, unknown> = {}) {
+  return {
+    audience: "digentra-classroom-api",
+    config: { sessionTokenAudience: "digentra-classroom-api" },
+    connectionString: "postgres://user:secret-password@host/db",
+    createPostgresClient: vi.fn(),
+    now,
+    request: new Request("https://worker.test/api/enterprise/invitations", { method: "POST" }),
+    requestBody: {
+      email: "teacher@northview.edu",
+      expiresInDays: 7,
+      roles: ["teacher"] as EnterpriseRole[]
+    },
+    requestId: "req_001",
+    tenantExternalKey,
+    ...overrides
+  };
+}
+
+function acceptInput(overrides: Record<string, unknown> = {}) {
+  return {
+    audience: "digentra-classroom-api",
+    connectionString: "postgres://user:secret-password@host/db",
+    createPostgresClient: vi.fn(),
+    now,
+    request: new Request("https://worker.test/api/enterprise/invitations/accept", { method: "POST" }),
+    requestBody: {
+      acceptanceCode: "abcd1234",
+      deviceName: "Chrome on macOS",
+      invitationId: "invite_001"
+    },
+    requestId: "req_001",
+    tenantExternalKey,
+    ...overrides
+  };
+}
+
+function revokeInput(overrides: Record<string, unknown> = {}) {
+  return {
+    audience: "digentra-classroom-api",
+    config: { sessionTokenAudience: "digentra-classroom-api" },
+    connectionString: "postgres://user:secret-password@host/db",
+    createPostgresClient: vi.fn(),
+    invitationId: "invite_001",
+    now,
+    request: new Request("https://worker.test/api/enterprise/invitations/invite_001/revoke", { method: "POST" }),
+    requestId: "req_001",
+    tenantExternalKey,
+    ...overrides
+  };
+}
+
+describe("createEnterpriseInvitationInPostgres", () => {
+  it("sets the tenant RLS GUC as the first statement after BEGIN", async () => {
+    const client = createFakeClient();
+    const { createEnterpriseInvitationInPostgres } = createHarness();
+
+    await createEnterpriseInvitationInPostgres({
+      ...createInput(),
+      createPostgresClient: () => client
+    });
+
+    expect(client.queries[0]?.text).toBe("BEGIN");
+    expect(client.queries[1]?.text).toBe("SELECT set_config('app.tenant_id', $1, true)");
+    expect(client.queries[1]?.values).toEqual([tenantUuid]);
+  });
+
+  it("authorizes with security.manage before acquiring the email lock", async () => {
+    const client = createFakeClient();
+    const { authorizeWorkerSessionForRoute, createEnterpriseInvitationInPostgres } = createHarness();
+
+    await createEnterpriseInvitationInPostgres({
+      ...createInput(),
+      createPostgresClient: () => client
+    });
+
+    expect(authorizeWorkerSessionForRoute).toHaveBeenCalledWith(
+      expect.objectContaining({ permission: "security.manage", tenantUuid })
+    );
+    expect(client.queries[2]?.text).toBe(emailLockSql);
+  });
+
+  it("rejects with 503 when the tenant profile is missing", async () => {
+    const client = createFakeClient({ tenantRow: null });
+    const { createEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      createEnterpriseInvitationInPostgres({
+        ...createInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toMatchObject({ code: "tenant_profile_authority_missing", status: 503 });
+  });
+
+  it("rejects with 409 when a pending invitation for the email already exists", async () => {
+    const client = createFakeClient();
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("status = 'pending'") && text.includes("lower(invitations.email::text)")) {
+        return { rows: [{ status: "pending" }] };
+      }
+
+      return createFakeClient().query(text, values);
+    };
+    const { createEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      createEnterpriseInvitationInPostgres({
+        ...createInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toMatchObject({ code: "invitation_pending_duplicate", status: 409 });
+  });
+
+  it("rejects with 409 when the matched staff seat is already active", async () => {
+    const client = createFakeClient({ existingStaffRow: { external_key: "teacher_001" } });
+    const { createEnterpriseInvitationInPostgres, existingStaffFromRow } = createHarness();
+    existingStaffFromRow.mockReturnValue(existingStaff({ status: "active" }));
+
+    await expect(
+      createEnterpriseInvitationInPostgres({
+        ...createInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toMatchObject({ code: "staff_seat_already_active", status: 409 });
+  });
+
+  it("rejects with 503 when plan usage is missing", async () => {
+    const client = createFakeClient({ planUsageRow: null });
+    const { createEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      createEnterpriseInvitationInPostgres({
+        ...createInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toMatchObject({ code: "plan_usage_authority_missing", status: 503 });
+  });
+
+  it("requires zero additional seats for an already-invited staff member", async () => {
+    const client = createFakeClient({ existingStaffRow: { external_key: "teacher_001" } });
+    const { assertInvitationSeatCapacity, createEnterpriseInvitationInPostgres, existingStaffFromRow } = createHarness();
+    existingStaffFromRow.mockReturnValue(existingStaff({ status: "invited" }));
+
+    await createEnterpriseInvitationInPostgres({
+      ...createInput(),
+      createPostgresClient: () => client
+    });
+
+    expect(assertInvitationSeatCapacity).toHaveBeenCalledWith(
+      expect.objectContaining({ additionalSeats: 0 })
+    );
+  });
+
+  it("requires one additional seat for a brand new staff member", async () => {
+    const client = createFakeClient();
+    const { assertInvitationSeatCapacity, createEnterpriseInvitationInPostgres } = createHarness();
+
+    await createEnterpriseInvitationInPostgres({
+      ...createInput(),
+      createPostgresClient: () => client
+    });
+
+    expect(assertInvitationSeatCapacity).toHaveBeenCalledWith(
+      expect.objectContaining({ additionalSeats: 1 })
+    );
+  });
+
+  it("rejects with 409 when the staff upsert does not return a matching invited row", async () => {
+    const client = createFakeClient({ staffUpsertRow: { external_key: "wrong_key", status: "invited" } });
+    const { createEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      createEnterpriseInvitationInPostgres({
+        ...createInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toMatchObject({ code: "invitation_staff_not_persisted", status: 409 });
+  });
+
+  it("rejects with 409 when the persisted roles do not match the requested roles", async () => {
+    const client = createFakeClient();
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === userRolesInsertSql) {
+        return { rows: [{ role: "student" }] };
+      }
+
+      return createFakeClient().query(text, values);
+    };
+    const { createEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      createEnterpriseInvitationInPostgres({
+        ...createInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toMatchObject({ code: "invitation_staff_roles_not_persisted", status: 409 });
+  });
+
+  it("records an invitation.created audit entry and returns the persisted invitation on success", async () => {
+    const client = createFakeClient();
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === userRolesInsertSql) {
+        return { rows: [{ role: "teacher" }] };
+      }
+
+      return createFakeClient().query(text, values);
+    };
+    const { appendAuditLogEntry, createEnterpriseInvitationInPostgres } = createHarness();
+
+    const result = await createEnterpriseInvitationInPostgres({
+      ...createInput(),
+      createPostgresClient: () => client
+    });
+
+    expect(result.email).toBe("teacher@northview.edu");
+    expect(result.status).toBe("pending");
+    expect(appendAuditLogEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "invitation.created", entityType: "invitation" })
+    );
+  });
+
+  it("never includes the connection string in a thrown error message", async () => {
+    const client = createFakeClient({ tenantRow: null });
+    const { createEnterpriseInvitationInPostgres } = createHarness();
+    const secretConnectionString = "postgres://user:super-secret-password@host/db";
+
+    try {
+      await createEnterpriseInvitationInPostgres({
+        ...createInput({ connectionString: secretConnectionString }),
+        createPostgresClient: () => client
+      });
+      throw new Error("expected createEnterpriseInvitationInPostgres to reject");
+    } catch (error) {
+      expect(String((error as Error).message)).not.toContain("super-secret-password");
+    }
+  });
+});
+
+describe("acceptEnterpriseInvitationInPostgres", () => {
+  it("sets the tenant RLS GUC as the first statement after BEGIN", async () => {
+    const client = createFakeClient();
+    const { acceptEnterpriseInvitationInPostgres, invitationRowText } = createHarness();
+    invitationRowText.mockReturnValue("ABCD1234");
+
+    await acceptEnterpriseInvitationInPostgres({
+      ...acceptInput(),
+      createPostgresClient: () => client
+    }).catch(() => undefined);
+
+    expect(client.queries[0]?.text).toBe("BEGIN");
+    expect(client.queries[1]?.text).toBe("SELECT set_config('app.tenant_id', $1, true)");
+  });
+
+  it("rejects with 404 when the invitation is not found", async () => {
+    const client = createFakeClient();
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("FOR UPDATE OF invitations") && text.includes("$2")) {
+        return { rows: [] };
+      }
+
+      return createFakeClient().query(text, values);
+    };
+    const { acceptEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      acceptEnterpriseInvitationInPostgres({
+        ...acceptInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toMatchObject({ code: "invitation_not_found", status: 404 });
+  });
+
+  it("rejects with 409 when the invitation is not pending", async () => {
+    const acceptedClient = createFakeClient();
+    acceptedClient.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("FOR UPDATE OF invitations") && text.includes("$2")) {
+        return { rows: [{ status: "accepted" }] };
+      }
+
+      return createFakeClient().query(text, values);
+    };
+    const harness = createHarness();
+
+    await expect(
+      harness.acceptEnterpriseInvitationInPostgres({
+        ...acceptInput(),
+        createPostgresClient: () => acceptedClient
+      })
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("rejects with 403 when the acceptance code does not match", async () => {
+    const client = createFakeClient();
+    const { acceptEnterpriseInvitationInPostgres, invitationRowIso, invitationRowText } = createHarness();
+    invitationRowText.mockImplementation((value: unknown, authorityName: string) =>
+      authorityName === "invitation_token_preview" ? "WXYZ9999" : "invitation_row_text_value"
+    );
+    invitationRowIso.mockImplementation((value: unknown, authorityName: string) =>
+      authorityName === "invitation_expires_at"
+        ? new Date(now.getTime() + 24 * 60 * 60 * 1000).toISOString()
+        : now.toISOString()
+    );
+
+    await expect(
+      acceptEnterpriseInvitationInPostgres({
+        ...acceptInput({ requestBody: { acceptanceCode: "0000AAAA", deviceName: "Chrome", invitationId: "invite_001" } }),
+        createPostgresClient: () => client
+      })
+    ).rejects.toMatchObject({ code: "invitation_code_invalid", status: 403 });
+  });
+
+  it("never includes the connection string in a thrown error message", async () => {
+    const client = createFakeClient();
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("FOR UPDATE OF invitations") && text.includes("$2")) {
+        return { rows: [] };
+      }
+
+      return createFakeClient().query(text, values);
+    };
+    const { acceptEnterpriseInvitationInPostgres } = createHarness();
+    const secretConnectionString = "postgres://user:super-secret-password@host/db";
+
+    try {
+      await acceptEnterpriseInvitationInPostgres({
+        ...acceptInput({ connectionString: secretConnectionString }),
+        createPostgresClient: () => client
+      });
+      throw new Error("expected acceptEnterpriseInvitationInPostgres to reject");
+    } catch (error) {
+      expect(String((error as Error).message)).not.toContain("super-secret-password");
+    }
+  });
+});
+
+describe("revokeEnterpriseInvitationInPostgres", () => {
+  it("sets the tenant RLS GUC as the first statement after BEGIN", async () => {
+    const client = createFakeClient();
+    const { revokeEnterpriseInvitationInPostgres } = createHarness();
+
+    await revokeEnterpriseInvitationInPostgres({
+      ...revokeInput(),
+      createPostgresClient: () => client
+    });
+
+    expect(client.queries[0]?.text).toBe("BEGIN");
+    expect(client.queries[1]?.text).toBe("SELECT set_config('app.tenant_id', $1, true)");
+  });
+
+  it("authorizes with security.manage before reading the existing invitation", async () => {
+    const client = createFakeClient();
+    const { authorizeWorkerSessionForRoute, revokeEnterpriseInvitationInPostgres } = createHarness();
+
+    await revokeEnterpriseInvitationInPostgres({
+      ...revokeInput(),
+      createPostgresClient: () => client
+    });
+
+    expect(authorizeWorkerSessionForRoute).toHaveBeenCalledWith(
+      expect.objectContaining({ permission: "security.manage", tenantUuid })
+    );
+  });
+
+  it("rejects with 404 when the invitation is not found", async () => {
+    const client = createFakeClient();
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("FOR UPDATE OF invitations") && text.includes("external_key = $2")) {
+        return { rows: [] };
+      }
+
+      return createFakeClient().query(text, values);
+    };
+    const { revokeEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      revokeEnterpriseInvitationInPostgres({
+        ...revokeInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toMatchObject({ code: "invitation_not_found", status: 404 });
+  });
+
+  it("rejects with 409 when the invitation is not revocable (already revoked)", async () => {
+    const revokedStatusClient = createFakeClient();
+    revokedStatusClient.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("FOR UPDATE OF invitations") && text.includes("external_key = $2")) {
+        return { rows: [{ status: "revoked" }] };
+      }
+
+      return createFakeClient().query(text, values);
+    };
+    const { revokeEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      revokeEnterpriseInvitationInPostgres({
+        ...revokeInput(),
+        createPostgresClient: () => revokedStatusClient
+      })
+    ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("records an invitation.revoked audit entry and returns the persisted invitation on success", async () => {
+    const client = createFakeClient();
+    const { appendAuditLogEntry, revokeEnterpriseInvitationInPostgres } = createHarness();
+
+    const result = await revokeEnterpriseInvitationInPostgres({
+      ...revokeInput(),
+      createPostgresClient: () => client
+    });
+
+    expect(result.status).toBe("revoked");
+    expect(appendAuditLogEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "invitation.revoked", entityType: "invitation" })
+    );
+  });
+
+  it("rolls back the transaction when the update query throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("status = 'revoked'")) {
+        client.queries.push({ text, values });
+        throw new Error("revoke_update_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { revokeEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      revokeEnterpriseInvitationInPostgres({
+        ...revokeInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("revoke_update_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("never includes the connection string in a thrown error message", async () => {
+    const client = createFakeClient();
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("FOR UPDATE OF invitations") && text.includes("external_key = $2")) {
+        return { rows: [] };
+      }
+
+      return createFakeClient().query(text, values);
+    };
+    const { revokeEnterpriseInvitationInPostgres } = createHarness();
+    const secretConnectionString = "postgres://user:super-secret-password@host/db";
+
+    try {
+      await revokeEnterpriseInvitationInPostgres({
+        ...revokeInput({ connectionString: secretConnectionString }),
+        createPostgresClient: () => client
+      });
+      throw new Error("expected revokeEnterpriseInvitationInPostgres to reject");
+    } catch (error) {
+      expect(String((error as Error).message)).not.toContain("super-secret-password");
+    }
+  });
+});
+
+describe("createInvitationWriteModel", () => {
+  it("builds the write model purely from injected dependencies with no external module state", () => {
+    const dependencies: InvitationWriteModelDependencies<TestConfig> = {
+      appendAuditLogEntry: vi.fn(),
+      assertInvitationEmailDomain: vi.fn(),
+      assertInvitationOrganizationUnitAllowed: vi.fn(),
+      assertInvitationSeatCapacity: vi.fn(),
+      authorizeWorkerSessionForRoute: vi.fn(),
+      createAuthorizationError: (status, code) => new TestAuthorizationError(status, code),
+      emailLockSql,
+      enterpriseSessionFromRow: vi.fn(),
+      existingStaffForUpdateSql,
+      existingStaffFromRow: vi.fn(),
+      generatedInvitedTeacherExternalKey: vi.fn(),
+      invitationMetadata: vi.fn(),
+      invitationOrganizationUnitForUpdateSql,
+      invitationOrganizationUnitFromRow: vi.fn(),
+      invitationRoles: vi.fn(),
+      invitationRowIso: vi.fn(),
+      invitationRowOptionalIso: vi.fn(),
+      invitationRowOptionalText: vi.fn(),
+      invitationRowText: vi.fn(),
+      operationalRecordRowFromQueryRow: vi.fn(),
+      planUsageFromRow: vi.fn(),
+      planUsageSql,
+      requestIpAddressForSession: vi.fn(),
+      requestUserAgentForAudit: vi.fn(),
+      requiredSessionProof: vi.fn(),
+      serviceName: "isolated-test-service",
+      tenantExternalKeyToUuid: vi.fn(),
+      tenantProfileFromRow: vi.fn(),
+      tenantProfileSql,
+      timestampMs: vi.fn(),
+      userRoleFromRow: vi.fn(),
+      userRolesDeleteSql,
+      userRolesInsertSql
+    };
+
+    expect(() => createInvitationWriteModel(dependencies)).not.toThrow();
+  });
+});
