@@ -139,6 +139,12 @@ const apiWorkerFalWebhookWriteModelPath = path.join(
   "api-worker",
   "falWebhookWriteModel.ts"
 );
+const apiWorkerGenerateResourceWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "generateResourceWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -991,6 +997,18 @@ const apiWorkerFalWebhookPayloadPrimitivesTestPath = path.join(
   "api-worker",
   "falWebhookPayloadPrimitives.test.ts"
 );
+const apiWorkerGenerateResourcePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "generateResourcePrimitives.ts"
+);
+const apiWorkerGenerateResourcePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "generateResourcePrimitives.test.ts"
+);
 const apiWorkerSnapshotReadModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -1146,7 +1164,9 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiOperationsEvidencePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderObservabilityPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "approvalSubmissionPrimitives.test.ts"),
-  path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts")
+  path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "generateResourcePrimitives.test.ts"),
+  path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -3593,6 +3613,167 @@ function checkApiWorkerFalWebhookWriteModelBoundary(
   });
 }
 
+function checkApiWorkerGenerateResourcePrimitivesBoundary(
+  apiWorkerSource,
+  generateResourcePrimitivesSource,
+  generateResourcePrimitivesTestSource,
+  generateResourceWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/generateResourcePrimitives",
+    "generateResourceInputFromRequest"
+  ];
+  const requiredGenerateResourceWriteModelFragments = [
+    "workerGenerateResourceGovernance",
+    "workerGenerateResourcePolicyDecision",
+    "workerGeneratedResourceFromModel",
+    "workerAiSafetyOutputForResource",
+    "workerGeneratedResourceContent"
+  ];
+  const forbiddenWorkerFragments = [
+    "function generateResourceInputFromRequest(",
+    "function workerGenerateResourceFlags(",
+    "function workerGenerateResourceInputFingerprint(",
+    "function workerGenerateResourceGovernance(",
+    "function workerGenerateResourcePolicyEffect(",
+    "function workerGenerateResourcePolicyDecision(",
+    "function stripWorkerJsonFence(",
+    "function workerGeneratedResourceObject(",
+    "function workerGeneratedResourceText(",
+    "function workerGeneratedResourceFromModel(",
+    "function workerAiSafetyOutputForResource(",
+    "function workerGeneratedResourceContent(",
+    "const generateResourceRoutePath =",
+    "const generateResourceOperationKey ="
+  ];
+  const requiredGenerateResourcePrimitivesFragments = [
+    "export type WorkerSessionAuthority",
+    "export type PolicyDecision",
+    "export type PolicyRuleEffect",
+    "export type GenerateResourceErrorFactory",
+    "export function generateResourceInputError",
+    "export async function generateResourceInputFromRequest",
+    "export function workerGenerateResourceFlags",
+    "export async function workerGenerateResourceInputFingerprint",
+    "export async function workerGenerateResourceGovernance",
+    "export function workerGenerateResourcePolicyEffect",
+    "export function workerGenerateResourcePolicyDecision",
+    "export async function workerGeneratedResourceFromModel",
+    "export function workerAiSafetyOutputForResource",
+    "export function workerGeneratedResourceContent",
+    "generate_resource_model_invalid_json",
+    "generated_resource_contains_secret_field"
+  ];
+  const requiredGenerateResourcePrimitivesTestFragments = [
+    "generateResourceInputFromRequest",
+    "workerGenerateResourceFlags",
+    "workerGenerateResourceGovernance",
+    "workerGenerateResourcePolicyDecision",
+    "workerGeneratedResourceFromModel",
+    "workerAiSafetyOutputForResource",
+    "workerGeneratedResourceContent",
+    "invalid_request_body",
+    "generate_resource_model_invalid_json"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingGenerateResourceWriteModelFragments = requiredGenerateResourceWriteModelFragments.filter(
+    (fragment) => !generateResourceWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingGenerateResourcePrimitivesFragments = requiredGenerateResourcePrimitivesFragments.filter(
+    (fragment) => !generateResourcePrimitivesSource.includes(fragment)
+  );
+  const missingGenerateResourcePrimitivesTestFragments = requiredGenerateResourcePrimitivesTestFragments.filter(
+    (fragment) => !generateResourcePrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingGenerateResourceWriteModelFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingGenerateResourcePrimitivesFragments.length ||
+    missingGenerateResourcePrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-generate-resource-primitives-boundary", {
+      missingGenerateResourcePrimitivesFragments,
+      missingGenerateResourcePrimitivesTestFragments,
+      missingGenerateResourceWriteModelFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-generate-resource-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerGenerateResourcePrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerGenerateResourcePrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerGenerateResourceWriteModelBoundary(
+  apiWorkerSource,
+  generateResourceWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/generateResourceWriteModel",
+    "createGenerateResourceWriteModel",
+    "generateResourceInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createGenerateResourceWriteModel",
+    "aiJobSyncCompletionUpdateSql",
+    "aiJobSyncFailureUpdateSql",
+    "aiJobBudgetCommitSql",
+    "aiJobBudgetReleaseSql",
+    "generatedResourceRuntimeInsertSql",
+    "jobBudgetReservationInsertSql",
+    "jobCredentialLastUsedUpdateSql",
+    "jobSubmissionInsertSql",
+    "ai_provider_credential_missing",
+    "generate_resource_ai_job_insert_failed",
+    "generate_resource_provider_metadata_invalid",
+    "generate_resource_model_executor_not_configured",
+    "generate_resource_model_failed",
+    "ai_generation_policy_preflight_blocked"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function initializeGenerateResourceInPostgres(",
+    "async function markGenerateResourceJobFailed(",
+    "async function completeGenerateResourceInPostgres(",
+    "async function generateResourceInPostgres(",
+    "const aiJobSyncCompletionUpdateSql =",
+    "const generatedResourceRuntimeInsertSql ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !generateResourceWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-generate-resource-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-generate-resource-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerGenerateResourceWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -4717,15 +4898,18 @@ function checkApiWorkerAiProviderCredentialPrimitivesBoundary(
 function checkApiWorkerAiBudgetPrimitivesBoundary(
   apiWorkerSource,
   aiBudgetPrimitivesSource,
-  aiBudgetPrimitivesTestSource
+  aiBudgetPrimitivesTestSource,
+  generateResourceWriteModelSource
 ) {
   const requiredWorkerFragments = [
     "./api-worker/aiBudgetPrimitives",
     "decimalCents(",
     "aiBudgetPolicyNumber(",
-    "buildAiBudgetSummary(",
+    "buildAiBudgetSummary("
+  ];
+  const requiredGenerateResourceWriteModelFragments = [
     "assertAiBudgetCommitRecorded(",
-    "new WorkerAuthorizationError(status, code)"
+    "dependencies.createAuthorizationError(status, code)"
   ];
   const forbiddenWorkerFragments = [
     "function decimalCents(",
@@ -4763,6 +4947,9 @@ function checkApiWorkerAiBudgetPrimitivesBoundary(
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
   );
+  const missingGenerateResourceWriteModelFragments = requiredGenerateResourceWriteModelFragments.filter(
+    (fragment) => !generateResourceWriteModelSource.includes(fragment)
+  );
   const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
     apiWorkerSource.includes(fragment)
   );
@@ -4775,6 +4962,7 @@ function checkApiWorkerAiBudgetPrimitivesBoundary(
 
   if (
     missingWorkerFragments.length ||
+    missingGenerateResourceWriteModelFragments.length ||
     unsafeWorkerFragments.length ||
     missingAiBudgetPrimitivesFragments.length ||
     missingAiBudgetPrimitivesTestFragments.length
@@ -4782,6 +4970,7 @@ function checkApiWorkerAiBudgetPrimitivesBoundary(
     return failed("cloudflare-api-worker-ai-budget-primitives-boundary", {
       missingAiBudgetPrimitivesFragments,
       missingAiBudgetPrimitivesTestFragments,
+      missingGenerateResourceWriteModelFragments,
       missingWorkerFragments,
       unsafeWorkerFragments
     });
@@ -6504,6 +6693,7 @@ async function main() {
     apiWorkerAiOutboxWriteModelSource,
     apiWorkerAiJobSubmissionWriteModelSource,
     apiWorkerFalWebhookWriteModelSource,
+    apiWorkerGenerateResourceWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -6649,6 +6839,8 @@ async function main() {
     apiWorkerApprovalSubmissionPrimitivesTestSource,
     apiWorkerFalWebhookPayloadPrimitivesSource,
     apiWorkerFalWebhookPayloadPrimitivesTestSource,
+    apiWorkerGenerateResourcePrimitivesSource,
+    apiWorkerGenerateResourcePrimitivesTestSource,
     apiWorkerSnapshotReadModelSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
@@ -6676,6 +6868,7 @@ async function main() {
       fs.readFile(apiWorkerAiOutboxWriteModelPath, "utf8"),
       fs.readFile(apiWorkerAiJobSubmissionWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerGenerateResourceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -6821,6 +7014,8 @@ async function main() {
       fs.readFile(apiWorkerApprovalSubmissionPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookPayloadPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerGenerateResourcePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerGenerateResourcePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerSnapshotReadModelPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
@@ -6849,6 +7044,7 @@ async function main() {
     apiWorkerAiOutboxWriteModelSource,
     apiWorkerAiJobSubmissionWriteModelSource,
     apiWorkerFalWebhookWriteModelSource,
+    apiWorkerGenerateResourceWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7044,7 +7240,8 @@ async function main() {
     checkApiWorkerAiBudgetPrimitivesBoundary(
       apiWorkerSource,
       apiWorkerAiBudgetPrimitivesSource,
-      apiWorkerAiBudgetPrimitivesTestSource
+      apiWorkerAiBudgetPrimitivesTestSource,
+      apiWorkerGenerateResourceWriteModelSource
     ),
     checkApiWorkerAiModelConfigPrimitivesBoundary(
       apiWorkerSource,
@@ -7082,6 +7279,16 @@ async function main() {
       apiWorkerSource,
       apiWorkerFalWebhookWriteModelSource
     ),
+    checkApiWorkerGenerateResourcePrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerGenerateResourcePrimitivesSource,
+      apiWorkerGenerateResourcePrimitivesTestSource,
+      apiWorkerGenerateResourceWriteModelSource
+    ),
+    checkApiWorkerGenerateResourceWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerGenerateResourceWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -7090,7 +7297,8 @@ async function main() {
         apiWorkerClerkWebhookWriteModelSource,
         apiWorkerAiOutboxWriteModelSource,
         apiWorkerAiJobSubmissionWriteModelSource,
-        apiWorkerFalWebhookWriteModelSource
+        apiWorkerFalWebhookWriteModelSource,
+        apiWorkerGenerateResourceWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
