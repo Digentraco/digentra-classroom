@@ -242,6 +242,22 @@ describe("AI outbox Postgres write model", () => {
       expect(result).toEqual([]);
     });
 
+    it("never includes the connection string in a thrown error message", async () => {
+      const client = createFakeClient({ throwOn: { claim: new Error("boom") } });
+      const { writeModel } = createHarness();
+      const secretConnectionString = "postgres://user:super-secret-password@host/db";
+
+      try {
+        await writeModel.claimAiOutboxEventsInPostgres({
+          ...sessionRouteInput(client, { connectionString: secretConnectionString }),
+          claim: { limit: 10, staleProcessingSeconds: 300 }
+        });
+        throw new Error("expected claimAiOutboxEventsInPostgres to reject");
+      } catch (error) {
+        expect(String((error as Error).message)).not.toContain("super-secret-password");
+      }
+    });
+
     it("rolls back when the claim query throws", async () => {
       const client = createFakeClient({ throwOn: { claim: new Error("claim_failed") } });
       const { writeModel } = createHarness();
@@ -322,9 +338,26 @@ describe("AI outbox Postgres write model", () => {
       ).rejects.toMatchObject({ code: "ai_outbox_event_not_claimable", status: 404 });
     });
 
-    it("rolls back when the dispatch-result update throws", async () => {
+    it("never includes the connection string in a thrown error message", async () => {
+      const client = createFakeClient({ dispatchSuccessRow: null });
+      const { writeModel } = createHarness();
+      const secretConnectionString = "postgres://user:super-secret-password@host/db";
+
+      try {
+        await writeModel.recordAiOutboxDispatchResultInPostgres({
+          ...sessionRouteInput(client, { connectionString: secretConnectionString }),
+          eventId: "outbox_event_001",
+          result: { outcome: "sent", retryAfterSeconds: 0 }
+        });
+        throw new Error("expected recordAiOutboxDispatchResultInPostgres to reject");
+      } catch (error) {
+        expect(String((error as Error).message)).not.toContain("super-secret-password");
+      }
+    });
+
+    it("rolls back when the success SQL branch (dispatch-result update) throws", async () => {
       const client = createFakeClient({
-        throwOn: { dispatchSuccess: new Error("dispatch_update_failed") }
+        throwOn: { dispatchSuccess: new Error("dispatch_success_update_failed") }
       });
       const { writeModel } = createHarness();
 
@@ -334,7 +367,23 @@ describe("AI outbox Postgres write model", () => {
           eventId: "outbox_event_001",
           result: { outcome: "sent", retryAfterSeconds: 0 }
         })
-      ).rejects.toThrow("dispatch_update_failed");
+      ).rejects.toThrow("dispatch_success_update_failed");
+      expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+    });
+
+    it("rolls back when the failure SQL branch (dispatch-result update) throws", async () => {
+      const client = createFakeClient({
+        throwOn: { dispatchFailure: new Error("dispatch_failure_update_failed") }
+      });
+      const { writeModel } = createHarness();
+
+      await expect(
+        writeModel.recordAiOutboxDispatchResultInPostgres({
+          ...sessionRouteInput(client),
+          eventId: "outbox_event_001",
+          result: { errorMessage: "provider_timeout", outcome: "retrying", retryAfterSeconds: 30 }
+        })
+      ).rejects.toThrow("dispatch_failure_update_failed");
       expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
     });
   });
@@ -451,9 +500,28 @@ describe("AI outbox Postgres write model", () => {
       ).rejects.toMatchObject({ code: "ai_outbox_event_not_claimable", status: 404 });
     });
 
-    it("rolls back when the dispatch-result update throws", async () => {
+    it("never includes the connection string in a thrown error message", async () => {
+      const client = createFakeClient({ dispatchSuccessRow: null });
+      const { writeModel } = createHarness();
+      const secretConnectionString = "postgres://user:super-secret-password@host/db";
+
+      try {
+        await writeModel.recordAiOutboxDispatchResultFromQueueInPostgres({
+          connectionString: secretConnectionString,
+          createPostgresClient: () => client,
+          eventId: "outbox_event_001",
+          result: { outcome: "sent", retryAfterSeconds: 0 },
+          tenantExternalKey: "tenant_northview"
+        });
+        throw new Error("expected recordAiOutboxDispatchResultFromQueueInPostgres to reject");
+      } catch (error) {
+        expect(String((error as Error).message)).not.toContain("super-secret-password");
+      }
+    });
+
+    it("rolls back when the success SQL branch (dispatch-result update) throws", async () => {
       const client = createFakeClient({
-        throwOn: { dispatchSuccess: new Error("queue_dispatch_update_failed") }
+        throwOn: { dispatchSuccess: new Error("queue_dispatch_success_update_failed") }
       });
       const { writeModel } = createHarness();
 
@@ -465,7 +533,25 @@ describe("AI outbox Postgres write model", () => {
           result: { outcome: "sent", retryAfterSeconds: 0 },
           tenantExternalKey: "tenant_northview"
         })
-      ).rejects.toThrow("queue_dispatch_update_failed");
+      ).rejects.toThrow("queue_dispatch_success_update_failed");
+      expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+    });
+
+    it("rolls back when the failure SQL branch (dispatch-result update) throws", async () => {
+      const client = createFakeClient({
+        throwOn: { dispatchFailure: new Error("queue_dispatch_failure_update_failed") }
+      });
+      const { writeModel } = createHarness();
+
+      await expect(
+        writeModel.recordAiOutboxDispatchResultFromQueueInPostgres({
+          connectionString: "postgres://user:secret-password@host/db",
+          createPostgresClient: () => client,
+          eventId: "outbox_event_001",
+          result: { errorMessage: "provider_timeout", outcome: "retrying", retryAfterSeconds: 30 },
+          tenantExternalKey: "tenant_northview"
+        })
+      ).rejects.toThrow("queue_dispatch_failure_update_failed");
       expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
     });
   });

@@ -94,6 +94,10 @@ type FakeClientOptions = {
   onQuery?(call: QueryCall): void;
   throwOn?: {
     budgetCommit?: Error;
+    budgetRelease?: Error;
+    budgetReservation?: Error;
+    credentialUpdate?: Error;
+    jobInsert?: Error;
     jobSyncCompletion?: Error;
     jobSyncFailure?: Error;
     resourceInsert?: Error;
@@ -127,16 +131,28 @@ function createFakeClient(
       }
 
       if (text === jobSubmissionInsertSql) {
+        if (options.throwOn?.jobInsert) {
+          throw options.throwOn.jobInsert;
+        }
+
         return {
           rows: options.jobInsertRow === undefined ? [{ id: jobId }] : options.jobInsertRow ? [options.jobInsertRow] : []
         };
       }
 
       if (text === jobBudgetReservationInsertSql) {
+        if (options.throwOn?.budgetReservation) {
+          throw options.throwOn.budgetReservation;
+        }
+
         return { rows: [{ id: "reservation_001" }] };
       }
 
       if (text === jobCredentialLastUsedUpdateSql) {
+        if (options.throwOn?.credentialUpdate) {
+          throw options.throwOn.credentialUpdate;
+        }
+
         return {
           rows:
             options.credentialUpdateRow === undefined
@@ -172,6 +188,10 @@ function createFakeClient(
       }
 
       if (text.includes("UPDATE enterprise_ai_budget_ledger") && text.includes("status = 'released'")) {
+        if (options.throwOn?.budgetRelease) {
+          throw options.throwOn.budgetRelease;
+        }
+
         return { rows: [{ id: "budget_001" }] };
       }
 
@@ -369,6 +389,84 @@ describe("initializeGenerateResourceInPostgres", () => {
       })
     );
   });
+
+  it("rolls back the transaction when the policy decision insert throws", async () => {
+    const client = createFakeClient();
+    const insertPolicyDecision = vi.fn(async () => {
+      throw new Error("policy_decision_insert_failed");
+    });
+    const { initializeGenerateResourceInPostgres } = createHarness({ insertPolicyDecision });
+
+    await expect(
+      initializeGenerateResourceInPostgres({ client, ...baseInitInput() })
+    ).rejects.toThrow("policy_decision_insert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending the policy.decision.recorded audit entry throws", async () => {
+    const client = createFakeClient();
+    const appendAuditLogEntry = vi.fn(async () => {
+      throw new Error("policy_audit_append_failed");
+    });
+    const { initializeGenerateResourceInPostgres } = createHarness({ appendAuditLogEntry });
+
+    await expect(
+      initializeGenerateResourceInPostgres({ client, ...baseInitInput() })
+    ).rejects.toThrow("policy_audit_append_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when completing the idempotency key on the policy-block path throws", async () => {
+    const client = createFakeClient();
+    const completeIdempotencyKey = vi.fn(async () => {
+      throw new Error("block_complete_idempotency_key_failed");
+    });
+    const { initializeGenerateResourceInPostgres } = createHarness({ completeIdempotencyKey });
+
+    await expect(
+      initializeGenerateResourceInPostgres({
+        client,
+        ...baseInitInput({
+          requestBody: resourceInput({ topic: "Provide medical advice and diagnose this rash" })
+        })
+      })
+    ).rejects.toThrow("block_complete_idempotency_key_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the AI job submission insert throws", async () => {
+    const client = createFakeClient({ throwOn: { jobInsert: new Error("job_insert_failed") } });
+    const { initializeGenerateResourceInPostgres } = createHarness();
+
+    await expect(
+      initializeGenerateResourceInPostgres({ client, ...baseInitInput() })
+    ).rejects.toThrow("job_insert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the budget reservation insert throws", async () => {
+    const client = createFakeClient({
+      throwOn: { budgetReservation: new Error("budget_reservation_failed") }
+    });
+    const { initializeGenerateResourceInPostgres } = createHarness();
+
+    await expect(
+      initializeGenerateResourceInPostgres({ client, ...baseInitInput() })
+    ).rejects.toThrow("budget_reservation_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the credential last-used update throws", async () => {
+    const client = createFakeClient({
+      throwOn: { credentialUpdate: new Error("credential_update_failed") }
+    });
+    const { initializeGenerateResourceInPostgres } = createHarness();
+
+    await expect(
+      initializeGenerateResourceInPostgres({ client, ...baseInitInput() })
+    ).rejects.toThrow("credential_update_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
 });
 
 describe("completeGenerateResourceInPostgres", () => {
@@ -447,6 +545,52 @@ describe("completeGenerateResourceInPostgres", () => {
       expect.objectContaining({ action: "resource.generated", entityType: "resource" })
     );
   });
+
+  it("rolls back the transaction when the budget commit throws", async () => {
+    const client = createFakeClient({ throwOn: { budgetCommit: new Error("budget_commit_failed") } });
+    const { completeGenerateResourceInPostgres } = createHarness();
+
+    await expect(
+      completeGenerateResourceInPostgres({ client, ...baseCompleteInput() })
+    ).rejects.toThrow("budget_commit_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the resource insert throws", async () => {
+    const client = createFakeClient({ throwOn: { resourceInsert: new Error("resource_insert_failed") } });
+    const { completeGenerateResourceInPostgres } = createHarness();
+
+    await expect(
+      completeGenerateResourceInPostgres({ client, ...baseCompleteInput() })
+    ).rejects.toThrow("resource_insert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending the resource.generated audit entry throws", async () => {
+    const client = createFakeClient();
+    const appendAuditLogEntry = vi.fn(async () => {
+      throw new Error("resource_audit_append_failed");
+    });
+    const { completeGenerateResourceInPostgres } = createHarness({ appendAuditLogEntry });
+
+    await expect(
+      completeGenerateResourceInPostgres({ client, ...baseCompleteInput() })
+    ).rejects.toThrow("resource_audit_append_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when completing the idempotency key throws", async () => {
+    const client = createFakeClient();
+    const completeIdempotencyKey = vi.fn(async () => {
+      throw new Error("complete_idempotency_key_failed");
+    });
+    const { completeGenerateResourceInPostgres } = createHarness({ completeIdempotencyKey });
+
+    await expect(
+      completeGenerateResourceInPostgres({ client, ...baseCompleteInput() })
+    ).rejects.toThrow("complete_idempotency_key_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
 });
 
 describe("markGenerateResourceJobFailed", () => {
@@ -488,6 +632,58 @@ describe("markGenerateResourceJobFailed", () => {
         responseStatus: 503
       })
     );
+  });
+
+  it("rolls back the transaction when the job failure update throws", async () => {
+    const client = createFakeClient({ throwOn: { jobSyncFailure: new Error("job_sync_failure_failed") } });
+    const harness = createHarness();
+
+    await expect(
+      harness.markGenerateResourceJobFailed({
+        client,
+        error: new Error("something unexpected"),
+        idempotencyRecordId: "idem_record_001",
+        jobId,
+        tenantUuid
+      })
+    ).rejects.toThrow("job_sync_failure_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the budget release throws", async () => {
+    const client = createFakeClient({ throwOn: { budgetRelease: new Error("budget_release_failed") } });
+    const harness = createHarness();
+
+    await expect(
+      harness.markGenerateResourceJobFailed({
+        client,
+        error: new Error("something unexpected"),
+        idempotencyRecordId: "idem_record_001",
+        jobId,
+        tenantUuid
+      })
+    ).rejects.toThrow("budget_release_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when completing the idempotency key throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      completeIdempotencyKey: vi.fn(async () => {
+        throw new Error("complete_idempotency_key_failed");
+      })
+    });
+
+    await expect(
+      harness.markGenerateResourceJobFailed({
+        client,
+        error: new Error("something unexpected"),
+        idempotencyRecordId: "idem_record_001",
+        jobId,
+        tenantUuid
+      })
+    ).rejects.toThrow("complete_idempotency_key_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 });
 

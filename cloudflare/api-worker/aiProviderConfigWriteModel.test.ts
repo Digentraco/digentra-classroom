@@ -74,9 +74,12 @@ function providerCredentialRow(overrides: Record<string, unknown> = {}): Record<
 }
 
 type FakeClientOptions = {
+  credentialUpsertThrows?: Error;
+  disablePreviousCredentialThrows?: Error;
   modelConfigProviderUpsertThrows?: Error;
   modelConfigReadbackRow?: Record<string, unknown> | null;
   modelConfigRollbackReadbackRow?: Record<string, unknown> | null;
+  modelConfigRollbackUpdateThrows?: Error;
   modelConfigRow?: Record<string, unknown> | null;
   modelConfigUpsertThrows?: Error;
   onQuery?(call: QueryCall): void;
@@ -149,6 +152,10 @@ function createFakeClient(
       }
 
       if (text.includes("UPDATE enterprise_ai_model_configs")) {
+        if (options.modelConfigRollbackUpdateThrows) {
+          throw options.modelConfigRollbackUpdateThrows;
+        }
+
         return { rows: [{}] };
       }
 
@@ -175,6 +182,10 @@ function createFakeClient(
       }
 
       if (text.includes("INSERT INTO enterprise_ai_provider_credentials")) {
+        if (options.credentialUpsertThrows) {
+          throw options.credentialUpsertThrows;
+        }
+
         return {
           rows:
             options.providerCredentialRow === undefined
@@ -186,6 +197,10 @@ function createFakeClient(
       }
 
       if (text.includes("UPDATE enterprise_ai_provider_credentials")) {
+        if (options.disablePreviousCredentialThrows) {
+          throw options.disablePreviousCredentialThrows;
+        }
+
         return { rows: [{}] };
       }
 
@@ -398,6 +413,19 @@ describe("upsertAiModelConfigInPostgres", () => {
     ).rejects.toMatchObject({ code: "ai_model_config_not_found", status: 404 });
   });
 
+  it("rolls back the transaction when the provider upsert throws", async () => {
+    const client = createFakeClient({ modelConfigProviderUpsertThrows: new Error("provider_upsert_failed") });
+    const { upsertAiModelConfigInPostgres } = createHarness();
+
+    await expect(
+      upsertAiModelConfigInPostgres({
+        ...modelConfigInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("provider_upsert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
   it("rolls back the transaction when the model config upsert throws", async () => {
     const client = createFakeClient({ modelConfigUpsertThrows: new Error("upsert_failed") });
     const { upsertAiModelConfigInPostgres } = createHarness();
@@ -429,6 +457,20 @@ describe("upsertAiModelConfigInPostgres", () => {
 });
 
 describe("rollbackAiModelConfigPolicyInPostgres", () => {
+  it("sets the tenant RLS GUC as the first statement after BEGIN", async () => {
+    const client = createFakeClient();
+    const { rollbackAiModelConfigPolicyInPostgres } = createHarness();
+
+    await rollbackAiModelConfigPolicyInPostgres({
+      ...rollbackInput(),
+      createPostgresClient: () => client
+    });
+
+    expect(client.queries[0]?.text).toBe("BEGIN");
+    expect(client.queries[1]?.text).toBe("SELECT set_config('app.tenant_id', $1, true)");
+    expect(client.queries[1]?.values).toEqual([tenantUuid]);
+  });
+
   it("authorizes with security.manage before reading the current config", async () => {
     const client = createFakeClient();
     const { authorizeWorkerSessionForRoute, rollbackAiModelConfigPolicyInPostgres } = createHarness();
@@ -508,7 +550,7 @@ describe("rollbackAiModelConfigPolicyInPostgres", () => {
     ).rejects.toMatchObject({ code: "ai_model_config_not_found", status: 404 });
   });
 
-  it("rolls back the transaction on failure", async () => {
+  it("rolls back the transaction when the current config is not found", async () => {
     const client = createFakeClient({ modelConfigRow: null });
     const { rollbackAiModelConfigPolicyInPostgres } = createHarness();
 
@@ -519,6 +561,37 @@ describe("rollbackAiModelConfigPolicyInPostgres", () => {
       })
     ).rejects.toMatchObject({ code: "ai_model_config_not_found" });
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the policy rollback update throws", async () => {
+    const client = createFakeClient({
+      modelConfigRollbackUpdateThrows: new Error("rollback_update_failed")
+    });
+    const { rollbackAiModelConfigPolicyInPostgres } = createHarness();
+
+    await expect(
+      rollbackAiModelConfigPolicyInPostgres({
+        ...rollbackInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("rollback_update_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("never includes the connection string in a thrown error message", async () => {
+    const client = createFakeClient({ modelConfigRow: null });
+    const { rollbackAiModelConfigPolicyInPostgres } = createHarness();
+    const secretConnectionString = "postgres://user:super-secret-password@host/db";
+
+    try {
+      await rollbackAiModelConfigPolicyInPostgres({
+        ...rollbackInput({ connectionString: secretConnectionString }),
+        createPostgresClient: () => client
+      });
+      throw new Error("expected rollbackAiModelConfigPolicyInPostgres to reject");
+    } catch (error) {
+      expect(String((error as Error).message)).not.toContain("super-secret-password");
+    }
   });
 });
 
@@ -714,27 +787,21 @@ describe("upsertAiProviderCredentialInPostgres", () => {
     ]);
   });
 
+  it("rolls back the transaction when the provider upsert throws", async () => {
+    const client = createFakeClient({ modelConfigProviderUpsertThrows: new Error("provider_upsert_failed") });
+    const { upsertAiProviderCredentialInPostgres } = createHarness();
+
+    await expect(
+      upsertAiProviderCredentialInPostgres({
+        ...providerCredentialInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("provider_upsert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
   it("rolls back the transaction when the credential upsert throws", async () => {
-    const client = createFakeClient();
-    client.query = async (text: string) => {
-      if (text.includes("INSERT INTO enterprise_ai_provider_credentials")) {
-        throw new Error("credential_upsert_failed");
-      }
-
-      if (text === "BEGIN" || text === "COMMIT" || text === "ROLLBACK") {
-        return { rows: [] };
-      }
-
-      if (text === "SELECT set_config('app.tenant_id', $1, true)") {
-        return { rows: [] };
-      }
-
-      if (text.includes("INSERT INTO enterprise_ai_providers")) {
-        return { rows: [] };
-      }
-
-      throw new Error(`unexpected query: ${text}`);
-    };
+    const client = createFakeClient({ credentialUpsertThrows: new Error("credential_upsert_failed") });
     const { upsertAiProviderCredentialInPostgres } = createHarness();
 
     await expect(
@@ -743,6 +810,30 @@ describe("upsertAiProviderCredentialInPostgres", () => {
         createPostgresClient: () => client
       })
     ).rejects.toThrow("credential_upsert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when disabling the previous credential throws", async () => {
+    const client = createFakeClient({
+      disablePreviousCredentialThrows: new Error("disable_previous_credential_failed")
+    });
+    const { upsertAiProviderCredentialInPostgres } = createHarness();
+
+    await expect(
+      upsertAiProviderCredentialInPostgres({
+        ...providerCredentialInput({
+          providerCredential: {
+            displayName: "OpenAI Rotated",
+            externalKey: "credential_new",
+            providerKey: "openai",
+            rotateFromCredentialId: "credential_previous",
+            secretRef: "env://OPENAI_API_KEY"
+          }
+        }),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("disable_previous_credential_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 
   it("never includes the connection string in a thrown error message", async () => {

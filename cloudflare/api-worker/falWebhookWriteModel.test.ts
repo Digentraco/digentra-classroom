@@ -129,10 +129,12 @@ type FakeClientOptions = {
   webhookStatusUpdateRow?: Record<string, unknown> | null;
   throwOn?: {
     budgetCommit?: Error;
+    budgetRelease?: Error;
     jobUpdate?: Error;
     mediaAssetUpsert?: Error;
     outboxInsert?: Error;
     webhookInsert?: Error;
+    webhookReplayReset?: Error;
     webhookStatusUpdate?: Error;
   };
 };
@@ -188,6 +190,10 @@ function createFakeClient(
       }
 
       if (text.includes("UPDATE enterprise_webhook_events events") && text.includes("event_type = $3")) {
+        if (options.throwOn?.webhookReplayReset) {
+          throw options.throwOn.webhookReplayReset;
+        }
+
         return { rows: options.webhookReplayResetRow ? [options.webhookReplayResetRow] : [] };
       }
 
@@ -237,6 +243,10 @@ function createFakeClient(
       }
 
       if (text.includes("UPDATE enterprise_ai_budget_ledger") && text.includes("status = 'released'")) {
+        if (options.throwOn?.budgetRelease) {
+          throw options.throwOn.budgetRelease;
+        }
+
         return { rows: options.budgetReleaseRow === undefined ? [{ id: "budget_001" }] : options.budgetReleaseRow ? [options.budgetReleaseRow] : [] };
       }
 
@@ -580,6 +590,30 @@ describe("Fal webhook Postgres write model", () => {
     ).rejects.toMatchObject({ code: "fal_webhook_event_not_found", status: 404 });
   });
 
+  it("rolls back the transaction when the webhook insert throws", async () => {
+    const client = createFakeClient({ throwOn: { webhookInsert: new Error("webhook_insert_failed") } });
+    const { processFalAiWebhookInPostgres } = createHarness();
+
+    await expect(
+      processFalAiWebhookInPostgres(baseProcessInput({ createPostgresClient: () => client }))
+    ).rejects.toThrow("webhook_insert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the replay reset throws", async () => {
+    const client = createFakeClient({
+      throwOn: { webhookReplayReset: new Error("replay_reset_failed") },
+      webhookInsertRow: null,
+      webhookReplaySelectRow: webhookRow({ status: "received" })
+    });
+    const { processFalAiWebhookInPostgres } = createHarness();
+
+    await expect(
+      processFalAiWebhookInPostgres(baseProcessInput({ createPostgresClient: () => client }))
+    ).rejects.toThrow("replay_reset_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
   it("rolls back the transaction when the job update throws", async () => {
     const client = createFakeClient({ throwOn: { jobUpdate: new Error("job_update_failed") } });
     const { processFalAiWebhookInPostgres } = createHarness();
@@ -587,6 +621,43 @@ describe("Fal webhook Postgres write model", () => {
     await expect(
       processFalAiWebhookInPostgres(baseProcessInput({ createPostgresClient: () => client }))
     ).rejects.toThrow("job_update_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the budget commit throws", async () => {
+    const client = createFakeClient({ throwOn: { budgetCommit: new Error("budget_commit_failed") } });
+    const { processFalAiWebhookInPostgres } = createHarness();
+
+    await expect(
+      processFalAiWebhookInPostgres(
+        baseProcessInput({ createPostgresClient: () => client, payload: { ...baseProcessInput().payload, status: "succeeded" } })
+      )
+    ).rejects.toThrow("budget_commit_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the budget release throws", async () => {
+    const client = createFakeClient({ throwOn: { budgetRelease: new Error("budget_release_failed") } });
+    const { processFalAiWebhookInPostgres } = createHarness();
+
+    await expect(
+      processFalAiWebhookInPostgres(
+        baseProcessInput({
+          createPostgresClient: () => client,
+          payload: { ...baseProcessInput().payload, status: "failed" }
+        })
+      )
+    ).rejects.toThrow("budget_release_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when an outbox insert throws", async () => {
+    const client = createFakeClient({ throwOn: { outboxInsert: new Error("outbox_insert_failed") } });
+    const { processFalAiWebhookInPostgres } = createHarness();
+
+    await expect(
+      processFalAiWebhookInPostgres(baseProcessInput({ createPostgresClient: () => client }))
+    ).rejects.toThrow("outbox_insert_failed");
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 

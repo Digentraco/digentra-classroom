@@ -362,6 +362,23 @@ describe("hardenAiSafetyReadinessInPostgres", () => {
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 
+  it("rolls back the transaction when appending the ai.safety.reviewed audit entry throws", async () => {
+    const client = createFakeClient({
+      flaggedRows: [{ external_key: "evaluation_001", id: "row_001" }]
+    });
+    const { appendAuditLogEntry, hardenAiSafetyReadinessInPostgres, rowFromQueryRow } = createHarness();
+    rowFromQueryRow.mockImplementation((row: unknown) => row as AiSafetyEvaluationRow);
+    appendAuditLogEntry.mockRejectedValueOnce(new Error("audit_append_failed"));
+
+    await expect(
+      hardenAiSafetyReadinessInPostgres({
+        ...baseInput({ requestBody: { reviewNote: "reviewed" } }),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("audit_append_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
   it("never includes the connection string in a thrown error message", async () => {
     const client = createFakeClient();
     const { hardenAiSafetyReadinessInPostgres } = createHarness();

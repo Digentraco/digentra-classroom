@@ -718,6 +718,91 @@ describe("AI job submission write model", () => {
     expect(client.queries.some((call) => call.text === jobSubmissionInsertSql)).toBe(false);
   });
 
+  it("rolls back the transaction when the job submission insert throws", async () => {
+    const client = createFakeClient({ throwOn: { jobInsert: new Error("job_insert_failed") } });
+    const dependencies = createTestDependencies();
+    const { submitAiGenerationJobToPostgres } = createAiJobSubmissionPostgresWriteModel(
+      dependencies
+    );
+
+    await expect(submitAiGenerationJobToPostgres(baseWriteInput(client))).rejects.toThrow(
+      "job_insert_failed"
+    );
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the budget reservation insert throws", async () => {
+    const client = createFakeClient({
+      throwOn: { budgetReservation: new Error("budget_reservation_failed") }
+    });
+    const dependencies = createTestDependencies();
+    const { submitAiGenerationJobToPostgres } = createAiJobSubmissionPostgresWriteModel(
+      dependencies
+    );
+
+    await expect(submitAiGenerationJobToPostgres(baseWriteInput(client))).rejects.toThrow(
+      "budget_reservation_failed"
+    );
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the credential last-used update throws", async () => {
+    const client = createFakeClient({
+      throwOn: { credentialUpdate: new Error("credential_update_failed") }
+    });
+    const dependencies = createTestDependencies();
+    const { submitAiGenerationJobToPostgres } = createAiJobSubmissionPostgresWriteModel(
+      dependencies
+    );
+
+    await expect(submitAiGenerationJobToPostgres(baseWriteInput(client))).rejects.toThrow(
+      "credential_update_failed"
+    );
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the outbox insert throws", async () => {
+    const client = createFakeClient({ throwOn: { outboxInsert: new Error("outbox_insert_failed") } });
+    const dependencies = createTestDependencies();
+    const { submitAiGenerationJobToPostgres } = createAiJobSubmissionPostgresWriteModel(
+      dependencies
+    );
+
+    await expect(submitAiGenerationJobToPostgres(baseWriteInput(client))).rejects.toThrow(
+      "outbox_insert_failed"
+    );
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the job readback throws", async () => {
+    const client = createFakeClient({ throwOn: { jobRead: new Error("job_readback_failed") } });
+    const dependencies = createTestDependencies();
+    const { submitAiGenerationJobToPostgres } = createAiJobSubmissionPostgresWriteModel(
+      dependencies
+    );
+
+    await expect(submitAiGenerationJobToPostgres(baseWriteInput(client))).rejects.toThrow(
+      "job_readback_failed"
+    );
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when completing the idempotency key throws", async () => {
+    const client = createFakeClient();
+    const completeIdempotencyKey = vi.fn(async () => {
+      throw new Error("complete_idempotency_key_failed");
+    });
+    const dependencies = createTestDependencies({ completeIdempotencyKey });
+    const { submitAiGenerationJobToPostgres } = createAiJobSubmissionPostgresWriteModel(
+      dependencies
+    );
+
+    await expect(submitAiGenerationJobToPostgres(baseWriteInput(client))).rejects.toThrow(
+      "complete_idempotency_key_failed"
+    );
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
   it("resolves the tenant uuid from the external key before opening the transaction body", async () => {
     const client = createFakeClient();
     const tenantExternalKeyToUuid = vi.fn(async () => tenantUuid);

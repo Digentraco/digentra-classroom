@@ -352,6 +352,34 @@ describe("Clerk webhook Postgres write model", () => {
     ).rejects.toMatchObject({ code: "clerk_webhook_event_not_found", status: 404 });
   });
 
+  it("rolls back the transaction when the webhook insert throws", async () => {
+    const client = createFakeClient({
+      throwOn: { insert: new Error("webhook_insert_failed") }
+    });
+    const { processClerkWebhookInPostgres } = createHarness();
+
+    await expect(
+      processClerkWebhookInPostgres(processInput({ createPostgresClient: () => client }))
+    ).rejects.toThrow("webhook_insert_failed");
+
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the replay reset throws", async () => {
+    const client = createFakeClient({
+      insertRow: null,
+      replaySelectRow: baseEventRow({ status: "received" }),
+      throwOn: { replayReset: new Error("replay_reset_failed") }
+    });
+    const { processClerkWebhookInPostgres } = createHarness();
+
+    await expect(
+      processClerkWebhookInPostgres(processInput({ createPostgresClient: () => client }))
+    ).rejects.toThrow("replay_reset_failed");
+
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
   it("rolls back the transaction when outbox enqueue fails, and never runs the status update", async () => {
     const client = createFakeClient();
     const { processClerkWebhookInPostgres } = createHarness({
