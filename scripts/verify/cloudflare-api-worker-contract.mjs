@@ -173,6 +173,12 @@ const apiWorkerSsoSessionWriteModelPath = path.join(
   "api-worker",
   "ssoSessionWriteModel.ts"
 );
+const apiWorkerInvitationWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "invitationWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1198,7 +1204,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiMediaLifecycleWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiSafetyHardeningWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "ssoSessionWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "ssoSessionWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "invitationWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -4059,6 +4066,93 @@ function checkApiWorkerSsoSessionWriteModelBoundary(
   });
 }
 
+function checkApiWorkerInvitationWriteModelBoundary(
+  apiWorkerSource,
+  invitationWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/invitationWriteModel",
+    "createInvitationWriteModel",
+    "createEnterpriseInvitationInPostgres",
+    "acceptEnterpriseInvitationInPostgres",
+    "revokeEnterpriseInvitationInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createInvitationWriteModel",
+    "const enterpriseInvitationCreateSql",
+    "const enterpriseInvitationRevokeSql",
+    "const enterpriseInvitationAcceptSql",
+    "const enterpriseInvitationExpireSql",
+    "const enterpriseInvitationAcceptSessionInsertSql",
+    "const enterpriseInvitationUserUpsertSql",
+    "const enterpriseInvitationAcceptUserUpsertSql",
+    "const enterpriseInvitationExistingPendingForUpdateSql",
+    "const enterpriseInvitationForAcceptForUpdateSql",
+    "const enterpriseInvitationForRevokeForUpdateSql",
+    "function workerEnterpriseInvitationFromRow",
+    "function assertInvitationLifecycleIntegrity",
+    "function assertInvitationRevocable",
+    "function assertInvitationRevokePersisted",
+    "function invitationRevokedAuditMetadata",
+    "invitation_pending_duplicate",
+    "invitation_lifecycle_integrity_violation",
+    "invitation_temporal_integrity_violation",
+    "invitation_not_revocable",
+    "invitation_expired"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function createEnterpriseInvitationInPostgres(",
+    "async function acceptEnterpriseInvitationInPostgres(",
+    "async function revokeEnterpriseInvitationInPostgres(",
+    "function workerEnterpriseInvitationFromRow(",
+    "function assertInvitationLifecycleIntegrity(",
+    "function assertInvitationRevocable(",
+    "function assertInvitationRevokePersisted(",
+    "function invitationRevokedAuditMetadata(",
+    "function assertWorkerInvitationCreationAllowed(",
+    "function invitationAdditionalSeatCount(",
+    "function invitationCreatedAuditMetadata(",
+    "function assertWorkerInvitationStaffPersisted(",
+    "function assertWorkerInvitationPersisted(",
+    "function invitationAcceptPersistenceError(",
+    "function invitationStatus(",
+    "function generatedWorkerInvitationExternalKey(",
+    "function generatedWorkerInvitationCode(",
+    "const enterpriseInvitationCreateSql =",
+    "const enterpriseInvitationRevokeSql =",
+    "const enterpriseInvitationAcceptSql =",
+    "const enterpriseInvitationExpireSql =",
+    "const enterpriseInvitationAcceptSessionInsertSql =",
+    "const enterpriseInvitationUserUpsertSql =",
+    "const enterpriseInvitationAcceptUserUpsertSql ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !invitationWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-invitation-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-invitation-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerInvitationWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -4423,6 +4517,8 @@ function checkApiWorkerSecretPrimitivesBoundary(
 
 function checkApiWorkerSessionPrimitivesBoundary(
   apiWorkerSource,
+  ssoSessionWriteModelSource,
+  invitationWriteModelSource,
   sessionPrimitivesSource,
   sessionPrimitivesTestSource
 ) {
@@ -4431,11 +4527,11 @@ function checkApiWorkerSessionPrimitivesBoundary(
     "requestSessionProof(",
     "workerSessionTokenPayload(",
     "workerSessionTokenHash(",
-    "issueWorkerDatabaseSessionProof(",
     "sessionCookieHeader: enterpriseSessionTokenCookieHeader",
     "requestWithSessionProof: requestWithEnterpriseSessionProof",
     "new WorkerAuthorizationError(401, \"enterprise_session_invalid\")"
   ];
+  const requiredWriteModelFragments = ["issueWorkerDatabaseSessionProof("];
   const forbiddenWorkerFragments = [
     "const enterpriseSessionTokenCookieName",
     "const enterpriseSessionTokenIdPattern",
@@ -4479,6 +4575,10 @@ function checkApiWorkerSessionPrimitivesBoundary(
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
   );
+  const writeModelSource = `${ssoSessionWriteModelSource}\n${invitationWriteModelSource}`;
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !writeModelSource.includes(fragment)
+  );
   const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
     apiWorkerSource.includes(fragment)
   );
@@ -4491,6 +4591,7 @@ function checkApiWorkerSessionPrimitivesBoundary(
 
   if (
     missingWorkerFragments.length ||
+    missingWriteModelFragments.length ||
     unsafeWorkerFragments.length ||
     missingSessionPrimitivesFragments.length ||
     missingSessionPrimitivesTestFragments.length
@@ -4499,6 +4600,7 @@ function checkApiWorkerSessionPrimitivesBoundary(
       missingSessionPrimitivesFragments,
       missingSessionPrimitivesTestFragments,
       missingWorkerFragments,
+      missingWriteModelFragments,
       unsafeWorkerFragments
     });
   }
@@ -5023,13 +5125,14 @@ function checkApiWorkerAiOutboxEventPrimitivesBoundary(
 
 function checkApiWorkerInvitationAcceptPrimitivesBoundary(
   apiWorkerSource,
+  invitationWriteModelSource,
   invitationAcceptPrimitivesSource,
   invitationAcceptPrimitivesTestSource
 ) {
-  const requiredWorkerFragments = [
-    "./api-worker/invitationAcceptPrimitives",
+  const requiredWriteModelFragments = [
+    "./invitationAcceptPrimitives",
     "invitationAcceptPersistenceError(",
-    "staff: workerInvitationExistingStaffFromRow(",
+    "staff: dependencies.existingStaffFromRow(",
     "session: sessionResult.rows[0]",
     "assertWorkerInvitationAcceptedPersisted({",
     "invitationSessionCreatedAuditMetadata({",
@@ -5064,8 +5167,8 @@ function checkApiWorkerInvitationAcceptPrimitivesBoundary(
     "accepts active persisted sessions and rejects wrong session authority",
     "builds sealed audit metadata without invitation tokens or raw session proof"
   ];
-  const missingWorkerFragments = requiredWorkerFragments.filter(
-    (fragment) => !apiWorkerSource.includes(fragment)
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !invitationWriteModelSource.includes(fragment)
   );
   const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
     apiWorkerSource.includes(fragment)
@@ -5080,7 +5183,7 @@ function checkApiWorkerInvitationAcceptPrimitivesBoundary(
     );
 
   if (
-    missingWorkerFragments.length ||
+    missingWriteModelFragments.length ||
     unsafeWorkerFragments.length ||
     missingInvitationAcceptPrimitivesFragments.length ||
     missingInvitationAcceptPrimitivesTestFragments.length
@@ -5088,7 +5191,7 @@ function checkApiWorkerInvitationAcceptPrimitivesBoundary(
     return failed("cloudflare-api-worker-invitation-accept-primitives-boundary", {
       missingInvitationAcceptPrimitivesFragments,
       missingInvitationAcceptPrimitivesTestFragments,
-      missingWorkerFragments,
+      missingWriteModelFragments,
       unsafeWorkerFragments
     });
   }
@@ -6991,6 +7094,7 @@ async function main() {
     apiWorkerAiProviderConfigWriteModelSource,
     apiWorkerAiSafetyHardeningWriteModelSource,
     apiWorkerSsoSessionWriteModelSource,
+    apiWorkerInvitationWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7170,6 +7274,7 @@ async function main() {
       fs.readFile(apiWorkerAiProviderConfigWriteModelPath, "utf8"),
       fs.readFile(apiWorkerAiSafetyHardeningWriteModelPath, "utf8"),
       fs.readFile(apiWorkerSsoSessionWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerInvitationWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -7350,6 +7455,7 @@ async function main() {
     apiWorkerAiProviderConfigWriteModelSource,
     apiWorkerAiSafetyHardeningWriteModelSource,
     apiWorkerSsoSessionWriteModelSource,
+    apiWorkerInvitationWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7498,6 +7604,8 @@ async function main() {
     ),
     checkApiWorkerSessionPrimitivesBoundary(
       apiWorkerSource,
+      apiWorkerSsoSessionWriteModelSource,
+      apiWorkerInvitationWriteModelSource,
       apiWorkerSessionPrimitivesSource,
       apiWorkerSessionPrimitivesTestSource
     ),
@@ -7535,6 +7643,7 @@ async function main() {
     ),
     checkApiWorkerInvitationAcceptPrimitivesBoundary(
       apiWorkerSource,
+      apiWorkerInvitationWriteModelSource,
       apiWorkerInvitationAcceptPrimitivesSource,
       apiWorkerInvitationAcceptPrimitivesTestSource
     ),
@@ -7612,6 +7721,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerSsoSessionWriteModelSource
     ),
+    checkApiWorkerInvitationWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerInvitationWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -7625,7 +7738,8 @@ async function main() {
         apiWorkerAiMediaLifecycleWriteModelSource,
         apiWorkerAiProviderConfigWriteModelSource,
         apiWorkerAiSafetyHardeningWriteModelSource,
-        apiWorkerSsoSessionWriteModelSource
+        apiWorkerSsoSessionWriteModelSource,
+        apiWorkerInvitationWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,

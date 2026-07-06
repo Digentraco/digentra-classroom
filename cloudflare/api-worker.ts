@@ -42,6 +42,7 @@ import { createAiMediaLifecycleWriteModel } from "./api-worker/aiMediaLifecycleW
 import { createAiProviderConfigWriteModel } from "./api-worker/aiProviderConfigWriteModel";
 import { createAiSafetyHardeningWriteModel } from "./api-worker/aiSafetyHardeningWriteModel";
 import { createSsoSessionWriteModel } from "./api-worker/ssoSessionWriteModel";
+import { createInvitationWriteModel } from "./api-worker/invitationWriteModel";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
@@ -157,14 +158,6 @@ import { registerWorkerIncidentCreateWriteRoutes } from "./api-worker/incidentCr
 import { registerWorkerIncidentReviewReadRoutes } from "./api-worker/incidentReviewReadRoutes";
 import { registerWorkerIncidentUpdateWriteRoutes } from "./api-worker/incidentUpdateWriteRoutes";
 import { registerWorkerInstructionalReadRoutes } from "./api-worker/instructionalReadRoutes";
-import {
-  assertWorkerInvitationAcceptedPersisted,
-  assertWorkerInvitationAcceptedStaffPersisted,
-  assertWorkerInvitationSessionPersisted,
-  invitationAcceptedAuditMetadata,
-  invitationSessionCreatedAuditMetadata,
-  type InvitationAcceptPersistenceErrorCode
-} from "./api-worker/invitationAcceptPrimitives";
 import { registerWorkerLaunchWorkOrderUpdateWriteRoutes } from "./api-worker/launchWorkOrderUpdateWriteRoutes";
 import { registerWorkerLaunchWorkOrderSlaMonitorWriteRoutes } from "./api-worker/launchWorkOrderSlaMonitorWriteRoutes";
 import { registerWorkerLaunchWorkOrderSlaReviewWriteRoutes } from "./api-worker/launchWorkOrderSlaReviewWriteRoutes";
@@ -176,7 +169,6 @@ import {
 } from "./api-worker/secretPrimitives";
 import {
   enterpriseSessionTokenCookieHeader,
-  issueWorkerDatabaseSessionProof,
   requestSessionProof,
   requestWithEnterpriseSessionProof,
   workerSessionTokenHash,
@@ -298,8 +290,7 @@ import { registerWorkerPolicyViolationStatusWriteRoutes } from "./api-worker/pol
 import { registerWorkerPolicyReadinessHardeningWriteRoutes } from "./api-worker/policyReadinessHardeningWriteRoutes";
 import { registerWorkerSnapshotRoutes } from "./api-worker/snapshotRoutes";
 import {
-  buildEnterpriseSessionRiskAssessment,
-  enterpriseDeviceTrustLevelFromDeviceName
+  buildEnterpriseSessionRiskAssessment
 } from "../src/features/enterprise/enterpriseSessionSecurityPolicy";
 import {
   applyCompliancePolicyRuleLifecycleUpdate,
@@ -882,25 +873,6 @@ type WorkerAccessReviewCounts = {
   privilegedAccounts: number;
   totalStaffAccounts: number;
   totalStudentAccounts: number;
-};
-type WorkerEnterpriseInvitationStatus = "pending" | "accepted" | "revoked" | "expired";
-type WorkerEnterpriseInvitation = {
-  acceptedAt?: string;
-  acceptedByUserId?: string;
-  createdAt: string;
-  email: string;
-  expiresAt: string;
-  id: string;
-  invitedById: string;
-  invitedByName: string;
-  name?: string;
-  organizationUnitId?: string;
-  revokedAt?: string;
-  revokedByName?: string;
-  roles: EnterpriseRole[];
-  status: WorkerEnterpriseInvitationStatus;
-  tenantId: string;
-  tokenPreview: string;
 };
 type WorkerCreateEnterpriseInvitationInput = {
   email: string;
@@ -4483,12 +4455,6 @@ const workerAccessReviewFindingUserTypes = new Set<AccessReviewFindingUserType>(
   "student",
   "teacher"
 ]);
-const workerEnterpriseInvitationStatuses = new Set<WorkerEnterpriseInvitationStatus>([
-  "accepted",
-  "expired",
-  "pending",
-  "revoked"
-]);
 const workerEnterpriseInvitationRoles = new Set<EnterpriseRole>([
   "curriculum_lead",
   "reviewer",
@@ -6875,56 +6841,6 @@ WHERE invitations.tenant_id = $1
   AND invitations.expires_at <= $2::timestamptz
 ORDER BY invitations.expires_at ASC, invitations.external_key ASC
 `;
-const enterpriseInvitationAuthoritySelectColumns = `
-  invitations.external_key,
-  invitations.email::text AS email,
-  invitations.name,
-  invitations.roles,
-  invitations.status,
-  invitations.token_preview,
-  invitations.expires_at,
-  invitations.accepted_at,
-  invitations.revoked_at,
-  invitations.metadata,
-  invitations.created_at,
-  organization_units.external_key AS organization_unit_external_key,
-  invited_by.external_key AS invited_by_external_key,
-  COALESCE(invitations.metadata->>'invitedByName', invited_by.name) AS invited_by_name,
-  accepted_by.external_key AS accepted_by_external_key
-`;
-const enterpriseInvitationAuthorityJoins = `
-LEFT JOIN enterprise_organization_units organization_units
-  ON organization_units.id = invitations.organization_unit_id
-  AND organization_units.tenant_id = invitations.tenant_id
-  AND organization_units.deleted_at IS NULL
-LEFT JOIN enterprise_users invited_by
-  ON invited_by.id = invitations.invited_by_user_id
-  AND invited_by.tenant_id = invitations.tenant_id
-  AND invited_by.deleted_at IS NULL
-LEFT JOIN enterprise_users accepted_by
-  ON accepted_by.id = invitations.accepted_by_user_id
-  AND accepted_by.tenant_id = invitations.tenant_id
-  AND accepted_by.deleted_at IS NULL
-`;
-const enterpriseInvitationForRevokeForUpdateSql = `
-SELECT ${enterpriseInvitationAuthoritySelectColumns}
-FROM enterprise_invitations invitations
-${enterpriseInvitationAuthorityJoins}
-WHERE invitations.tenant_id = $1
-  AND invitations.external_key = $2
-  AND invitations.deleted_at IS NULL
-FOR UPDATE OF invitations
-`;
-const enterpriseInvitationForAcceptForUpdateSql = `
-/* enterprise_invitation_accept_for_update */
-SELECT ${enterpriseInvitationAuthoritySelectColumns}
-FROM enterprise_invitations invitations
-${enterpriseInvitationAuthorityJoins}
-WHERE invitations.tenant_id = $1
-  AND invitations.external_key = $2
-  AND invitations.deleted_at IS NULL
-FOR UPDATE OF invitations
-`;
 const enterpriseInvitationCreateEmailLockSql = `
 SELECT pg_advisory_xact_lock(hashtext($1::text || ':' || $2::text))
 `;
@@ -6948,18 +6864,6 @@ ORDER BY
   external_key ASC
 LIMIT 1
 FOR UPDATE
-`;
-const enterpriseInvitationExistingPendingForUpdateSql = `
-SELECT ${enterpriseInvitationAuthoritySelectColumns}
-FROM enterprise_invitations invitations
-${enterpriseInvitationAuthorityJoins}
-WHERE invitations.tenant_id = $1
-  AND lower(invitations.email::text) = $2
-  AND invitations.status = 'pending'
-  AND invitations.deleted_at IS NULL
-ORDER BY invitations.created_at DESC, invitations.external_key ASC
-LIMIT 1
-FOR UPDATE OF invitations
 `;
 const enterpriseInvitationExistingStaffForUpdateSql = `
 SELECT users.id::text AS user_uuid,
@@ -7014,57 +6918,6 @@ GROUP BY users.id, organization_units.id
 ORDER BY users.created_at DESC, users.external_key ASC
 LIMIT 1
 FOR UPDATE OF users
-`;
-const enterpriseInvitationUserUpsertSql = `
-INSERT INTO enterprise_users (
-  id, tenant_id, organization_unit_id, external_key, email, name,
-  user_type, status, metadata, created_at, updated_at, deprovisioned_at,
-  deleted_at
-)
-VALUES (
-  $1::uuid, $2::uuid, $3::uuid, $4, $5, $6,
-  'staff', 'invited', $7::jsonb, $8::timestamptz, $8::timestamptz, NULL,
-  NULL
-)
-ON CONFLICT (id) DO UPDATE SET
-  organization_unit_id = EXCLUDED.organization_unit_id,
-  external_key = EXCLUDED.external_key,
-  email = EXCLUDED.email,
-  name = EXCLUDED.name,
-  user_type = 'staff',
-  status = 'invited',
-  metadata = enterprise_users.metadata || EXCLUDED.metadata,
-  updated_at = EXCLUDED.updated_at,
-  deprovisioned_at = NULL,
-  deleted_at = NULL
-RETURNING id::text AS user_uuid, external_key, email::text AS email,
-  name, status, metadata, created_at
-`;
-const enterpriseInvitationAcceptUserUpsertSql = `
-/* enterprise_invitation_accept_user_upsert */
-INSERT INTO enterprise_users (
-  id, tenant_id, organization_unit_id, external_key, email, name,
-  user_type, status, metadata, created_at, updated_at, deprovisioned_at,
-  deleted_at
-)
-VALUES (
-  $1::uuid, $2::uuid, $3::uuid, $4, $5, $6,
-  'staff', 'active', $7::jsonb, $8::timestamptz, $8::timestamptz, NULL,
-  NULL
-)
-ON CONFLICT (id) DO UPDATE SET
-  organization_unit_id = EXCLUDED.organization_unit_id,
-  external_key = EXCLUDED.external_key,
-  email = EXCLUDED.email,
-  name = EXCLUDED.name,
-  user_type = 'staff',
-  status = 'active',
-  metadata = enterprise_users.metadata || EXCLUDED.metadata,
-  updated_at = EXCLUDED.updated_at,
-  deprovisioned_at = NULL,
-  deleted_at = NULL
-RETURNING id::text AS user_uuid, external_key, email::text AS email,
-  name, status, metadata, created_at
 `;
 const teacherSeatUserInsertSql = `
 /* teacher_seat_user_insert */
@@ -7183,116 +7036,6 @@ WHERE tenant_id = $1
   AND id = $2::uuid
   AND deleted_at IS NULL
 RETURNING external_key, student_count
-`;
-const enterpriseInvitationCreateSql = `
-WITH inserted AS (
-  INSERT INTO enterprise_invitations (
-    id, tenant_id, organization_unit_id, invited_by_user_id,
-    accepted_by_user_id, external_key, email, name, roles, status,
-    token_preview, expires_at, accepted_at, revoked_at, metadata,
-    created_at, updated_at, deleted_at
-  )
-  VALUES (
-    $1::uuid, $2::uuid, $3::uuid, $4::uuid,
-    NULL, $5, $6, $7, $8::jsonb, 'pending',
-    $9, $10::timestamptz, NULL, NULL, $11::jsonb,
-    $12::timestamptz, $12::timestamptz, NULL
-  )
-  RETURNING *
-)
-SELECT ${enterpriseInvitationAuthoritySelectColumns}
-FROM inserted invitations
-${enterpriseInvitationAuthorityJoins}
-`;
-const enterpriseInvitationRevokeSql = `
-WITH updated AS (
-  UPDATE enterprise_invitations
-  SET status = 'revoked',
-    accepted_by_user_id = NULL,
-    accepted_at = NULL,
-    revoked_at = $3::timestamptz,
-    metadata = metadata || $4::jsonb,
-    updated_at = $3::timestamptz
-  WHERE tenant_id = $1
-    AND external_key = $2
-    AND status = 'pending'
-    AND deleted_at IS NULL
-  RETURNING *
-)
-SELECT ${enterpriseInvitationAuthoritySelectColumns}
-FROM updated invitations
-${enterpriseInvitationAuthorityJoins}
-`;
-const enterpriseInvitationAcceptSql = `
-/* enterprise_invitation_accept_update */
-WITH updated AS (
-  UPDATE enterprise_invitations
-  SET status = 'accepted',
-    accepted_by_user_id = $3::uuid,
-    accepted_at = $4::timestamptz,
-    revoked_at = NULL,
-    metadata = metadata || $5::jsonb,
-    updated_at = $4::timestamptz
-  WHERE tenant_id = $1
-    AND external_key = $2
-    AND status = 'pending'
-    AND deleted_at IS NULL
-  RETURNING *
-)
-SELECT ${enterpriseInvitationAuthoritySelectColumns}
-FROM updated invitations
-${enterpriseInvitationAuthorityJoins}
-`;
-const enterpriseInvitationExpireSql = `
-/* enterprise_invitation_expire_update */
-WITH updated AS (
-  UPDATE enterprise_invitations
-  SET status = 'expired',
-    accepted_by_user_id = NULL,
-    accepted_at = NULL,
-    revoked_at = NULL,
-    metadata = metadata || $3::jsonb,
-    updated_at = $4::timestamptz
-  WHERE tenant_id = $1
-    AND external_key = $2
-    AND status = 'pending'
-    AND deleted_at IS NULL
-  RETURNING *
-)
-SELECT ${enterpriseInvitationAuthoritySelectColumns}
-FROM updated invitations
-${enterpriseInvitationAuthorityJoins}
-`;
-const enterpriseInvitationAcceptSessionInsertSql = `
-/* enterprise_invitation_accept_session_insert */
-WITH inserted AS (
-  INSERT INTO enterprise_sessions (
-    id, tenant_id, user_id, external_key, status, device_name, ip_address,
-    user_agent, created_at, last_seen_at, expires_at, revoked_at, token_hash,
-    metadata
-  )
-  VALUES (
-    $1::uuid, $2::uuid, $3::uuid, $4, 'active', $5, $6::inet,
-    $7, $8::timestamptz, $8::timestamptz, $9::timestamptz, NULL, $10,
-    $11::jsonb
-  )
-  RETURNING *
-)
-SELECT inserted.external_key, $12::text AS tenant_external_key,
-  users.external_key AS user_external_key, users.name AS user_name,
-  users.email AS user_email,
-  COALESCE(inserted.metadata->'roles', '[]'::jsonb) AS roles,
-  inserted.device_name,
-  inserted.metadata->>'deviceTrustLevel' AS device_trust_level,
-  inserted.metadata->>'deviceTrustAttestedAt' AS device_trust_attested_at,
-  inserted.ip_address::text AS ip_address, inserted.status,
-  inserted.created_at, inserted.last_seen_at, inserted.expires_at,
-  inserted.revoked_at, inserted.metadata
-FROM inserted
-JOIN enterprise_users users
-  ON users.id = inserted.user_id
-  AND users.tenant_id = inserted.tenant_id
-  AND users.deleted_at IS NULL
 `;
 const accessReviewPrivilegedRolePermissionsSql = `
 SELECT records.external_key AS role,
@@ -40690,15 +40433,6 @@ function invitationRowOptionalIso(value: unknown, authorityName: string): string
   return invitationRowIso(value, authorityName);
 }
 
-function invitationStatus(value: unknown): WorkerEnterpriseInvitationStatus {
-  const status = nonEmptyString(value);
-
-  if (!status || !workerEnterpriseInvitationStatuses.has(status as WorkerEnterpriseInvitationStatus)) {
-    throw new WorkerAuthorizationError(409, "invitation_status_invalid");
-  }
-
-  return status as WorkerEnterpriseInvitationStatus;
-}
 
 function invitationRoles(value: unknown): EnterpriseRole[] {
   if (!Array.isArray(value) || value.length < 1 || value.length > 4) {
@@ -40728,139 +40462,8 @@ function invitationMetadata(value: unknown): Record<string, unknown> {
   return value;
 }
 
-function assertInvitationLifecycleIntegrity(input: {
-  acceptedAt?: string;
-  acceptedByUserId?: string;
-  createdAt: string;
-  expiresAt: string;
-  revokedAt?: string;
-  status: WorkerEnterpriseInvitationStatus;
-}): void {
-  const createdAtMs = timestampMs(input.createdAt);
-  const expiresAtMs = timestampMs(input.expiresAt);
-  const acceptedAtMs = input.acceptedAt ? timestampMs(input.acceptedAt) : undefined;
-  const revokedAtMs = input.revokedAt ? timestampMs(input.revokedAt) : undefined;
 
-  if (
-    createdAtMs === undefined ||
-    expiresAtMs === undefined ||
-    expiresAtMs <= createdAtMs ||
-    (acceptedAtMs !== undefined && (acceptedAtMs < createdAtMs || acceptedAtMs > expiresAtMs)) ||
-    (revokedAtMs !== undefined && revokedAtMs < createdAtMs)
-  ) {
-    throw new WorkerAuthorizationError(409, "invitation_temporal_integrity_violation");
-  }
 
-  if (
-    (input.status === "accepted" &&
-      (!input.acceptedAt || !input.acceptedByUserId || input.revokedAt)) ||
-    (input.status === "revoked" &&
-      (input.acceptedAt || input.acceptedByUserId || !input.revokedAt)) ||
-    ((input.status === "pending" || input.status === "expired") &&
-      (input.acceptedAt || input.acceptedByUserId || input.revokedAt))
-  ) {
-    throw new WorkerAuthorizationError(409, "invitation_lifecycle_integrity_violation");
-  }
-}
-
-function workerEnterpriseInvitationFromRow(input: {
-  row: QueryResultRow;
-  tenantExternalKey: string;
-}): WorkerEnterpriseInvitation {
-  const metadata = invitationMetadata(input.row.metadata);
-  const status = invitationStatus(input.row.status);
-  const acceptedAt = invitationRowOptionalIso(input.row.accepted_at, "invitation_accepted_at");
-  const acceptedByUserId = invitationRowOptionalText(
-    input.row.accepted_by_external_key,
-    "invitation_accepted_by_user_id",
-    160
-  );
-  const revokedAt = invitationRowOptionalIso(input.row.revoked_at, "invitation_revoked_at");
-  const createdAt = invitationRowIso(input.row.created_at, "invitation_created_at");
-  const expiresAt = invitationRowIso(input.row.expires_at, "invitation_expires_at");
-  const revokedByName = invitationRowOptionalText(
-    metadata.revokedByName,
-    "invitation_revoked_by_name",
-    120
-  );
-  const invitation = {
-    ...(acceptedAt ? { acceptedAt } : {}),
-    ...(acceptedByUserId ? { acceptedByUserId } : {}),
-    createdAt,
-    email: invitationRowText(input.row.email, "invitation_email", 320),
-    expiresAt,
-    id: invitationRowText(input.row.external_key, "invitation_external_key", 160),
-    invitedById: invitationRowText(input.row.invited_by_external_key, "invitation_invited_by_id", 160),
-    invitedByName: invitationRowText(input.row.invited_by_name, "invitation_invited_by_name", 120),
-    ...(invitationRowOptionalText(input.row.name, "invitation_name", 120)
-      ? { name: invitationRowOptionalText(input.row.name, "invitation_name", 120) }
-      : {}),
-    ...(invitationRowOptionalText(
-      input.row.organization_unit_external_key,
-      "invitation_organization_unit_id",
-      160
-    )
-      ? {
-          organizationUnitId: invitationRowOptionalText(
-            input.row.organization_unit_external_key,
-            "invitation_organization_unit_id",
-            160
-          )
-        }
-      : {}),
-    ...(revokedAt ? { revokedAt } : {}),
-    ...(revokedByName ? { revokedByName } : {}),
-    roles: invitationRoles(input.row.roles),
-    status,
-    tenantId: input.tenantExternalKey,
-    tokenPreview: invitationRowText(input.row.token_preview, "invitation_token_preview", 160)
-  };
-
-  assertInvitationLifecycleIntegrity(invitation);
-
-  return invitation;
-}
-
-function assertInvitationRevocable(input: {
-  invitation: WorkerEnterpriseInvitation;
-  now: Date;
-}): void {
-  if (input.invitation.status !== "pending") {
-    throw new WorkerAuthorizationError(409, "invitation_not_revocable");
-  }
-
-  if (timestampMs(input.invitation.createdAt)! > input.now.getTime()) {
-    throw new WorkerAuthorizationError(409, "invitation_temporal_integrity_violation");
-  }
-}
-
-function assertInvitationRevokePersisted(input: {
-  invitation: WorkerEnterpriseInvitation | undefined;
-  invitationId: string;
-  revokedAt: string;
-  revokedByName: string;
-}): WorkerEnterpriseInvitation {
-  if (
-    !input.invitation ||
-    input.invitation.id !== input.invitationId ||
-    input.invitation.status !== "revoked" ||
-    input.invitation.revokedAt !== input.revokedAt ||
-    input.invitation.revokedByName !== input.revokedByName
-  ) {
-    throw new WorkerAuthorizationError(409, "invitation_revoke_not_persisted");
-  }
-
-  return input.invitation;
-}
-
-function invitationRevokedAuditMetadata(
-  invitation: WorkerEnterpriseInvitation
-): Record<string, string | number | boolean | null> {
-  return {
-    email: invitation.email,
-    previousStatus: invitation.status
-  };
-}
 
 function workerInvitationOrganizationUnitFromRow(
   row: QueryResultRow | undefined
@@ -40915,10 +40518,6 @@ function workerInvitationExistingStaffFromRow(
   };
 }
 
-function generatedWorkerInvitationExternalKey(now: Date): string {
-  return `invite_${now.getTime()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
-}
-
 function generatedWorkerInvitedTeacherExternalKey(now: Date): string {
   return `teacher_${now.getTime()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
 }
@@ -40929,10 +40528,6 @@ function generatedWorkerClassroomExternalKey(now: Date): string {
 
 function generatedWorkerStudentExternalKey(now: Date): string {
   return `student_${now.getTime()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
-}
-
-function generatedWorkerInvitationCode(): string {
-  return crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase();
 }
 
 function assertWorkerInvitationOrganizationUnitAllowed(input: {
@@ -40969,28 +40564,6 @@ function assertWorkerInvitationEmailDomain(input: {
   }
 }
 
-function assertWorkerInvitationCreationAllowed(input: {
-  existingPendingInvitation?: WorkerEnterpriseInvitation;
-  existingStaff?: WorkerInvitationExistingStaff;
-}): void {
-  if (input.existingPendingInvitation) {
-    throw new WorkerAuthorizationError(409, "invitation_pending_duplicate");
-  }
-
-  if (input.existingStaff?.status === "active") {
-    throw new WorkerAuthorizationError(409, "staff_seat_already_active");
-  }
-}
-
-function invitationAdditionalSeatCount(
-  existingStaff: WorkerInvitationExistingStaff | undefined
-): number {
-  if (!existingStaff) {
-    return 1;
-  }
-
-  return existingStaff.status === "active" || existingStaff.status === "invited" ? 0 : 1;
-}
 
 function assertWorkerInvitationSeatCapacity(input: {
   additionalSeats: number;
@@ -41025,16 +40598,6 @@ function assertWorkerInvitationSeatCapacity(input: {
   }
 }
 
-function invitationCreatedAuditMetadata(
-  invitation: WorkerEnterpriseInvitation
-): Record<string, string | number | boolean | null> {
-  return {
-    email: invitation.email,
-    expiresAt: invitation.expiresAt,
-    organizationUnitId: invitation.organizationUnitId ?? null,
-    roles: invitation.roles.join(",")
-  };
-}
 
 function teacherSeatMetadata(value: unknown): Record<string, unknown> {
   if (!isRecord(value)) {
@@ -41407,54 +40970,7 @@ function workerStudentFromPersistedRow(input: {
   };
 }
 
-function assertWorkerInvitationStaffPersisted(input: {
-  email: string;
-  row: QueryResultRow | undefined;
-  staffExternalKey: string;
-}): void {
-  if (
-    !input.row ||
-    input.row.external_key !== input.staffExternalKey ||
-    String(input.row.email).toLowerCase() !== input.email ||
-    input.row.status !== "invited"
-  ) {
-    throw new WorkerAuthorizationError(409, "invitation_staff_not_persisted");
-  }
 
-  const metadata = invitationMetadata(input.row.metadata);
-
-  if (metadata.source !== "worker.invitation") {
-    throw new WorkerAuthorizationError(409, "invitation_staff_not_persisted");
-  }
-}
-
-function assertWorkerInvitationPersisted(input: {
-  email: string;
-  expiresAt: string;
-  invitation: WorkerEnterpriseInvitation | undefined;
-  invitationId: string;
-  roles: EnterpriseRole[];
-}): WorkerEnterpriseInvitation {
-  if (
-    !input.invitation ||
-    input.invitation.id !== input.invitationId ||
-    input.invitation.email !== input.email ||
-    input.invitation.expiresAt !== input.expiresAt ||
-    input.invitation.status !== "pending" ||
-    input.invitation.roles.length !== input.roles.length ||
-    input.invitation.roles.some((role, index) => role !== input.roles[index])
-  ) {
-    throw new WorkerAuthorizationError(409, "invitation_create_not_persisted");
-  }
-
-  return input.invitation;
-}
-
-function invitationAcceptPersistenceError(
-  code: InvitationAcceptPersistenceErrorCode
-): WorkerAuthorizationError {
-  return new WorkerAuthorizationError(409, code);
-}
 
 function requestIpAddressForSession(request: Request): string | null {
   const ipAddress = requestIpAddressForAudit(request);
@@ -41640,552 +41156,6 @@ async function completeAccessReviewInTransaction(input: {
 }
 
 
-async function createEnterpriseInvitationInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  requestBody: WorkerCreateEnterpriseInvitationInput;
-  requestId: string;
-  tenantExternalKey: string;
-}): Promise<WorkerEnterpriseInvitation> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "invitation_create_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "invitation_create_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    await client.query(enterpriseInvitationCreateEmailLockSql, [
-      input.tenantExternalKey,
-      input.requestBody.email
-    ]);
-
-    const tenantResult = await client.query(procurementTenantProfileSql, [tenantUuid]);
-
-    if (!tenantResult.rows[0]) {
-      throw new WorkerAuthorizationError(503, "tenant_profile_authority_missing");
-    }
-
-    const tenantProfile = procurementTenantProfileFromRow(
-      tenantResult.rows[0],
-      input.tenantExternalKey
-    );
-
-    assertWorkerInvitationEmailDomain({
-      email: input.requestBody.email,
-      tenantProfile
-    });
-
-    const requestedOrganizationUnitId =
-      input.requestBody.organizationUnitId ?? authority.organizationUnitId;
-    const organizationUnitResult = await client.query(enterpriseInvitationOrganizationUnitForUpdateSql, [
-      tenantUuid,
-      requestedOrganizationUnitId ?? null
-    ]);
-    const organizationUnit = assertWorkerInvitationOrganizationUnitAllowed({
-      organizationUnit: workerInvitationOrganizationUnitFromRow(organizationUnitResult.rows[0]),
-      requestedOrganizationUnitId
-    });
-    const existingInvitationResult = await client.query(enterpriseInvitationExistingPendingForUpdateSql, [
-      tenantUuid,
-      input.requestBody.email
-    ]);
-    const existingPendingInvitation = existingInvitationResult.rows[0]
-      ? workerEnterpriseInvitationFromRow({
-          row: existingInvitationResult.rows[0],
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-    const existingStaffResult = await client.query(enterpriseInvitationExistingStaffForUpdateSql, [
-      tenantUuid,
-      input.requestBody.email
-    ]);
-    const existingStaff = workerInvitationExistingStaffFromRow(existingStaffResult.rows[0]);
-
-    assertWorkerInvitationCreationAllowed({
-      existingPendingInvitation,
-      existingStaff
-    });
-
-    const planUsageResult = await client.query(usageReportPlanUsageSql, [tenantUuid]);
-
-    if (!planUsageResult.rows[0]) {
-      throw new WorkerAuthorizationError(503, "plan_usage_authority_missing");
-    }
-
-    const planUsage = await planUsageFromRow(
-      usageOperationalRecordRowFromQueryRow(
-        planUsageResult.rows[0],
-        "plan_usage_snapshot"
-      ),
-      input.tenantExternalKey
-    );
-    const additionalSeats = invitationAdditionalSeatCount(existingStaff);
-
-    assertWorkerInvitationSeatCapacity({
-      additionalSeats,
-      organizationUnitId: organizationUnit?.externalKey,
-      planUsage
-    });
-
-    const nowIso = input.now.toISOString();
-    const invitationId = generatedWorkerInvitationExternalKey(input.now);
-    const staffExternalKey = existingStaff?.externalKey ??
-      generatedWorkerInvitedTeacherExternalKey(input.now);
-    const staffUserUuid = existingStaff?.userUuid ??
-      await workerLegacyIdToUuid("enterprise_user", staffExternalKey);
-    const invitationUuid = await workerLegacyIdToUuid("enterprise_invitation", invitationId);
-    const expiresAt = new Date(
-      input.now.getTime() + input.requestBody.expiresInDays * 24 * 60 * 60 * 1000
-    ).toISOString();
-    const tokenPreview = generatedWorkerInvitationCode();
-    const invitedTeacherName =
-      input.requestBody.name ?? existingStaff?.name ?? input.requestBody.email.split("@")[0] ?? "Invited teacher";
-    const staffMetadata = {
-      invitationId,
-      lastActiveAt: nowIso,
-      resourcesCreated: typeof existingStaff?.metadata.resourcesCreated === "number"
-        ? existingStaff.metadata.resourcesCreated
-        : 0,
-      source: "worker.invitation"
-    };
-    const invitationMetadata = {
-      invitedByExternalKey: authority.userExternalKey,
-      invitedByName: authority.userName,
-      invitedTeacherId: staffExternalKey,
-      legacyId: invitationId,
-      tokenPreviewSource: "generated"
-    };
-
-    assertNoOutboxSecretFields(
-      staffMetadata,
-      () => new WorkerAuthorizationError(409, "invitation_staff_metadata_invalid")
-    );
-    assertNoOutboxSecretFields(
-      invitationMetadata,
-      () => new WorkerAuthorizationError(409, "invitation_metadata_invalid")
-    );
-
-    const staffResult = await client.query(enterpriseInvitationUserUpsertSql, [
-      staffUserUuid,
-      tenantUuid,
-      organizationUnit?.uuid ?? null,
-      staffExternalKey,
-      input.requestBody.email,
-      invitedTeacherName,
-      staffMetadata,
-      nowIso
-    ]);
-
-    assertWorkerInvitationStaffPersisted({
-      email: input.requestBody.email,
-      row: staffResult.rows[0],
-      staffExternalKey
-    });
-
-    await client.query(userRolesDeleteSql, [
-      tenantUuid,
-      staffUserUuid
-    ]);
-    const insertRolesResult = await client.query(userRolesInsertSql, [
-      tenantUuid,
-      staffUserUuid,
-      authority.userUuid === staffUserUuid ? null : authority.userUuid,
-      nowIso,
-      input.requestBody.roles
-    ]);
-    const persistedRoles = insertRolesResult.rows.map(userRoleFromRow);
-
-    if (
-      persistedRoles.length !== input.requestBody.roles.length ||
-      persistedRoles.some((role, index) => role !== input.requestBody.roles[index])
-    ) {
-      throw new WorkerAuthorizationError(409, "invitation_staff_roles_not_persisted");
-    }
-
-    const invitationResult = await client.query(enterpriseInvitationCreateSql, [
-      invitationUuid,
-      tenantUuid,
-      organizationUnit?.uuid ?? null,
-      authority.userUuid,
-      invitationId,
-      input.requestBody.email,
-      input.requestBody.name ?? null,
-      JSON.stringify(input.requestBody.roles),
-      tokenPreview,
-      expiresAt,
-      invitationMetadata,
-      nowIso
-    ]);
-    const createdInvitation = invitationResult.rows[0]
-      ? workerEnterpriseInvitationFromRow({
-          row: invitationResult.rows[0],
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-    const persistedInvitation = assertWorkerInvitationPersisted({
-      email: input.requestBody.email,
-      expiresAt,
-      invitation: createdInvitation,
-      invitationId,
-      roles: input.requestBody.roles
-    });
-
-    await appendWorkerAuditLogEntry({
-      action: "invitation.created",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: persistedInvitation.id,
-      entityType: "invitation",
-      metadata: invitationCreatedAuditMetadata(persistedInvitation),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    return persistedInvitation;
-    }
-  });
-}
-
-async function acceptEnterpriseInvitationInPostgres(input: {
-  audience: string;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  requestBody: WorkerAcceptEnterpriseInvitationInput;
-  requestId: string;
-  tenantExternalKey: string;
-}): Promise<{
-  invitation: WorkerEnterpriseInvitation;
-  session: EnterpriseSession;
-  sessionToken: string;
-}> {
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "invitation_accept_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "invitation_accept_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-
-    const existingResult = await client.query(enterpriseInvitationForAcceptForUpdateSql, [
-      tenantUuid,
-      input.requestBody.invitationId
-    ]);
-    const existingInvitation = existingResult.rows[0]
-      ? workerEnterpriseInvitationFromRow({
-          row: existingResult.rows[0],
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-
-    if (!existingInvitation) {
-      throw new WorkerAuthorizationError(404, "invitation_not_found");
-    }
-
-    if (existingInvitation.status !== "pending") {
-      throw new WorkerAuthorizationError(409, "invitation_not_pending");
-    }
-
-    const expiresAtMs = timestampMs(existingInvitation.expiresAt);
-    const createdAtMs = timestampMs(existingInvitation.createdAt);
-
-    if (
-      createdAtMs === undefined ||
-      expiresAtMs === undefined ||
-      createdAtMs > input.now.getTime() + 300_000
-    ) {
-      throw new WorkerAuthorizationError(409, "invitation_temporal_integrity_violation");
-    }
-
-    if (expiresAtMs <= input.now.getTime()) {
-      const expiredMetadata = {
-        expiredVia: "cloudflare-worker"
-      };
-
-      assertNoOutboxSecretFields(
-        expiredMetadata,
-        () => new WorkerAuthorizationError(409, "invitation_metadata_invalid")
-      );
-      await client.query(enterpriseInvitationExpireSql, [
-        tenantUuid,
-        input.requestBody.invitationId,
-        expiredMetadata,
-        input.now.toISOString()
-      ]);
-      throw new WorkerPostgresCommittedTransactionError(
-        new WorkerAuthorizationError(409, "invitation_expired")
-      );
-    }
-
-    const codeMatches = await timingSafeTokenMatch(
-      input.requestBody.acceptanceCode.trim().toUpperCase(),
-      existingInvitation.tokenPreview.toUpperCase()
-    );
-
-    if (!codeMatches) {
-      throw new WorkerAuthorizationError(403, "invitation_code_invalid");
-    }
-
-    await client.query(enterpriseInvitationCreateEmailLockSql, [
-      input.tenantExternalKey,
-      existingInvitation.email.toLowerCase()
-    ]);
-
-    const tenantResult = await client.query(procurementTenantProfileSql, [tenantUuid]);
-    const tenantProfile = procurementTenantProfileFromRow(
-      tenantResult.rows[0],
-      input.tenantExternalKey
-    );
-
-    assertWorkerInvitationEmailDomain({
-      email: existingInvitation.email,
-      tenantProfile
-    });
-
-    if (
-      tenantProfile.ssoEnforcedForStaff &&
-      tenantProfile.ssoStatus !== "connected" &&
-      !existingInvitation.roles.includes("owner")
-    ) {
-      throw new WorkerAuthorizationError(409, "staff_sso_enforced_not_connected");
-    }
-
-    const existingStaffResult = await client.query(enterpriseInvitationExistingStaffForUpdateSql, [
-      tenantUuid,
-      existingInvitation.email.toLowerCase()
-    ]);
-    const existingStaff = workerInvitationExistingStaffFromRow(existingStaffResult.rows[0]);
-    const requestedOrganizationUnitId =
-      existingInvitation.organizationUnitId ?? existingStaff?.organizationUnitId;
-    const organizationUnit = requestedOrganizationUnitId
-      ? assertWorkerInvitationOrganizationUnitAllowed({
-          organizationUnit: workerInvitationOrganizationUnitFromRow(
-            (await client.query(enterpriseInvitationOrganizationUnitForUpdateSql, [
-              tenantUuid,
-              requestedOrganizationUnitId
-            ])).rows[0]
-          ),
-          requestedOrganizationUnitId
-        })
-      : undefined;
-    const nowIso = input.now.toISOString();
-    const staffExternalKey = existingStaff?.externalKey ??
-      generatedWorkerInvitedTeacherExternalKey(input.now);
-    const staffUserUuid = existingStaff?.userUuid ??
-      await workerLegacyIdToUuid("enterprise_user", staffExternalKey);
-    const acceptedTeacherName =
-      existingInvitation.name ?? existingStaff?.name ?? existingInvitation.email.split("@")[0] ?? "Teacher";
-    const staffMetadata = {
-      invitationId: existingInvitation.id,
-      lastActiveAt: nowIso,
-      resourcesCreated: typeof existingStaff?.metadata.resourcesCreated === "number"
-        ? existingStaff.metadata.resourcesCreated
-        : 0,
-      source: "worker.invitation_acceptance"
-    };
-
-    assertNoOutboxSecretFields(
-      staffMetadata,
-      () => new WorkerAuthorizationError(409, "invitation_staff_metadata_invalid")
-    );
-
-    const staffResult = await client.query(enterpriseInvitationAcceptUserUpsertSql, [
-      staffUserUuid,
-      tenantUuid,
-      organizationUnit?.uuid ?? null,
-      staffExternalKey,
-      existingInvitation.email.toLowerCase(),
-      acceptedTeacherName,
-      staffMetadata,
-      nowIso
-    ]);
-    const acceptedStaff = assertWorkerInvitationAcceptedStaffPersisted({
-      email: existingInvitation.email.toLowerCase(),
-      errorFactory: invitationAcceptPersistenceError,
-      staff: workerInvitationExistingStaffFromRow(staffResult.rows[0]),
-      staffExternalKey
-    });
-
-    await client.query(userRolesDeleteSql, [
-      tenantUuid,
-      staffUserUuid
-    ]);
-    const insertRolesResult = await client.query(userRolesInsertSql, [
-      tenantUuid,
-      staffUserUuid,
-      null,
-      nowIso,
-      existingInvitation.roles
-    ]);
-    const persistedRoles = insertRolesResult.rows.map(userRoleFromRow);
-
-    if (
-      persistedRoles.length !== existingInvitation.roles.length ||
-      persistedRoles.some((role, index) => role !== existingInvitation.roles[index])
-    ) {
-      throw new WorkerAuthorizationError(409, "invitation_accept_roles_not_persisted");
-    }
-
-    const sessionId = `session_${input.now.getTime()}_${crypto.randomUUID().replace(/-/g, "").slice(0, 8)}`;
-    const sessionUuid = await workerLegacyIdToUuid("enterprise_session", sessionId);
-    const expiresAt = new Date(input.now.getTime() + 24 * 60 * 60 * 1000).toISOString();
-    const reauthRequiredAt = new Date(input.now.getTime() + 12 * 60 * 60 * 1000).toISOString();
-    const deviceTrustLevel = enterpriseDeviceTrustLevelFromDeviceName(
-      input.requestBody.deviceName
-    ) as EnterpriseDeviceTrustLevel;
-    const issuedSession = await issueWorkerDatabaseSessionProof({
-      audience: input.audience,
-      createdAt: nowIso,
-      expiresAt,
-      sessionId,
-      tenantId: input.tenantExternalKey,
-      userId: staffExternalKey
-    });
-    const sessionMetadata = {
-      deviceTrustLevel,
-      legacyId: sessionId,
-      reauthRequiredAt,
-      roles: persistedRoles,
-      sessionTokenHashSource: "issued_session_token",
-      source: "worker.invitation_acceptance",
-      userEmail: acceptedStaff.email,
-      userName: acceptedStaff.name
-    };
-
-    assertNoOutboxSecretFields(
-      sessionMetadata,
-      () => new WorkerAuthorizationError(409, "invitation_session_metadata_invalid")
-    );
-
-    const sessionResult = await client.query(enterpriseInvitationAcceptSessionInsertSql, [
-      sessionUuid,
-      tenantUuid,
-      staffUserUuid,
-      sessionId,
-      input.requestBody.deviceName,
-      requestIpAddressForSession(input.request) ?? "0.0.0.0",
-      requestUserAgentForAudit(input.request),
-      nowIso,
-      expiresAt,
-      issuedSession.sessionTokenHash,
-      sessionMetadata,
-      input.tenantExternalKey
-    ]);
-    const session = assertWorkerInvitationSessionPersisted({
-      errorFactory: invitationAcceptPersistenceError,
-      session: sessionResult.rows[0]
-        ? enterpriseSessionFromRow(sessionResult.rows[0] as EnterpriseSessionRow, input.tenantExternalKey)
-        : undefined,
-      sessionId,
-      userId: staffExternalKey
-    });
-    const invitationMetadata = {
-      acceptedByExternalKey: staffExternalKey,
-      acceptedByName: acceptedStaff.name,
-      acceptedVia: "cloudflare-worker"
-    };
-
-    assertNoOutboxSecretFields(
-      invitationMetadata,
-      () => new WorkerAuthorizationError(409, "invitation_metadata_invalid")
-    );
-
-    const acceptResult = await client.query(enterpriseInvitationAcceptSql, [
-      tenantUuid,
-      existingInvitation.id,
-      staffUserUuid,
-      nowIso,
-      invitationMetadata
-    ]);
-    const acceptedInvitation = acceptResult.rows[0]
-      ? workerEnterpriseInvitationFromRow({
-          row: acceptResult.rows[0],
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-    const persistedInvitation = assertWorkerInvitationAcceptedPersisted({
-      acceptedAt: nowIso,
-      acceptedByUserId: staffExternalKey,
-      errorFactory: invitationAcceptPersistenceError,
-      invitation: acceptedInvitation,
-      invitationId: existingInvitation.id
-    });
-    const authority: WorkerAuditAuthority = {
-      ...(organizationUnit?.externalKey ? { organizationUnitId: organizationUnit.externalKey } : {}),
-      expiresAt: session.expiresAt,
-      externalKey: session.id,
-      roles: persistedRoles,
-      userExternalKey: staffExternalKey,
-      userName: acceptedStaff.name,
-      userUuid: staffUserUuid
-    };
-
-    await appendWorkerAuditLogEntry({
-      action: "session.created",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: session.id,
-      entityType: "session",
-      metadata: invitationSessionCreatedAuditMetadata({
-        deviceName: session.deviceName,
-        teacherId: acceptedStaff.externalKey
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "invitation.accepted",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: persistedInvitation.id,
-      entityType: "invitation",
-      metadata: invitationAcceptedAuditMetadata({
-        invitation: existingInvitation,
-        teacherId: acceptedStaff.externalKey
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-      return {
-        invitation: persistedInvitation,
-        session,
-        sessionToken: issuedSession.sessionToken
-      };
-    }
-  });
-}
 
 async function createTeacherSeatInPostgres(input: {
   audience: string;
@@ -42610,108 +41580,6 @@ async function createStudentInPostgres(input: {
   });
 }
 
-async function revokeEnterpriseInvitationInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  invitationId: string;
-  now: Date;
-  request: Request;
-  requestId: string;
-  tenantExternalKey: string;
-}): Promise<WorkerEnterpriseInvitation> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "invitation_revoke_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "invitation_revoke_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "security.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const existingResult = await client.query(enterpriseInvitationForRevokeForUpdateSql, [
-      tenantUuid,
-      input.invitationId
-    ]);
-    const existingInvitation = existingResult.rows[0]
-      ? workerEnterpriseInvitationFromRow({
-          row: existingResult.rows[0],
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-
-    if (!existingInvitation) {
-      throw new WorkerAuthorizationError(404, "invitation_not_found");
-    }
-
-    assertInvitationRevocable({
-      invitation: existingInvitation,
-      now: input.now
-    });
-
-    const revokedAt = input.now.toISOString();
-    const metadataPatch = {
-      revokedByExternalKey: authority.userExternalKey,
-      revokedByName: authority.userName,
-      revokedVia: "cloudflare-worker"
-    };
-
-    assertNoOutboxSecretFields(
-      metadataPatch,
-      () => new WorkerAuthorizationError(409, "invitation_metadata_invalid")
-    );
-
-    const updateResult = await client.query(enterpriseInvitationRevokeSql, [
-      tenantUuid,
-      input.invitationId,
-      revokedAt,
-      metadataPatch
-    ]);
-    const revokedInvitation = updateResult.rows[0]
-      ? workerEnterpriseInvitationFromRow({
-          row: updateResult.rows[0],
-          tenantExternalKey: input.tenantExternalKey
-        })
-      : undefined;
-    const persistedInvitation = assertInvitationRevokePersisted({
-      invitation: revokedInvitation,
-      invitationId: input.invitationId,
-      revokedAt,
-      revokedByName: authority.userName
-    });
-
-    await appendWorkerAuditLogEntry({
-      action: "invitation.revoked",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: persistedInvitation.id,
-      entityType: "invitation",
-      metadata: invitationRevokedAuditMetadata(existingInvitation),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    return persistedInvitation;
-    }
-  });
-}
 
 async function createAccessReviewInPostgres(input: {
   audience: string;
@@ -57879,6 +56747,48 @@ const { createEnterpriseSsoSessionInPostgres } = createSsoSessionWriteModel({
   serviceName,
   tenantExternalKeyToUuid: workerLegacyIdToUuid,
   tenantProfileFromRow: procurementTenantProfileFromRow,
+  userRoleFromRow,
+  userRolesDeleteSql,
+  userRolesInsertSql
+});
+
+const {
+  acceptEnterpriseInvitationInPostgres,
+  createEnterpriseInvitationInPostgres,
+  revokeEnterpriseInvitationInPostgres
+} = createInvitationWriteModel<ApiWorkerConfig>({
+  appendAuditLogEntry: appendWorkerAuditLogEntry,
+  assertInvitationEmailDomain: assertWorkerInvitationEmailDomain,
+  assertInvitationOrganizationUnitAllowed: assertWorkerInvitationOrganizationUnitAllowed,
+  assertInvitationSeatCapacity: assertWorkerInvitationSeatCapacity,
+  authorizeWorkerSessionForRoute,
+  createAuthorizationError(status, code) {
+    return new WorkerAuthorizationError(status, code);
+  },
+  emailLockSql: enterpriseInvitationCreateEmailLockSql,
+  enterpriseSessionFromRow,
+  existingStaffForUpdateSql: enterpriseInvitationExistingStaffForUpdateSql,
+  existingStaffFromRow: workerInvitationExistingStaffFromRow,
+  generatedInvitedTeacherExternalKey: generatedWorkerInvitedTeacherExternalKey,
+  invitationMetadata,
+  invitationOrganizationUnitForUpdateSql: enterpriseInvitationOrganizationUnitForUpdateSql,
+  invitationOrganizationUnitFromRow: workerInvitationOrganizationUnitFromRow,
+  invitationRoles,
+  invitationRowIso,
+  invitationRowOptionalIso,
+  invitationRowOptionalText,
+  invitationRowText,
+  operationalRecordRowFromQueryRow: usageOperationalRecordRowFromQueryRow,
+  planUsageFromRow,
+  planUsageSql: usageReportPlanUsageSql,
+  requestIpAddressForSession,
+  requestUserAgentForAudit,
+  requiredSessionProof: requiredWorkerSessionProof,
+  serviceName,
+  tenantExternalKeyToUuid: workerLegacyIdToUuid,
+  tenantProfileFromRow: procurementTenantProfileFromRow,
+  tenantProfileSql: procurementTenantProfileSql,
+  timestampMs,
   userRoleFromRow,
   userRolesDeleteSql,
   userRolesInsertSql
