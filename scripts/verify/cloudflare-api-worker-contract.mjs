@@ -179,6 +179,12 @@ const apiWorkerInvitationWriteModelPath = path.join(
   "api-worker",
   "invitationWriteModel.ts"
 );
+const apiWorkerRosterIdentityWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "rosterIdentityWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1205,7 +1211,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "aiSafetyHardeningWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "ssoSessionWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "invitationWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "invitationWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "rosterIdentityWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -4153,6 +4160,76 @@ function checkApiWorkerInvitationWriteModelBoundary(
   });
 }
 
+function checkApiWorkerRosterIdentityWriteModelBoundary(
+  apiWorkerSource,
+  rosterIdentityWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/rosterIdentityWriteModel",
+    "createRosterIdentityWriteModel",
+    "createTeacherSeatInPostgres",
+    "createClassroomInPostgres",
+    "createStudentInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createRosterIdentityWriteModel",
+    "const teacherSeatExistingUserForUpdateSql",
+    "const classroomCreateTeacherForUpdateSql",
+    "const studentCreateClassroomForUpdateSql",
+    "const studentCreateActiveAssignmentsSql",
+    "function workerTeacherSeatFromPersistedRow",
+    "function workerClassroomFromPersistedRow",
+    "function workerStudentFromPersistedRow",
+    "function assertWorkerStudentCapacity",
+    "function resolvedWorkerStudentOrganizationUnitId",
+    "teacher_seat_email_exists",
+    "classroom_teacher_not_assignable",
+    "student_limit_reached",
+    "student_classroom_organization_mismatch"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function createTeacherSeatInPostgres(",
+    "async function createClassroomInPostgres(",
+    "async function createStudentInPostgres(",
+    "function workerTeacherSeatFromPersistedRow(",
+    "function workerClassroomFromPersistedRow(",
+    "function workerStudentFromPersistedRow(",
+    "function assertWorkerStudentCapacity(",
+    "function resolvedWorkerStudentOrganizationUnitId(",
+    "function generatedWorkerClassroomExternalKey(",
+    "function generatedWorkerStudentExternalKey(",
+    "const teacherSeatExistingUserForUpdateSql =",
+    "const classroomCreateTeacherForUpdateSql =",
+    "const studentCreateClassroomForUpdateSql =",
+    "const studentCreateActiveAssignmentsSql ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !rosterIdentityWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-roster-identity-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-roster-identity-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerRosterIdentityWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -7095,6 +7172,7 @@ async function main() {
     apiWorkerAiSafetyHardeningWriteModelSource,
     apiWorkerSsoSessionWriteModelSource,
     apiWorkerInvitationWriteModelSource,
+    apiWorkerRosterIdentityWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7275,6 +7353,7 @@ async function main() {
       fs.readFile(apiWorkerAiSafetyHardeningWriteModelPath, "utf8"),
       fs.readFile(apiWorkerSsoSessionWriteModelPath, "utf8"),
       fs.readFile(apiWorkerInvitationWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerRosterIdentityWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -7456,6 +7535,7 @@ async function main() {
     apiWorkerAiSafetyHardeningWriteModelSource,
     apiWorkerSsoSessionWriteModelSource,
     apiWorkerInvitationWriteModelSource,
+    apiWorkerRosterIdentityWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7725,6 +7805,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerInvitationWriteModelSource
     ),
+    checkApiWorkerRosterIdentityWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerRosterIdentityWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -7739,7 +7823,8 @@ async function main() {
         apiWorkerAiProviderConfigWriteModelSource,
         apiWorkerAiSafetyHardeningWriteModelSource,
         apiWorkerSsoSessionWriteModelSource,
-        apiWorkerInvitationWriteModelSource
+        apiWorkerInvitationWriteModelSource,
+        apiWorkerRosterIdentityWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
