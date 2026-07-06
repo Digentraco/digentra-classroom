@@ -390,11 +390,11 @@ describe("createSessionPolicyExceptionApprovalInPostgres", () => {
     expect(taskCall?.[0].record.payload.assignedRole).toBe("owner");
   });
 
-  it("rolls back the transaction when the approval record upsert throws", async () => {
+  it("rolls back the transaction when the approval record upsert (1st of 3) throws", async () => {
     const client = createFakeClient();
     const { dependencies, createSessionPolicyExceptionApprovalInPostgres } = createHarness();
     (dependencies.upsertOperationalRecord as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-      new Error("upsert_failed")
+      new Error("approval_upsert_failed")
     );
 
     await expect(
@@ -402,15 +402,48 @@ describe("createSessionPolicyExceptionApprovalInPostgres", () => {
         ...createInput(),
         createPostgresClient: () => client
       })
-    ).rejects.toThrow("upsert_failed");
+    ).rejects.toThrow("approval_upsert_failed");
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 
-  it("rolls back the transaction when appending an audit entry throws", async () => {
+  it("rolls back the transaction when the task record upsert (2nd of 3) throws", async () => {
+    const client = createFakeClient();
+    const { dependencies, createSessionPolicyExceptionApprovalInPostgres } = createHarness();
+    (dependencies.upsertOperationalRecord as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("task_upsert_failed"));
+
+    await expect(
+      createSessionPolicyExceptionApprovalInPostgres({
+        ...createInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("task_upsert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the notification record upsert (3rd of 3) throws", async () => {
+    const client = createFakeClient();
+    const { dependencies, createSessionPolicyExceptionApprovalInPostgres } = createHarness();
+    (dependencies.upsertOperationalRecord as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("notification_upsert_failed"));
+
+    await expect(
+      createSessionPolicyExceptionApprovalInPostgres({
+        ...createInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("notification_upsert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending the review.task.created audit entry (1st of 2) throws", async () => {
     const client = createFakeClient();
     const { dependencies, createSessionPolicyExceptionApprovalInPostgres } = createHarness();
     (dependencies.appendAuditLogEntry as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-      new Error("audit_append_failed")
+      new Error("task_audit_append_failed")
     );
 
     await expect(
@@ -418,7 +451,23 @@ describe("createSessionPolicyExceptionApprovalInPostgres", () => {
         ...createInput(),
         createPostgresClient: () => client
       })
-    ).rejects.toThrow("audit_append_failed");
+    ).rejects.toThrow("task_audit_append_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending the session.policy_exception.requested audit entry (2nd of 2) throws", async () => {
+    const client = createFakeClient();
+    const { dependencies, createSessionPolicyExceptionApprovalInPostgres } = createHarness();
+    (dependencies.appendAuditLogEntry as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("requested_audit_append_failed"));
+
+    await expect(
+      createSessionPolicyExceptionApprovalInPostgres({
+        ...createInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("requested_audit_append_failed");
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 
@@ -534,11 +583,11 @@ describe("updateSessionPolicyExceptionStatusInPostgres", () => {
     );
   });
 
-  it("rolls back the transaction when the approval record upsert throws", async () => {
+  it("rolls back the transaction when the approval record upsert (1st of 3) throws", async () => {
     const client = createFakeClient();
     const { dependencies, updateSessionPolicyExceptionStatusInPostgres } = createHarness();
     (dependencies.upsertOperationalRecord as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-      new Error("upsert_failed")
+      new Error("approval_upsert_failed")
     );
 
     await expect(
@@ -546,15 +595,48 @@ describe("updateSessionPolicyExceptionStatusInPostgres", () => {
         ...statusInput(),
         createPostgresClient: () => client
       })
-    ).rejects.toThrow("upsert_failed");
+    ).rejects.toThrow("approval_upsert_failed");
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 
-  it("rolls back the transaction when appending an audit entry throws", async () => {
+  it("rolls back the transaction when the task record upsert (2nd of 3) throws", async () => {
+    const client = createFakeClient();
+    const { dependencies, updateSessionPolicyExceptionStatusInPostgres } = createHarness();
+    (dependencies.upsertOperationalRecord as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("task_upsert_failed"));
+
+    await expect(
+      updateSessionPolicyExceptionStatusInPostgres({
+        ...statusInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("task_upsert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the notification record upsert (3rd of 3) throws", async () => {
+    const client = createFakeClient();
+    const { dependencies, updateSessionPolicyExceptionStatusInPostgres } = createHarness();
+    (dependencies.upsertOperationalRecord as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("notification_upsert_failed"));
+
+    await expect(
+      updateSessionPolicyExceptionStatusInPostgres({
+        ...statusInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("notification_upsert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending the review.task.completed audit entry (1st of 2) throws", async () => {
     const client = createFakeClient();
     const { dependencies, updateSessionPolicyExceptionStatusInPostgres } = createHarness();
     (dependencies.appendAuditLogEntry as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-      new Error("audit_append_failed")
+      new Error("task_audit_append_failed")
     );
 
     await expect(
@@ -562,7 +644,23 @@ describe("updateSessionPolicyExceptionStatusInPostgres", () => {
         ...statusInput(),
         createPostgresClient: () => client
       })
-    ).rejects.toThrow("audit_append_failed");
+    ).rejects.toThrow("task_audit_append_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending the session.policy_exception.reviewed audit entry (2nd of 2) throws", async () => {
+    const client = createFakeClient();
+    const { dependencies, updateSessionPolicyExceptionStatusInPostgres } = createHarness();
+    (dependencies.appendAuditLogEntry as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("reviewed_audit_append_failed"));
+
+    await expect(
+      updateSessionPolicyExceptionStatusInPostgres({
+        ...statusInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("reviewed_audit_append_failed");
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 

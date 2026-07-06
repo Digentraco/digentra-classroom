@@ -498,6 +498,43 @@ describe("createTeacherSeatInPostgres", () => {
     ).rejects.toMatchObject({ code: "teacher_seat_not_persisted", status: 409 });
   });
 
+  it("rejects with 409 when the persisted metadata's resourcesCreated is not a real number (regression: string/null must not coerce to a valid metric)", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === teacherSeatUserInsertSql) {
+        const result = await innerQuery(text, values);
+        const row = result.rows[0] as Record<string, unknown> | undefined;
+
+        if (!row) {
+          return result;
+        }
+
+        return {
+          rows: [
+            {
+              ...row,
+              metadata: {
+                ...(row.metadata as Record<string, unknown>),
+                resourcesCreated: null
+              }
+            }
+          ]
+        };
+      }
+
+      return innerQuery(text, values);
+    };
+    const { createTeacherSeatInPostgres } = createHarness();
+
+    await expect(
+      createTeacherSeatInPostgres({
+        ...createTeacherInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toMatchObject({ code: "teacher_seat_not_persisted", status: 409 });
+  });
+
   it("records a teacher.invited audit entry and returns the persisted teacher seat on success", async () => {
     const client = createFakeClient();
     const { appendAuditLogEntry, createTeacherSeatInPostgres } = createHarness();
@@ -528,6 +565,66 @@ describe("createTeacherSeatInPostgres", () => {
     } catch (error) {
       expect(String((error as Error).message)).not.toContain("super-secret-password");
     }
+  });
+
+  it("rolls back the transaction when the teacher seat insert throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === teacherSeatUserInsertSql) {
+        client.queries.push({ text, values });
+        throw new Error("teacher_insert_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { createTeacherSeatInPostgres } = createHarness();
+
+    await expect(
+      createTeacherSeatInPostgres({
+        ...createTeacherInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("teacher_insert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the roles insert throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === userRolesInsertSql) {
+        client.queries.push({ text, values });
+        throw new Error("roles_insert_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { createTeacherSeatInPostgres } = createHarness();
+
+    await expect(
+      createTeacherSeatInPostgres({
+        ...createTeacherInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("roles_insert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending the teacher.invited audit entry throws", async () => {
+    const client = createFakeClient();
+    const { createTeacherSeatInPostgres, dependencies } = createHarness();
+    (dependencies.appendAuditLogEntry as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("audit_append_failed")
+    );
+
+    await expect(
+      createTeacherSeatInPostgres({
+        ...createTeacherInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("audit_append_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 });
 
@@ -629,6 +726,44 @@ describe("createClassroomInPostgres", () => {
     } catch (error) {
       expect(String((error as Error).message)).not.toContain("super-secret-password");
     }
+  });
+
+  it("rolls back the transaction when the classroom insert throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === classroomCreateInsertSql) {
+        client.queries.push({ text, values });
+        throw new Error("classroom_insert_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { createClassroomInPostgres } = createHarness();
+
+    await expect(
+      createClassroomInPostgres({
+        ...createClassroomInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("classroom_insert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending the classroom.created audit entry throws", async () => {
+    const client = createFakeClient();
+    const { createClassroomInPostgres, dependencies } = createHarness();
+    (dependencies.appendAuditLogEntry as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("audit_append_failed")
+    );
+
+    await expect(
+      createClassroomInPostgres({
+        ...createClassroomInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("audit_append_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 });
 
@@ -775,6 +910,50 @@ describe("createStudentInPostgres", () => {
     }
   });
 
+  it("rolls back the transaction when the student insert throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === studentUserInsertSql) {
+        client.queries.push({ text, values });
+        throw new Error("student_insert_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { createStudentInPostgres } = createHarness();
+
+    await expect(
+      createStudentInPostgres({
+        ...createStudentInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("student_insert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the roles insert throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === userRolesInsertSql) {
+        client.queries.push({ text, values });
+        throw new Error("roles_insert_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { createStudentInPostgres } = createHarness();
+
+    await expect(
+      createStudentInPostgres({
+        ...createStudentInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("roles_insert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
   it("rolls back the transaction when the classroom count update query throws", async () => {
     const client = createFakeClient();
     const innerQuery = client.query.bind(client);
@@ -794,6 +973,22 @@ describe("createStudentInPostgres", () => {
         createPostgresClient: () => client
       })
     ).rejects.toThrow("classroom_update_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending the student.created audit entry throws", async () => {
+    const client = createFakeClient();
+    const { createStudentInPostgres, dependencies } = createHarness();
+    (dependencies.appendAuditLogEntry as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("audit_append_failed")
+    );
+
+    await expect(
+      createStudentInPostgres({
+        ...createStudentInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("audit_append_failed");
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 });

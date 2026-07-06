@@ -150,10 +150,16 @@ export type RosterPlanUsageSnapshot = {
   teacherSeatsUsed: number;
 };
 
-function requiredNonNegativeIntegerMetric(value: unknown): number | undefined {
-  const numberValue = typeof value === "number" ? value : Number(value);
+function requiredNonNegativeNumber(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isFinite(value) && value >= 0
+    ? value
+    : undefined;
+}
 
-  return Number.isFinite(numberValue) && numberValue >= 0 ? Math.round(numberValue) : undefined;
+function requiredNonNegativeIntegerMetric(value: unknown): number | undefined {
+  const numberValue = requiredNonNegativeNumber(value);
+
+  return numberValue === undefined ? undefined : Math.round(numberValue);
 }
 
 function generatedWorkerClassroomExternalKey(now: Date): string {

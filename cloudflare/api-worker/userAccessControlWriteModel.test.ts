@@ -479,6 +479,28 @@ describe("updateUserRolesInPostgres", () => {
     );
   });
 
+  it("rolls back the transaction when the roles delete throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("DELETE FROM enterprise_user_roles")) {
+        client.queries.push({ text, values });
+        throw new Error("roles_delete_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { updateUserRolesInPostgres } = createHarness();
+
+    await expect(
+      updateUserRolesInPostgres({
+        ...baseInput({ requestBody: { roles: ["teacher"] }, userId: userExternalKey }),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("roles_delete_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
   it("rolls back the transaction when the roles insert throws", async () => {
     const client = createFakeClient();
     const innerQuery = client.query.bind(client);
@@ -748,6 +770,59 @@ describe("deprovisionEnterpriseUserInPostgres", () => {
         createPostgresClient: () => client
       })
     ).rejects.toThrow("audit_append_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the deprovision notification upsert throws", async () => {
+    const client = createFakeClient();
+    const { deprovisionEnterpriseUserInPostgres, dependencies } = createHarness();
+    (dependencies.upsertOperationalRecord as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("notification_upsert_failed")
+    );
+
+    await expect(
+      deprovisionEnterpriseUserInPostgres({
+        ...baseInput({ requestBody: { reason: "Left the school.", userType: "teacher" }, userId: "teacher_001" }),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("notification_upsert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending a per-session session.revoked audit entry throws", async () => {
+    const client = createFakeClient({
+      activeSessionRows: [
+        {
+          device_name: "Chrome",
+          external_key: "session_001",
+          roles: ["teacher"],
+          user_email: "ada@northview.edu",
+          user_external_key: "teacher_001",
+          user_name: "Ada Lovelace"
+        }
+      ],
+      sessionsRevokeRows: [
+        {
+          device_name: "Chrome",
+          external_key: "session_001",
+          roles: ["teacher"],
+          user_email: "ada@northview.edu",
+          user_external_key: "teacher_001",
+          user_name: "Ada Lovelace"
+        }
+      ]
+    });
+    const { deprovisionEnterpriseUserInPostgres, dependencies } = createHarness();
+    (dependencies.appendAuditLogEntry as ReturnType<typeof vi.fn>)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("session_revoked_audit_append_failed"));
+
+    await expect(
+      deprovisionEnterpriseUserInPostgres({
+        ...baseInput({ requestBody: { reason: "Left the school.", userType: "teacher" }, userId: "teacher_001" }),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("session_revoked_audit_append_failed");
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 
