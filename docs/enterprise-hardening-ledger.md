@@ -32,6 +32,75 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commits `9538a6c` (test) and `245e641` (refactor) landed
+  Slice S12 of the Cloudflare Worker monolith split (Wave 3 continues) by
+  moving `createAccessReviewInPostgres`, `completeAccessReviewInPostgres`,
+  and `hardenAccessReviewReadinessInPostgres` plus their exclusive
+  helpers (`accessReviewCountsFromRow`, `accessReviewAuthorityText`,
+  `accessReviewUserRoles`, `accessReviewRoleFromRow`,
+  `accessReviewPermissionArray`, `accessReviewFinding`,
+  `accessReviewPrivilegedRoleSet`, `accessReviewSessionFindings`,
+  `accessReviewUserFindings`, `accessReviewRolePermissionFindings`,
+  `accessReviewExpiredInvitationFindings`, `buildWorkerAccessReview`,
+  `accessReviewCreatedAuditMetadata`, `assertAccessReviewPersisted`,
+  `accessReviewRowText`, `accessReviewRowIso`, `accessReviewRowOptionalIso`,
+  `accessReviewRowCount`, `accessReviewRowStatus`, `accessReviewFindingStatus`,
+  `accessReviewFindingSeverity`, `accessReviewFindingUserType`,
+  `accessReviewFindingsFromRow`, `accessReviewResolvedFindingCount`,
+  `workerAccessReviewFromRow`, `accessReviewFindingsWithResolvedIds`,
+  `assertWorkerAccessReviewCompletionAllowed`,
+  `accessReviewCompletedAuditMetadata`, `assertAccessReviewCompletionPersisted`,
+  `createAccessReviewInTransaction`, `completeAccessReviewInTransaction`,
+  `defaultWorkerAccessReviewReadinessCompletionNote`,
+  `accessReviewReadinessCompletionInput`, plus the `workerPrivilegedReviewPermissions`
+  / `workerPrivilegedReviewPermissionSet` / `workerAccessReviewFindingSeverities`
+  / `workerAccessReviewFindingUserTypes` constants) plus nine exclusive SQL
+  constants (`accessReviewCountsSql`, `accessReviewSessionsSql`,
+  `accessReviewUsersSql`, `accessReviewExpiredInvitationsSql`,
+  `accessReviewPrivilegedRolePermissionsSql`, `accessReviewInsertSql`,
+  `accessReviewForCompletionForUpdateSql`, `accessReviewCompleteSql`,
+  `accessReviewReadinessCandidateForUpdateSql`) out of
+  `cloudflare/api-worker.ts` into `cloudflare/api-worker/accessReviewWriteModel.ts`
+  (28 unit tests: RLS ordering, `security.manage` authorization ordering,
+  400/404/409 fail-closed paths for invalid periods/missing reviews/
+  already-completed reviews/open critical findings, finding generation
+  for untrusted-device sessions, inactive staff/student accounts with
+  active sessions, privileged-role-with-broad-permission assignments,
+  expired pending invitations, harden-flow create-then-complete branching,
+  rollback-per-mutating-statement coverage for both create and complete,
+  and connection string redaction). The three request-body input types
+  (`WorkerAccessReviewCreationInput`, `WorkerAccessReviewCompletionInput`,
+  `WorkerAccessReviewHardeningInput`) stay duplicated in the monolith
+  (matching the S10/S11 precedent) because the still-inline route-layer
+  parsers need them as return types.
+  `readPolicyReadinessEvidencePacketsInTransaction` stays shared/injected
+  (reused by 8 other still-inline hardening flows, same pattern as Slice
+  S8's `aiSafetyHardeningWriteModel.ts`). Added a dedicated
+  `cloudflare-api-worker-access-review-write-model-boundary` check with a
+  24-entry forbidden-fragment list (learned from the S9/S10 review gap:
+  every exclusive function, SQL constant, and Set declaration is listed
+  explicitly, not just the three top-level exported function names).
+  Monolith shrinks from 58,464 to 57,172 lines (2,036 lines of ratchet
+  headroom before this slice's line-budget check ran; now 3,328 lines of
+  headroom under the 60,500 ceiling). `verify:cloudflare-api-worker` runs
+  44/44 checks (up from 43/43); full Vitest suite 582 files / 4819 tests
+  pass; `npm audit --omit=dev` reports 0 vulnerabilities;
+  `verify:enterprise-security-baseline` and
+  `verify:enterprise-continuity-ledger` both pass. No Cloudflare, Clerk,
+  KMS, object-storage, fal.ai, Datadog/Sentry/PostHog, or managed
+  PostgreSQL resource was touched; this is a local code-extraction slice,
+  not live production evidence.
+
+  **Process note:** while transcribing the SQL constants for the module,
+  a first draft fabricated approximate query bodies instead of copying
+  them verbatim from the monolith (the exact regression class flagged
+  after Slice S8). This was caught before any commit by re-reading the
+  monolith's actual SQL text line-by-line and diffing it against the
+  drafted module, per this ledger's standing "never approximate/paraphrase
+  SQL — copy verbatim" rule; all nine constants and the fake-client test
+  markers built against them were corrected before the module was
+  committed. No fabricated SQL was ever committed or pushed.
+
 - 2026-07-06: Test-hardening follow-up slice closing the two section-7 gaps
   the independent review flagged for Slices S9/S10 (rollback-per-mutating-
   statement coverage and `WorkerPostgresCommittedTransactionError`
