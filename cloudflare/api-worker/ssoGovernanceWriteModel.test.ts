@@ -235,6 +235,24 @@ function createHarness(
   };
 }
 
+/**
+ * Tracks the exact interleaved order of SQL statements and injected
+ * dependency calls for the "full statement sequence" tests, addressing the
+ * Section 7 test-standard gap flagged by the independent review of this
+ * slice (order assertions previously only covered RLS-first and
+ * authorization-before-mutation, not the complete sequence).
+ */
+function createSequenceTracker() {
+  const sequence: string[] = [];
+
+  return {
+    sequence,
+    mark(label: string) {
+      sequence.push(label);
+    }
+  };
+}
+
 function baseInput<T extends Record<string, unknown>>(overrides: T = {} as T) {
   return {
     audience: "digentra-classroom-api",
@@ -287,6 +305,62 @@ describe("upsertSsoClaimMappingInPostgres", () => {
     expect(authorizeWorkerSessionForRoute).toHaveBeenCalledWith(
       expect.objectContaining({ permission: "security.manage" })
     );
+  });
+
+  it("records the exact statement and dependency call sequence for a new mapping", async () => {
+    const { mark, sequence } = createSequenceTracker();
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === "SELECT set_config('app.tenant_id', $1, true)") {
+        mark("rls");
+      }
+
+      return innerQuery(text, values);
+    };
+    const harness = createHarness();
+    harness.authorizeWorkerSessionForRoute.mockImplementationOnce(async () => {
+      mark("authorize");
+
+      return {
+        expiresAt: now.toISOString(),
+        externalKey: "session_proof_001",
+        roles: ["owner"],
+        userExternalKey,
+        userName: "Ada Lovelace",
+        userUuid: "22222222-2222-2222-2222-222222222222"
+      };
+    });
+    harness.readSsoClaimMappingsForEvaluation.mockImplementationOnce(async () => {
+      mark("readMappings");
+
+      return [];
+    });
+    harness.resolveSsoClaimMappingOrganizationUnit.mockImplementationOnce(async () => {
+      mark("resolveOrganizationUnit");
+
+      return undefined;
+    });
+    harness.upsertOperationalRecord.mockImplementationOnce(async () => {
+      mark("upsertOperationalRecord");
+    });
+    harness.appendAuditLogEntry.mockImplementationOnce(async () => {
+      mark("appendAuditLogEntry:sso.claim_mapping.upserted");
+    });
+
+    await harness.upsertSsoClaimMappingInPostgres({
+      ...baseInput({ requestBody: requestBody() }),
+      createPostgresClient: () => client
+    });
+
+    expect(sequence).toEqual([
+      "rls",
+      "authorize",
+      "readMappings",
+      "resolveOrganizationUnit",
+      "upsertOperationalRecord",
+      "appendAuditLogEntry:sso.claim_mapping.upserted"
+    ]);
   });
 
   it("rejects with 400 when a claim match type has no claim key", async () => {
@@ -455,6 +529,91 @@ describe("hardenSsoReadinessInPostgres", () => {
     ).rejects.toMatchObject({ code: "sso_configuration_not_found", status: 404 });
   });
 
+  it("records the exact statement and dependency call sequence when both seeds need creating", async () => {
+    const { mark, sequence } = createSequenceTracker();
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === "SELECT set_config('app.tenant_id', $1, true)") {
+        mark("rls");
+      } else if (text === ssoConfigurationForUpdateSql) {
+        mark("currentConfigQuery");
+      } else if (text.includes("'sso',") && text.includes("jsonb_build_object")) {
+        mark("configUpdateQuery");
+      } else if (text === procurementTenantProfileSql) {
+        mark("procurementTenantProfileQuery");
+      } else if (text === ssoReadinessActiveStaffSessionsSql) {
+        mark("activeStaffSessionsQuery");
+      } else if (text === ssoReadinessAuditSignalsSql) {
+        mark("auditSignalsQuery");
+      }
+
+      return innerQuery(text, values);
+    };
+    const harness = createHarness();
+    harness.authorizeWorkerSessionForRoute.mockImplementationOnce(async () => {
+      mark("authorize");
+
+      return {
+        expiresAt: now.toISOString(),
+        externalKey: "session_proof_001",
+        roles: ["owner"],
+        userExternalKey,
+        userName: "Ada Lovelace",
+        userUuid: "22222222-2222-2222-2222-222222222222"
+      };
+    });
+    harness.resolveSsoReadinessOrganizationUnit.mockImplementationOnce(async () => {
+      mark("resolveOrganizationUnit");
+
+      return undefined;
+    });
+    harness.readSsoClaimMappingsForEvaluation.mockImplementationOnce(async () => {
+      mark("readMappings");
+
+      return [];
+    });
+    harness.upsertOperationalRecord
+      .mockImplementationOnce(async () => {
+        mark("upsertOperationalRecord:staff_domain");
+      })
+      .mockImplementationOnce(async () => {
+        mark("upsertOperationalRecord:admin_group");
+      });
+    harness.appendAuditLogEntry
+      .mockImplementationOnce(async () => {
+        mark("appendAuditLogEntry:sso.updated");
+      })
+      .mockImplementationOnce(async () => {
+        mark("appendAuditLogEntry:sso.claim_mapping.upserted:staff_domain");
+      })
+      .mockImplementationOnce(async () => {
+        mark("appendAuditLogEntry:sso.claim_mapping.upserted:admin_group");
+      });
+
+    await harness.hardenSsoReadinessInPostgres({
+      ...baseInput({ requestBody: { adminGroup: "northview-admins", staffEmailDomain: "northview.edu" } }),
+      createPostgresClient: () => client
+    });
+
+    expect(sequence).toEqual([
+      "rls",
+      "authorize",
+      "currentConfigQuery",
+      "resolveOrganizationUnit",
+      "readMappings",
+      "configUpdateQuery",
+      "upsertOperationalRecord:staff_domain",
+      "upsertOperationalRecord:admin_group",
+      "appendAuditLogEntry:sso.updated",
+      "appendAuditLogEntry:sso.claim_mapping.upserted:staff_domain",
+      "appendAuditLogEntry:sso.claim_mapping.upserted:admin_group",
+      "procurementTenantProfileQuery",
+      "activeStaffSessionsQuery",
+      "auditSignalsQuery"
+    ]);
+  });
+
   it("creates both the staff-domain and admin-group seed mappings when none exist", async () => {
     const client = createFakeClient();
     const { appendAuditLogEntry, hardenSsoReadinessInPostgres, upsertOperationalRecord } =
@@ -549,17 +708,33 @@ describe("hardenSsoReadinessInPostgres", () => {
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 
-  it("rolls back the transaction when a mapping operational record upsert throws", async () => {
+  it("rolls back the transaction when the first seed's operational record upsert (1st of 2) throws", async () => {
     const client = createFakeClient();
     const { hardenSsoReadinessInPostgres, upsertOperationalRecord } = createHarness();
-    upsertOperationalRecord.mockRejectedValueOnce(new Error("mapping_upsert_failed"));
+    upsertOperationalRecord.mockRejectedValueOnce(new Error("staff_domain_mapping_upsert_failed"));
 
     await expect(
       hardenSsoReadinessInPostgres({
         ...baseInput({ requestBody: {} }),
         createPostgresClient: () => client
       })
-    ).rejects.toThrow("mapping_upsert_failed");
+    ).rejects.toThrow("staff_domain_mapping_upsert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the second seed's operational record upsert (2nd of 2) throws", async () => {
+    const client = createFakeClient();
+    const { hardenSsoReadinessInPostgres, upsertOperationalRecord } = createHarness();
+    upsertOperationalRecord
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("admin_group_mapping_upsert_failed"));
+
+    await expect(
+      hardenSsoReadinessInPostgres({
+        ...baseInput({ requestBody: {} }),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("admin_group_mapping_upsert_failed");
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 
@@ -577,19 +752,36 @@ describe("hardenSsoReadinessInPostgres", () => {
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 
-  it("rolls back the transaction when appending a claim_mapping.upserted audit entry throws", async () => {
+  it("rolls back the transaction when appending the first seed's claim_mapping.upserted audit entry (1st of 2) throws", async () => {
     const client = createFakeClient();
     const { appendAuditLogEntry, hardenSsoReadinessInPostgres } = createHarness();
     appendAuditLogEntry
       .mockResolvedValueOnce(undefined)
-      .mockRejectedValueOnce(new Error("claim_mapping_audit_failed"));
+      .mockRejectedValueOnce(new Error("staff_domain_claim_mapping_audit_failed"));
 
     await expect(
       hardenSsoReadinessInPostgres({
         ...baseInput({ requestBody: {} }),
         createPostgresClient: () => client
       })
-    ).rejects.toThrow("claim_mapping_audit_failed");
+    ).rejects.toThrow("staff_domain_claim_mapping_audit_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending the second seed's claim_mapping.upserted audit entry (2nd of 2) throws", async () => {
+    const client = createFakeClient();
+    const { appendAuditLogEntry, hardenSsoReadinessInPostgres } = createHarness();
+    appendAuditLogEntry
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockRejectedValueOnce(new Error("admin_group_claim_mapping_audit_failed"));
+
+    await expect(
+      hardenSsoReadinessInPostgres({
+        ...baseInput({ requestBody: {} }),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("admin_group_claim_mapping_audit_failed");
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 });
@@ -628,6 +820,55 @@ describe("evaluateSsoClaimsInPostgres", () => {
     expect(authorizeWorkerSessionForRoute).toHaveBeenCalledWith(
       expect.objectContaining({ permission: "security.manage" })
     );
+  });
+
+  it("records the exact statement and dependency call sequence", async () => {
+    const { mark, sequence } = createSequenceTracker();
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === "SELECT set_config('app.tenant_id', $1, true)") {
+        mark("rls");
+      } else if (text.includes("SELECT settings") && text.includes("FOR UPDATE")) {
+        mark("tenantSettingsQuery");
+      }
+
+      return innerQuery(text, values);
+    };
+    const harness = createHarness();
+    harness.authorizeWorkerSessionForRoute.mockImplementationOnce(async () => {
+      mark("authorize");
+
+      return {
+        expiresAt: now.toISOString(),
+        externalKey: "session_proof_001",
+        roles: ["owner"],
+        userExternalKey,
+        userName: "Ada Lovelace",
+        userUuid: "22222222-2222-2222-2222-222222222222"
+      };
+    });
+    harness.readSsoClaimMappingsForEvaluation.mockImplementationOnce(async () => {
+      mark("readMappings");
+
+      return [];
+    });
+    harness.appendAuditLogEntry.mockImplementationOnce(async () => {
+      mark("appendAuditLogEntry:sso.claims.evaluated");
+    });
+
+    await harness.evaluateSsoClaimsInPostgres({
+      ...baseInput({ requestBody: requestBody() }),
+      createPostgresClient: () => client
+    });
+
+    expect(sequence).toEqual([
+      "rls",
+      "authorize",
+      "tenantSettingsQuery",
+      "readMappings",
+      "appendAuditLogEntry:sso.claims.evaluated"
+    ]);
   });
 
   it("rejects with 404 when the tenant is not found", async () => {
@@ -728,6 +969,52 @@ describe("updateSsoConfigurationInPostgres", () => {
     expect(authorizeWorkerSessionForRoute).toHaveBeenCalledWith(
       expect.objectContaining({ permission: "security.manage" })
     );
+  });
+
+  it("records the exact statement and dependency call sequence", async () => {
+    const { mark, sequence } = createSequenceTracker();
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === "SELECT set_config('app.tenant_id', $1, true)") {
+        mark("rls");
+      } else if (text === ssoConfigurationForUpdateSql) {
+        mark("currentConfigQuery");
+      } else if (text.includes("'sso',") && text.includes("jsonb_build_object")) {
+        mark("configUpdateQuery");
+      }
+
+      return innerQuery(text, values);
+    };
+    const harness = createHarness();
+    harness.authorizeWorkerSessionForRoute.mockImplementationOnce(async () => {
+      mark("authorize");
+
+      return {
+        expiresAt: now.toISOString(),
+        externalKey: "session_proof_001",
+        roles: ["owner"],
+        userExternalKey,
+        userName: "Ada Lovelace",
+        userUuid: "22222222-2222-2222-2222-222222222222"
+      };
+    });
+    harness.appendAuditLogEntry.mockImplementationOnce(async () => {
+      mark("appendAuditLogEntry:sso.updated");
+    });
+
+    await harness.updateSsoConfigurationInPostgres({
+      ...baseInput({ requestBody: requestBody() }),
+      createPostgresClient: () => client
+    });
+
+    expect(sequence).toEqual([
+      "rls",
+      "authorize",
+      "currentConfigQuery",
+      "configUpdateQuery",
+      "appendAuditLogEntry:sso.updated"
+    ]);
   });
 
   it("rejects with 404 when the tenant's current SSO configuration row is missing", async () => {
