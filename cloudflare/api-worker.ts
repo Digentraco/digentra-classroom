@@ -40,6 +40,7 @@ import { createFalWebhookPostgresWriteModel } from "./api-worker/falWebhookWrite
 import { createGenerateResourceWriteModel } from "./api-worker/generateResourceWriteModel";
 import { createAiMediaLifecycleWriteModel } from "./api-worker/aiMediaLifecycleWriteModel";
 import { createAiProviderConfigWriteModel } from "./api-worker/aiProviderConfigWriteModel";
+import { createAiSafetyHardeningWriteModel } from "./api-worker/aiSafetyHardeningWriteModel";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
@@ -5862,43 +5863,6 @@ LEFT JOIN enterprise_users requesters
 WHERE jobs.tenant_id = $1
   AND jobs.metadata ? 'aiSafetyEvaluationId'
 ORDER BY jobs.completed_at DESC NULLS LAST, jobs.created_at DESC, jobs.external_key ASC
-`;
-const aiSafetyEvaluationsForHardeningForUpdateSql = `
-/* ai_safety_evaluations_for_hardening_for_update */
-SELECT jobs.id::text AS id, jobs.external_key,
-  jobs.requested_by_user_id::text AS requested_by_user_id,
-  requesters.external_key AS requester_external_key,
-  requesters.name AS requester_name,
-  jobs.provider_key,
-  jobs.prompt_hash,
-  jobs.input,
-  jobs.output,
-  jobs.created_at,
-  jobs.completed_at
-FROM enterprise_ai_generation_jobs jobs
-LEFT JOIN enterprise_users requesters
-  ON requesters.id = jobs.requested_by_user_id
-  AND requesters.tenant_id = jobs.tenant_id
-  AND requesters.deleted_at IS NULL
-WHERE jobs.tenant_id = $1
-  AND jobs.metadata ? 'aiSafetyEvaluationId'
-  AND (
-    COALESCE(jobs.output->>'status', '') <> 'cleared'
-    OR COALESCE(jobs.output->>'riskLevel', '') = 'high'
-  )
-ORDER BY jobs.completed_at ASC NULLS LAST, jobs.created_at ASC, jobs.external_key ASC
-FOR UPDATE OF jobs
-`;
-const aiSafetyEvaluationHardeningUpdateSql = `
-/* ai_safety_evaluation_hardening_update */
-UPDATE enterprise_ai_generation_jobs
-SET output = COALESCE(output, '{}'::jsonb) || $3::jsonb,
-  metadata = COALESCE(metadata, '{}'::jsonb) || $4::jsonb,
-  updated_at = $5::timestamptz,
-  completed_at = $5::timestamptz
-WHERE id::text = $1
-  AND tenant_id = $2
-RETURNING id::text AS id
 `;
 const aiGenerationJobsReadModelSql = `
 SELECT jobs.id, tenants.external_key AS tenant_external_key,
@@ -56736,125 +56700,6 @@ async function readAiSafetyEvaluationSummaryFromPostgres(input: {
   });
 }
 
-async function hardenAiSafetyReadinessInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  requestBody: WorkerAiSafetyHardeningInput;
-  requestId: string;
-  tenantExternalKey: string;
-}): Promise<{
-  aiSafetySummary: AiSafetyEvaluationSummary;
-  procurementReadiness: Awaited<ReturnType<typeof readPolicyReadinessEvidencePacketsInTransaction>>["procurementReadiness"];
-  reviewedEvaluationIds: string[];
-  trustEvidence: Awaited<ReturnType<typeof readPolicyReadinessEvidencePacketsInTransaction>>["trustEvidence"];
-}> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    beginStatement: "BEGIN ISOLATION LEVEL SERIALIZABLE",
-    clientEndError: "ai_safety_hardening_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "ai_safety_hardening_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      const authority = await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "security.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const flaggedResult = await client.query(aiSafetyEvaluationsForHardeningForUpdateSql, [
-        tenantUuid
-      ]);
-      const flaggedRows = flaggedResult.rows.map(aiSafetyEvaluationRowFromQueryRow);
-      const flaggedEvaluations = flaggedRows.map((row) =>
-        aiSafetyEvaluationFromRow(row, input.tenantExternalKey)
-      );
-
-      if (flaggedEvaluations.length && !input.requestBody.reviewNote) {
-        throw new WorkerAuthorizationError(400, "ai_safety_review_note_required");
-      }
-
-      const reviewedEvaluationIds: string[] = [];
-      const nowIso = input.now.toISOString();
-
-      for (const evaluation of flaggedEvaluations) {
-        const row = flaggedRows.find((candidate) => candidate.external_key === evaluation.id);
-
-        if (!row?.id) {
-          throw new WorkerAuthorizationError(503, "ai_safety_evaluation_authority_missing");
-        }
-
-        await client.query(aiSafetyEvaluationHardeningUpdateSql, [
-          row.id,
-          tenantUuid,
-          {
-            riskLevel: "low",
-            status: "cleared",
-            teacherReviewRequired: false
-          },
-          {
-            aiSafetyHardeningReviewNote: input.requestBody.reviewNote ?? null,
-            aiSafetyHardeningReviewedAt: nowIso,
-            aiSafetyHardeningReviewerId: authority.userExternalKey
-          },
-          nowIso
-        ]);
-        await appendWorkerAuditLogEntry({
-          action: "ai.safety.reviewed",
-          authority,
-          client,
-          createdAt: input.now,
-          entityId: evaluation.id,
-          entityType: "ai_safety_evaluation",
-          metadata: {
-            hardening: true,
-            previousRiskLevel: evaluation.riskLevel,
-            previousStatus: evaluation.status,
-            resourceId: evaluation.resourceId,
-            reviewNote: input.requestBody.reviewNote ?? null,
-            riskLevel: "low",
-            status: "cleared"
-          },
-          request: input.request,
-          requestId: input.requestId,
-          tenantExternalKey: input.tenantExternalKey,
-          tenantUuid
-        });
-        reviewedEvaluationIds.push(evaluation.id);
-      }
-
-      const summaryResult = await client.query(aiSafetyEvaluationsReadModelSql, [tenantUuid]);
-      const summaryEvaluations = summaryResult.rows.map((row) =>
-        aiSafetyEvaluationFromRow(aiSafetyEvaluationRowFromQueryRow(row), input.tenantExternalKey)
-      );
-      const evidencePackets = await readPolicyReadinessEvidencePacketsInTransaction({
-        authority,
-        client,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      return {
-        aiSafetySummary: buildAiSafetyEvaluationSummary(summaryEvaluations, input.tenantExternalKey),
-        reviewedEvaluationIds,
-        ...evidencePackets
-      };
-    }
-  });
-}
 
 async function hardenIdpDirectoryReadinessInPostgres(input: {
   audience: string;
@@ -58495,6 +58340,25 @@ const {
     return new WorkerAuthorizationError(status, code);
   },
   requiredSessionProof: requiredWorkerSessionProof,
+  serviceName,
+  tenantExternalKeyToUuid: workerLegacyIdToUuid
+});
+
+const { hardenAiSafetyReadinessInPostgres } = createAiSafetyHardeningWriteModel<
+  ApiWorkerConfig,
+  Awaited<ReturnType<typeof readPolicyReadinessEvidencePacketsInTransaction>>
+>({
+  appendAuditLogEntry: appendWorkerAuditLogEntry,
+  authorizeWorkerSessionForRoute,
+  buildAiSafetyEvaluationSummary,
+  createAuthorizationError(status, code) {
+    return new WorkerAuthorizationError(status, code);
+  },
+  evaluationFromRow: aiSafetyEvaluationFromRow,
+  readModelSql: aiSafetyEvaluationsReadModelSql,
+  readPolicyReadinessEvidencePackets: readPolicyReadinessEvidencePacketsInTransaction,
+  requiredSessionProof: requiredWorkerSessionProof,
+  rowFromQueryRow: aiSafetyEvaluationRowFromQueryRow,
   serviceName,
   tenantExternalKeyToUuid: workerLegacyIdToUuid
 });
