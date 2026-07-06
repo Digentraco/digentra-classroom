@@ -32,6 +32,47 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Test-hardening follow-up slice closing the two section-7 gaps
+  the independent review flagged for Slices S9/S10 (rollback-per-mutating-
+  statement coverage and `WorkerPostgresCommittedTransactionError`
+  semantics), per the plan's "review findings become a follow-up fix
+  slice" rule. Added to `ssoSessionWriteModel.test.ts`: `COMMIT`-not-
+  `ROLLBACK` assertions on the three existing blocked/audited-path tests
+  (SSO not connected, claim mapping denied, staff deprovisioned); four new
+  rollback tests (staff upsert throws, roles-delete throws, session insert
+  throws, session.created audit-append throws); one new test proving all
+  blocked paths commit and unwrap to the original authorization error
+  (never leaking `WorkerPostgresCommittedTransactionError` itself) with no
+  `ROLLBACK` in the query log. Added to `invitationWriteModel.test.ts`: one
+  new test for the accept-expire path proving the transaction commits
+  (not rolls back) and the caller receives the unwrapped 409
+  `invitation_expired` error; six new rollback tests across create/accept/
+  revoke (staff upsert, invitation insert, and audit-append for create;
+  accept staff upsert, session insert, accept update, and session.created
+  audit-append for accept; audit-append for revoke).
+
+  Writing these tests surfaced and fixed three previously-latent gaps in
+  the S10 fake-client/harness fixtures that no prior test had exercised
+  far enough to trigger: (1) the default `existingStaffFromRow` mock never
+  converted snake-case accept-flow rows to the camelCase shape, so any
+  test reaching `assertWorkerInvitationAcceptedStaffPersisted` with
+  default fixtures would incorrectly fail closed; (2) the default session-
+  insert echo returned a placeholder row instead of echoing the real
+  query values, so `assertWorkerInvitationSessionPersisted` could never
+  pass with default fixtures; (3) the default accept-update echo omitted
+  `accepted_by_external_key`, which `assertInvitationLifecycleIntegrity`
+  requires for an `"accepted"` status row. All three are now fixed in the
+  shared fixtures, not just the new tests, which also strengthens every
+  other test that relies on the default accept-flow fixtures. `npm run
+  typecheck`, `npm run lint -- --max-warnings=0`, `npm test` (581 files /
+  4791 tests, up from 4777), `npm audit --audit-level=moderate` (0
+  vulnerabilities), `verify:cloudflare-api-worker` (43/43),
+  `verify:enterprise-security-baseline`, and
+  `verify:enterprise-continuity-ledger` all pass. No Cloudflare, Clerk,
+  KMS, object-storage, fal.ai, Datadog/Sentry/PostHog, or managed
+  PostgreSQL resource was touched; this is local test-coverage evidence,
+  not live production evidence.
+
 - 2026-07-06: Independent GPT-5.5 Extra High review of Slices S9/S10 (per
   `docs/enterprise-worker-monolith-split-plan.md` section 6's "review model
   must check every slice against section 5 invariants and section 7 test
