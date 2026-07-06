@@ -32,6 +32,66 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commits `8d0b609` (test) and `2ef8bec` (refactor) landed
+  Slice S15 (`docs/enterprise-worker-monolith-split-plan.md` Wave 3),
+  extracting `upsertSsoClaimMappingInPostgres`, `hardenSsoReadinessInPostgres`,
+  `evaluateSsoClaimsInPostgres`, and `updateSsoConfigurationInPostgres`
+  from `cloudflare/api-worker.ts` into the new
+  `cloudflare/api-worker/ssoGovernanceWriteModel.ts`, with 35 tests in
+  `ssoGovernanceWriteModel.test.ts` (RLS-first ordering, `security.manage`
+  authorization ordering, one rollback test per mutating statement per
+  command, and connection-string redaction, matching the Section 7 test
+  standard reinforced by the S11/S13/S14 review above).
+
+  This slice's dependency analysis was materially more entangled than
+  S9-S14: `buildSsoClaimsEvaluation`, `claimsEvaluatedAuditMetadata`,
+  `readSsoClaimMappingsForEvaluation`, and
+  `resolveSsoClaimMappingOrganizationUnit` are shared with the
+  already-extracted `ssoSessionWriteModel.ts` (Slice S9) -- its
+  `createEnterpriseSsoSessionInPostgres` factory injects these exact
+  monolith functions by reference -- and with the still-inline IdP
+  directory sync flow. `resolveSsoReadinessOrganizationUnit` and
+  `ssoConfigurationOrDefault` are shared with the still-inline
+  `hardenIdpDirectoryReadinessInPostgres`, and `buildSsoReadinessSummary`
+  (plus its two backing SQL statements) is shared with the still-inline
+  `readSsoReadinessFromPostgres` read model. All of these stay in the
+  monolith and are injected as dependencies; moving any of them would have
+  broken S9's already-deployed write model in production. Ran
+  `scripts/dev/verify-extraction-range.py` against every candidate
+  deletion range before removing any code, which confirmed the 4 target
+  functions plus 12 truly-exclusive helpers and 2 SQL constants were safe
+  to delete, while the shared cluster (11 functions/constants) was not --
+  this is exactly the class of error the tool was built to catch after
+  the S11 and S13 incidents, this time with zero incidents during S15
+  itself.
+
+  `WorkerSsoClaimMapping` is derived the same way the monolith derives it
+  (`ReturnType<typeof snapshotSsoClaimMappingsFromRows>[number]`),
+  importing that already-extracted read-model primitive directly rather
+  than duplicating its large parsed shape. The dependency type adds a
+  `TenantProfile` generic parameter (mirroring `accessReviewWriteModel.ts`'s
+  `EvidencePackets` pattern from Slice S12) so
+  `procurementTenantProfileFromRow`'s return type can flow into
+  `buildSsoReadinessSummary`'s `tenantProfile` parameter without either
+  injected function's real signature being widened to `unknown`.
+
+  Removed 3 orphaned monolith declarations left behind after the function
+  moves: `WorkerHardenSsoReadinessResult` and the monolith's own
+  now-unused copies of `ssoConfigurationUpdateSql` and
+  `ssoClaimsTenantSettingsForUpdateSql` (both SQL constants had become
+  exclusive to the moved functions once the shared cluster was excluded
+  from deletion).
+
+  Updated `scripts/verify/cloudflare-api-worker-contract.mjs` with the new
+  module's path, test registration, source concatenation, rate-limit
+  boundary inclusion, and a new
+  `checkApiWorkerSsoGovernanceWriteModelBoundary` gate; verifier run
+  47/47 passing (up from 46/46). Monolith shrinks from 55,422 to 54,772
+  lines (5,078 lines of ratchet headroom before this slice; now 5,728
+  lines of headroom under the 60,500 ceiling). `npm run typecheck` and
+  `npm run lint -- --max-warnings=0` both clean. `npm test` now runs
+  585 files / 4,930 tests (up from 4,895).
+
 - 2026-07-06: Commit `626a3a6` closed findings from an independent
   GPT-5.5 Extra High review of Slices S11-S14 (per
   `docs/enterprise-worker-monolith-split-plan.md` section 6 step 7:
