@@ -32,7 +32,58 @@ context compaction.
 
 ## Latest Material Update
 
-- 2026-07-06: Fixed a process gap discovered mid-Wave-3: the line-count
+- 2026-07-06: Commits `d86336f` (test) and `da2fbd6` (refactor) landed
+  Slice S10 of the Cloudflare Worker monolith split (Wave 3 continues) by
+  moving `createEnterpriseInvitationInPostgres`,
+  `acceptEnterpriseInvitationInPostgres`, and
+  `revokeEnterpriseInvitationInPostgres` plus their exclusive helpers
+  (`workerEnterpriseInvitationFromRow`, `assertInvitationLifecycleIntegrity`,
+  `invitationStatus`, `assertInvitationRevocable`,
+  `assertInvitationRevokePersisted`, `invitationRevokedAuditMetadata`,
+  `assertWorkerInvitationCreationAllowed`, `invitationAdditionalSeatCount`,
+  `invitationCreatedAuditMetadata`, `assertWorkerInvitationStaffPersisted`,
+  `assertWorkerInvitationPersisted`, `invitationAcceptPersistenceError`,
+  `generatedWorkerInvitationExternalKey`, `generatedWorkerInvitationCode`,
+  the `workerEnterpriseInvitationStatuses` set) plus ten exclusive SQL
+  constants (`enterpriseInvitationCreateSql`, `enterpriseInvitationRevokeSql`,
+  `enterpriseInvitationAcceptSql`, `enterpriseInvitationExpireSql`,
+  `enterpriseInvitationAcceptSessionInsertSql`,
+  `enterpriseInvitationUserUpsertSql`, `enterpriseInvitationAcceptUserUpsertSql`,
+  `enterpriseInvitationExistingPendingForUpdateSql`,
+  `enterpriseInvitationForAcceptForUpdateSql`,
+  `enterpriseInvitationForRevokeForUpdateSql`, and their two shared template
+  fragments `enterpriseInvitationAuthoritySelectColumns` /
+  `enterpriseInvitationAuthorityJoins`) out of `cloudflare/api-worker.ts` into
+  `cloudflare/api-worker/invitationWriteModel.ts` (25 unit tests: RLS
+  ordering, security.manage authorization ordering, 403/404/409/503
+  fail-closed paths for duplicate/expired/revoked/mismatched invitations,
+  seat-capacity accounting, roles-not-persisted rollback, and connection
+  string redaction). Shared row parsers (`invitationRowText`,
+  `invitationRowOptionalText`, `invitationRowIso`, `invitationRowOptionalIso`,
+  `invitationRoles`, `invitationMetadata`), the shared organization-unit /
+  existing-staff row parsers, and 3 shared SQL constants stayed in the
+  entrypoint (also consumed by Slice S9's SSO session flow and Wave 3's
+  upcoming roster identity slice) and are injected into the new module.
+  Already-extracted `invitationAcceptPrimitives.ts` and `cryptoPrimitives.ts`
+  exports are imported directly rather than re-injected. Removed the
+  now-fully-orphaned `WorkerEnterpriseInvitation` /
+  `WorkerEnterpriseInvitationStatus` monolith types and the dangling
+  `issueWorkerDatabaseSessionProof` / `enterpriseDeviceTrustLevelFromDeviceName`
+  imports (their last monolith call site). Extended
+  `cloudflare-api-worker-session-primitives-boundary` and
+  `cloudflare-api-worker-invitation-accept-primitives-boundary` to check the
+  new write-model source instead of the entrypoint, and added a dedicated
+  `cloudflare-api-worker-invitation-write-model-boundary` check. Monolith
+  shrinks from 60,433 to 59,343 lines (66 lines of ratchet headroom before
+  this slice; now 1,157 lines of headroom under the 60,500 ceiling added in
+  the immediately preceding gap-fix commit). `verify:cloudflare-api-worker`
+  runs 42/42 checks; full Vitest suite 148 files / 1100 tests pass;
+  `npm audit --omit=dev` reports 0 vulnerabilities. No Cloudflare, Clerk,
+  KMS, object-storage, fal.ai, Datadog/Sentry/PostHog, or managed PostgreSQL
+  resource was touched; this is a local code-extraction slice, not live
+  production evidence.
+
+- 2026-07-06: Commit `dce5db2` fixed a process gap discovered mid-Wave-3: the line-count
   ratchet gate specified in `docs/enterprise-worker-monolith-split-plan.md`
   section 11 ("added in Slice S1, tightened every wave") was never
   actually implemented across Slices S1-S9. Added
