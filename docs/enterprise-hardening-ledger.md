@@ -32,6 +32,60 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commit `39cd15a` closed findings from a retroactive
+  independent GPT-5.5 Extra High review of Slices S1-S8 -- the eight
+  slices implemented before the per-slice independent-review step was
+  introduced (starting at S9/S10). The review found **no
+  behavior-preservation bugs**: every SQL constant moved in S1-S8 is
+  byte-identical to its pre-move monolith text (diffed against `git
+  show <test-commit>^:cloudflare/api-worker.ts` for each slice's
+  parent commit), and every shared dependency the current monolith
+  HEAD injects into these eight modules is the correct, undrifted
+  canonical helper (no S11-class drifted-local-copy bug). Seven of the
+  eight slices had Medium Section 7 test-standard gaps -- S6
+  `aiMediaLifecycleWriteModel` already passed cleanly with RLS-first,
+  auth-before-mutation, mutation + outbox rollback, and redaction
+  coverage. Closed as a follow-up here, not an amend to any of the
+  eight original commits:
+
+  - **S1** `clerkWebhookWriteModel`: added rollback tests for the
+    webhook insert and replay-reset throw paths.
+  - **S2** `aiOutboxWriteModel`: added rollback tests for the
+    dispatch-failure SQL branch (both the HTTP-route and
+    queue-consumer variants) and per-command connection-string
+    redaction tests for the three commands that were missing one.
+  - **S3** `aiJobSubmissionWriteModel`: added rollback tests for the
+    job insert, budget reservation insert, credential last-used
+    update, outbox insert, job readback, and complete-idempotency-key
+    failure paths.
+  - **S4** `falWebhookWriteModel`: added rollback tests for the
+    webhook insert, replay-reset, budget commit, budget release, and
+    outbox insert throw paths (the fake client's `throwOn` options
+    were extended with `replayReset`/`budgetRelease` to support this).
+  - **S5** `generateResourceWriteModel`: added 13 rollback tests
+    across all three write commands -- policy decision insert, policy
+    audit append, block-path idempotency completion, job insert,
+    budget reservation, credential update, budget commit, resource
+    insert, resource audit append, and idempotency completion for both
+    the success and job-failure paths.
+  - **S7** `aiProviderConfigWriteModel`: added an RLS-first test and a
+    connection-string redaction test to
+    `rollbackAiModelConfigPolicyInPostgres` (it had neither), added
+    provider-upsert rollback tests to all three commands, added a
+    disable-previous-credential rollback test, and **fixed a broken
+    test** ("rolls back the transaction when the credential upsert
+    throws") that had replaced the fake client's `query` method with
+    an ad-hoc override that never pushed to `client.queries`, so its
+    `ROLLBACK` assertion was never actually checked -- it now uses the
+    fake client's own `throwOn` mechanism and genuinely asserts
+    `ROLLBACK`.
+  - **S8** `aiSafetyHardeningWriteModel`: added a rollback test for
+    the `ai.safety.reviewed` audit-append failure path.
+
+  `npm test` now runs 585 files / 4,974 tests (up from 4,936);
+  `verify:cloudflare-api-worker` still 47/47; `npm run typecheck` and
+  `npm run lint -- --max-warnings=0` both clean.
+
 - 2026-07-06: Commit `d0c5e30` closed findings from an independent
   GPT-5.5 Extra High review of Slice S15. No behavior-preservation bug
   was found (both moved SQL constants and all moved logic confirmed
