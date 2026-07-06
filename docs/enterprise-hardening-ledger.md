@@ -32,6 +32,22 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Fixed a process gap discovered mid-Wave-3: the line-count
+  ratchet gate specified in `docs/enterprise-worker-monolith-split-plan.md`
+  section 11 ("added in Slice S1, tightened every wave") was never
+  actually implemented across Slices S1-S9. Added
+  `checkApiWorkerEntrypointLineBudget` to
+  `scripts/verify/cloudflare-api-worker-contract.mjs` with
+  `apiWorkerMaxLines = 60500` (the actual post-S9 entrypoint line count,
+  60433, rounded up to the next 100 per the plan's rule), failing when
+  `apiWorkerSource.split("\n").length > apiWorkerMaxLines`. This closes
+  the gap before Wave 3 continues; the constant must only be lowered at
+  future wave-closing slices and never raised. `verify:cloudflare-api-worker`
+  now runs 41/41 checks (up from 40/40). No Cloudflare, Clerk, KMS,
+  object-storage, fal.ai, Datadog/Sentry/PostHog, or managed PostgreSQL
+  resource was touched; this is a local verifier-only gate addition, not
+  live production evidence.
+
 - 2026-07-06: Commit `71c05e1` opened Wave 3 (Identity & access) of the
   Cloudflare Worker monolith split (Slice S9) by moving
   `createEnterpriseSsoSessionInPostgres` and its exclusive helpers

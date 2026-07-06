@@ -11,6 +11,10 @@ const behaviorReportPath = path.join(
 );
 const wranglerApiConfigPath = path.join(rootDir, "wrangler.api.jsonc");
 const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
+// Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
+// Lower after every wave-closing slice; raising this constant is forbidden and
+// must be treated as a broken gate, not a config tweak.
+const apiWorkerMaxLines = 60500;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -3202,6 +3206,24 @@ function checkApiWorkerSource(source) {
 
   return passed("cloudflare-api-worker-source", {
     readOnlyEndpoint: "/api/enterprise/health"
+  });
+}
+
+function checkApiWorkerEntrypointLineBudget(apiWorkerSource) {
+  const lineCount = apiWorkerSource.split("\n").length;
+
+  if (lineCount > apiWorkerMaxLines) {
+    return failed("cloudflare-api-worker-entrypoint-line-budget", {
+      apiWorkerMaxLines,
+      lineCount,
+      overBy: lineCount - apiWorkerMaxLines
+    });
+  }
+
+  return passed("cloudflare-api-worker-entrypoint-line-budget", {
+    apiWorkerMaxLines,
+    headroom: apiWorkerMaxLines - lineCount,
+    lineCount
   });
 }
 
@@ -7434,6 +7456,7 @@ async function main() {
     checkProductionHostnameGuard(),
     checkWranglerApiConfig(config),
     checkApiWorkerSource(apiWorkerRouteSource),
+    checkApiWorkerEntrypointLineBudget(apiWorkerSource),
     checkApiWorkerRouteInventory(apiWorkerRouteSource, enterpriseApiContractSource, serverApiSources),
     checkApiWorkerQueueBoundary(apiWorkerSource, apiWorkerQueueSource, apiWorkerQueueTestSource),
     checkApiWorkerClerkWebhookWriteModelBoundary(
