@@ -32,6 +32,65 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commits `6e6afcf` (test) and `b176682` (refactor) landed
+  Slice S14 of the Cloudflare Worker monolith split (Wave 4 opens) by
+  moving `createSessionPolicyExceptionApprovalInPostgres` and
+  `updateSessionPolicyExceptionStatusInPostgres` plus their exclusive
+  helpers (`sessionPolicyExceptionDueHours`, `sessionPolicyExceptionTtlHours`,
+  `sessionPolicyExceptionPriority`, `sessionPolicyExceptionSeverity`,
+  `sessionPolicyExceptionApprovalPayloadError`, `sessionPolicyExceptionApprovalString`,
+  `sessionPolicyExceptionApprovalBoolean`, `sessionPolicyExceptionApprovalRiskLevel`,
+  `sessionPolicyExceptionApprovalStatusValue`, `sessionPolicyExceptionApprovalBoundedInteger`,
+  `sessionPolicyExceptionApprovalFromOperationalRow`,
+  `buildWorkerSessionPolicyExceptionApprovalArtifacts`,
+  `buildWorkerSessionPolicyExceptionStatusArtifacts`, plus the
+  `sessionPolicyExceptionApprovalStatuses` set) and two exclusive SQL
+  constants (`sessionPolicyExceptionActiveApprovalForUpdateSql`,
+  `sessionPolicyExceptionApprovalForStatusForUpdateSql`) out of
+  `cloudflare/api-worker.ts` into
+  `cloudflare/api-worker/sessionPolicyExceptionWriteModel.ts` (21 unit
+  tests: RLS ordering, `security.manage` authorization ordering, 404/409
+  fail-closed paths for missing/inactive sessions, duplicate-approval
+  and missing-IP guards, privileged-session owner-assigned urgent-task
+  routing, exception-TTL-to-expiry-timestamp computation on approval,
+  already-reviewed guard, rollback-per-mutating-statement coverage for
+  both commands, and connection string redaction).
+
+  This slice's extraction was verified with the new
+  `scripts/dev/verify-extraction-range.py` safety tool (written after
+  Slice S13's retrospective, kept local to the agent's workflow and not
+  committed to the repository at the user's direction) *before* any
+  monolith line was deleted, rather than relying on manual recollection
+  of which functions were checked. Running it against the initially
+  candidate helper-block range immediately surfaced that
+  `upsertWorkerOperationalRecord`'s actual definition — plus its own
+  two dependencies, `workerOperationalRecordDatabaseId` and
+  `assertNoOperationalRecordSecretFields` — physically sits in the
+  middle of the otherwise-exclusive block, alongside the
+  similarly-shared `sessionPolicyExceptionError` (used by
+  `assertNoOperationalRecordSecretFields` itself). All four were
+  excluded from the deletion ranges and stay injected. This is exactly
+  the class of mistake caught only *after* deletion in Slices S11 and
+  S13; here it was caught *before* any line was removed, with zero
+  `TS2304` errors and zero revert-and-redo cycles. `SessionPolicyExceptionApprovalStatus`
+  stays duplicated in the monolith (matching the S10-S13 precedent)
+  because the still-inline `sessionPolicyExceptionStatusInputFromRequest`
+  parser needs it via `SessionPolicyExceptionStatusInput`. Removed the
+  now-orphaned `buildEnterpriseSessionRiskAssessment` import (S14 was
+  its last monolith call site; Slice S12 already imports it directly
+  into its own module). Added a dedicated
+  `cloudflare-api-worker-session-policy-exception-write-model-boundary`
+  check. Monolith shrinks from 56,161 to 55,422 lines (4,339 lines of
+  ratchet headroom before this slice; now 5,078 lines of headroom under
+  the 60,500 ceiling). `verify:cloudflare-api-worker` runs 46/46 checks
+  (up from 45/45); full Vitest suite 584 files / 4877 tests pass;
+  `npm audit --omit=dev` reports 0 vulnerabilities;
+  `verify:enterprise-security-baseline` and
+  `verify:enterprise-continuity-ledger` both pass. No Cloudflare, Clerk,
+  KMS, object-storage, fal.ai, Datadog/Sentry/PostHog, or managed
+  PostgreSQL resource was touched; this is a local code-extraction
+  slice, not live production evidence.
+
 - 2026-07-06: Commits `e180b08` (test) and `db77d75` (refactor) landed
   Slice S13 of the Cloudflare Worker monolith split (Wave 3 closes) by
   moving `updateUserRolesInPostgres`, `deprovisionEnterpriseUserInPostgres`,
