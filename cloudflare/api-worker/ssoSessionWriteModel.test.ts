@@ -384,6 +384,7 @@ describe("createEnterpriseSsoSessionInPostgres", () => {
     expect(appendAuditLogEntry).toHaveBeenCalledWith(
       expect.objectContaining({ action: "session.blocked", entityType: "session" })
     );
+    expect(client.queries.at(-1)?.text).toBe("COMMIT");
   });
 
   it("asserts the invitation email domain after confirming SSO is connected", async () => {
@@ -416,6 +417,7 @@ describe("createEnterpriseSsoSessionInPostgres", () => {
     expect(appendAuditLogEntry).toHaveBeenCalledWith(
       expect.objectContaining({ action: "session.blocked" })
     );
+    expect(client.queries.at(-1)?.text).toBe("COMMIT");
   });
 
   it("blocks and audits when the matched staff record is deprovisioned", async () => {
@@ -433,6 +435,7 @@ describe("createEnterpriseSsoSessionInPostgres", () => {
     expect(appendAuditLogEntry).toHaveBeenCalledWith(
       expect.objectContaining({ action: "session.blocked" })
     );
+    expect(client.queries.at(-1)?.text).toBe("COMMIT");
   });
 
   it("resolves the organization unit from the evaluation when present", async () => {
@@ -626,6 +629,134 @@ describe("createEnterpriseSsoSessionInPostgres", () => {
       })
     ).rejects.toThrow("roles_insert_failed");
     expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the staff upsert throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("enterprise_sso_session_user_upsert")) {
+        client.queries.push({ text, values });
+        throw new Error("staff_upsert_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { createEnterpriseSsoSessionInPostgres } = createHarness();
+
+    await expect(
+      createEnterpriseSsoSessionInPostgres({
+        ...baseInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("staff_upsert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the roles delete throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === userRolesDeleteSql) {
+        client.queries.push({ text, values });
+        throw new Error("roles_delete_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { createEnterpriseSsoSessionInPostgres } = createHarness();
+
+    await expect(
+      createEnterpriseSsoSessionInPostgres({
+        ...baseInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("roles_delete_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the session insert throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("enterprise_sso_session_insert")) {
+        client.queries.push({ text, values });
+        throw new Error("session_insert_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { createEnterpriseSsoSessionInPostgres } = createHarness();
+
+    await expect(
+      createEnterpriseSsoSessionInPostgres({
+        ...baseInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("session_insert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending the session.created audit entry throws", async () => {
+    const client = createFakeClient();
+    const { createEnterpriseSsoSessionInPostgres, dependencies } = createHarness();
+    (dependencies.appendAuditLogEntry as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("audit_append_failed")
+    );
+
+    await expect(
+      createEnterpriseSsoSessionInPostgres({
+        ...baseInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("audit_append_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("commits (does not roll back) and unwraps the original error for each blocked/audited SSO path", async () => {
+    const scenarios: {
+      code: string;
+      setup(harness: ReturnType<typeof createHarness>): void;
+      status: number;
+    }[] = [
+      {
+        code: "sso_provider_not_connected",
+        setup: (harness) => {
+          (harness.dependencies.tenantProfileFromRow as ReturnType<typeof vi.fn>).mockReturnValue({
+            ssoStatus: "not_connected"
+          });
+        },
+        status: 409
+      },
+      {
+        code: "sso_claim_mapping_denied",
+        setup: (harness) => {
+          harness.buildSsoClaimsEvaluation.mockReturnValue(
+            allowedEvaluation({ allowed: false, assignedRoles: [], blockReason: "No staff mapping." })
+          );
+        },
+        status: 403
+      }
+    ];
+
+    for (const scenario of scenarios) {
+      const client = createFakeClient();
+      const harness = createHarness();
+      scenario.setup(harness);
+
+      const error = await harness
+        .createEnterpriseSsoSessionInPostgres({
+          ...baseInput(),
+          createPostgresClient: () => client
+        })
+        .catch((caught: unknown) => caught);
+
+      expect((error as Error).name).not.toBe("WorkerPostgresCommittedTransactionError");
+      expect((error as { code: string }).code).toBe(scenario.code);
+      expect((error as { status: number }).status).toBe(scenario.status);
+      expect(client.queries.some((call) => call.text === "ROLLBACK")).toBe(false);
+      expect(client.queries.at(-1)?.text).toBe("COMMIT");
+    }
   });
 
   it("never includes the connection string in a thrown error message", async () => {

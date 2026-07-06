@@ -98,6 +98,7 @@ function createFakeClient(
   options: FakeClientOptions = {}
 ): PostgresClientLike & { queries: QueryCall[] } {
   const queries: QueryCall[] = [];
+  let staffExternalKeyUsed = "teacher_001";
 
   return {
     queries,
@@ -163,6 +164,8 @@ function createFakeClient(
       }
 
       if (text.includes("INSERT INTO enterprise_users") && text.includes("'active'")) {
+        staffExternalKeyUsed = (values?.[3] as string) ?? staffExternalKeyUsed;
+
         return {
           rows:
             options.staffUpsertRow === undefined
@@ -224,6 +227,7 @@ function createFakeClient(
           rows: [
             {
               accepted_at: values?.[3],
+              accepted_by_external_key: staffExternalKeyUsed,
               external_key: values?.[1],
               status: "accepted"
             }
@@ -248,7 +252,19 @@ function createFakeClient(
         return {
           rows:
             options.sessionInsertRow === undefined
-              ? [{ raw: "session_row" }]
+              ? [
+                  {
+                    created_at: values?.[7],
+                    device_name: values?.[4],
+                    expires_at: values?.[8],
+                    external_key: values?.[3],
+                    ip_address: values?.[5],
+                    last_seen_at: values?.[7],
+                    status: "active",
+                    tenant_external_key: tenantExternalKey,
+                    user_external_key: staffExternalKeyUsed
+                  }
+                ]
               : options.sessionInsertRow
                 ? [options.sessionInsertRow]
                 : []
@@ -279,8 +295,28 @@ function createHarness(overrides: Partial<InvitationWriteModelDependencies<TestC
     userUuid
   }));
   const enterpriseSessionFromRow = vi.fn((row: unknown) => {
-    if (row && typeof row === "object" && "id" in (row as Record<string, unknown>)) {
+    if (!row || typeof row !== "object") {
+      return persistedSession();
+    }
+
+    const r = row as Record<string, unknown>;
+
+    if ("id" in r) {
       return row as unknown as EnterpriseSession;
+    }
+
+    if ("external_key" in r) {
+      return persistedSession({
+        createdAt: (r.created_at as string) ?? now.toISOString(),
+        deviceName: (r.device_name as string) ?? "Chrome on macOS",
+        expiresAt: (r.expires_at as string) ?? persistedSession().expiresAt,
+        id: (r.external_key as string) ?? "session_001",
+        ipAddress: (r.ip_address as string) ?? "203.0.113.10",
+        lastSeenAt: (r.last_seen_at as string) ?? now.toISOString(),
+        status: (r.status as EnterpriseSession["status"]) ?? "active",
+        tenantId: (r.tenant_external_key as string) ?? tenantExternalKey,
+        userId: (r.user_external_key as string) ?? "teacher_001"
+      });
     }
 
     return persistedSession();
@@ -290,8 +326,20 @@ function createHarness(overrides: Partial<InvitationWriteModelDependencies<TestC
       return undefined;
     }
 
-    if (row && typeof row === "object" && "externalKey" in (row as Record<string, unknown>)) {
+    const r = row as Record<string, unknown>;
+
+    if ("externalKey" in r) {
       return row as unknown as WorkerInvitationExistingStaff;
+    }
+
+    if ("external_key" in r) {
+      return existingStaff({
+        email: (r.email as string) ?? existingStaff().email,
+        externalKey: (r.external_key as string) ?? existingStaff().externalKey,
+        metadata: (r.metadata as Record<string, unknown>) ?? existingStaff().metadata,
+        name: (r.name as string) ?? existingStaff().name,
+        status: (r.status as WorkerInvitationExistingStaff["status"]) ?? existingStaff().status
+      });
     }
 
     return existingStaff();
@@ -624,6 +672,79 @@ describe("createEnterpriseInvitationInPostgres", () => {
     ).rejects.toMatchObject({ code: "invitation_staff_roles_not_persisted", status: 409 });
   });
 
+  it("rolls back the transaction when the staff upsert throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("INSERT INTO enterprise_users") && text.includes("'invited'")) {
+        client.queries.push({ text, values });
+        throw new Error("staff_upsert_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { createEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      createEnterpriseInvitationInPostgres({
+        ...createInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("staff_upsert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the invitation insert throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("INSERT INTO enterprise_invitations")) {
+        client.queries.push({ text, values });
+        throw new Error("invitation_insert_failed");
+      }
+
+      if (text === userRolesInsertSql) {
+        return { rows: [{ role: "teacher" }] };
+      }
+
+      return innerQuery(text, values);
+    };
+    const { createEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      createEnterpriseInvitationInPostgres({
+        ...createInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("invitation_insert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending the invitation.created audit entry throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text === userRolesInsertSql) {
+        client.queries.push({ text, values });
+        return { rows: [{ role: "teacher" }] };
+      }
+
+      return innerQuery(text, values);
+    };
+    const { createEnterpriseInvitationInPostgres, dependencies } = createHarness();
+    (dependencies.appendAuditLogEntry as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("audit_append_failed")
+    );
+
+    await expect(
+      createEnterpriseInvitationInPostgres({
+        ...createInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("audit_append_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
   it("records an invitation.created audit entry and returns the persisted invitation on success", async () => {
     const client = createFakeClient();
     client.query = async (text: string, values?: readonly unknown[]) => {
@@ -759,6 +880,116 @@ describe("acceptEnterpriseInvitationInPostgres", () => {
       expect(String((error as Error).message)).not.toContain("super-secret-password");
     }
   });
+
+  it("expires the invitation, commits (does not roll back), and unwraps the 409 invitation_expired error", async () => {
+    const client = createFakeClient();
+    const { acceptEnterpriseInvitationInPostgres, invitationRowIso } = createHarness();
+    invitationRowIso.mockImplementation((value: unknown, authorityName: string) => {
+      if (authorityName === "invitation_created_at") {
+        return new Date(now.getTime() - 10 * 24 * 60 * 60 * 1000).toISOString();
+      }
+
+      if (authorityName === "invitation_expires_at") {
+        return new Date(now.getTime() - 24 * 60 * 60 * 1000).toISOString();
+      }
+
+      return now.toISOString();
+    });
+
+    const error = await acceptEnterpriseInvitationInPostgres({
+      ...acceptInput(),
+      createPostgresClient: () => client
+    }).catch((caught: unknown) => caught);
+
+    expect((error as Error).name).not.toBe("WorkerPostgresCommittedTransactionError");
+    expect((error as { code: string }).code).toBe("invitation_expired");
+    expect((error as { status: number }).status).toBe(409);
+    expect(client.queries.some((call) => call.text === "ROLLBACK")).toBe(false);
+    expect(client.queries.at(-1)?.text).toBe("COMMIT");
+    expect(client.queries.some((call) => call.text.includes("status = 'expired'"))).toBe(true);
+  });
+
+  it("rolls back the transaction when the accept staff upsert throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("INSERT INTO enterprise_users") && text.includes("'active'")) {
+        client.queries.push({ text, values });
+        throw new Error("accept_staff_upsert_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { acceptEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      acceptEnterpriseInvitationInPostgres({
+        ...acceptInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("accept_staff_upsert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the session insert throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("enterprise_invitation_accept_session_insert")) {
+        client.queries.push({ text, values });
+        throw new Error("session_insert_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { acceptEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      acceptEnterpriseInvitationInPostgres({
+        ...acceptInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("session_insert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when the accept update throws", async () => {
+    const client = createFakeClient();
+    const innerQuery = client.query.bind(client);
+    client.query = async (text: string, values?: readonly unknown[]) => {
+      if (text.includes("enterprise_invitation_accept_update")) {
+        client.queries.push({ text, values });
+        throw new Error("accept_update_failed");
+      }
+
+      return innerQuery(text, values);
+    };
+    const { acceptEnterpriseInvitationInPostgres } = createHarness();
+
+    await expect(
+      acceptEnterpriseInvitationInPostgres({
+        ...acceptInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("accept_update_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
+
+  it("rolls back the transaction when appending the session.created audit entry throws", async () => {
+    const client = createFakeClient();
+    const { acceptEnterpriseInvitationInPostgres, dependencies } = createHarness();
+    (dependencies.appendAuditLogEntry as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("audit_append_failed")
+    );
+
+    await expect(
+      acceptEnterpriseInvitationInPostgres({
+        ...acceptInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("audit_append_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
+  });
 });
 
 describe("revokeEnterpriseInvitationInPostgres", () => {
@@ -840,6 +1071,22 @@ describe("revokeEnterpriseInvitationInPostgres", () => {
     expect(appendAuditLogEntry).toHaveBeenCalledWith(
       expect.objectContaining({ action: "invitation.revoked", entityType: "invitation" })
     );
+  });
+
+  it("rolls back the transaction when appending the invitation.revoked audit entry throws", async () => {
+    const client = createFakeClient();
+    const { dependencies, revokeEnterpriseInvitationInPostgres } = createHarness();
+    (dependencies.appendAuditLogEntry as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
+      new Error("audit_append_failed")
+    );
+
+    await expect(
+      revokeEnterpriseInvitationInPostgres({
+        ...revokeInput(),
+        createPostgresClient: () => client
+      })
+    ).rejects.toThrow("audit_append_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 
   it("rolls back the transaction when the update query throws", async () => {
