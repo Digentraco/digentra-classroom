@@ -4131,7 +4131,13 @@ function checkApiWorkerInvitationWriteModelBoundary(
     "const enterpriseInvitationExpireSql =",
     "const enterpriseInvitationAcceptSessionInsertSql =",
     "const enterpriseInvitationUserUpsertSql =",
-    "const enterpriseInvitationAcceptUserUpsertSql ="
+    "const enterpriseInvitationAcceptUserUpsertSql =",
+    "const enterpriseInvitationExistingPendingForUpdateSql =",
+    "const enterpriseInvitationForAcceptForUpdateSql =",
+    "const enterpriseInvitationForRevokeForUpdateSql =",
+    "const enterpriseInvitationAuthoritySelectColumns =",
+    "const enterpriseInvitationAuthorityJoins =",
+    "const workerEnterpriseInvitationStatuses ="
   ];
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)

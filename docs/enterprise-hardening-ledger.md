@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Independent GPT-5.5 Extra High review of Slices S9/S10 (per
+  `docs/enterprise-worker-monolith-split-plan.md` section 6's "review model
+  must check every slice against section 5 invariants and section 7 test
+  standard before push" requirement, applied retroactively after finding
+  it had not been run for S9/S10) found the extractions behavior-preserving
+  (byte-identical SQL, preserved status/error codes, RLS/authorization
+  ordering, frozen route counts) but flagged one concrete verifier gap:
+  `checkApiWorkerInvitationWriteModelBoundary`'s `forbiddenWorkerFragments`
+  did not forbid `enterpriseInvitationExistingPendingForUpdateSql`,
+  `enterpriseInvitationForAcceptForUpdateSql`,
+  `enterpriseInvitationForRevokeForUpdateSql`,
+  `enterpriseInvitationAuthoritySelectColumns`,
+  `enterpriseInvitationAuthorityJoins`, or `workerEnterpriseInvitationStatuses`
+  from reappearing in `cloudflare/api-worker.ts`, so a future regression
+  re-embedding these six moved declarations would not have been caught.
+  Fixed by adding all six to the forbidden-fragments list;
+  `verify:cloudflare-api-worker` still runs 43/43 checks (this file
+  contains no re-embedded fragments today, confirmed by the check staying
+  green after the addition). The review also flagged two test-coverage
+  gaps against section 7 (rollback-per-mutating-statement coverage beyond
+  a single scripted failure, and no test asserting
+  `WorkerPostgresCommittedTransactionError` semantics for the SSO
+  blocked/audited paths or the invitation accept-expire path) — tracked as
+  a pending follow-up test-hardening slice, not fixed in this commit
+  (per section 6: "review findings become a follow-up fix slice, never an
+  amend").
+
 - 2026-07-06: Commits `941e550` (test) and `d7f3811` (refactor) landed
   Slice S11 of the Cloudflare Worker monolith split (Wave 3 continues) by
   moving `createTeacherSeatInPostgres`, `createClassroomInPostgres`, and
