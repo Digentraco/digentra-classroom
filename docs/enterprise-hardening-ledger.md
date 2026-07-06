@@ -32,6 +32,63 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commits `941e550` (test) and `d7f3811` (refactor) landed
+  Slice S11 of the Cloudflare Worker monolith split (Wave 3 continues) by
+  moving `createTeacherSeatInPostgres`, `createClassroomInPostgres`, and
+  `createStudentInPostgres` plus their exclusive helpers
+  (`workerTeacherSeatFromPersistedRow`, `teacherSeatMetadata`,
+  `teacherInvitedAuditMetadata`, `workerClassroomTeacherFromRow`,
+  `assertWorkerClassroomTeacherAllowed`, `classroomMetadata`,
+  `classroomCreatedAuditMetadata`, `workerClassroomFromPersistedRow`,
+  `workerStudentClassroomFromRow`, `assertWorkerStudentClassroomAllowed`,
+  `assertWorkerStudentCapacity`, `resolvedWorkerStudentOrganizationUnitId`,
+  `studentMetadata`, `studentCreatedAuditMetadata`,
+  `workerStudentFromPersistedRow`, `generatedWorkerClassroomExternalKey`,
+  `generatedWorkerStudentExternalKey`) plus four exclusive SQL constants
+  (`teacherSeatExistingUserForUpdateSql`, `classroomCreateTeacherForUpdateSql`,
+  `studentCreateClassroomForUpdateSql`, `studentCreateActiveAssignmentsSql`)
+  out of `cloudflare/api-worker.ts` into
+  `cloudflare/api-worker/rosterIdentityWriteModel.ts` (26 unit tests: RLS
+  ordering, `roster.manage` authorization ordering, 404/409/503 fail-closed
+  paths for missing/deprovisioned teachers, archived classrooms,
+  organization-unit mismatches, seat/student-limit checks, and connection
+  string redaction). Four SQL constants
+  (`teacherSeatUserInsertSql`, `classroomCreateInsertSql`,
+  `studentUserInsertSql`, `studentClassroomCountUpdateSql`) and three
+  shared assertion functions (`assertWorkerInvitationEmailDomain`,
+  `assertWorkerInvitationSeatCapacity`,
+  `assertWorkerInvitationOrganizationUnitAllowed`) stayed in the entrypoint
+  and are injected, because the still-inline roster-sync-job and
+  IdP-directory-import flows (Wave 5 scope) reuse the exact same
+  statements/functions. Removed the now-fully-orphaned
+  `WorkerTeacherSeat`/`WorkerClassroomGroup`/`WorkerStudentAccount`
+  monolith output types. Added a dedicated
+  `cloudflare-api-worker-roster-identity-write-model-boundary` check.
+  Monolith shrinks from 59,343 to 58,464 lines. `verify:cloudflare-api-worker`
+  runs 43/43 checks; full Vitest suite 581 files / 4777 tests pass;
+  `npm audit --audit-level=moderate` reports 0 vulnerabilities;
+  `verify:enterprise-security-baseline` and
+  `verify:enterprise-continuity-ledger` both pass.
+
+  **Process note:** a first extraction attempt accidentally deleted three
+  shared functions (`assertWorkerInvitationEmailDomain`,
+  `assertWorkerInvitationSeatCapacity`,
+  `assertWorkerInvitationOrganizationUnitAllowed`) that had shifted into
+  the same source range after Slices S9/S10 removed surrounding code.
+  `npm run typecheck` caught the resulting `TS2304` errors before any
+  commit; the monolith edit was reverted with `git checkout` and redone
+  after a full line-by-line read of the affected range, this time finding
+  and preserving all six interleaved shared functions. No broken state was
+  ever committed or pushed. This slice's verification also went through
+  the full local gate set from `docs/enterprise-worker-monolith-split-plan.md`
+  section 6 step 3 (`npm run typecheck`, `npm run lint -- --max-warnings=0`,
+  `npm test`, `npm audit --audit-level=moderate`, `git diff --check`,
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`) rather than the narrower
+  `cloudflare/api-worker/`-scoped checks used for S1-S10, after a
+  self-audit found that narrower scope had been in use since the start of
+  this plan.
+
 - 2026-07-06: Commits `d86336f` (test) and `da2fbd6` (refactor) landed
   Slice S10 of the Cloudflare Worker monolith split (Wave 3 continues) by
   moving `createEnterpriseInvitationInPostgres`,
