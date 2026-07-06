@@ -32,6 +32,62 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commit `bb81fb1` continued the write-model extraction
+  phase of the Cloudflare Worker monolith split (Slice S5) by moving
+  the entire synchronous `/api/generate-resource` pipeline out of
+  `cloudflare/api-worker.ts` into two modules:
+  `cloudflare/api-worker/generateResourcePrimitives.ts` (request
+  parsing/validation, AI-safety flagging, preflight governance/policy
+  decision, generated-resource shaping — all pure, no PostgreSQL
+  access) and `cloudflare/api-worker/generateResourceWriteModel.ts`
+  (the dependency-injected factory `createGenerateResourceWriteModel`
+  wrapping `initializeGenerateResourceInPostgres`,
+  `markGenerateResourceJobFailed`, `completeGenerateResourceInPostgres`,
+  and `generateResourceInPostgres`, plus five exclusive SQL constants),
+  preceded by 53 focused tests in `f4a18dd`. The plan's S5 entry only
+  enumerated the three PostgreSQL functions; this slice also extracts
+  a request-parsing/governance primitives layer the plan did not
+  anticipate, following the same architectural layering used by every
+  other domain in this codebase. `jobSubmissionInsertSql`,
+  `jobBudgetReservationInsertSql`, `jobCredentialLastUsedUpdateSql`,
+  idempotency claim/complete, AI job governance evaluation, and prompt
+  hashing are shared with the AI job submission write model (Slice S3)
+  and stay in the entrypoint until Wave 9 (`idempotency.ts`) extracts
+  them for both consumers at once; `appendAuditLogEntry`,
+  `insertPolicyDecision`, and `safeErrorType` are shared with dozens
+  of other still-inline monolith flows and are injected the same way
+  the district launch unit action write model already injects
+  `appendAuditLogEntry`. The commit fixed a latent behavior gap the
+  extraction would otherwise have introduced: `inputFromRequest` is
+  now wired to wrap `generateResourceInputFromRequest` with
+  `(status, code) => new WorkerAuthorizationError(status, code)`
+  instead of passing the bare function reference, preserving the
+  original 400 `invalid_request_body` response instead of falling
+  through to a generic 503 — caught by the full test suite, not by
+  static review. It also removed the now-orphaned
+  `buildResourcePrompt`/`ResourceInput` imports, the
+  `withWorkerConnectedPostgresTransaction` and
+  `assertAiBudgetCommitRecorded` imports, and the now-fully-dead local
+  `aiJobPayloadError` function from the entrypoint (Slices S3/S4 had
+  already migrated their own usages to the canonical exported
+  primitive). `verify:cloudflare-api-worker` gained
+  `cloudflare-api-worker-generate-resource-primitives-boundary` and
+  `cloudflare-api-worker-generate-resource-write-model-boundary`
+  checks, joined the new write model's source into the existing
+  route-inventory and rate-limit/transaction-helper function boundary
+  checks, repointed the ai-budget-primitives boundary check's
+  `assertAiBudgetCommitRecorded` fragment to the new write model, and
+  now runs 144 behavior test files (1983 tests, up from 142/1930).
+  Verification passed: focused module tests 53/53, focused module +
+  route + main Worker tests 1046/1046, `verify:cloudflare-api-worker`
+  36/36, `npm run typecheck`, `npm run lint -- --max-warnings=0`, full
+  `npm test` 575/575 files and 4649/4649 tests,
+  `npm audit --audit-level=moderate` (0 vulnerabilities), and
+  `git diff --check`. No Cloudflare, Clerk, KMS, object-storage,
+  fal.ai, Datadog/Sentry/PostHog, or managed PostgreSQL resource was
+  touched; this is local-safe refactor evidence, not live production
+  evidence.
+
 - 2026-07-06: Commit `7f2a6d7` continued the write-model extraction phase
   of the Cloudflare Worker monolith split (Slice S4, opening Wave 2) by
   moving `insertFalWebhookEvent`, `updateFalWebhookEventStatus`,
