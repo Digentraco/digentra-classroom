@@ -151,6 +151,12 @@ const apiWorkerAiMediaLifecycleWriteModelPath = path.join(
   "api-worker",
   "aiMediaLifecycleWriteModel.ts"
 );
+const apiWorkerAiProviderConfigWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "aiProviderConfigWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1173,7 +1179,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "falWebhookPayloadPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourcePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "generateResourceWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "aiMediaLifecycleWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "aiMediaLifecycleWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "aiProviderConfigWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -3834,6 +3841,74 @@ function checkApiWorkerAiMediaLifecycleWriteModelBoundary(
   });
 }
 
+function checkApiWorkerAiProviderConfigWriteModelBoundary(
+  apiWorkerSource,
+  aiProviderConfigWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/aiProviderConfigWriteModel",
+    "createAiProviderConfigWriteModel",
+    "rollbackAiModelConfigPolicyInPostgres",
+    "upsertAiModelConfigInPostgres",
+    "upsertAiProviderCredentialInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createAiProviderConfigWriteModel",
+    "export function aiModelProviderDefaults",
+    "const aiModelProviderUpsertSql",
+    "const aiModelConfigUpsertSql",
+    "const aiModelConfigReadbackSql",
+    "const aiModelConfigByIdForUpdateSql",
+    "const aiModelConfigPolicyRollbackUpdateSql",
+    "const aiModelConfigByIdReadbackSql",
+    "const aiProviderCredentialPreviousForUpdateSql",
+    "const aiProviderCredentialUpsertSql",
+    "const aiProviderCredentialDisablePreviousSql",
+    "ai_model_config_not_found",
+    "rotated_provider_credential_must_be_active",
+    "rotated_provider_credential_requires_external_key",
+    "provider_credential_to_rotate_not_found",
+    "disabled_provider_credential_cannot_be_rotated",
+    "rotated_provider_credential_requires_new_external_key",
+    "ai_provider_credential_not_found"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function upsertAiModelConfigInPostgres(",
+    "async function rollbackAiModelConfigPolicyInPostgres(",
+    "async function upsertAiProviderCredentialInPostgres(",
+    "function aiModelProviderDefaults(",
+    "const aiModelProviderUpsertSql =",
+    "const aiModelConfigUpsertSql =",
+    "const aiProviderCredentialUpsertSql =",
+    "type EnterpriseAiModelPolicyRollbackResult ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !aiProviderConfigWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-ai-provider-config-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-ai-provider-config-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerAiProviderConfigWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -4876,13 +4951,16 @@ function checkApiWorkerInvitationAcceptPrimitivesBoundary(
 
 function checkApiWorkerAiProviderCredentialPrimitivesBoundary(
   apiWorkerSource,
+  aiProviderConfigWriteModelSource,
   aiProviderCredentialPrimitivesSource,
   aiProviderCredentialPrimitivesTestSource
 ) {
   const requiredWorkerFragments = [
     "./api-worker/aiProviderCredentialPrimitives",
     "aiProviderCredentialFromRow(",
-    "row as WorkerAiProviderCredentialRow",
+    "row as WorkerAiProviderCredentialRow"
+  ];
+  const requiredWriteModelFragments = [
     "previousResult.rows[0] as WorkerAiProviderCredentialRow"
   ];
   const forbiddenWorkerFragments = [
@@ -4925,6 +5003,9 @@ function checkApiWorkerAiProviderCredentialPrimitivesBoundary(
   const missingWorkerFragments = requiredWorkerFragments.filter(
     (fragment) => !apiWorkerSource.includes(fragment)
   );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !aiProviderConfigWriteModelSource.includes(fragment)
+  );
   const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
     apiWorkerSource.includes(fragment)
   );
@@ -4937,6 +5018,7 @@ function checkApiWorkerAiProviderCredentialPrimitivesBoundary(
 
   if (
     missingWorkerFragments.length ||
+    missingWriteModelFragments.length ||
     unsafeWorkerFragments.length ||
     missingAiProviderCredentialPrimitivesFragments.length ||
     missingAiProviderCredentialPrimitivesTestFragments.length
@@ -4945,6 +5027,7 @@ function checkApiWorkerAiProviderCredentialPrimitivesBoundary(
       missingAiProviderCredentialPrimitivesFragments,
       missingAiProviderCredentialPrimitivesTestFragments,
       missingWorkerFragments,
+      missingWriteModelFragments,
       unsafeWorkerFragments
     });
   }
@@ -6755,6 +6838,7 @@ async function main() {
     apiWorkerFalWebhookWriteModelSource,
     apiWorkerGenerateResourceWriteModelSource,
     apiWorkerAiMediaLifecycleWriteModelSource,
+    apiWorkerAiProviderConfigWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -6931,6 +7015,7 @@ async function main() {
       fs.readFile(apiWorkerFalWebhookWriteModelPath, "utf8"),
       fs.readFile(apiWorkerGenerateResourceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerAiMediaLifecycleWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerAiProviderConfigWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -7108,6 +7193,7 @@ async function main() {
     apiWorkerFalWebhookWriteModelSource,
     apiWorkerGenerateResourceWriteModelSource,
     apiWorkerAiMediaLifecycleWriteModelSource,
+    apiWorkerAiProviderConfigWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7297,6 +7383,7 @@ async function main() {
     ),
     checkApiWorkerAiProviderCredentialPrimitivesBoundary(
       apiWorkerSource,
+      apiWorkerAiProviderConfigWriteModelSource,
       apiWorkerAiProviderCredentialPrimitivesSource,
       apiWorkerAiProviderCredentialPrimitivesTestSource
     ),
@@ -7356,6 +7443,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerAiMediaLifecycleWriteModelSource
     ),
+    checkApiWorkerAiProviderConfigWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerAiProviderConfigWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -7366,7 +7457,8 @@ async function main() {
         apiWorkerAiJobSubmissionWriteModelSource,
         apiWorkerFalWebhookWriteModelSource,
         apiWorkerGenerateResourceWriteModelSource,
-        apiWorkerAiMediaLifecycleWriteModelSource
+        apiWorkerAiMediaLifecycleWriteModelSource,
+        apiWorkerAiProviderConfigWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
