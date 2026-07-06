@@ -32,6 +32,78 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commit `626a3a6` closed findings from an independent
+  GPT-5.5 Extra High review of Slices S11-S14 (per
+  `docs/enterprise-worker-monolith-split-plan.md` section 6 step 7:
+  "Independent review... against sections 5 and 7. Findings become a
+  follow-up fix slice, never an amend."), fixed here as that follow-up
+  slice rather than an amend to any of the four already-pushed trios.
+
+  **High (invariant 1, behavior-preserving move):**
+  `cloudflare/api-worker/rosterIdentityWriteModel.ts`'s
+  `requiredNonNegativeIntegerMetric` had silently drifted from the
+  monolith's original two-function implementation
+  (`requiredNonNegativeNumber` + `requiredNonNegativeIntegerMetric`,
+  which requires `typeof value === "number"`) to a looser
+  reimplementation that coerced arbitrary input via `Number(value)`.
+  Under the drifted version, a persisted teacher seat row with
+  `metadata.resourcesCreated: null` (or `""`, or a boolean) would
+  incorrectly parse as `0` instead of failing closed with
+  `teacher_seat_not_persisted` — `Number(null)` is `0`, which passed
+  the `Number.isFinite(...) && numberValue >= 0` check. The shared,
+  correctly-implemented `requiredNonNegativeIntegerMetric` still exists
+  untouched in the monolith (used by unrelated customer-success and
+  launch-readiness read flows), so this was not a case of a shared
+  helper being accidentally deleted (the S11/S13 process incidents
+  already on record) — it was a locally reimplemented helper with
+  drifted semantics. Restored the verbatim two-function implementation
+  and added a regression test; verified the test genuinely catches the
+  bug by temporarily reintroducing the drifted version, confirming the
+  new test failed, then restoring the fix and confirming it passed.
+
+  **Medium (section 7 item 4, rollback-per-mutating-statement):** the
+  review found each of S11/S13/S14's test files only exercised a single
+  scripted failure point per command instead of one per mutating
+  statement. Added: 8 new tests to
+  `rosterIdentityWriteModel.test.ts` (teacher/roles insert and
+  teacher.invited audit append for `createTeacherSeatInPostgres`; the
+  classroom insert and classroom.created audit append for
+  `createClassroomInPostgres`; the student/roles insert and
+  student.created audit append for `createStudentInPostgres`); 3 new
+  tests to `userAccessControlWriteModel.test.ts` (the roles delete for
+  `updateUserRolesInPostgres`; the deprovision notification upsert and
+  the per-session `session.revoked` audit append for
+  `deprovisionEnterpriseUserInPostgres`); 6 new tests to
+  `sessionPolicyExceptionWriteModel.test.ts` (the 2nd/3rd
+  `upsertOperationalRecord` calls — task and notification records —
+  and the 2nd audit append, for both
+  `createSessionPolicyExceptionApprovalInPostgres` and
+  `updateSessionPolicyExceptionStatusInPostgres`).
+
+  **Minor (doc accuracy):** corrected a two-line arithmetic slip in
+  this ledger's S12 entry (`58,464 to 57,172` should read `58,464 to
+  57,170`, matching `git show 245e6412:cloudflare/api-worker.ts | wc -l`
+  exactly) and its downstream propagation into S13's "before this
+  slice" headroom figure (`3,328` corrected to `3,330`).
+
+  The review also confirmed as PASS (no action needed): all moved SQL
+  constants across all four slices are byte-identical to their
+  pre-move monolith text; route contracts remain frozen at 138/138/0;
+  refactor commits touched only the entrypoint and the verifier; RLS
+  `set_config` is first in-transaction and `security.manage`/
+  `roster.manage` authorization runs before any mutating statement in
+  every moved command; none of S11-S14's functions use
+  `WorkerPostgresCommittedTransactionError` (not applicable, no gap).
+
+  `npm test` now runs 584 files / 4,895 tests (up from 4,877);
+  `npm run typecheck` and `npm run lint -- --max-warnings=0` both
+  clean; `verify:cloudflare-api-worker` still 46/46;
+  `verify:enterprise-security-baseline` and
+  `verify:enterprise-continuity-ledger` both pass. No Cloudflare,
+  Clerk, KMS, object-storage, fal.ai, Datadog/Sentry/PostHog, or
+  managed PostgreSQL resource was touched; this is local test-coverage
+  and doc-accuracy evidence, not live production evidence.
+
 - 2026-07-06: Commits `6e6afcf` (test) and `b176682` (refactor) landed
   Slice S14 of the Cloudflare Worker monolith split (Wave 4 opens) by
   moving `createSessionPolicyExceptionApprovalInPostgres` and
@@ -135,8 +207,8 @@ context compaction.
   the S10-S12 precedent) because the still-inline route-layer parsers
   need them as return types. Added a dedicated
   `cloudflare-api-worker-user-access-control-write-model-boundary` check
-  with a 34-entry forbidden-fragment list. Monolith shrinks from 57,172
-  to 56,161 lines (3,328 lines of ratchet headroom before this slice;
+  with a 34-entry forbidden-fragment list. Monolith shrinks from 57,170
+  to 56,161 lines (3,330 lines of ratchet headroom before this slice;
   now 4,339 lines of headroom under the 60,500 ceiling). `verify:cloudflare-api-worker`
   runs 45/45 checks (up from 44/44); full Vitest suite 583 files / 4856
   tests pass; `npm audit --omit=dev` reports 0 vulnerabilities;
@@ -205,8 +277,8 @@ context compaction.
   24-entry forbidden-fragment list (learned from the S9/S10 review gap:
   every exclusive function, SQL constant, and Set declaration is listed
   explicitly, not just the three top-level exported function names).
-  Monolith shrinks from 58,464 to 57,172 lines (2,036 lines of ratchet
-  headroom before this slice's line-budget check ran; now 3,328 lines of
+  Monolith shrinks from 58,464 to 57,170 lines (2,036 lines of ratchet
+  headroom before this slice's line-budget check ran; now 3,330 lines of
   headroom under the 60,500 ceiling). `verify:cloudflare-api-worker` runs
   44/44 checks (up from 43/43); full Vitest suite 582 files / 4819 tests
   pass; `npm audit --omit=dev` reports 0 vulnerabilities;
