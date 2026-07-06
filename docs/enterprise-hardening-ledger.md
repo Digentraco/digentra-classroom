@@ -32,6 +32,65 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commit `601649b` continued the write-model extraction
+  phase of the Cloudflare Worker monolith split (Slice S8, closing
+  Wave 2) by moving `hardenAiSafetyReadinessInPostgres` and its two
+  exclusive SQL constants (`aiSafetyEvaluationsForHardeningForUpdateSql`,
+  `aiSafetyEvaluationHardeningUpdateSql`) out of
+  `cloudflare/api-worker.ts` into
+  `cloudflare/api-worker/aiSafetyHardeningWriteModel.ts` as a
+  dependency-injected factory (`createAiSafetyHardeningWriteModel`),
+  preceded by 11 focused tests in `21725f9` proving serializable-BEGIN
+  and RLS-first ordering, `security.manage` session authorization
+  before reading flagged evaluations, the review-note-required 400
+  short-circuit when flagged evaluations exist, per-evaluation
+  hardening (status/risk-level clearing plus audit-log metadata
+  capturing the previous risk level, status, and resource id) with
+  correct tenant-scoped update parameters, the 503 authority-missing
+  guard when a flagged evaluation has no matching row id, the
+  read-model-rebuilt summary alongside the projected evidence packets,
+  connection-string redaction on every failure path, and rollback on
+  transaction failure. This slice is the most heavily
+  dependency-injected write model yet: `appendAuditLogEntry`,
+  `authorizeWorkerSessionForRoute`, `buildAiSafetyEvaluationSummary`,
+  `evaluationFromRow` (`aiSafetyEvaluationFromRow`), `readModelSql`
+  (`aiSafetyEvaluationsReadModelSql`),
+  `readPolicyReadinessEvidencePackets`
+  (`readPolicyReadinessEvidencePacketsInTransaction`),
+  `requiredSessionProof`, `rowFromQueryRow`
+  (`aiSafetyEvaluationRowFromQueryRow`), `serviceName`, and
+  `tenantExternalKeyToUuid` are all shared with dozens of other
+  still-inline monolith read routes and flows and stay in the
+  entrypoint, injected the same way prior slices injected
+  `appendAuditLogEntry`. Because
+  `readPolicyReadinessEvidencePacketsInTransaction`'s return shape is a
+  large monolith-local composite spanning tenant profile, service
+  health, continuity, support SLA, accessibility, legal/privacy,
+  organization units, launch work orders, and incident-queue summaries,
+  the module leaves it as a generic `EvidencePackets` type parameter
+  (constrained to the two fields the function actually re-projects,
+  `procurementReadiness` and `trustEvidence`) rather than duplicating
+  the composite; `WorkerSessionAuthority`, the minimal
+  `AiSafetyEvaluationRow`/`AiSafetyEvaluation` row-lookup and
+  audit-projection shapes, and `WorkerAiSafetyHardeningInput` are
+  structurally-compatible local copies per the Slice S2 rule.
+  `verify:cloudflare-api-worker` gained a dedicated
+  `cloudflare-api-worker-ai-safety-hardening-write-model-boundary`
+  check, joined the new module's source into the existing
+  route-inventory and rate-limit/transaction-helper function boundary
+  checks, and now runs 147 behavior test files (2038 tests, up from
+  146/2027). Verification passed: focused module tests 11/11, focused
+  module + route + main Worker tests 1003/1003,
+  `verify:cloudflare-api-worker` 39/39, `npm run typecheck`,
+  `npm run lint -- --max-warnings=0`, full `npm test` 578/578 files
+  and 4704/4704 tests, `npm audit --omit=dev` (0 vulnerabilities), and
+  `git diff --check`. No Cloudflare, Clerk, KMS, object-storage, fal.ai,
+  Datadog/Sentry/PostHog, or managed PostgreSQL resource was touched;
+  this is local-safe refactor evidence, not live production evidence.
+  This closes Wave 2 (AI generation, media, provider config) of
+  `docs/enterprise-worker-monolith-split-plan.md`; Wave 3 (Identity &
+  access) starts with Slice S9.
+
 - 2026-07-06: Commit `6b410a1` continued the write-model extraction
   phase of the Cloudflare Worker monolith split (Slice S7) by moving
   `upsertAiModelConfigInPostgres`, `rollbackAiModelConfigPolicyInPostgres`,
