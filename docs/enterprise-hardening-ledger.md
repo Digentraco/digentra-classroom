@@ -55,10 +55,12 @@ context compaction.
      physically sandwiched in the middle of it, along with its own private
      helper `approvalSubmissionPolicyDecisionSeverity` (used only inside
      it). A full-file usage count showed `insertWorkerPolicyDecision` has
-     7 call sites across 4 already-extracted modules' factory wiring plus
-     2 still-inline flows, confirming it cannot move; both declarations
-     stay in the monolith and `insertPolicyDecision` is injected here
-     exactly as in every prior slice.
+     7 total occurrences: its own definition, 1 still-inline call site,
+     and 4 already-extracted modules' factory wiring (`generateResource`,
+     `template`, `assignment`, `submission`) -- confirming it cannot
+     move; both declarations stay in the monolith and
+     `insertPolicyDecision` is injected here exactly as in every prior
+     slice, becoming the 5th factory reference.
   2. `buildWorkerApprovalSubmissionArtifacts` (this module's other
      genuinely exclusive function, physically ~19,000 lines away from
      `createApprovalSubmissionInPostgres`, alongside its own private
