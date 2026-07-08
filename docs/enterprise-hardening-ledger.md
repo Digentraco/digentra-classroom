@@ -32,6 +32,55 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-08: Commits `10b9d826` (test) and `0900153e` (refactor) landed
+  Slice S21 (`docs/enterprise-worker-monolith-split-plan.md` Wave 4, final
+  slice), extracting `createCurriculumStandardInPostgres` (create a
+  curriculum standard) and `updateCurriculumStandardInPostgres` (edit an
+  existing one) from `cloudflare/api-worker.ts` into the new
+  `cloudflare/api-worker/curriculumWriteModel.ts`, with 40 tests in
+  `curriculumWriteModel.test.ts` written with full Section 7 coverage from
+  the start. This completes Wave 4.
+
+  Unlike Slices S17/S19/S20, this slice has no interleaving hazard: all
+  six exclusive declarations (the two main functions, four private
+  helpers -- `applyWorkerCurriculumStandardUpdate`,
+  `createWorkerCurriculumStandard`, `workerCurriculumStandardRecordWrite`,
+  `curriculumStandardAuditMetadata` -- and two SQL constants) sit in one
+  contiguous block, confirmed safe by
+  `scripts/dev/verify-extraction-range.py` with a single deletion range
+  and zero other call sites for any of them.
+
+  Two dependencies stay in the monolith and are injected because they are
+  genuinely shared:
+  - `normalizeCurriculumStandardCode` is also used by the still-inline
+    route-parser function `curriculumStandardInputFromRequest` (request
+    body validation), confirmed by its definition site sitting in the
+    route-parser section, not this cluster.
+  - `curriculumStandardFromRow` and the `WorkerCurriculumStandard`/
+    `CurriculumStandardRow` type shapes are also used by the still-inline
+    `readCurriculumCoverageFromPostgres` read-only reporting flow
+    (`buildWorkerCurriculumCoverageReport` and friends), confirmed by
+    reading that flow's body, not just counting call sites.
+  `sha256Hex` is imported directly from the already-extracted
+  `cryptoPrimitives.ts`, matching the monolith's own import and the
+  Slice S17/S20 precedent.
+
+  Applying the Slice S20 review lesson from the start rather than as a
+  follow-up fix: the contract verifier's new
+  `checkApiWorkerCurriculumWriteModelBoundary`
+  `forbiddenWorkerFragments`/`requiredModuleFragments` enumerate all 8
+  moved declarations (2 main functions, 4 helpers, 2 SQL constants), not
+  just the main functions and SQL. The test file also includes
+  per-call-site rollback tests for `curriculumStandardFromRow` (called
+  twice in the update flow -- once mapping the existing standard, once
+  per duplicate-code row) using `mockImplementationOnce` chains, rather
+  than one generic "throws" test per dependency.
+
+  `npm test` now runs 591 files / 5,325 tests (up from 5,285);
+  `verify:cloudflare-api-worker` 53/53 (new boundary gate added). `npm run
+  typecheck` and `npm run lint` both clean, with zero orphaned
+  declarations left behind. Monolith: 49,613 -> 49,346 lines.
+
 - 2026-07-08: Commits `43a01b0c` (test) and `683349c4` (refactor) landed
   Slice S20 (`docs/enterprise-worker-monolith-split-plan.md` Wave 4),
   extracting `createApprovalSubmissionInPostgres` (a teacher submits a
