@@ -71,7 +71,13 @@ import type { WorkerApprovalSubmissionInput } from "./approvalSubmissionPrimitiv
  * established pattern. `WorkerApprovalSubmissionInput` is imported
  * directly from the already-extracted `approvalSubmissionPrimitives.ts`,
  * matching the monolith's own import and the Slice S17 precedent for
- * `GeneratedResource`.
+ * `GeneratedResource`. This module also defines a local `booleanValue`
+ * helper (a byte-identical copy of the monolith's own general-purpose
+ * `booleanValue`, still used elsewhere in the still-inline monolith and
+ * therefore not itself exclusive) so
+ * `approvalSubmissionRequiresApprovalBeforeSharing` can reproduce the
+ * exact original `booleanValue(x, true)` fallback semantics rather than
+ * an equivalent-but-non-mechanical rewrite.
  */
 export type WorkerSessionAuthority = {
   expiresAt: string;
@@ -334,6 +340,10 @@ export function createApprovalsWriteModel<Config>(
     return dependencies.createAuthorizationError(status, code);
   }
 
+  function booleanValue(value: unknown, fallback: boolean): boolean {
+    return typeof value === "boolean" ? value : fallback;
+  }
+
   async function approvalSubmissionRequiresApprovalBeforeSharing(input: {
     client: PostgresClientLike;
     tenantUuid: string;
@@ -344,7 +354,7 @@ export function createApprovalsWriteModel<Config>(
     const settings = isRecord(result.rows[0]?.settings) ? result.rows[0]?.settings : {};
     const securityPolicy = isRecord(settings.securityPolicy) ? settings.securityPolicy : settings;
 
-    return securityPolicy.requireApprovalBeforeSharing !== false;
+    return booleanValue(securityPolicy.requireApprovalBeforeSharing, true);
   }
 
   function buildWorkerApprovalSubmissionPolicyDecision(input: {

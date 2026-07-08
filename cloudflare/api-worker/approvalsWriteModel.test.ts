@@ -588,6 +588,139 @@ describe("createApprovalSubmissionInPostgres", () => {
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
+  it("rolls back when approvalSubmissionReviewTaskSlaHours throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      approvalSubmissionReviewTaskSlaHours: vi.fn(() => {
+        throw new Error("sla_hours_failed");
+      })
+    });
+    const model = createApprovalsWriteModel(harness);
+
+    await expect(
+      model.createApprovalSubmissionInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: approvalSubmissionInput() })
+      )
+    ).rejects.toThrow("sla_hours_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when approvalSubmissionReviewTaskPriority throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      approvalSubmissionReviewTaskPriority: vi.fn(() => {
+        throw new Error("review_task_priority_failed");
+      })
+    });
+    const model = createApprovalsWriteModel(harness);
+
+    await expect(
+      model.createApprovalSubmissionInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: approvalSubmissionInput() })
+      )
+    ).rejects.toThrow("review_task_priority_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when approvalSubmissionReviewNotificationSeverity throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      approvalSubmissionReviewNotificationSeverity: vi.fn(() => {
+        throw new Error("review_notification_severity_failed");
+      })
+    });
+    const model = createApprovalsWriteModel(harness);
+
+    await expect(
+      model.createApprovalSubmissionInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: approvalSubmissionInput() })
+      )
+    ).rejects.toThrow("review_notification_severity_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the review task operational record upsert (2nd call) throws", async () => {
+    const client = createFakeClient();
+    const upsertOperationalRecord = vi.fn(async () => undefined);
+    upsertOperationalRecord
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        throw new Error("task_record_upsert_failed");
+      });
+    const harness = createHarness({ upsertOperationalRecord });
+    const model = createApprovalsWriteModel(harness);
+
+    await expect(
+      model.createApprovalSubmissionInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: approvalSubmissionInput() })
+      )
+    ).rejects.toThrow("task_record_upsert_failed");
+    expect(harness.upsertOperationalRecord).toHaveBeenCalledTimes(2);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the notification operational record upsert (3rd call) throws", async () => {
+    const client = createFakeClient();
+    const upsertOperationalRecord = vi.fn(async () => undefined);
+    upsertOperationalRecord
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        throw new Error("notification_record_upsert_failed");
+      });
+    const harness = createHarness({ upsertOperationalRecord });
+    const model = createApprovalsWriteModel(harness);
+
+    await expect(
+      model.createApprovalSubmissionInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: approvalSubmissionInput() })
+      )
+    ).rejects.toThrow("notification_record_upsert_failed");
+    expect(harness.upsertOperationalRecord).toHaveBeenCalledTimes(3);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the review.task.created audit entry (2nd appendAuditLogEntry call) throws", async () => {
+    const client = createFakeClient();
+    const appendAuditLogEntry = vi.fn(async () => undefined);
+    appendAuditLogEntry
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        throw new Error("review_task_created_audit_failed");
+      });
+    const harness = createHarness({ appendAuditLogEntry });
+    const model = createApprovalsWriteModel(harness);
+
+    await expect(
+      model.createApprovalSubmissionInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: approvalSubmissionInput() })
+      )
+    ).rejects.toThrow("review_task_created_audit_failed");
+    expect(harness.appendAuditLogEntry).toHaveBeenCalledTimes(2);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the approval.submitted audit entry (3rd appendAuditLogEntry call) throws", async () => {
+    const client = createFakeClient();
+    const appendAuditLogEntry = vi.fn(async () => undefined);
+    appendAuditLogEntry
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        throw new Error("approval_submitted_audit_failed");
+      });
+    const harness = createHarness({ appendAuditLogEntry });
+    const model = createApprovalsWriteModel(harness);
+
+    await expect(
+      model.createApprovalSubmissionInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: approvalSubmissionInput() })
+      )
+    ).rejects.toThrow("approval_submitted_audit_failed");
+    expect(harness.appendAuditLogEntry).toHaveBeenCalledTimes(3);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
   it("rolls back when tenantExternalKeyToUuid throws", async () => {
     const client = createFakeClient();
     const harness = createHarness({
@@ -948,6 +1081,93 @@ describe("updateApprovalStatusInPostgres", () => {
         baseInput({ approvalId: "approval_001", createPostgresClient: () => client, status: "approved" as ApprovalStatus })
       )
     ).rejects.toThrow("upsert_operational_record_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the task-loop operational record upsert (2nd call) throws", async () => {
+    const client = createFakeClient({ reviewTaskRows: [{ external_key: "task_review_approval_001" }] });
+    const upsertOperationalRecord = vi.fn(async () => undefined);
+    upsertOperationalRecord
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        throw new Error("task_loop_upsert_failed");
+      });
+    const harness = createHarness({
+      buildWorkerApprovalStatusArtifacts: vi.fn(
+        (input: { approval: WorkerApprovalRequest; status: ApprovalStatus }) => ({
+          approval: { ...input.approval, status: input.status },
+          notifications: [{ externalKey: "notification_001", orderIndex: 2, payload: {}, recordType: "admin_notification" }],
+          tasks: [{ externalKey: "task_review_approval_001", orderIndex: 1, payload: {}, recordType: "review_task" }]
+        })
+      ),
+      upsertOperationalRecord
+    });
+    const model = createApprovalsWriteModel(harness);
+
+    await expect(
+      model.updateApprovalStatusInPostgres(
+        baseInput({ approvalId: "approval_001", createPostgresClient: () => client, status: "approved" as ApprovalStatus })
+      )
+    ).rejects.toThrow("task_loop_upsert_failed");
+    expect(harness.upsertOperationalRecord).toHaveBeenCalledTimes(2);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the notification-loop operational record upsert (3rd call) throws", async () => {
+    const client = createFakeClient({ reviewTaskRows: [{ external_key: "task_review_approval_001" }] });
+    const upsertOperationalRecord = vi.fn(async () => undefined);
+    upsertOperationalRecord
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => undefined)
+      .mockImplementationOnce(async () => {
+        throw new Error("notification_loop_upsert_failed");
+      });
+    const harness = createHarness({
+      buildWorkerApprovalStatusArtifacts: vi.fn(
+        (input: { approval: WorkerApprovalRequest; status: ApprovalStatus }) => ({
+          approval: { ...input.approval, status: input.status },
+          notifications: [{ externalKey: "notification_001", orderIndex: 2, payload: {}, recordType: "admin_notification" }],
+          tasks: [{ externalKey: "task_review_approval_001", orderIndex: 1, payload: {}, recordType: "review_task" }]
+        })
+      ),
+      upsertOperationalRecord
+    });
+    const model = createApprovalsWriteModel(harness);
+
+    await expect(
+      model.updateApprovalStatusInPostgres(
+        baseInput({ approvalId: "approval_001", createPostgresClient: () => client, status: "approved" as ApprovalStatus })
+      )
+    ).rejects.toThrow("notification_loop_upsert_failed");
+    expect(harness.upsertOperationalRecord).toHaveBeenCalledTimes(3);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the review.task.completed audit entry throws", async () => {
+    const client = createFakeClient({ reviewTaskRows: [{ external_key: "task_review_approval_001" }] });
+    const appendAuditLogEntry = vi.fn(async () => {
+      throw new Error("review_task_completed_audit_failed");
+    });
+    const harness = createHarness({
+      appendAuditLogEntry,
+      buildWorkerApprovalStatusArtifacts: vi.fn(
+        (input: { approval: WorkerApprovalRequest; status: ApprovalStatus }) => ({
+          approval: { ...input.approval, status: input.status },
+          notifications: [],
+          tasks: [{ externalKey: "task_review_approval_001", orderIndex: 1, payload: {}, recordType: "review_task" }]
+        })
+      )
+    });
+    const model = createApprovalsWriteModel(harness);
+
+    await expect(
+      model.updateApprovalStatusInPostgres(
+        baseInput({ approvalId: "approval_001", createPostgresClient: () => client, status: "approved" as ApprovalStatus })
+      )
+    ).rejects.toThrow("review_task_completed_audit_failed");
+    expect(harness.appendAuditLogEntry).toHaveBeenCalledWith(
+      expect.objectContaining({ action: "review.task.completed" })
+    );
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
