@@ -32,6 +32,52 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-08: Commit `6fd1fe8` closed findings from an independent
+  GPT-5.5 Extra High review of Slice S18. Like the S17 follow-up, **no
+  behavior-preservation bug was found** -- the reviewer independently
+  byte-compared all 3 moved functions, all 14 helpers,
+  `studentSubmissionStatuses`, and all 6 moved SQL constants against the
+  pre-slice monolith (`2db3dbd1`) and confirmed zero drift after only the
+  allowed DI-name/alias/indentation normalization. The dependency
+  classification (injected vs. moved) and the retired-alias claim for
+  `assignmentSubmissionAssignmentForUpdateSql` were also independently
+  re-verified and confirmed correct. Three Section 7 test-standard gaps
+  were found and fixed here as a follow-up, not an amend:
+
+  1. Medium: several read/write query failure points and distinct
+     error/rejection branches inside the three transaction bodies had no
+     dedicated test despite the module's own docstring claiming full
+     Section 7 coverage from the start. Added rollback tests for every
+     previously-untested query-throw path (the assignment/student/summary
+     queries in `createAssignmentSubmissionInPostgres`; the
+     review-source/summary queries and a summary-update-throw case in
+     `reviewAssignmentSubmissionInPostgres`; the classroom/tenant-policy/
+     connected-LMS queries and an update-no-row case in
+     `updateAssignmentDeliveryInPostgres`), plus `assignment_uuid`-missing
+     and readback-invalid rejection tests for both submission-creating
+     flows, plus ROLLBACK + `insertPolicyDecision`-was-called assertions on
+     the three existing delivery policy/readiness-denial tests (proving the
+     already-recorded policy decision is rolled back with the rest of the
+     transaction, not left orphaned).
+  2. Medium: `reviewAssignmentSubmissionInPostgres` had no
+     connection-string-redaction test, unlike its two sibling functions in
+     the same module. Added one.
+  3. Minor: the three "exact expected order" sequence tests only tracked
+     SQL statements plus `insertPolicyDecision`/`appendAuditLogEntry`, not
+     the other order-significant dependency calls
+     (`authorizeWorkerSessionForRoute`, row mappers, the delivery
+     policy/readiness/apply-action checks, the settings/audit-metadata
+     builders). Instrumented every injected dependency used by each of the
+     three functions so each sequence test now asserts the full
+     interleaved statement-and-dependency-call order, matching the Section
+     7 standard's literal wording ("insert -> status update -> outbox ->
+     audit ...; assert on recorded statements") rather than a SQL-only
+     subset of it.
+
+  `npm test` now runs 588 files / 5,159 tests (up from 5,141);
+  `verify:cloudflare-api-worker` still 50/50. `npm run typecheck` and
+  `npm run lint` both clean.
+
 - 2026-07-08: Commits `96f4891` (test) and `c6444ab` (refactor) landed
   Slice S18 (`docs/enterprise-worker-monolith-split-plan.md` Wave 4),
   extracting `createAssignmentSubmissionInPostgres` (a student submits a
