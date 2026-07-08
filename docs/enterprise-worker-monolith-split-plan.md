@@ -83,6 +83,35 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
+### 3a. Current status (2026-07-08, commit `88ef939a` — after Wave 4 close)
+
+Per section 2 rule 1, the verifier report is the source of truth; this table
+is a convenience snapshot refreshed at each wave close, not a replacement for
+re-running the verifier. The baseline table above stays untouched as the
+fixed reference point for the anchor commit (`5eaab010`) used by the wave
+tables in section 10 — those anchors still need a fresh `rg` lookup per
+section 2 rule 2 regardless of this table.
+
+| Metric | Value | Source |
+| --- | --- | --- |
+| `cloudflare/api-worker.ts` lines | 49,346 | `wc -l` |
+| Total functions in entrypoint | 1,067 | `rg -c '^(async )?function '` |
+| Write commands `*InPostgres` still inline | 45 | `rg -c '^async function \w+InPostgres\('` |
+| Read models `read*FromPostgres` still inline | 40 | `rg -c` (Wave 8 not started) |
+| SQL constants `*Sql` still inline | 187 | `rg -c '^const \w+Sql = '` |
+| Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
+| Files under `cloudflare/api-worker/` | 320 | `ls` |
+| Worker behavior tests (contract-scoped) | 160 files / 2,661 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
+| Full repo test suite | 591 files / 5,327 tests, all green | `npm run test:unit` |
+| Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
+| `verify:cloudflare-api-worker` checks | 53/53 passing | contract report |
+| Waves closed | 1–4 (Slices S1–S21) | this plan + hardening ledger |
+
+Since baseline: entrypoint down 14,708 lines (-23.0%), 274 functions removed,
+52 `*InPostgres` commands extracted, 102 SQL constants moved with their
+owners, 26 new write-model modules created (`clerkWebhookWriteModel.ts`
+through `curriculumWriteModel.ts`).
+
 ## 4. Target architecture
 
 ```
@@ -404,19 +433,25 @@ accordingly — still behavior-preserving.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
-Add to `scripts/verify/cloudflare-api-worker-contract.mjs` a check
+`scripts/verify/cloudflare-api-worker-contract.mjs` has a check
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 64100; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 49400; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
 - Every wave-closing slice lowers the constant to the then-current line count
   (rounded up to the next 100). Raising the constant is forbidden and must be
   treated as a broken gate, not a config tweak.
-- Expected trajectory (indicative, not contractual): W1 ≈ 62k, W2 ≈ 59k,
-  W3 ≈ 55k, W4 ≈ 48k, W5–W7 ≈ 38k, W8 ≈ 30k, W9 ≈ 26k, W10 = measured floor.
+- History: S1 set it to `64100`; it sat unchanged through Waves 2–3 at
+  `60500` (never re-tightened at those wave closes, a process gap fixed
+  here); lowered to `49400` at the Wave 4 close (actual: 49,346 lines,
+  2026-07-08, commit `88ef939a`), reflecting the removal of Waves 1–4's 21
+  slices in one retroactive tightening.
+- Expected trajectory (indicative, not contractual, re-baselined from the
+  Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
+  floor.
 
 ## 12. Slice S1 — Clerk webhook write model (fully specified)
 

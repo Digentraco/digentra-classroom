@@ -14,7 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-const apiWorkerMaxLines = 60500;
+// Tightened at Wave 4 close (2026-07-08, commit 88ef939a): actual 49,346 lines.
+const apiWorkerMaxLines = 49400;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
