@@ -636,6 +636,49 @@ function createSequenceTracker() {
   };
 }
 
+function failOnNthMatchingQuery(
+  client: PostgresClientLike & { queries: QueryCall[] },
+  matchText: string,
+  occurrence: number,
+  error: Error
+): PostgresClientLike & { queries: QueryCall[] } {
+  let seen = 0;
+
+  return {
+    ...client,
+    async query(text: string, values?: readonly unknown[]) {
+      if (text === matchText) {
+        seen += 1;
+
+        if (seen === occurrence) {
+          client.queries.push({ text, values });
+          throw error;
+        }
+      }
+
+      return client.query(text, values);
+    }
+  };
+}
+
+function fullRosterPayload() {
+  return {
+    classrooms: [
+      { gradeLevel: "5", name: "Ms. Ada Class", studentCount: 0, subjectFocus: [], teacherEmail: "ada@northview.edu" }
+    ],
+    students: [{ classroomName: "Ms. Ada Class", gradeLevel: "5", name: "Sam Student" }],
+    teachers: [{ email: "ada@northview.edu", name: "Ada Lovelace" }]
+  };
+}
+
+function fixedUuidHarnessOverrides() {
+  return {
+    tenantExternalKeyToUuid: vi.fn(async (scope: string, externalKey?: string) =>
+      scope === "enterprise_tenant" ? tenantUuid : externalKey ?? tenantUuid
+    )
+  };
+}
+
 describe("updateRosterImportIssueStatusInPostgres", () => {
   it("runs RLS set_config as the first query", async () => {
     const client = createFakeClient();
@@ -2061,37 +2104,155 @@ describe("runRosterSyncJobInPostgres", () => {
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
-  it("rolls back when the final operational record upsert throws", async () => {
+  it.each([
+    [1, "import run write"],
+    [2, "sync run write"],
+    [3, "job write"]
+  ] as const)("rolls back when the call #%i operational record upsert (%s) throws", async (callNumber, _label) => {
     const client = createFakeClient();
-    const harness = createHarness({
-      upsertOperationalRecord: vi.fn(async () => {
-        throw new Error("upsert_operational_record_failed");
-      })
+    const upsertOperationalRecord = vi.fn(async () => undefined);
+
+    for (let call = 1; call < callNumber; call += 1) {
+      upsertOperationalRecord.mockImplementationOnce(async () => undefined);
+    }
+    upsertOperationalRecord.mockImplementationOnce(async () => {
+      throw new Error(`upsert_operational_record_call_${callNumber}_failed`);
     });
+
+    const harness = createHarness({ upsertOperationalRecord });
     const model = createRosterOperationsWriteModel(harness);
 
     await expect(
       model.runRosterSyncJobInPostgres(
         baseInput({ createPostgresClient: () => client, jobId: "sync_job_001" })
       )
-    ).rejects.toThrow("upsert_operational_record_failed");
+    ).rejects.toThrow(`upsert_operational_record_call_${callNumber}_failed`);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+    expect(upsertOperationalRecord).toHaveBeenCalledTimes(callNumber);
+  });
+
+  it.each([
+    [1, "roster.import.* audit"],
+    [2, "roster.sync.run audit"]
+  ] as const)("rolls back when the call #%i appendAuditLogEntry (%s) throws", async (callNumber, _label) => {
+    const client = createFakeClient();
+    const appendAuditLogEntry = vi.fn(async () => undefined);
+
+    for (let call = 1; call < callNumber; call += 1) {
+      appendAuditLogEntry.mockImplementationOnce(async () => undefined);
+    }
+    appendAuditLogEntry.mockImplementationOnce(async () => {
+      throw new Error(`append_audit_log_call_${callNumber}_failed`);
+    });
+
+    const harness = createHarness({ appendAuditLogEntry });
+    const model = createRosterOperationsWriteModel(harness);
+
+    await expect(
+      model.runRosterSyncJobInPostgres(
+        baseInput({ createPostgresClient: () => client, jobId: "sync_job_001" })
+      )
+    ).rejects.toThrow(`append_audit_log_call_${callNumber}_failed`);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+    expect(appendAuditLogEntry).toHaveBeenCalledTimes(callNumber);
+  });
+
+  it("rolls back when the teacher-roles insert throws (bulk creation loop)", async () => {
+    const client = createFakeClient({
+      syncJobRow: syncJobRow({
+        payload: {
+          ...syncJob(),
+          samplePayload: { classrooms: [], students: [], teachers: [{ email: "ada@northview.edu", name: "Ada Lovelace" }] }
+        }
+      })
+    });
+    const brokenClient = failOnNthMatchingQuery(client, userRolesInsertSql, 1, new Error("teacher_roles_insert_failed"));
+    const harness = createHarness(fixedUuidHarnessOverrides());
+    const model = createRosterOperationsWriteModel(harness);
+
+    await expect(
+      model.runRosterSyncJobInPostgres(
+        baseInput({ createPostgresClient: () => brokenClient, jobId: "sync_job_001" })
+      )
+    ).rejects.toThrow("teacher_roles_insert_failed");
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
-  it("rolls back when appendAuditLogEntry throws", async () => {
-    const client = createFakeClient();
-    const harness = createHarness({
-      appendAuditLogEntry: vi.fn(async () => {
-        throw new Error("append_audit_log_failed");
+  it("rolls back when the classroom insert throws (bulk creation loop)", async () => {
+    const client = createFakeClient({
+      syncJobRow: syncJobRow({
+        payload: { ...syncJob(), samplePayload: fullRosterPayload() }
       })
     });
+    const brokenClient = failOnNthMatchingQuery(client, classroomCreateInsertSql, 1, new Error("classroom_insert_failed"));
+    const harness = createHarness(fixedUuidHarnessOverrides());
     const model = createRosterOperationsWriteModel(harness);
 
     await expect(
       model.runRosterSyncJobInPostgres(
-        baseInput({ createPostgresClient: () => client, jobId: "sync_job_001" })
+        baseInput({ createPostgresClient: () => brokenClient, jobId: "sync_job_001" })
       )
-    ).rejects.toThrow("append_audit_log_failed");
+    ).rejects.toThrow("classroom_insert_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the student insert throws (bulk creation loop)", async () => {
+    const client = createFakeClient({
+      syncJobRow: syncJobRow({
+        payload: { ...syncJob(), samplePayload: fullRosterPayload() }
+      })
+    });
+    const brokenClient = failOnNthMatchingQuery(client, studentUserInsertSql, 1, new Error("student_insert_failed"));
+    const harness = createHarness(fixedUuidHarnessOverrides());
+    const model = createRosterOperationsWriteModel(harness);
+
+    await expect(
+      model.runRosterSyncJobInPostgres(
+        baseInput({ createPostgresClient: () => brokenClient, jobId: "sync_job_001" })
+      )
+    ).rejects.toThrow("student_insert_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the student-roles insert throws (bulk creation loop, second userRolesInsertSql call site)", async () => {
+    const client = createFakeClient({
+      syncJobRow: syncJobRow({
+        payload: { ...syncJob(), samplePayload: fullRosterPayload() }
+      })
+    });
+    const brokenClient = failOnNthMatchingQuery(client, userRolesInsertSql, 2, new Error("student_roles_insert_failed"));
+    const harness = createHarness(fixedUuidHarnessOverrides());
+    const model = createRosterOperationsWriteModel(harness);
+
+    await expect(
+      model.runRosterSyncJobInPostgres(
+        baseInput({ createPostgresClient: () => brokenClient, jobId: "sync_job_001" })
+      )
+    ).rejects.toThrow("student_roles_insert_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+    expect(client.queries.filter((query) => query.text === userRolesInsertSql)).toHaveLength(2);
+  });
+
+  it("rolls back when the student classroom-count update throws (bulk creation loop)", async () => {
+    const client = createFakeClient({
+      syncJobRow: syncJobRow({
+        payload: { ...syncJob(), samplePayload: fullRosterPayload() }
+      })
+    });
+    const brokenClient = failOnNthMatchingQuery(
+      client,
+      studentClassroomCountUpdateSql,
+      1,
+      new Error("student_classroom_count_update_failed")
+    );
+    const harness = createHarness(fixedUuidHarnessOverrides());
+    const model = createRosterOperationsWriteModel(harness);
+
+    await expect(
+      model.runRosterSyncJobInPostgres(
+        baseInput({ createPostgresClient: () => brokenClient, jobId: "sync_job_001" })
+      )
+    ).rejects.toThrow("student_classroom_count_update_failed");
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
@@ -2369,6 +2530,63 @@ describe("runRosterImportInPostgres", () => {
     expect(client.queries.map((query) => query.text)).toContain("COMMIT");
   });
 
+  it("short-circuits on idempotent replay and preserves a non-empty issues/summary payload verbatim", async () => {
+    const existingRun = {
+      appliedAt: undefined,
+      createdAt: now.toISOString(),
+      id: "import_run_existing_blocked",
+      issues: [
+        { field: "email", level: "error" as const, message: "Duplicate teacher email in import.", rowIndex: 1, rowType: "teacher" as const },
+        { level: "warning" as const, message: "Classroom already exists and will be skipped.", rowIndex: 0, rowType: "classroom" as const }
+      ],
+      mode: "apply" as const,
+      payloadHash: "sha256:0deeb8fa1dbbee4c0dbe7f5e3c9183940139f26d22797ee8ab07c00557a4c2ff",
+      requestedById: userExternalKey,
+      requestedByName: "Ada Lovelace",
+      source: "sis" as const,
+      status: "blocked" as const,
+      summary: {
+        classroomsSkipped: 1,
+        classroomsToCreate: 0,
+        conflicts: 2,
+        errors: 1,
+        studentsSkipped: 0,
+        studentsToCreate: 0,
+        teachersSkipped: 1,
+        teachersToCreate: 0,
+        warnings: 1
+      },
+      tenantId: tenantExternalKey
+    };
+    const client = createFakeClient({
+      replayRunRow: {
+        external_key: "import_run_existing_blocked",
+        payload: existingRun,
+        payload_integrity_version: "v1",
+        payload_sha256: "digest",
+        record_type: "roster_import_run",
+        status: "blocked",
+        updated_at: now.toISOString()
+      }
+    });
+    const harness = createHarness({ canonicalWorkerJson: vi.fn(() => "canonical") });
+    const model = createRosterOperationsWriteModel(harness);
+
+    const result = await model.runRosterImportInPostgres(
+      baseInput({
+        createPostgresClient: () => client,
+        requestBody: importInput({ idempotencyKey: "idem-key-00000005" })
+      })
+    );
+
+    expect(result.idempotentReplayOf).toBe("import_run_existing_blocked");
+    expect(result.status).toBe("blocked");
+    expect(result.issues).toEqual(existingRun.issues);
+    expect(result.summary).toEqual(existingRun.summary);
+    expect(harness.upsertOperationalRecord).not.toHaveBeenCalled();
+    expect(client.queries.map((query) => query.text)).toContain("COMMIT");
+  });
+
   it("rejects with roster_import_idempotency_key_conflict when the existing run's payload hash differs", async () => {
     const existingRun = {
       appliedAt: now.toISOString(),
@@ -2529,7 +2747,7 @@ describe("runRosterImportInPostgres", () => {
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
-  it("rolls back when the final operational record upsert throws", async () => {
+  it("rolls back when the sole operational record upsert throws (empty payload, single call site)", async () => {
     const client = createFakeClient();
     const harness = createHarness({
       upsertOperationalRecord: vi.fn(async () => {
@@ -2546,7 +2764,42 @@ describe("runRosterImportInPostgres", () => {
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
-  it("rolls back when appendAuditLogEntry throws", async () => {
+  it.each([
+    [1, "import run write"],
+    [2, "issue write"],
+    [3, "notification write"]
+  ] as const)("rolls back when the call #%i operational record upsert (%s) throws (blocked import with an issue)", async (callNumber, _label) => {
+    const client = createFakeClient();
+    const upsertOperationalRecord = vi.fn(async () => undefined);
+
+    for (let call = 1; call < callNumber; call += 1) {
+      upsertOperationalRecord.mockImplementationOnce(async () => undefined);
+    }
+    upsertOperationalRecord.mockImplementationOnce(async () => {
+      throw new Error(`upsert_operational_record_call_${callNumber}_failed`);
+    });
+
+    const harness = createHarness({ upsertOperationalRecord });
+    const model = createRosterOperationsWriteModel(harness);
+
+    await expect(
+      model.runRosterImportInPostgres(
+        baseInput({
+          createPostgresClient: () => client,
+          requestBody: importInput({
+            teachers: [
+              { email: "ada@northview.edu", name: "Ada Lovelace" },
+              { email: "ada@northview.edu", name: "Ada Duplicate" }
+            ]
+          })
+        })
+      )
+    ).rejects.toThrow(`upsert_operational_record_call_${callNumber}_failed`);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+    expect(upsertOperationalRecord).toHaveBeenCalledTimes(callNumber);
+  });
+
+  it("rolls back when appendAuditLogEntry throws (normal import audit path)", async () => {
     const client = createFakeClient();
     const harness = createHarness({
       appendAuditLogEntry: vi.fn(async () => {
@@ -2560,6 +2813,157 @@ describe("runRosterImportInPostgres", () => {
         baseInput({ createPostgresClient: () => client, requestBody: importInput() })
       )
     ).rejects.toThrow("append_audit_log_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when appendAuditLogEntry throws (idempotent replay audit path)", async () => {
+    const existingRun = {
+      appliedAt: now.toISOString(),
+      createdAt: now.toISOString(),
+      id: "import_run_existing",
+      issues: [],
+      mode: "apply" as const,
+      payloadHash: "sha256:0deeb8fa1dbbee4c0dbe7f5e3c9183940139f26d22797ee8ab07c00557a4c2ff",
+      requestedById: userExternalKey,
+      requestedByName: "Ada Lovelace",
+      source: "sis" as const,
+      status: "applied" as const,
+      summary: {
+        classroomsSkipped: 0,
+        classroomsToCreate: 0,
+        conflicts: 0,
+        errors: 0,
+        studentsSkipped: 0,
+        studentsToCreate: 0,
+        teachersSkipped: 0,
+        teachersToCreate: 0,
+        warnings: 0
+      },
+      tenantId: tenantExternalKey
+    };
+    const client = createFakeClient({
+      replayRunRow: {
+        external_key: "import_run_existing",
+        payload: existingRun,
+        payload_integrity_version: "v1",
+        payload_sha256: "digest",
+        record_type: "roster_import_run",
+        status: "applied",
+        updated_at: now.toISOString()
+      }
+    });
+    const harness = createHarness({
+      canonicalWorkerJson: vi.fn(() => "canonical"),
+      appendAuditLogEntry: vi.fn(async () => {
+        throw new Error("append_audit_log_replay_failed");
+      })
+    });
+    const model = createRosterOperationsWriteModel(harness);
+
+    await expect(
+      model.runRosterImportInPostgres(
+        baseInput({
+          createPostgresClient: () => client,
+          requestBody: importInput({ idempotencyKey: "idem-key-00000004" })
+        })
+      )
+    ).rejects.toThrow("append_audit_log_replay_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the teacher insert throws (bulk creation loop, shared writeWorkerRosterImportedEntities)", async () => {
+    const client = createFakeClient();
+    const brokenClient = failOnNthMatchingQuery(client, teacherSeatUserInsertSql, 1, new Error("import_teacher_insert_failed"));
+    const harness = createHarness(fixedUuidHarnessOverrides());
+    const model = createRosterOperationsWriteModel(harness);
+
+    await expect(
+      model.runRosterImportInPostgres(
+        baseInput({
+          createPostgresClient: () => brokenClient,
+          requestBody: importInput({ teachers: [{ email: "ada@northview.edu", name: "Ada Lovelace" }] })
+        })
+      )
+    ).rejects.toThrow("import_teacher_insert_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the teacher-roles insert throws (bulk creation loop, shared writeWorkerRosterImportedEntities)", async () => {
+    const client = createFakeClient();
+    const brokenClient = failOnNthMatchingQuery(client, userRolesInsertSql, 1, new Error("import_teacher_roles_insert_failed"));
+    const harness = createHarness(fixedUuidHarnessOverrides());
+    const model = createRosterOperationsWriteModel(harness);
+
+    await expect(
+      model.runRosterImportInPostgres(
+        baseInput({
+          createPostgresClient: () => brokenClient,
+          requestBody: importInput({ teachers: [{ email: "ada@northview.edu", name: "Ada Lovelace" }] })
+        })
+      )
+    ).rejects.toThrow("import_teacher_roles_insert_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the classroom insert throws (bulk creation loop, shared writeWorkerRosterImportedEntities)", async () => {
+    const client = createFakeClient();
+    const brokenClient = failOnNthMatchingQuery(client, classroomCreateInsertSql, 1, new Error("import_classroom_insert_failed"));
+    const harness = createHarness(fixedUuidHarnessOverrides());
+    const model = createRosterOperationsWriteModel(harness);
+
+    await expect(
+      model.runRosterImportInPostgres(
+        baseInput({ createPostgresClient: () => brokenClient, requestBody: importInput(fullRosterPayload()) })
+      )
+    ).rejects.toThrow("import_classroom_insert_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the student insert throws (bulk creation loop, shared writeWorkerRosterImportedEntities)", async () => {
+    const client = createFakeClient();
+    const brokenClient = failOnNthMatchingQuery(client, studentUserInsertSql, 1, new Error("import_student_insert_failed"));
+    const harness = createHarness(fixedUuidHarnessOverrides());
+    const model = createRosterOperationsWriteModel(harness);
+
+    await expect(
+      model.runRosterImportInPostgres(
+        baseInput({ createPostgresClient: () => brokenClient, requestBody: importInput(fullRosterPayload()) })
+      )
+    ).rejects.toThrow("import_student_insert_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the student-roles insert throws (bulk creation loop, second userRolesInsertSql call site)", async () => {
+    const client = createFakeClient();
+    const brokenClient = failOnNthMatchingQuery(client, userRolesInsertSql, 2, new Error("import_student_roles_insert_failed"));
+    const harness = createHarness(fixedUuidHarnessOverrides());
+    const model = createRosterOperationsWriteModel(harness);
+
+    await expect(
+      model.runRosterImportInPostgres(
+        baseInput({ createPostgresClient: () => brokenClient, requestBody: importInput(fullRosterPayload()) })
+      )
+    ).rejects.toThrow("import_student_roles_insert_failed");
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+    expect(client.queries.filter((query) => query.text === userRolesInsertSql)).toHaveLength(2);
+  });
+
+  it("rolls back when the student classroom-count update throws (bulk creation loop, shared writeWorkerRosterImportedEntities)", async () => {
+    const client = createFakeClient();
+    const brokenClient = failOnNthMatchingQuery(
+      client,
+      studentClassroomCountUpdateSql,
+      1,
+      new Error("import_student_classroom_count_update_failed")
+    );
+    const harness = createHarness(fixedUuidHarnessOverrides());
+    const model = createRosterOperationsWriteModel(harness);
+
+    await expect(
+      model.runRosterImportInPostgres(
+        baseInput({ createPostgresClient: () => brokenClient, requestBody: importInput(fullRosterPayload()) })
+      )
+    ).rejects.toThrow("import_student_classroom_count_update_failed");
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
