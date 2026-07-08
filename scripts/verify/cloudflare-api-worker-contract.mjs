@@ -239,6 +239,12 @@ const apiWorkerApprovalsWriteModelPath = path.join(
   "api-worker",
   "approvalsWriteModel.ts"
 );
+const apiWorkerCurriculumWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "curriculumWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1275,7 +1281,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "assignmentWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "submissionWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "lmsSyncWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "approvalsWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "approvalsWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "curriculumWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -5025,6 +5032,63 @@ function checkApiWorkerApprovalsWriteModelBoundary(apiWorkerSource, approvalsWri
   });
 }
 
+function checkApiWorkerCurriculumWriteModelBoundary(apiWorkerSource, curriculumWriteModelSource) {
+  const requiredWorkerFragments = [
+    "./api-worker/curriculumWriteModel",
+    "createCurriculumWriteModel",
+    "createCurriculumStandardInPostgres",
+    "updateCurriculumStandardInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createCurriculumWriteModel",
+    "const curriculumStandardForUpdateSql",
+    "const curriculumStandardDuplicateCodeForUpdateSql",
+    "async function createCurriculumStandardInPostgres(",
+    "async function updateCurriculumStandardInPostgres(",
+    "function applyWorkerCurriculumStandardUpdate(",
+    "async function createWorkerCurriculumStandard(",
+    "function workerCurriculumStandardRecordWrite(",
+    "function curriculumStandardAuditMetadata(",
+    "curriculum_standard_create_write_model_rollback_failed",
+    "curriculum_standard_write_model_rollback_failed"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function createCurriculumStandardInPostgres(",
+    "async function updateCurriculumStandardInPostgres(",
+    "function applyWorkerCurriculumStandardUpdate(",
+    "async function createWorkerCurriculumStandard(",
+    "function workerCurriculumStandardRecordWrite(",
+    "function curriculumStandardAuditMetadata(",
+    "const curriculumStandardForUpdateSql =",
+    "const curriculumStandardDuplicateCodeForUpdateSql ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !curriculumWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-curriculum-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-curriculum-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerCurriculumWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -7977,6 +8041,7 @@ async function main() {
     apiWorkerSubmissionWriteModelSource,
     apiWorkerLmsSyncWriteModelSource,
     apiWorkerApprovalsWriteModelSource,
+    apiWorkerCurriculumWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8167,6 +8232,7 @@ async function main() {
       fs.readFile(apiWorkerSubmissionWriteModelPath, "utf8"),
       fs.readFile(apiWorkerLmsSyncWriteModelPath, "utf8"),
       fs.readFile(apiWorkerApprovalsWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerCurriculumWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -8358,6 +8424,7 @@ async function main() {
     apiWorkerSubmissionWriteModelSource,
     apiWorkerLmsSyncWriteModelSource,
     apiWorkerApprovalsWriteModelSource,
+    apiWorkerCurriculumWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8667,6 +8734,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerApprovalsWriteModelSource
     ),
+    checkApiWorkerCurriculumWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerCurriculumWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -8691,7 +8762,8 @@ async function main() {
         apiWorkerAssignmentWriteModelSource,
         apiWorkerSubmissionWriteModelSource,
         apiWorkerLmsSyncWriteModelSource,
-        apiWorkerApprovalsWriteModelSource
+        apiWorkerApprovalsWriteModelSource,
+        apiWorkerCurriculumWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,

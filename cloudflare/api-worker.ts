@@ -53,6 +53,7 @@ import { createAssignmentWriteModel } from "./api-worker/assignmentWriteModel";
 import { createSubmissionWriteModel } from "./api-worker/submissionWriteModel";
 import { createLmsSyncWriteModel } from "./api-worker/lmsSyncWriteModel";
 import { createApprovalsWriteModel } from "./api-worker/approvalsWriteModel";
+import { createCurriculumWriteModel } from "./api-worker/curriculumWriteModel";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
@@ -6975,28 +6976,6 @@ SELECT (
       AND templates.deleted_at IS NULL
   )
 )::int AS record_count
-`;
-const curriculumStandardForUpdateSql = `
-SELECT records.external_key, records.record_type, records.status, records.title,
-  records.payload, records.payload_sha256, records.payload_integrity_version,
-  records.updated_at
-FROM enterprise_operational_records records
-WHERE records.tenant_id = $1
-  AND records.record_type = 'curriculum_standard'
-  AND records.external_key = $2
-  AND records.deleted_at IS NULL
-FOR UPDATE
-`;
-const curriculumStandardDuplicateCodeForUpdateSql = `
-SELECT records.external_key, records.record_type, records.payload,
-  records.payload_sha256, records.payload_integrity_version
-FROM enterprise_operational_records records
-WHERE records.tenant_id = $1
-  AND records.record_type = 'curriculum_standard'
-  AND upper(records.payload->>'code') = $2
-  AND records.external_key <> $3
-  AND records.deleted_at IS NULL
-FOR UPDATE
 `;
 const policyViolationForStatusForUpdateSql = `
 SELECT records.external_key, records.record_type, records.status, records.title,
@@ -38140,269 +38119,6 @@ async function signOffTenantLaunchInPostgres(input: {
   });
 }
 
-function applyWorkerCurriculumStandardUpdate(input: {
-  existing: WorkerCurriculumStandard;
-  request: WorkerCurriculumStandardInput;
-  tenantExternalKey: string;
-}): WorkerCurriculumStandard {
-  return {
-    ...input.existing,
-    code: normalizeCurriculumStandardCode(input.request.code),
-    description: input.request.description.trim(),
-    gradeBand: input.request.gradeBand.trim(),
-    ...(input.request.strand ? { strand: input.request.strand.trim() } : {}),
-    subject: input.request.subject,
-    tenantId: input.existing.tenantId ?? input.tenantExternalKey
-  };
-}
-
-async function createWorkerCurriculumStandard(input: {
-  now: Date;
-  requestBody: WorkerCurriculumStandardInput;
-  requestId: string;
-  tenantExternalKey: string;
-}): Promise<WorkerCurriculumStandard> {
-  const standardHash = await sha256Hex([
-    input.tenantExternalKey,
-    input.requestBody.code,
-    input.requestId,
-    input.now.toISOString()
-  ].join(":"));
-
-  return {
-    code: normalizeCurriculumStandardCode(input.requestBody.code),
-    description: input.requestBody.description.trim(),
-    gradeBand: input.requestBody.gradeBand.trim(),
-    id: `std_${standardHash.slice(0, 32)}`,
-    ...(input.requestBody.strand ? { strand: input.requestBody.strand.trim() } : {}),
-    subject: input.requestBody.subject,
-    tenantId: input.tenantExternalKey
-  };
-}
-
-function workerCurriculumStandardRecordWrite(input: {
-  standard: WorkerCurriculumStandard;
-}): WorkerOperationalRecordWrite {
-  return {
-    externalKey: input.standard.id,
-    orderIndex: 0,
-    payload: {
-      code: input.standard.code,
-      description: input.standard.description,
-      gradeBand: input.standard.gradeBand,
-      id: input.standard.id,
-      ...(input.standard.strand ? { strand: input.standard.strand } : {}),
-      subject: input.standard.subject,
-      tenantId: input.standard.tenantId
-    },
-    recordType: "curriculum_standard",
-    title: input.standard.code
-  };
-}
-
-function curriculumStandardAuditMetadata(
-  standard: WorkerCurriculumStandard
-): Record<string, string | number | boolean | null> {
-  return {
-    code: standard.code,
-    gradeBand: standard.gradeBand,
-    subject: standard.subject
-  };
-}
-
-async function createCurriculumStandardInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  requestBody: WorkerCurriculumStandardInput;
-  requestId: string;
-  tenantExternalKey: string;
-}): Promise<WorkerCurriculumStandard> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "curriculum_standard_create_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "curriculum_standard_create_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "curriculum.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const standard = await createWorkerCurriculumStandard({
-      now: input.now,
-      requestBody: input.requestBody,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey
-    });
-    const duplicateResult = await client.query(curriculumStandardDuplicateCodeForUpdateSql, [
-      tenantUuid,
-      standard.code,
-      standard.id
-    ]);
-
-    for (const duplicateRow of duplicateResult.rows) {
-      const duplicateStandard = await curriculumStandardFromRow(
-        duplicateRow,
-        input.tenantExternalKey
-      );
-
-      if (
-        duplicateStandard.id !== standard.id &&
-        normalizeCurriculumStandardCode(duplicateStandard.code) === standard.code
-      ) {
-        throw new WorkerAuthorizationError(409, "curriculum_standard_code_exists");
-      }
-    }
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerCurriculumStandardRecordWrite({
-        standard
-      }),
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "curriculum.standard.created",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: standard.id,
-      entityType: "curriculum_standard",
-      metadata: curriculumStandardAuditMetadata(standard),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    return standard;
-    }
-  });
-}
-
-async function updateCurriculumStandardInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  requestBody: WorkerCurriculumStandardInput;
-  requestId: string;
-  standardId: string;
-  tenantExternalKey: string;
-}): Promise<WorkerCurriculumStandard> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "curriculum_standard_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "curriculum_standard_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "curriculum.manage",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const standardResult = await client.query(curriculumStandardForUpdateSql, [
-      tenantUuid,
-      input.standardId
-    ]);
-    const existingRow = standardResult.rows[0] as CurriculumStandardRow | undefined;
-    const existingStandard = existingRow
-      ? await curriculumStandardFromRow(existingRow, input.tenantExternalKey)
-      : undefined;
-
-    if (!existingRow || !existingStandard) {
-      throw new WorkerAuthorizationError(404, "curriculum_standard_not_found");
-    }
-
-    if (
-      existingRow.external_key !== input.standardId ||
-      existingStandard.id !== input.standardId ||
-      existingStandard.tenantId !== input.tenantExternalKey
-    ) {
-      throw new Error("invalid_curriculum_standard_authority");
-    }
-
-    const duplicateResult = await client.query(curriculumStandardDuplicateCodeForUpdateSql, [
-      tenantUuid,
-      input.requestBody.code,
-      input.standardId
-    ]);
-
-    for (const duplicateRow of duplicateResult.rows) {
-      const duplicateStandard = await curriculumStandardFromRow(
-        duplicateRow,
-        input.tenantExternalKey
-      );
-
-      if (
-        duplicateStandard.id !== input.standardId &&
-        normalizeCurriculumStandardCode(duplicateStandard.code) === input.requestBody.code
-      ) {
-        throw new WorkerAuthorizationError(409, "curriculum_standard_code_exists");
-      }
-    }
-
-    const standard = applyWorkerCurriculumStandardUpdate({
-      existing: existingStandard,
-      request: input.requestBody,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: workerCurriculumStandardRecordWrite({
-        standard
-      }),
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "curriculum.standard.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: standard.id,
-      entityType: "curriculum_standard",
-      metadata: curriculumStandardAuditMetadata(standard),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    return standard;
-    }
-  });
-}
-
-
 function approvalSubmissionPolicyDecisionSeverity(
   effect: PolicyRuleEffect
 ): "critical" | "info" | "warning" {
@@ -47060,6 +46776,23 @@ const {
   reviewTaskFromOperationalRecordRow,
   serviceName,
   syncWorkerTemplateApprovalStatus,
+  tenantExternalKeyToUuid: workerLegacyIdToUuid,
+  upsertOperationalRecord: upsertWorkerOperationalRecord
+});
+
+const {
+  createCurriculumStandardInPostgres,
+  updateCurriculumStandardInPostgres
+} = createCurriculumWriteModel<ApiWorkerConfig>({
+  appendAuditLogEntry: appendWorkerAuditLogEntry,
+  authorizeWorkerSessionForRoute,
+  createAuthorizationError(status, code) {
+    return new WorkerAuthorizationError(status, code);
+  },
+  curriculumStandardFromRow,
+  normalizeCurriculumStandardCode,
+  requiredSessionProof: requiredWorkerSessionProof,
+  serviceName,
   tenantExternalKeyToUuid: workerLegacyIdToUuid,
   upsertOperationalRecord: upsertWorkerOperationalRecord
 });
