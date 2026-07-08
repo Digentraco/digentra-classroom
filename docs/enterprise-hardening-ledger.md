@@ -32,6 +32,54 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-08: Commit `ee78805` closed findings from an independent
+  GPT-5.5 Extra High review of Slice S16. Unlike every prior slice
+  review, this one found a genuine **High-severity behavior-preservation
+  bug**, not just test-standard gaps:
+
+  1. **High.** `rollbackTemplateVersionInPostgres`'s
+     `targetStandardIds` computation used an inline
+     `Array.isArray(...).filter(typeof string)` instead of the pre-move
+     monolith's `stringArray(rollbackTarget.rubric?.standardIds)` call.
+     `stringArray` also drops empty and whitespace-only strings
+     (`Boolean(item.trim())`); the inline replacement did not, so rolling
+     back to a version whose rubric had `["CCSS.5.NF.1", "", "   "]` as
+     `standardIds` would have persisted the empty/whitespace entries
+     instead of dropping them. Root cause: a transcription slip during
+     the manual dependency-injection rewrite, not a systemic issue --
+     `templateVersionPreviousSnapshot`'s own inline filter was checked
+     and confirmed correct against the monolith (it genuinely doesn't use
+     `stringArray` either, in either version). Fixed by restoring the
+     `stringArray()` call (already exported from `requestPrimitives.ts`,
+     now imported into `templateWriteModel.ts`) and adding a regression
+     test that was verified to fail against the reverted buggy code
+     before being confirmed to pass against the fix, per the standing
+     `S11` lesson of always proving a regression test against the actual
+     bug rather than trusting that it would have caught it.
+  2. **Medium.** `checkApiWorkerTemplateWriteModelBoundary`'s
+     `requiredModuleFragments` list only asserted 3 of the 9 SQL
+     constants actually required to live in the new module; added the
+     other 6.
+  3. **Minor.** 4 of the 5 commands' "RLS set_config first" tests only
+     asserted the query text, not that the tenant UUID was passed as the
+     query value; added the missing `.values` assertion to match
+     `publishTemplateFromApprovalInPostgres`'s existing coverage.
+
+  Also closed organization-unit error-path gaps flagged during the
+  review's Section 7 confirmation pass (not formal findings, but real
+  coverage gaps): publish organization-unit not-found, archived,
+  non-district-when-district-requested, and scope-denied; governance
+  organization-unit not-found.
+
+  A full re-run of the byte-diff-every-helper-against-the-monolith check
+  (the same technique used to write the original S16 commit) confirmed
+  no other functions were affected -- only `workerTemplateVersionRollbackArtifacts`
+  had drifted, and it now matches the monolith exactly.
+
+  `npm test` now runs 586 files / 5,038 tests (up from 5,032);
+  `verify:cloudflare-api-worker` still 48/48; `npm run typecheck` and
+  `npm run lint` both clean.
+
 - 2026-07-06: Commits `b0b1d87` (test) and `2cf9fb4` (refactor) landed
   Slice S16 (`docs/enterprise-worker-monolith-split-plan.md` Wave 3),
   extracting `publishTemplateFromApprovalInPostgres`,
