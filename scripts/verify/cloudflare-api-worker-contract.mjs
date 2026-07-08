@@ -246,6 +246,12 @@ const apiWorkerCurriculumWriteModelPath = path.join(
   "api-worker",
   "curriculumWriteModel.ts"
 );
+const apiWorkerRosterOperationsWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "rosterOperationsWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1283,7 +1289,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "submissionWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "lmsSyncWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "approvalsWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "curriculumWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "curriculumWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "rosterOperationsWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -5090,6 +5097,215 @@ function checkApiWorkerCurriculumWriteModelBoundary(apiWorkerSource, curriculumW
   });
 }
 
+function checkApiWorkerRosterOperationsWriteModelBoundary(
+  apiWorkerSource,
+  rosterOperationsWriteModelSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/rosterOperationsWriteModel",
+    "createRosterOperationsWriteModel",
+    "runRosterImportInPostgres",
+    "runRosterSyncJobInPostgres",
+    "updateAdminNotificationStatusInPostgres",
+    "updateImplementationChecklistItemInPostgres",
+    "updateRosterImportIssueStatusInPostgres",
+    "upsertRosterSyncJobInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "const rosterImportIssueForStatusForUpdateSql =",
+    "const rosterImportRunForIdempotencyForUpdateSql =",
+    "const rosterSyncJobForUpdateSql =",
+    "const rosterSyncJobRunOrganizationUnitsSql =",
+    "const rosterSyncJobRunStaffSql =",
+    "const rosterSyncJobRunClassroomsSql =",
+    "const rosterSyncJobRunStudentsSql =",
+    "const rosterSyncJobRunActiveAssignmentsSql =",
+    "const adminNotificationForStatusForUpdateSql =",
+    "const implementationChecklistItemForStatusForUpdateSql =",
+    "function rosterImportIssueInvalidPayload(",
+    "function rosterImportIssueStatus(",
+    "function rosterImportIssueRowType(",
+    "function rosterImportIssueLevel(",
+    "function requiredRosterImportIssueText(",
+    "function optionalRosterImportIssueText(",
+    "function rosterImportIssueTimestamp(",
+    "function rosterImportIssueRowIndex(",
+    "function rosterImportIssueDetailFromPayload(",
+    "async function rosterImportIssueFromOperationalRow(",
+    "function applyWorkerRosterImportIssueStatusUpdate(",
+    "function workerRosterImportIssueRecordWrite(",
+    "function rosterImportIssueAuditMetadata(",
+    "function rosterImportRunInvalidPayload(",
+    "function storedRosterImportSource(",
+    "function storedRosterImportMode(",
+    "function storedRosterImportStatus(",
+    "function storedRosterImportSummary(",
+    "function storedRosterImportIssues(",
+    "function assertStoredRosterImportRunLifecycle(",
+    "async function rosterImportRunFromOperationalRow(",
+    "function rosterSyncJobInvalidPayload(",
+    "function requiredRosterSyncJobText(",
+    "function optionalRosterSyncJobTimestamp(",
+    "function storedRosterSyncSource(",
+    "function storedRosterSyncMode(",
+    "function storedRosterSyncFrequency(",
+    "function storedRosterSyncJobStatus(",
+    "function storedRosterSyncRunStatus(",
+    "function storedRosterSyncPayload(",
+    "async function rosterSyncJobFromOperationalRow(",
+    "async function generatedWorkerRosterSyncJobExternalKey(",
+    "async function buildWorkerRosterSyncJob(",
+    "function workerRosterSyncJobRecordWrite(",
+    "function rosterSyncJobAuditMetadata(",
+    "function workerRosterAuthorityText(",
+    "function workerRosterOptionalAuthorityText(",
+    "function workerRosterOrganizationUnitFromRow(",
+    "function workerRosterCurrentTeacherFromRow(",
+    "function workerRosterCurrentClassroomFromRow(",
+    "function workerRosterCurrentStudentFromRow(",
+    "function workerRosterImportIssue(",
+    "function workerRosterNormalizeStaffRoles(",
+    "function workerRosterNameKey(",
+    "function workerRosterDefaultOrganizationUnit(",
+    "function resolveWorkerRosterOrganizationUnit(",
+    "async function workerRosterImportPayloadHash(",
+    "async function workerRosterDirectImportPayloadHash(",
+    "function workerRosterPayloadHashMatches(",
+    "async function generatedWorkerRosterImportRunExternalKey(",
+    "async function generatedWorkerRosterSyncRunExternalKey(",
+    "async function generatedWorkerRosterIssueExternalKey(",
+    "async function generatedWorkerRosterEntityExternalKey(",
+    "function workerRosterSyncJobAfterRun(",
+    "function workerRosterImportRunRecordWrite(",
+    "function workerRosterSyncRunRecordWrite(",
+    "function workerRosterImportAuditMetadata(",
+    "function workerRosterSyncRunAuditMetadata(",
+    "function workerRosterNotificationForImportRun(",
+    "async function workerRosterIssueQueueItems(",
+    "function assertWorkerRosterCapacity(",
+    "async function workerRosterDirectImportJob(",
+    "async function prepareWorkerRosterSyncJobRun(",
+    "function applyWorkerAdminNotificationStatusUpdate(",
+    "function adminNotificationAuditMetadata(",
+    "async function updateRosterImportIssueStatusInPostgres(",
+    "async function upsertRosterSyncJobInPostgres(",
+    "async function runRosterSyncJobInPostgres(",
+    "async function writeWorkerRosterImportedEntities(",
+    "async function runRosterImportInPostgres(",
+    "async function updateAdminNotificationStatusInPostgres(",
+    "async function updateImplementationChecklistItemInPostgres("
+  ];
+  const forbiddenWorkerFragments = [
+    "const rosterImportIssueForStatusForUpdateSql =",
+    "const rosterImportRunForIdempotencyForUpdateSql =",
+    "const rosterSyncJobForUpdateSql =",
+    "const rosterSyncJobRunOrganizationUnitsSql =",
+    "const rosterSyncJobRunStaffSql =",
+    "const rosterSyncJobRunClassroomsSql =",
+    "const rosterSyncJobRunStudentsSql =",
+    "const rosterSyncJobRunActiveAssignmentsSql =",
+    "const adminNotificationForStatusForUpdateSql =",
+    "const implementationChecklistItemForStatusForUpdateSql =",
+    "function rosterImportIssueInvalidPayload(",
+    "function rosterImportIssueStatus(",
+    "function rosterImportIssueRowType(",
+    "function rosterImportIssueLevel(",
+    "function requiredRosterImportIssueText(",
+    "function optionalRosterImportIssueText(",
+    "function rosterImportIssueTimestamp(",
+    "function rosterImportIssueRowIndex(",
+    "function rosterImportIssueDetailFromPayload(",
+    "async function rosterImportIssueFromOperationalRow(",
+    "function applyWorkerRosterImportIssueStatusUpdate(",
+    "function workerRosterImportIssueRecordWrite(",
+    "function rosterImportIssueAuditMetadata(",
+    "function rosterImportRunInvalidPayload(",
+    "function storedRosterImportSource(",
+    "function storedRosterImportMode(",
+    "function storedRosterImportStatus(",
+    "function storedRosterImportSummary(",
+    "function storedRosterImportIssues(",
+    "function assertStoredRosterImportRunLifecycle(",
+    "async function rosterImportRunFromOperationalRow(",
+    "function rosterSyncJobInvalidPayload(",
+    "function requiredRosterSyncJobText(",
+    "function optionalRosterSyncJobTimestamp(",
+    "function storedRosterSyncSource(",
+    "function storedRosterSyncMode(",
+    "function storedRosterSyncFrequency(",
+    "function storedRosterSyncJobStatus(",
+    "function storedRosterSyncRunStatus(",
+    "function storedRosterSyncPayload(",
+    "async function rosterSyncJobFromOperationalRow(",
+    "async function generatedWorkerRosterSyncJobExternalKey(",
+    "async function buildWorkerRosterSyncJob(",
+    "function workerRosterSyncJobRecordWrite(",
+    "function rosterSyncJobAuditMetadata(",
+    "function workerRosterAuthorityText(",
+    "function workerRosterOptionalAuthorityText(",
+    "function workerRosterOrganizationUnitFromRow(",
+    "function workerRosterCurrentTeacherFromRow(",
+    "function workerRosterCurrentClassroomFromRow(",
+    "function workerRosterCurrentStudentFromRow(",
+    "function workerRosterImportIssue(",
+    "function workerRosterNormalizeStaffRoles(",
+    "function workerRosterNameKey(",
+    "function workerRosterDefaultOrganizationUnit(",
+    "function resolveWorkerRosterOrganizationUnit(",
+    "async function workerRosterImportPayloadHash(",
+    "async function workerRosterDirectImportPayloadHash(",
+    "function workerRosterPayloadHashMatches(",
+    "async function generatedWorkerRosterImportRunExternalKey(",
+    "async function generatedWorkerRosterSyncRunExternalKey(",
+    "async function generatedWorkerRosterIssueExternalKey(",
+    "async function generatedWorkerRosterEntityExternalKey(",
+    "function workerRosterSyncJobAfterRun(",
+    "function workerRosterImportRunRecordWrite(",
+    "function workerRosterSyncRunRecordWrite(",
+    "function workerRosterImportAuditMetadata(",
+    "function workerRosterSyncRunAuditMetadata(",
+    "function workerRosterNotificationForImportRun(",
+    "async function workerRosterIssueQueueItems(",
+    "function assertWorkerRosterCapacity(",
+    "async function workerRosterDirectImportJob(",
+    "async function prepareWorkerRosterSyncJobRun(",
+    "function applyWorkerAdminNotificationStatusUpdate(",
+    "function adminNotificationAuditMetadata(",
+    "async function updateRosterImportIssueStatusInPostgres(",
+    "async function upsertRosterSyncJobInPostgres(",
+    "async function runRosterSyncJobInPostgres(",
+    "async function writeWorkerRosterImportedEntities(",
+    "async function runRosterImportInPostgres(",
+    "async function updateAdminNotificationStatusInPostgres(",
+    "async function updateImplementationChecklistItemInPostgres("
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !rosterOperationsWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-roster-operations-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-roster-operations-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerRosterOperationsWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -8043,6 +8259,7 @@ async function main() {
     apiWorkerLmsSyncWriteModelSource,
     apiWorkerApprovalsWriteModelSource,
     apiWorkerCurriculumWriteModelSource,
+    apiWorkerRosterOperationsWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8234,6 +8451,7 @@ async function main() {
       fs.readFile(apiWorkerLmsSyncWriteModelPath, "utf8"),
       fs.readFile(apiWorkerApprovalsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerCurriculumWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerRosterOperationsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -8426,6 +8644,7 @@ async function main() {
     apiWorkerLmsSyncWriteModelSource,
     apiWorkerApprovalsWriteModelSource,
     apiWorkerCurriculumWriteModelSource,
+    apiWorkerRosterOperationsWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8739,6 +8958,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerCurriculumWriteModelSource
     ),
+    checkApiWorkerRosterOperationsWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerRosterOperationsWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -8764,7 +8987,8 @@ async function main() {
         apiWorkerSubmissionWriteModelSource,
         apiWorkerLmsSyncWriteModelSource,
         apiWorkerApprovalsWriteModelSource,
-        apiWorkerCurriculumWriteModelSource
+        apiWorkerCurriculumWriteModelSource,
+        apiWorkerRosterOperationsWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
