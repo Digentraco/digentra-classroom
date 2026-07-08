@@ -32,6 +32,38 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-08: Commit `f01cbf6` closed findings from an independent
+  GPT-5.5 Extra High review of Slice S17. Unlike S16, **no
+  behavior-preservation bug was found** -- the reviewer independently
+  re-verified the self-reported `templateVersionId` collateral-deletion
+  incident from this slice's own construction (see the S17 entry below)
+  by computing a SHA-256 digest of the restored function against the
+  pre-slice monolith and confirming an exact match, and independently
+  re-derived the full list of 33 removed top-level declarations (27
+  code/SQL + 6 local/result types) from the raw diff rather than trusting
+  the agent's own count, confirming every one was either correctly moved
+  or legitimately orphaned. Three Section 7 test-standard/verifier gaps
+  were found and fixed here as a follow-up, not an amend:
+
+  1. `createTemplateAssignmentInPostgres` was missing a rollback test for
+     the `insertPolicyDecision` mutation -- its sibling command in the
+     same module, `createAssignmentInPostgres`, already had one for the
+     equivalent call, making the omission an inconsistency rather than a
+     new gap.
+  2. `createTemplateAssignmentInPostgres` was missing a
+     `classroom_not_active` test, again already covered for
+     `createAssignmentInPostgres`.
+  3. `checkApiWorkerAssignmentWriteModelBoundary`'s
+     `requiredModuleFragments` only required the factory, the 4 SQL
+     constants, the 3 error wrappers, and the rollback sentinels -- not
+     the 3 command function declarations or the 20 moved helper function
+     declarations that the boundary's own `forbiddenWorkerFragments` list
+     already polices on the monolith side. Added all 23.
+
+  `npm test` now runs 587 files / 5,091 tests (up from 5,089);
+  `verify:cloudflare-api-worker` still 49/49; `npm run typecheck` and
+  `npm run lint` both clean.
+
 - 2026-07-08: Commits `64ad920` (test) and `fbd7246` (refactor) landed
   Slice S17 (`docs/enterprise-worker-monolith-split-plan.md` Wave 3),
   extracting `createAssignmentInPostgres` (plain resource-backed
