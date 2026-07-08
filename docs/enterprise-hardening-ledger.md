@@ -32,6 +32,57 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-08: Commit `85e579a` closed findings from an independent
+  GPT-5.5 Extra High review of Slice S19. Like the S17/S18 follow-ups,
+  **no behavior-preservation bug was found** -- the reviewer
+  independently byte-compared all 3 moved functions, the 1 moved SQL
+  constant, and all 12 shared-dependency claims (the ones the slice's own
+  commit message asserted stay injected because of the unusually wide
+  sharing surface with `hardenLmsReadinessInTransaction`) against the
+  pre-slice monolith (`01f860ef`) and confirmed zero drift after only the
+  allowed DI-name/alias normalization. The two "kept alias" claims and
+  one "retired alias" claim were also independently re-verified and
+  confirmed correct. Two Section 7 test-standard gaps were found and
+  fixed here as a follow-up, not an amend -- this time the reviewer
+  applied unusually deep scrutiny, extending "rollback per mutating
+  statement" beyond SQL query-throw/no-row paths to every injected
+  dependency call in the transaction body, including pure row-mapper and
+  builder functions that would only throw on a genuine programming bug,
+  not a runtime data condition:
+
+  1. Medium: rollback coverage only exercised SQL query-throw and no-row
+     failure points, leaving every pure injected mapper/builder
+     dependency untested for the "if this throws, does the transaction
+     still roll back cleanly" property. Added rollback tests for
+     `authorizeWorkerSessionForRoute`, `assignmentDeliveryAssignmentFromRow`,
+     `templateAssignmentClassroomFromRow`, `templateAssignmentLmsIntegrationFromRow`,
+     `templateAssignmentSecurityPolicy`, `templateAssignmentLmsExternalUrl`,
+     `applyAssignmentLmsSync`, `assignmentLmsSyncSettings`,
+     `createWorkerAssignmentLmsSyncRun`, `applyWorkerRetriedLmsSyncRun`,
+     `assignmentLmsSyncedAuditMetadata`, `assignmentLmsSyncRetryAuditMetadata`,
+     and `lmsSyncRunOperationalRowFromQueryRow` across all three functions
+     wherever each is actually called. Also added explicit `ROLLBACK`
+     assertions to the four existing rejection tests that previously only
+     asserted the thrown error (actor-scope-denied, already-synced,
+     retry-limit-reached, and the harden-flow's authorization-failure
+     test), and added a new test for the generic invalid-payload/
+     cross-tenant rejection branch inside
+     `retryableWorkerLmsSyncRunFromOperationalRow` (the mocked dependency
+     that performs the real payload/tenant-match validation in the
+     monolith).
+  2. Medium: both "exact expected order" sequence tests omitted several
+     order-significant dependency calls -- most notably, the retry
+     sequence test never tracked `authorizeWorkerSessionForRoute` at all.
+     Instrumented every injected dependency actually used by
+     `syncAssignmentToLmsInPostgres` and `retryLmsSyncRunInPostgres` in
+     their respective sequence tests, so both now assert the complete
+     interleaved statement-and-dependency-call order rather than a
+     SQL-plus-two-callbacks subset of it.
+
+  `npm test` now runs 589 files / 5,232 tests (up from 5,209);
+  `verify:cloudflare-api-worker` still 51/51. `npm run typecheck` and
+  `npm run lint` both clean.
+
 - 2026-07-08: Commits `a3631a6` (test) and `945486b` (refactor) landed
   Slice S19 (`docs/enterprise-worker-monolith-split-plan.md` Wave 4),
   extracting `syncAssignmentToLmsInPostgres` (a teacher pushes one
