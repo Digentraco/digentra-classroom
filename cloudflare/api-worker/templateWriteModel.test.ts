@@ -573,6 +573,111 @@ describe("publishTemplateFromApprovalInPostgres", () => {
     ).rejects.toMatchObject({ code: "template_publish_district_visibility_denied", status: 403 });
   });
 
+  it("rejects publish when the organization unit is not found", async () => {
+    const client = createFakeClient({
+      approvalRow: approvalRow(),
+      duplicateApprovalRow: null,
+      organizationUnitRow: null
+    });
+    const harness = createHarness();
+    const model = createTemplateWriteModel(harness);
+
+    await expect(
+      model.publishTemplateFromApprovalInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: publishInput() })
+      )
+    ).rejects.toMatchObject({ code: "template_publish_organization_unit_not_found", status: 404 });
+  });
+
+  it("rejects publish when the organization unit is archived", async () => {
+    const client = createFakeClient({
+      approvalRow: approvalRow(),
+      duplicateApprovalRow: null,
+      organizationUnitRow: {
+        external_key: "ou_001",
+        name: "Northview High",
+        status: "archived",
+        type: "school"
+      }
+    });
+    const harness = createHarness();
+    const model = createTemplateWriteModel(harness);
+
+    await expect(
+      model.publishTemplateFromApprovalInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: publishInput() })
+      )
+    ).rejects.toMatchObject({ code: "template_publish_organization_unit_archived", status: 409 });
+  });
+
+  it("rejects a non-district organization unit when publishing with district visibility", async () => {
+    const client = createFakeClient({
+      approvalRow: approvalRow(),
+      duplicateApprovalRow: null,
+      organizationUnitRow: {
+        external_key: "ou_001",
+        name: "Northview High",
+        status: "active",
+        type: "school"
+      }
+    });
+    const harness = createHarness({
+      authorizeWorkerSessionForRoute: vi.fn(async () => ({
+        expiresAt: now.toISOString(),
+        externalKey: "session_proof_001",
+        organizationUnitId: "ou_001",
+        roles: ["owner"],
+        userExternalKey,
+        userName: "Ada Lovelace",
+        userUuid: "22222222-2222-2222-2222-222222222222"
+      }))
+    });
+    const model = createTemplateWriteModel(harness);
+
+    await expect(
+      model.publishTemplateFromApprovalInPostgres(
+        baseInput({
+          createPostgresClient: () => client,
+          requestBody: publishInput({ visibility: "district", organizationUnitId: "ou_001" })
+        })
+      )
+    ).rejects.toMatchObject({ code: "template_publish_district_organization_unit_required", status: 409 });
+  });
+
+  it("rejects a scope the authority does not own when publishing", async () => {
+    const client = createFakeClient({
+      approvalRow: approvalRow(),
+      duplicateApprovalRow: null,
+      organizationUnitRow: {
+        external_key: "ou_other",
+        name: "Other School",
+        status: "active",
+        type: "school"
+      }
+    });
+    const harness = createHarness({
+      authorizeWorkerSessionForRoute: vi.fn(async () => ({
+        expiresAt: now.toISOString(),
+        externalKey: "session_proof_001",
+        organizationUnitId: "ou_001",
+        roles: ["teacher"],
+        userExternalKey,
+        userName: "Ada Lovelace",
+        userUuid: "22222222-2222-2222-2222-222222222222"
+      }))
+    });
+    const model = createTemplateWriteModel(harness);
+
+    await expect(
+      model.publishTemplateFromApprovalInPostgres(
+        baseInput({
+          createPostgresClient: () => client,
+          requestBody: publishInput({ organizationUnitId: "ou_other" })
+        })
+      )
+    ).rejects.toMatchObject({ code: "template_publish_scope_denied", status: 403 });
+  });
+
   it("rolls back when the policy decision insert throws", async () => {
     const client = createFakeClient({ approvalRow: approvalRow(), duplicateApprovalRow: null });
     const harness = createHarness({
@@ -727,6 +832,7 @@ describe("updateTemplateGovernanceInPostgres", () => {
     );
 
     expect(client.queries[1]?.text).toBe("SELECT set_config('app.tenant_id', $1, true)");
+    expect(client.queries[1]?.values).toEqual([tenantUuid]);
   });
 
   it("authorizes with template.publish before the update statement", async () => {
@@ -847,6 +953,22 @@ describe("updateTemplateGovernanceInPostgres", () => {
     ).rejects.toMatchObject({ code: "organization_unit_archived", status: 409 });
   });
 
+  it("rejects when the requested organization unit is not found", async () => {
+    const client = createFakeClient({ organizationUnitRow: null });
+    const harness = createHarness();
+    const model = createTemplateWriteModel(harness);
+
+    await expect(
+      model.updateTemplateGovernanceInPostgres(
+        baseInput({
+          createPostgresClient: () => client,
+          requestBody: governanceInput({ organizationUnitId: "ou_missing" }),
+          templateId: "template_001"
+        })
+      )
+    ).rejects.toMatchObject({ code: "organization_unit_not_found", status: 404 });
+  });
+
   it("rolls back when the update statement throws", async () => {
     const client = createFakeClient({ templateUpdateThrows: true });
     const harness = createHarness();
@@ -939,6 +1061,7 @@ describe("recordTemplateUseInPostgres", () => {
     );
 
     expect(client.queries[1]?.text).toBe("SELECT set_config('app.tenant_id', $1, true)");
+    expect(client.queries[1]?.values).toEqual([tenantUuid]);
   });
 
   it("authorizes with resource.generate before the update statement", async () => {
@@ -1104,6 +1227,7 @@ describe("createTemplateVersionInPostgres", () => {
     );
 
     expect(client.queries[1]?.text).toBe("SELECT set_config('app.tenant_id', $1, true)");
+    expect(client.queries[1]?.values).toEqual([tenantUuid]);
   });
 
   it("authorizes with template.publish before the update statement", async () => {
@@ -1406,6 +1530,7 @@ describe("rollbackTemplateVersionInPostgres", () => {
     );
 
     expect(client.queries[1]?.text).toBe("SELECT set_config('app.tenant_id', $1, true)");
+    expect(client.queries[1]?.values).toEqual([tenantUuid]);
   });
 
   it("authorizes with template.publish before the update statement", async () => {
@@ -1436,6 +1561,35 @@ describe("rollbackTemplateVersionInPostgres", () => {
     expect(harness.appendAuditLogEntry).toHaveBeenCalledWith(
       expect.objectContaining({ action: "template.version.rollback" })
     );
+  });
+
+  it("filters out empty and whitespace-only rubric standard ids on rollback", async () => {
+    const client = createFakeClient({
+      templateRow: templateRow({
+        template: {
+          version: 2,
+          versionHistory: [
+            versionSnapshot({
+              id: "template_001_v1",
+              rubric: { standardIds: ["CCSS.5.NF.1", "", "   "] },
+              standardIds: [],
+              version: 1
+            })
+          ]
+        }
+      })
+    });
+    const harness = createHarness();
+    const model = createTemplateWriteModel(harness);
+
+    const result = await model.rollbackTemplateVersionInPostgres(
+      baseInput({ createPostgresClient: () => client, requestBody: rollbackInput(), templateId: "template_001" })
+    );
+
+    expect(result.template.standardIds).toEqual(["CCSS.5.NF.1"]);
+    expect((result.template.rubric as { standardIds: string[] } | undefined)?.standardIds).toEqual([
+      "CCSS.5.NF.1"
+    ]);
   });
 
   it("rejects when the template is not found", async () => {

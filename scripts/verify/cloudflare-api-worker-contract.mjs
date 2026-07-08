@@ -4597,8 +4597,14 @@ function checkApiWorkerTemplateWriteModelBoundary(apiWorkerSource, templateWrite
   ];
   const requiredModuleFragments = [
     "export function createTemplateWriteModel",
+    "const templatePublishDuplicateApprovalForUpdateSql",
+    "const templatePublishOpenPolicyViolationsSql",
+    "const templatePublishOrganizationUnitSql",
+    "const templatePublishDefaultDistrictOrganizationUnitSql",
     "const templatePublishInsertSql",
     "const templateGovernanceTemplateUpdateSql",
+    "const templateGovernanceOrganizationUnitSql",
+    "const templateGovernanceDefaultOrganizationUnitSql",
     "const templateVersionTemplateUpdateSql",
     "function templatePublishPayloadError",
     "function templateGovernancePayloadError",

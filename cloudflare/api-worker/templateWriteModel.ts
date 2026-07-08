@@ -1,5 +1,5 @@
 import type { QueryResultRow } from "pg";
-import { isRecord, nonEmptyString } from "./requestPrimitives";
+import { isRecord, nonEmptyString, stringArray } from "./requestPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
 import type { GeneratedResource } from "./approvalSubmissionPrimitives";
@@ -2072,10 +2072,7 @@ export function createTemplateWriteModel<Config, TemplateLineageReport>(
     const targetStandardIds = Array.from(
       new Set([
         ...(rollbackTarget.standardIds ?? []),
-        ...((Array.isArray(rollbackTarget.rubric?.standardIds)
-          ? (rollbackTarget.rubric.standardIds as unknown[])
-          : []
-        ).filter((standard): standard is string => typeof standard === "string"))
+        ...stringArray(rollbackTarget.rubric?.standardIds)
       ])
     );
     const rollbackNote =
