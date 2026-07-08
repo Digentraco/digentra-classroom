@@ -52,6 +52,7 @@ import { createTemplateWriteModel } from "./api-worker/templateWriteModel";
 import { createAssignmentWriteModel } from "./api-worker/assignmentWriteModel";
 import { createSubmissionWriteModel } from "./api-worker/submissionWriteModel";
 import { createLmsSyncWriteModel } from "./api-worker/lmsSyncWriteModel";
+import { createApprovalsWriteModel } from "./api-worker/approvalsWriteModel";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
@@ -3532,13 +3533,6 @@ type WorkerApprovalRequest = {
   title: string;
 };
 
-type WorkerApprovalPolicyDecision = PolicyDecision & {
-  action: "resource.share";
-  entityId: string;
-  entityType: "resource";
-  requestId: string;
-};
-
 type WorkerRosterImportIssue = {
   field?: string;
   level: WorkerRosterImportIssueLevel;
@@ -6638,16 +6632,6 @@ WHERE records.tenant_id = $1
   AND records.deleted_at IS NULL
 FOR UPDATE
 `;
-const approvalReviewTasksForUpdateSql = `
-SELECT records.external_key, records.record_type, records.status, records.title,
-  records.payload, records.payload_sha256, records.payload_integrity_version
-FROM enterprise_operational_records records
-WHERE records.tenant_id = $1
-  AND records.record_type = 'review_task'
-  AND records.payload->>'approvalId' = $2
-  AND records.deleted_at IS NULL
-FOR UPDATE
-`;
 const rosterImportIssueForStatusForUpdateSql = `
 SELECT records.external_key, records.record_type, records.status, records.title,
   records.payload, records.payload_sha256, records.payload_integrity_version, records.updated_at
@@ -8651,13 +8635,6 @@ async function sessionPolicyExceptionStatusInputFromRequest(
 
 function approvalSubmissionInvalidRequest(): WorkerAuthorizationError {
   return new WorkerAuthorizationError(400, "invalid_request_body");
-}
-
-function approvalSubmissionError(
-  status: 400 | 401 | 403 | 404 | 409 | 503,
-  code: string
-): WorkerAuthorizationError {
-  return new WorkerAuthorizationError(status, code);
 }
 
 function assertApprovalSubmissionKeys(
@@ -19417,35 +19394,6 @@ function approvalResourceGovernanceStatus(approval: WorkerApprovalRequest): stri
   return nonEmptyString(governance?.status);
 }
 
-function approvalSubmissionGovernance(input: WorkerApprovalSubmissionInput): Record<string, unknown> | undefined {
-  return isRecord(input.resource.governance) ? input.resource.governance : undefined;
-}
-
-function approvalSubmissionSafetyReviewFlags(input: WorkerApprovalSubmissionInput): string[] {
-  const governance = approvalSubmissionGovernance(input);
-  const flags = Array.isArray(governance?.flags) ? governance.flags : [];
-  const flagMessages = flags
-    .map((flag) => isRecord(flag) ? nonEmptyString(flag.message) : undefined)
-    .filter((message): message is string => Boolean(message));
-  const status = nonEmptyString(governance?.status);
-  const riskLevel = nonEmptyString(governance?.riskLevel);
-  const safetyFlags = [...flagMessages];
-
-  if (status === "needs_review") {
-    safetyFlags.push("AI safety evaluation requires curriculum review.");
-  }
-
-  if (status === "blocked") {
-    safetyFlags.push("AI safety evaluation blocked this resource.");
-  }
-
-  if (riskLevel === "high") {
-    safetyFlags.push("AI safety evaluation marked this resource high risk.");
-  }
-
-  return Array.from(new Set(safetyFlags));
-}
-
 function approvalSubmissionReviewTaskSlaHours(approval: WorkerApprovalRequest): number {
   return approval.requestType === "template_version" ? 24 : 48;
 }
@@ -19480,131 +19428,6 @@ function approvalSubmissionReviewNotificationSeverity(
   }
 
   return priority === "high" ? "warning" : "info";
-}
-
-function buildWorkerApprovalSubmissionArtifacts(input: {
-  authority: WorkerSessionAuthority;
-  now: Date;
-  organizationUnitId?: string;
-  organizationUnitName?: string;
-  request: WorkerApprovalSubmissionInput;
-  tenantExternalKey: string;
-}): {
-  approval: WorkerApprovalRequest;
-  notification: WorkerOperationalRecordWrite;
-  task: WorkerOperationalRecordWrite;
-} {
-  const nowIso = input.now.toISOString();
-  const approvalId = `approval_${input.now.getTime()}_${crypto.randomUUID().slice(0, 8)}`;
-  const riskFlags = Array.from(
-    new Set([
-      ...(input.request.riskFlags.length
-        ? input.request.riskFlags
-        : ["Teacher submitted for curriculum review"]),
-      ...approvalSubmissionSafetyReviewFlags(input.request)
-    ])
-  );
-  const approval: WorkerApprovalRequest = {
-    id: approvalId,
-    ...(input.organizationUnitId ? { organizationUnitId: input.organizationUnitId } : {}),
-    ...(input.organizationUnitName ? { organizationUnitName: input.organizationUnitName } : {}),
-    requestType: input.request.requestType,
-    requesterId: input.authority.userExternalKey,
-    requesterName: input.authority.userName,
-    resource: input.request.resource,
-    resourceType: input.request.resourceType,
-    riskFlags,
-    status: "pending",
-    subject: input.request.subject,
-    submittedAt: nowIso,
-    ...(input.request.templateId ? { templateId: input.request.templateId } : {}),
-    ...(input.request.templateTitle ? { templateTitle: input.request.templateTitle } : {}),
-    ...(input.request.templateVersion ? { templateVersion: input.request.templateVersion } : {}),
-    ...(input.request.templateVersionId ? { templateVersionId: input.request.templateVersionId } : {}),
-    tenantId: input.tenantExternalKey,
-    title: input.request.title
-  };
-  const slaHours = approvalSubmissionReviewTaskSlaHours(approval);
-  const dueAt = new Date(input.now.getTime() + slaHours * 60 * 60 * 1000).toISOString();
-  const priority = approvalSubmissionReviewTaskPriority({
-    approval,
-    dueAt,
-    now: input.now
-  });
-  const taskId = `task_review_${approval.id}`;
-  const notificationId = `notification_review_${approval.id}`;
-  const taskPayload: ReviewTask = {
-    approvalId: approval.id,
-    approvalRequestType: approval.requestType,
-    assignedRole: "curriculum_lead",
-    createdAt: approval.submittedAt,
-    dueAt,
-    id: taskId,
-    notificationId,
-    ...(approval.organizationUnitId ? { organizationUnitId: approval.organizationUnitId } : {}),
-    ...(approval.organizationUnitName ? { organizationUnitName: approval.organizationUnitName } : {}),
-    priority,
-    slaHours,
-    ...(approval.templateId ? { sourceTemplateId: approval.templateId } : {}),
-    ...(approval.templateVersion ? { sourceTemplateVersion: approval.templateVersion } : {}),
-    ...(approval.templateVersionId ? { sourceTemplateVersionId: approval.templateVersionId } : {}),
-    status: "open",
-    taskType: approval.requestType === "template_version"
-      ? "template_version_approval"
-      : "resource_approval",
-    tenantId: input.tenantExternalKey,
-    title: approval.requestType === "template_version"
-      ? `Review ${approval.templateTitle ?? approval.title} v${approval.templateVersion ?? "?"}`
-      : `Review ${approval.title}`,
-    ...(priority === "urgent"
-      ? { escalationNote: "SLA is under pressure; assign a curriculum reviewer before the due time." }
-      : {})
-  };
-  const notificationPayload = {
-    category: "review_queue",
-    createdAt: taskPayload.createdAt,
-    entityId: taskPayload.id,
-    entityType: "review_task",
-    id: notificationId,
-    message: `${approval.title} is waiting for ${
-      approval.requestType === "template_version" ? "template version" : "resource"
-    } review.`,
-    severity: approvalSubmissionReviewNotificationSeverity(priority),
-    status: "unread",
-    tenantId: input.tenantExternalKey,
-    title: priority === "urgent"
-      ? "Curriculum review SLA needs attention"
-      : "Curriculum review queued"
-  };
-
-  return {
-    approval,
-    notification: {
-      externalKey: notificationId,
-      occurredAt: taskPayload.createdAt,
-      orderIndex: 2,
-      payload: notificationPayload,
-      recordType: "admin_notification",
-      relatedEntityId: taskPayload.id,
-      relatedEntityType: "review_task",
-      severity: notificationPayload.severity,
-      status: notificationPayload.status,
-      title: notificationPayload.title
-    },
-    task: {
-      dueAt,
-      externalKey: taskPayload.id,
-      occurredAt: taskPayload.createdAt,
-      orderIndex: 1,
-      payload: taskPayload,
-      recordType: "review_task",
-      relatedEntityId: approval.id,
-      relatedEntityType: "approval_request",
-      severity: priority,
-      status: taskPayload.status,
-      title: taskPayload.title
-    }
-  };
 }
 
 function completedReviewTaskRecord(input: {
@@ -38580,19 +38403,6 @@ async function updateCurriculumStandardInPostgres(input: {
 }
 
 
-async function approvalSubmissionRequiresApprovalBeforeSharing(input: {
-  client: PostgresClientLike;
-  tenantUuid: string;
-}): Promise<boolean> {
-  const result = await input.client.query(approvalSubmissionTenantPolicySql, [
-    input.tenantUuid
-  ]);
-  const settings = isRecord(result.rows[0]?.settings) ? result.rows[0]?.settings : {};
-  const securityPolicy = isRecord(settings.securityPolicy) ? settings.securityPolicy : settings;
-
-  return booleanValue(securityPolicy.requireApprovalBeforeSharing, true);
-}
-
 function approvalSubmissionPolicyDecisionSeverity(
   effect: PolicyRuleEffect
 ): "critical" | "info" | "warning" {
@@ -38601,38 +38411,6 @@ function approvalSubmissionPolicyDecisionSeverity(
   }
 
   return effect === "require_approval" ? "warning" : "info";
-}
-
-function buildWorkerApprovalSubmissionPolicyDecision(input: {
-  approvalRequest: WorkerApprovalSubmissionInput;
-  authority: WorkerSessionAuthority;
-  now: Date;
-  requestId: string;
-  requireApprovalBeforeSharing: boolean;
-  tenantExternalKey: string;
-}): WorkerApprovalPolicyDecision {
-  const effect: PolicyRuleEffect = input.requireApprovalBeforeSharing
-    ? "require_approval"
-    : "allow";
-
-  return {
-    action: "resource.share",
-    actorId: input.authority.userExternalKey,
-    actorName: input.authority.userName,
-    allowed: effect === "allow",
-    createdAt: input.now.toISOString(),
-    effect,
-    entityId: input.approvalRequest.resource.id,
-    entityType: "resource",
-    id: `policy_decision_${input.now.getTime()}_${crypto.randomUUID().slice(0, 8)}`,
-    reasons: effect === "require_approval"
-      ? ["Tenant policy requires curriculum approval before school-wide sharing."]
-      : ["Policy check passed."],
-    requestId: input.requestId,
-    requiresApproval: effect === "require_approval",
-    ruleIds: [],
-    tenantId: input.tenantExternalKey
-  };
 }
 
 async function insertWorkerPolicyDecision(input: {
@@ -38667,371 +38445,6 @@ async function insertWorkerPolicyDecision(input: {
     context,
     input.decision.createdAt
   ]);
-}
-
-function approvalSubmissionOrganizationScope(input: {
-  authority: WorkerSessionAuthority;
-  request: WorkerApprovalSubmissionInput;
-}): { organizationUnitId?: string; organizationUnitName?: string } {
-  const requestedOrganizationUnitId = input.request.organizationUnitId;
-  const authorityOrganizationUnitId = input.authority.organizationUnitId;
-  const privileged = input.authority.roles.some((role) =>
-    role === "owner" || role === "school_admin" || role === "curriculum_lead"
-  );
-
-  if (
-    requestedOrganizationUnitId &&
-    authorityOrganizationUnitId &&
-    requestedOrganizationUnitId !== authorityOrganizationUnitId &&
-    !privileged
-  ) {
-    throw approvalSubmissionError(403, "approval_submission_scope_denied");
-  }
-
-  const organizationUnitId = requestedOrganizationUnitId ?? authorityOrganizationUnitId;
-
-  return {
-    ...(organizationUnitId ? { organizationUnitId } : {}),
-    ...(organizationUnitId &&
-    organizationUnitId === authorityOrganizationUnitId &&
-    input.authority.organizationUnitName
-      ? { organizationUnitName: input.authority.organizationUnitName }
-      : {})
-  };
-}
-
-function approvalSubmissionReviewTaskAuditMetadata(input: {
-  approval: WorkerApprovalRequest;
-  task: WorkerOperationalRecordWrite;
-}): Record<string, string | number | boolean | null> {
-  const payload = input.task.payload;
-
-  return {
-    approvalId: input.approval.id,
-    dueAt: String(payload.dueAt),
-    priority: String(payload.priority),
-    requestType: input.approval.requestType
-  };
-}
-
-function approvalSubmissionSubmittedAuditMetadata(
-  approval: WorkerApprovalRequest
-): Record<string, string | number | boolean | null> {
-  return {
-    organizationUnitId: approval.organizationUnitId ?? null,
-    requestType: approval.requestType,
-    resourceId: nonEmptyString(approval.resource?.id) ?? null,
-    resourceType: approval.resourceType,
-    subject: approval.subject,
-    templateId: approval.templateId ?? null,
-    templateVersion: approval.templateVersion ?? null,
-    templateVersionId: approval.templateVersionId ?? null
-  };
-}
-
-function approvalSubmissionPolicyAuditMetadata(
-  decision: WorkerApprovalPolicyDecision
-): Record<string, string | number | boolean | null> {
-  return {
-    action: decision.action,
-    allowed: decision.allowed,
-    effect: decision.effect,
-    entityId: decision.entityId,
-    entityType: decision.entityType,
-    ruleIds: decision.ruleIds.join(",")
-  };
-}
-
-async function createApprovalSubmissionInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  requestBody: WorkerApprovalSubmissionInput;
-  requestId: string;
-  tenantExternalKey: string;
-}): Promise<WorkerApprovalRequest> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "approval_submission_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "approval_submission_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "approval.submit",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const requireApprovalBeforeSharing =
-      await approvalSubmissionRequiresApprovalBeforeSharing({
-        client,
-        tenantUuid
-      });
-    const organizationScope = approvalSubmissionOrganizationScope({
-      authority,
-      request: input.requestBody
-    });
-    const decision = buildWorkerApprovalSubmissionPolicyDecision({
-      approvalRequest: input.requestBody,
-      authority,
-      now: input.now,
-      requestId: input.requestId,
-      requireApprovalBeforeSharing,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    await insertWorkerPolicyDecision({
-      authority,
-      client,
-      decision,
-      tenantUuid
-    });
-
-    const artifacts = buildWorkerApprovalSubmissionArtifacts({
-      authority,
-      now: input.now,
-      ...organizationScope,
-      request: input.requestBody,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: {
-        externalKey: artifacts.approval.id,
-        occurredAt: artifacts.approval.submittedAt,
-        orderIndex: 0,
-        payload: { ...artifacts.approval },
-        recordType: "approval_request",
-        status: artifacts.approval.status,
-        title: artifacts.approval.title
-      },
-      tenantUuid
-    });
-    await upsertWorkerOperationalRecord({
-      client,
-      record: artifacts.task,
-      tenantUuid
-    });
-    await upsertWorkerOperationalRecord({
-      client,
-      record: artifacts.notification,
-      tenantUuid
-    });
-
-    await appendWorkerAuditLogEntry({
-      action: "policy.decision.recorded",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: decision.id,
-      entityType: "policy",
-      metadata: approvalSubmissionPolicyAuditMetadata(decision),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "review.task.created",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: String(artifacts.task.payload.id),
-      entityType: "review_task",
-      metadata: approvalSubmissionReviewTaskAuditMetadata({
-        approval: artifacts.approval,
-        task: artifacts.task
-      }),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-    await appendWorkerAuditLogEntry({
-      action: "approval.submitted",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: artifacts.approval.id,
-      entityType: "approval",
-      metadata: approvalSubmissionSubmittedAuditMetadata(artifacts.approval),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    return artifacts.approval;
-    }
-  });
-}
-
-async function updateApprovalStatusInPostgres(input: {
-  approvalId: string;
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  requestId: string;
-  status: ApprovalStatus;
-  tenantExternalKey: string;
-}): Promise<WorkerApprovalRequest> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "approval_status_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "approval_status_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-    const authority = await authorizeWorkerSessionForRoute({
-      audience: input.audience,
-      client,
-      config: input.config,
-      now: input.now,
-      permission: "approval.review",
-      request: input.request,
-      sessionProof,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    const approvalResult = await client.query(approvalRequestForStatusForUpdateSql, [
-      tenantUuid,
-      input.approvalId
-    ]);
-    const approvalRow = approvalResult.rows[0] as OperationalRecordDigestRow | undefined;
-
-    if (!approvalRow) {
-      throw approvalStatusError(404, "approval_not_found");
-    }
-
-    const approval = await approvalRequestFromOperationalRow({
-      approvalId: input.approvalId,
-      row: approvalRow,
-      tenantExternalKey: input.tenantExternalKey
-    });
-
-    if (
-      input.status === "approved" &&
-      approvalResourceGovernanceStatus(approval) === "blocked"
-    ) {
-      throw approvalStatusError(409, "approval_resource_governance_blocked");
-    }
-
-    const taskResult = input.status === "pending"
-      ? { rows: [] as QueryResultRow[] }
-      : await client.query(approvalReviewTasksForUpdateSql, [
-          tenantUuid,
-          input.approvalId
-        ]);
-    const reviewTasks = await Promise.all(
-      taskResult.rows.map((row) =>
-        reviewTaskFromOperationalRecordRow(row as OperationalRecordDigestRow, input.tenantExternalKey)
-      )
-    );
-    const artifacts = buildWorkerApprovalStatusArtifacts({
-      approval,
-      authority,
-      now: input.now,
-      reviewTasks,
-      status: input.status
-    });
-
-    await upsertWorkerOperationalRecord({
-      client,
-      record: {
-        completedAt: input.status === "pending" ? null : input.now.toISOString(),
-        externalKey: artifacts.approval.id,
-        occurredAt: artifacts.approval.submittedAt,
-        orderIndex: 0,
-        payload: { ...artifacts.approval },
-        recordType: "approval_request",
-        status: artifacts.approval.status,
-        title: artifacts.approval.title
-      },
-      tenantUuid
-    });
-
-    for (const task of artifacts.tasks) {
-      await upsertWorkerOperationalRecord({
-        client,
-        record: task,
-        tenantUuid
-      });
-    }
-
-    for (const notification of artifacts.notifications) {
-      await upsertWorkerOperationalRecord({
-        client,
-        record: notification,
-        tenantUuid
-      });
-    }
-
-    await syncWorkerTemplateApprovalStatus({
-      approval: artifacts.approval,
-      client,
-      now: input.now,
-      status: input.status,
-      tenantUuid
-    });
-
-    for (const task of artifacts.tasks) {
-      await appendWorkerAuditLogEntry({
-        action: "review.task.completed",
-        authority,
-        client,
-        createdAt: input.now,
-        entityId: task.externalKey,
-        entityType: "review_task",
-        metadata: {
-          approvalId: artifacts.approval.id,
-          approvalStatus: input.status,
-          completedAt: input.now.toISOString()
-        },
-        request: input.request,
-        requestId: input.requestId,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-    }
-
-    await appendWorkerAuditLogEntry({
-      action: "approval.status.updated",
-      authority,
-      client,
-      createdAt: input.now,
-      entityId: artifacts.approval.id,
-      entityType: "approval_request",
-      metadata: approvalStatusAuditMetadata(approval, input.status),
-      request: input.request,
-      requestId: input.requestId,
-      tenantExternalKey: input.tenantExternalKey,
-      tenantUuid
-    });
-
-    return artifacts.approval;
-    }
-  });
 }
 
 function studentAssignmentFromRow(
@@ -47620,6 +47033,33 @@ const {
   templateAssignmentLmsIntegrationFromRow,
   templateAssignmentRequestedLmsIntegrationSql,
   templateAssignmentSecurityPolicy,
+  tenantExternalKeyToUuid: workerLegacyIdToUuid,
+  upsertOperationalRecord: upsertWorkerOperationalRecord
+});
+
+const {
+  createApprovalSubmissionInPostgres,
+  updateApprovalStatusInPostgres
+} = createApprovalsWriteModel<ApiWorkerConfig>({
+  appendAuditLogEntry: appendWorkerAuditLogEntry,
+  approvalRequestForStatusForUpdateSql,
+  approvalRequestFromOperationalRow,
+  approvalResourceGovernanceStatus,
+  approvalSubmissionReviewNotificationSeverity,
+  approvalSubmissionReviewTaskPriority,
+  approvalSubmissionReviewTaskSlaHours,
+  approvalSubmissionTenantPolicySql,
+  approvalStatusAuditMetadata,
+  authorizeWorkerSessionForRoute,
+  buildWorkerApprovalStatusArtifacts,
+  createAuthorizationError(status, code) {
+    return new WorkerAuthorizationError(status, code);
+  },
+  insertPolicyDecision: insertWorkerPolicyDecision,
+  requiredSessionProof: requiredWorkerSessionProof,
+  reviewTaskFromOperationalRecordRow,
+  serviceName,
+  syncWorkerTemplateApprovalStatus,
   tenantExternalKeyToUuid: workerLegacyIdToUuid,
   upsertOperationalRecord: upsertWorkerOperationalRecord
 });
