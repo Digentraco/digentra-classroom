@@ -32,6 +32,75 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-08: Commits `64ad920` (test) and `fbd7246` (refactor) landed
+  Slice S17 (`docs/enterprise-worker-monolith-split-plan.md` Wave 3),
+  extracting `createAssignmentInPostgres` (plain resource-backed
+  assignment creation), `createTemplateAssignmentInPostgres` (assignment
+  created from a published template), and
+  `upsertAssignmentRubricInPostgres` (rubric attach/update) from
+  `cloudflare/api-worker.ts` into the new
+  `cloudflare/api-worker/assignmentWriteModel.ts`, with 51 tests in
+  `assignmentWriteModel.test.ts` written with full Section 7 coverage
+  from the start.
+
+  This was the most dependency-entangled slice to date -- three functions
+  grouped into one module per the split plan because they share a large
+  cluster of helpers with each other but almost nothing else. A full-file
+  usage count for every candidate helper/SQL constant (not a spot check)
+  found the classification was more subtle than any prior slice:
+  `templateAssignmentCurriculumStandardsSql`, `templateAssignmentInsertSql`,
+  `assignmentRubricAssignmentForUpdateSql`, and `assignmentRubricUpdateSql`
+  looked shared at first glance (same naming family as several genuinely
+  shared constants) but their only two call sites are both inside this
+  module's own three functions, so they moved as module-exclusive SQL.
+  Conversely, `templateAssignmentClassroomForUpdateSql`,
+  `templateAssignmentClassroomFromRow`,
+  `templateAssignmentLmsIntegrationFromRow`,
+  `templateAssignmentResourceInsertSql`, `templateAssignmentSecurityPolicy`,
+  `assignmentRubricSettingsFromRow`, and
+  `computeWorkerTemplateAssignmentDeliveryReadiness` all sit physically
+  adjacent to (or interleaved with) the truly-exclusive helpers but are
+  also used by the still-inline adoption-readiness handoff flow and the
+  assignment-delivery/LMS-sync flows that will become Slices S18/S19, so
+  they stayed in the monolith and are injected. Ran
+  `scripts/dev/verify-extraction-range.py` against every precise
+  per-declaration candidate range (not broad contiguous ranges, given how
+  interleaved the shared and exclusive helpers were in this cluster)
+  before removing any code.
+
+  Despite that up-front rigor, a first deletion pass still accidentally
+  caught the shared `templateVersionId` function -- injected by both this
+  module and Slice S16's `templateWriteModel.ts` -- because its
+  definition sat between the last exclusive helper
+  (`templateAssignmentAuditPayloads`) and the next unrelated function used
+  as the deletion range's end marker, a position that had not been
+  independently re-checked after finalizing the marker text. `npm run
+  typecheck` caught this immediately (a `TS18004` "no value in scope for
+  shorthand property" error, since both S16's and S17's factory wiring
+  reference `templateVersionId` as bare object-shorthand) before any other
+  verification step ran, and the function was restored verbatim from git
+  history. A `git diff --stat` sanity check after restoration confirmed
+  the final deletion (39 insertions / 1,399 deletions) matched the exact
+  sum of every planned per-range line count logged during the deletion
+  script run, and a full extraction of every top-level declaration name
+  from the actual removed diff hunks (not just the planned list) confirmed
+  exactly the intended 27 declarations -- no more, no less -- were
+  removed.
+
+  Also removed 5 now-orphaned monolith type declarations left behind
+  after the move (`WorkerAssignmentCreationResult`, `WorkerAssignmentRubric`,
+  `WorkerAssignmentRubricResult`, `WorkerAssignmentRubricCriterion`,
+  `WorkerTemplateAssignment`, `WorkerTemplateAssignmentResult`), confirmed
+  orphaned via ESLint's `no-unused-vars` warning plus a full-repo grep
+  before removal, per the Slice S15 precedent. The four request-body
+  input types stay duplicated in the monolith (matching the S9-S16
+  precedent) since the still-inline route-layer parsers also use them.
+
+  `npm test` now runs 587 files / 5,089 tests (up from 5,038);
+  `verify:cloudflare-api-worker` 49/49 (new
+  `checkApiWorkerAssignmentWriteModelBoundary` gate). `npm run typecheck`
+  and `npm run lint` both clean. Monolith: 53,063 -> 51,641 lines.
+
 - 2026-07-08: Commit `ee78805` closed findings from an independent
   GPT-5.5 Extra High review of Slice S16. Unlike every prior slice
   review, this one found a genuine **High-severity behavior-preservation
