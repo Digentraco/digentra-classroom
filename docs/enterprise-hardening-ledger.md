@@ -32,6 +32,80 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-08: Commits `43a01b0c` (test) and `683349c4` (refactor) landed
+  Slice S20 (`docs/enterprise-worker-monolith-split-plan.md` Wave 4),
+  extracting `createApprovalSubmissionInPostgres` (a teacher submits a
+  resource or template version for curriculum review) and
+  `updateApprovalStatusInPostgres` (a reviewer approves/rejects/requests
+  changes on a pending approval) from `cloudflare/api-worker.ts` into the
+  new `cloudflare/api-worker/approvalsWriteModel.ts`, with 43 tests in
+  `approvalsWriteModel.test.ts` written with full Section 7 coverage from
+  the start, including every dependency-throw rollback path and a complete
+  "exact expected order" sequence test for both functions from the first
+  commit (per the Slice S19 review lesson).
+
+  This slice found two distinct interleaving hazards, not the usual one,
+  both caught by `scripts/dev/verify-extraction-range.py` before any code
+  was deleted:
+
+  1. The exclusive helper cluster immediately before
+     `createApprovalSubmissionInPostgres` in the monolith had
+     `insertWorkerPolicyDecision` -- the core policy-decision write
+     primitive already injected into every Slice S16-S19 module --
+     physically sandwiched in the middle of it, along with its own private
+     helper `approvalSubmissionPolicyDecisionSeverity` (used only inside
+     it). A full-file usage count showed `insertWorkerPolicyDecision` has
+     7 call sites across 4 already-extracted modules' factory wiring plus
+     2 still-inline flows, confirming it cannot move; both declarations
+     stay in the monolith and `insertPolicyDecision` is injected here
+     exactly as in every prior slice.
+  2. `buildWorkerApprovalSubmissionArtifacts` (this module's other
+     genuinely exclusive function, physically ~19,000 lines away from
+     `createApprovalSubmissionInPostgres`, alongside its own private
+     helpers `approvalSubmissionGovernance`/
+     `approvalSubmissionSafetyReviewFlags`) sits immediately next to three
+     functions already injected into Slice S16's `templateWriteModel.ts`
+     (`approvalSubmissionReviewTaskSlaHours`,
+     `approvalSubmissionReviewTaskPriority`,
+     `approvalSubmissionReviewNotificationSeverity`) -- confirmed via a
+     full-file usage count showing a third call site in Slice S16's own
+     factory wiring. All three stay in the monolith and are injected here
+     too.
+
+  `updateApprovalStatusInPostgres`'s entire helper set
+  (`approvalRequestForStatusForUpdateSql`,
+  `approvalRequestFromOperationalRow`, `approvalResourceGovernanceStatus`,
+  `reviewTaskFromOperationalRecordRow`, `buildWorkerApprovalStatusArtifacts`,
+  `syncWorkerTemplateApprovalStatus`, `approvalStatusAuditMetadata`, and
+  the `approvalStatusError` wrapper they share) turned out to be entirely
+  shared -- not with an unrelated flow, but with two different still-inline
+  "readiness hardening" flows that auto-approve pending approvals as part
+  of their own hardening pass, confirmed by reading both call sites in
+  full, not just counting them. This is the same "hardening flow reuses
+  the plain-route helper cluster" pattern already seen in Slices S16-S19.
+  All of it stays in the monolith and is injected.
+  `approvalRequestForStatusForUpdateSql` and
+  `approvalRequestFromOperationalRow` were already known-shared from Slice
+  S17's `assignmentWriteModel.ts`. `approvalReviewTasksForUpdateSql` is
+  this module's one genuinely exclusive SQL constant.
+
+  Two now-orphaned monolith declarations were removed after the move,
+  confirmed via ESLint's `no-unused-vars` warning: the
+  `WorkerApprovalPolicyDecision` type and the `approvalSubmissionError`
+  `WorkerAuthorizationError` wrapper (this module defines its own local
+  `approvalSubmissionError`/`approvalStatusError` wrappers around the
+  injected `createAuthorizationError`, matching the Slice S16-S19
+  established pattern instead of leaving a zero-caller function behind).
+  `WorkerApprovalSubmissionInput` is imported directly from the
+  already-extracted `approvalSubmissionPrimitives.ts`, matching the
+  monolith's own import and the Slice S17 precedent for
+  `GeneratedResource`.
+
+  `npm test` now runs 591 files / 5,275 tests (up from 5,232);
+  `verify:cloudflare-api-worker` 52/52 (new boundary gate added). `npm run
+  typecheck` and `npm run lint` both clean. Monolith: 50,173 -> 49,613
+  lines.
+
 - 2026-07-08: Commit `85e579a` closed findings from an independent
   GPT-5.5 Extra High review of Slice S19. Like the S17/S18 follow-ups,
   **no behavior-preservation bug was found** -- the reviewer
