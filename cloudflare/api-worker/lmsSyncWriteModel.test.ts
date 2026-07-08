@@ -463,7 +463,7 @@ describe("syncAssignmentToLmsInPostgres", () => {
     ).rejects.toMatchObject({ code: "classroom_not_found", status: 404 });
   });
 
-  it("rejects when the actor is outside the classroom's scope", async () => {
+  it("rejects when the actor is outside the classroom's scope, rolling back", async () => {
     const client = createFakeClient();
     const harness = createHarness({
       assertAssignmentLmsSyncActorScope: vi.fn(() => {
@@ -477,6 +477,8 @@ describe("syncAssignmentToLmsInPostgres", () => {
         baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: syncInput() })
       )
     ).rejects.toMatchObject({ code: "teacher_assignment_scope_denied", status: 403 });
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
   it("rejects when the requested LMS integration is not found", async () => {
@@ -623,6 +625,186 @@ describe("syncAssignmentToLmsInPostgres", () => {
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
+  it("rolls back when authorization fails", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      authorizeWorkerSessionForRoute: vi.fn(async () => {
+        throw new TestAuthorizationError(403, "session_invalid");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.syncAssignmentToLmsInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: syncInput() })
+      )
+    ).rejects.toMatchObject({ code: "session_invalid", status: 403 });
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the assignment row mapper throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      assignmentDeliveryAssignmentFromRow: vi.fn(() => {
+        throw new Error("assignment_from_row_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.syncAssignmentToLmsInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: syncInput() })
+      )
+    ).rejects.toThrow("assignment_from_row_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the classroom row mapper throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      templateAssignmentClassroomFromRow: vi.fn(() => {
+        throw new Error("classroom_from_row_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.syncAssignmentToLmsInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: syncInput() })
+      )
+    ).rejects.toThrow("classroom_from_row_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the LMS integration row mapper throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      templateAssignmentLmsIntegrationFromRow: vi.fn(() => {
+        throw new Error("integration_from_row_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.syncAssignmentToLmsInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: syncInput() })
+      )
+    ).rejects.toThrow("integration_from_row_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the tenant security policy mapper throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      templateAssignmentSecurityPolicy: vi.fn(() => {
+        throw new Error("security_policy_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.syncAssignmentToLmsInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: syncInput() })
+      )
+    ).rejects.toThrow("security_policy_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when computing the LMS external URL throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      templateAssignmentLmsExternalUrl: vi.fn(() => {
+        throw new Error("external_url_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.syncAssignmentToLmsInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: syncInput() })
+      )
+    ).rejects.toThrow("external_url_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when applying the LMS sync throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      applyAssignmentLmsSync: vi.fn(() => {
+        throw new Error("apply_lms_sync_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.syncAssignmentToLmsInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: syncInput() })
+      )
+    ).rejects.toThrow("apply_lms_sync_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when building the updated assignment settings throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      assignmentLmsSyncSettings: vi.fn(() => {
+        throw new Error("lms_sync_settings_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.syncAssignmentToLmsInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: syncInput() })
+      )
+    ).rejects.toThrow("lms_sync_settings_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when building the LMS sync run throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      createWorkerAssignmentLmsSyncRun: vi.fn(() => {
+        throw new Error("create_lms_sync_run_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.syncAssignmentToLmsInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: syncInput() })
+      )
+    ).rejects.toThrow("create_lms_sync_run_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when building the synced audit metadata throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      assignmentLmsSyncedAuditMetadata: vi.fn(() => {
+        throw new Error("synced_audit_metadata_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.syncAssignmentToLmsInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: syncInput() })
+      )
+    ).rejects.toThrow("synced_audit_metadata_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
   it("never leaks the connection string in a thrown error", async () => {
     const client = createFakeClient({ assignmentRow: null });
     const harness = createHarness();
@@ -660,6 +842,11 @@ describe("syncAssignmentToLmsInPostgres", () => {
 
         return undefined;
       }),
+      applyAssignmentLmsSync: vi.fn((input: { assignment: WorkerStudentAssignment }) => {
+        tracker.mark("applyAssignmentLmsSync");
+
+        return assignment(input.assignment);
+      }),
       assertAssignmentLmsSyncActorScope: vi.fn(() => {
         tracker.mark("assertAssignmentLmsSyncActorScope");
       }),
@@ -667,6 +854,11 @@ describe("syncAssignmentToLmsInPostgres", () => {
         tracker.mark("assignmentDeliveryAssignmentFromRow");
 
         return assignment({ tenantId: input.tenantExternalKey });
+      }),
+      assignmentLmsSyncSettings: vi.fn(() => {
+        tracker.mark("assignmentLmsSyncSettings");
+
+        return {};
       }),
       authorizeWorkerSessionForRoute: vi.fn(async () => {
         tracker.mark("authorizeWorkerSessionForRoute");
@@ -678,6 +870,36 @@ describe("syncAssignmentToLmsInPostgres", () => {
           userExternalKey,
           userName: "Ada Lovelace",
           userUuid: "22222222-2222-2222-2222-222222222222"
+        };
+      }),
+      createWorkerAssignmentLmsSyncRun: vi.fn(() => {
+        tracker.mark("createWorkerAssignmentLmsSyncRun");
+
+        return lmsSyncRun();
+      }),
+      templateAssignmentClassroomFromRow: vi.fn(() => {
+        tracker.mark("templateAssignmentClassroomFromRow");
+
+        return classroom();
+      }),
+      templateAssignmentLmsIntegrationFromRow: vi.fn((row) => {
+        tracker.mark("templateAssignmentLmsIntegrationFromRow");
+
+        const rawRow = row as Record<string, unknown>;
+
+        return {
+          id: rawRow.external_key as string,
+          name: (rawRow.provider_key as string) ?? "Learning management system",
+          providerKey: rawRow.provider_key as string,
+          status: rawRow.status as string
+        };
+      }),
+      templateAssignmentSecurityPolicy: vi.fn(() => {
+        tracker.mark("templateAssignmentSecurityPolicy");
+
+        return {
+          allowStudentSelfAccess: true,
+          requireApprovalBeforeSharing: false
         };
       }),
       upsertOperationalRecord: vi.fn(async () => {
@@ -699,10 +921,16 @@ describe("syncAssignmentToLmsInPostgres", () => {
       "query:ASSIGNMENT_DELIVERY_ASSI",
       "assignmentDeliveryAssignmentFromRow",
       "query:TEMPLATE_ASSIGNMENT_CLAS",
+      "templateAssignmentClassroomFromRow",
       "assertAssignmentLmsSyncActorScope",
       "query:TEMPLATE_ASSIGNMENT_REQU",
+      "templateAssignmentLmsIntegrationFromRow",
       "query:APPROVAL_SUBMISSION_TENA",
+      "templateAssignmentSecurityPolicy",
+      "applyAssignmentLmsSync",
+      "assignmentLmsSyncSettings",
       "query:ASSIGNMENT_DELIVERY_UPDA",
+      "createWorkerAssignmentLmsSyncRun",
       "upsertOperationalRecord",
       "appendAuditLogEntry",
       "query:COMMIT"
@@ -788,7 +1016,7 @@ describe("retryLmsSyncRunInPostgres", () => {
     ).rejects.toMatchObject({ code: "lms_sync_run_not_found", status: 404 });
   });
 
-  it("rejects when the run is already synced", async () => {
+  it("rejects when the run is already synced, rolling back", async () => {
     const client = createFakeClient();
     const harness = createHarness({
       retryableWorkerLmsSyncRunFromOperationalRow: vi.fn(async () => {
@@ -802,9 +1030,11 @@ describe("retryLmsSyncRunInPostgres", () => {
         baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
       )
     ).rejects.toMatchObject({ code: "lms_sync_run_already_synced", status: 409 });
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
-  it("rejects when the retry limit has been reached", async () => {
+  it("rejects when the retry limit has been reached, rolling back", async () => {
     const client = createFakeClient();
     const harness = createHarness({
       retryableWorkerLmsSyncRunFromOperationalRow: vi.fn(async () => {
@@ -818,6 +1048,27 @@ describe("retryLmsSyncRunInPostgres", () => {
         baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
       )
     ).rejects.toMatchObject({ code: "lms_sync_run_retry_limit_reached", status: 409 });
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the run payload fails cross-tenant/shape validation", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      retryableWorkerLmsSyncRunFromOperationalRow: vi.fn(async () => {
+        throw new Error("invalid_lms_sync_run_payload");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.retryLmsSyncRunInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
+      )
+    ).rejects.toThrow("invalid_lms_sync_run_payload");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+    expect(client.queries).not.toContainEqual(expect.objectContaining({ text: assignmentDeliveryAssignmentForUpdateSql }));
   });
 
   it("rejects when the assignment is not found", async () => {
@@ -844,7 +1095,7 @@ describe("retryLmsSyncRunInPostgres", () => {
     ).rejects.toMatchObject({ code: "classroom_not_found", status: 404 });
   });
 
-  it("rejects when the actor is outside the classroom's scope", async () => {
+  it("rejects when the actor is outside the classroom's scope, rolling back", async () => {
     const client = createFakeClient();
     const harness = createHarness({
       assertAssignmentLmsSyncActorScope: vi.fn(() => {
@@ -858,6 +1109,8 @@ describe("retryLmsSyncRunInPostgres", () => {
         baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
       )
     ).rejects.toMatchObject({ code: "teacher_assignment_scope_denied", status: 403 });
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
   it("rejects when the requested LMS integration is not found", async () => {
@@ -1045,6 +1298,222 @@ describe("retryLmsSyncRunInPostgres", () => {
     expect(harness.appendAuditLogEntry).toHaveBeenCalledTimes(2);
   });
 
+  it("rolls back when authorization fails", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      authorizeWorkerSessionForRoute: vi.fn(async () => {
+        throw new TestAuthorizationError(403, "session_invalid");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.retryLmsSyncRunInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
+      )
+    ).rejects.toMatchObject({ code: "session_invalid", status: 403 });
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the run row mapper throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      lmsSyncRunOperationalRowFromQueryRow: vi.fn(() => {
+        throw new Error("run_from_row_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.retryLmsSyncRunInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
+      )
+    ).rejects.toThrow("run_from_row_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the assignment row mapper throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      assignmentDeliveryAssignmentFromRow: vi.fn(() => {
+        throw new Error("assignment_from_row_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.retryLmsSyncRunInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
+      )
+    ).rejects.toThrow("assignment_from_row_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the classroom row mapper throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      templateAssignmentClassroomFromRow: vi.fn(() => {
+        throw new Error("classroom_from_row_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.retryLmsSyncRunInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
+      )
+    ).rejects.toThrow("classroom_from_row_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the LMS integration row mapper throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      templateAssignmentLmsIntegrationFromRow: vi.fn(() => {
+        throw new Error("integration_from_row_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.retryLmsSyncRunInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
+      )
+    ).rejects.toThrow("integration_from_row_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the tenant security policy mapper throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      templateAssignmentSecurityPolicy: vi.fn(() => {
+        throw new Error("security_policy_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.retryLmsSyncRunInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
+      )
+    ).rejects.toThrow("security_policy_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when computing the LMS external URL throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      templateAssignmentLmsExternalUrl: vi.fn(() => {
+        throw new Error("external_url_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.retryLmsSyncRunInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
+      )
+    ).rejects.toThrow("external_url_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when applying the LMS sync throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      applyAssignmentLmsSync: vi.fn(() => {
+        throw new Error("apply_lms_sync_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.retryLmsSyncRunInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
+      )
+    ).rejects.toThrow("apply_lms_sync_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when building the updated assignment settings throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      assignmentLmsSyncSettings: vi.fn(() => {
+        throw new Error("lms_sync_settings_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.retryLmsSyncRunInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
+      )
+    ).rejects.toThrow("lms_sync_settings_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when applying the retried run throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      applyWorkerRetriedLmsSyncRun: vi.fn(() => {
+        throw new Error("apply_retried_run_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.retryLmsSyncRunInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
+      )
+    ).rejects.toThrow("apply_retried_run_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when building the retry audit metadata throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      assignmentLmsSyncRetryAuditMetadata: vi.fn(() => {
+        throw new Error("retry_audit_metadata_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.retryLmsSyncRunInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
+      )
+    ).rejects.toThrow("retry_audit_metadata_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when building the synced audit metadata throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      assignmentLmsSyncedAuditMetadata: vi.fn(() => {
+        throw new Error("synced_audit_metadata_failed");
+      })
+    });
+    const model = createLmsSyncWriteModel(harness);
+
+    await expect(
+      model.retryLmsSyncRunInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: retryInput(), runId: "lms_run_001" })
+      )
+    ).rejects.toThrow("synced_audit_metadata_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
   it("never leaks the connection string in a thrown error", async () => {
     const client = createFakeClient({ runRow: null });
     const harness = createHarness();
@@ -1082,6 +1551,41 @@ describe("retryLmsSyncRunInPostgres", () => {
 
         return undefined;
       }),
+      applyAssignmentLmsSync: vi.fn((input: { assignment: WorkerStudentAssignment }) => {
+        tracker.mark("applyAssignmentLmsSync");
+
+        return assignment(input.assignment);
+      }),
+      applyWorkerRetriedLmsSyncRun: vi.fn((input: { run: LmsSyncRun }) => {
+        tracker.mark("applyWorkerRetriedLmsSyncRun");
+
+        return lmsSyncRun({ ...input.run, attempt: input.run.attempt + 1 });
+      }),
+      assertAssignmentLmsSyncActorScope: vi.fn(() => {
+        tracker.mark("assertAssignmentLmsSyncActorScope");
+      }),
+      assignmentDeliveryAssignmentFromRow: vi.fn((input: { row: Record<string, unknown>; tenantExternalKey: string }) => {
+        tracker.mark("assignmentDeliveryAssignmentFromRow");
+
+        return assignment({ tenantId: input.tenantExternalKey });
+      }),
+      assignmentLmsSyncSettings: vi.fn(() => {
+        tracker.mark("assignmentLmsSyncSettings");
+
+        return {};
+      }),
+      authorizeWorkerSessionForRoute: vi.fn(async () => {
+        tracker.mark("authorizeWorkerSessionForRoute");
+
+        return {
+          expiresAt: now.toISOString(),
+          externalKey: "session_proof_001",
+          roles: ["teacher"],
+          userExternalKey,
+          userName: "Ada Lovelace",
+          userUuid: "22222222-2222-2222-2222-222222222222"
+        };
+      }),
       lmsSyncRunOperationalRowFromQueryRow: vi.fn((row: Record<string, unknown>) => {
         tracker.mark("lmsSyncRunOperationalRowFromQueryRow");
 
@@ -1091,6 +1595,31 @@ describe("retryLmsSyncRunInPostgres", () => {
         tracker.mark("retryableWorkerLmsSyncRunFromOperationalRow");
 
         return lmsSyncRun({ status: "failed" });
+      }),
+      templateAssignmentClassroomFromRow: vi.fn(() => {
+        tracker.mark("templateAssignmentClassroomFromRow");
+
+        return classroom();
+      }),
+      templateAssignmentLmsIntegrationFromRow: vi.fn((row) => {
+        tracker.mark("templateAssignmentLmsIntegrationFromRow");
+
+        const rawRow = row as Record<string, unknown>;
+
+        return {
+          id: rawRow.external_key as string,
+          name: (rawRow.provider_key as string) ?? "Learning management system",
+          providerKey: rawRow.provider_key as string,
+          status: rawRow.status as string
+        };
+      }),
+      templateAssignmentSecurityPolicy: vi.fn(() => {
+        tracker.mark("templateAssignmentSecurityPolicy");
+
+        return {
+          allowStudentSelfAccess: true,
+          requireApprovalBeforeSharing: false
+        };
       }),
       upsertOperationalRecord: vi.fn(async () => {
         tracker.mark("upsertOperationalRecord");
@@ -1107,14 +1636,23 @@ describe("retryLmsSyncRunInPostgres", () => {
     expect(tracker.sequence).toEqual([
       "query:BEGIN",
       "query:SELECT set_config('app.t",
+      "authorizeWorkerSessionForRoute",
       "query:SELECT records.external",
       "lmsSyncRunOperationalRowFromQueryRow",
       "retryableWorkerLmsSyncRunFromOperationalRow",
       "query:ASSIGNMENT_DELIVERY_ASSI",
+      "assignmentDeliveryAssignmentFromRow",
       "query:TEMPLATE_ASSIGNMENT_CLAS",
+      "templateAssignmentClassroomFromRow",
+      "assertAssignmentLmsSyncActorScope",
       "query:TEMPLATE_ASSIGNMENT_REQU",
+      "templateAssignmentLmsIntegrationFromRow",
       "query:APPROVAL_SUBMISSION_TENA",
+      "templateAssignmentSecurityPolicy",
+      "applyAssignmentLmsSync",
+      "assignmentLmsSyncSettings",
       "query:ASSIGNMENT_DELIVERY_UPDA",
+      "applyWorkerRetriedLmsSyncRun",
       "upsertOperationalRecord",
       "appendAuditLogEntry:assignment.lms_sync.retry",
       "appendAuditLogEntry:assignment.lms_synced",
@@ -1201,7 +1739,7 @@ describe("hardenLmsReadinessInPostgres", () => {
     );
   });
 
-  it("rejects when authorization fails", async () => {
+  it("rejects when authorization fails, rolling back", async () => {
     const client = createFakeClient();
     const harness = createHarness({
       authorizeWorkerSessionForRoute: vi.fn(async () => {
@@ -1217,6 +1755,7 @@ describe("hardenLmsReadinessInPostgres", () => {
     ).rejects.toMatchObject({ code: "implementation_manage_scope_denied", status: 403 });
 
     expect(harness.hardenLmsReadinessInTransaction).not.toHaveBeenCalled();
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
   it("rolls back when hardenLmsReadinessInTransaction throws", async () => {
