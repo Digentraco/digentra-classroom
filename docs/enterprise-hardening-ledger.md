@@ -1,6 +1,6 @@
 # Digentra Enterprise Hardening Ledger
 
-Updated: 2026-07-06
+Updated: 2026-07-08
 
 This file is the durable work ledger for moving Digentra Classroom from pilot/demo
 state toward enterprise production readiness. Keep it current after every material
@@ -31,6 +31,117 @@ context compaction.
 - Current production status: not approved beyond pilot until C1-C4 are closed.
 
 ## Latest Material Update
+
+- 2026-07-08: Commits `ec64cd27` (test) and `c00e23c3`
+  (refactor) landed Slice S22 (`docs/enterprise-worker-monolith-split-plan.md`
+  Wave 5, first slice), extracting all six roster/notification/checklist
+  status-update and run functions -- `updateRosterImportIssueStatusInPostgres`,
+  `upsertRosterSyncJobInPostgres`, `runRosterSyncJobInPostgres`,
+  `runRosterImportInPostgres`, `updateAdminNotificationStatusInPostgres`, and
+  `updateImplementationChecklistItemInPostgres` -- from
+  `cloudflare/api-worker.ts` into the new
+  `cloudflare/api-worker/rosterOperationsWriteModel.ts` (3,427 lines), with
+  101 tests in `rosterOperationsWriteModel.test.ts` written with full
+  Section 7 coverage from the start.
+
+  This is by far the widest slice to date -- 90 exclusive declarations (6
+  main functions, 1 embedded exclusive helper `writeWorkerRosterImportedEntities`,
+  10 SQL constants, and ~73 private helpers: row mappers, payload validators,
+  id generators, and audit-metadata/record-write builders across five
+  sub-domains bundled into one module per the plan) versus 6-9 for a typical
+  Wave 3/4 slice. Given the scale, the extraction used a different, safer
+  workflow than Slices S16-S21: rather than hand-transcribing each function,
+  the exact monolith byte ranges were extracted programmatically, targeted
+  regex substitutions converted shared-dependency call sites to
+  `dependencies.xxx(`, and the result was diffed against the original before
+  assembly -- eliminating the transcription-error risk that caused the
+  Slice S16 behavior-drift bug, at a scale where manual retyping would have
+  made a repeat far more likely.
+
+  Two hazards were found, both confirmed by `scripts/dev/verify-extraction-range.py`
+  before any code was deleted:
+
+  1. The main "satellite" helper cluster is genuinely a single ~1,620-line
+     contiguous block ~12,000 lines away from the six orchestration
+     functions -- the same satellite pattern as Slices S19-S21, just ~20x
+     larger. Its true start was found to be 47 lines earlier than the first
+     boundary drafted (`rosterImportIssueInvalidPayload` and four small
+     validators immediately after the Slice S20 shared function
+     `syncWorkerTemplateApprovalStatus`, not the first row-mapper function
+     initially assumed) -- caught by tracing the exact preceding function
+     rather than trusting the first grep hit, before it could become an
+     incomplete-range bug.
+  2. Two functions physically embedded inside that exclusive satellite
+     cluster are themselves shared and had to stay in the monolith:
+     `adminNotificationFromOperationalRow` (also read by a still-inline
+     "adoption readiness" style flow) and `implementationChecklistItemFromOperationalRow`
+     / `applyWorkerImplementationChecklistStatusUpdate` /
+     `workerImplementationChecklistRecordWrite` /
+     `implementationChecklistAuditMetadata` (all four also read/mutated by
+     at least two other still-inline "readiness hardening" flows) -- the
+     same "shared function embedded mid-cluster" hazard as Slice S20's
+     `insertWorkerPolicyDecision`, this time found by tracing each shared
+     row-mapper's *own* private helpers (7 for the admin-notification
+     mapper, 8 for the checklist mapper) and confirming they had zero
+     callers other than the now-confirmed-shared row mapper, not just a
+     single per-name usage count. `applyWorkerAdminNotificationStatusUpdate`
+     and `adminNotificationAuditMetadata`, despite sitting in the same
+     physical neighborhood, remained genuinely exclusive and moved with this
+     module.
+
+  Fourteen dependencies stay in the monolith and are injected because they
+  are genuinely shared: `userRoleFromRow`, `requiredNonNegativeInteger`,
+  `workerAdminNotificationRecordWrite`, `planUsageFromRow`,
+  `usageOperationalRecordRowFromQueryRow`, `adminNotificationFromOperationalRow`,
+  `implementationChecklistItemFromOperationalRow`,
+  `applyWorkerImplementationChecklistStatusUpdate`,
+  `workerImplementationChecklistRecordWrite`,
+  `implementationChecklistAuditMetadata`, `nextWorkerRosterSyncRunAt`,
+  `assertOperationalRecordPayloadDigest`, `canonicalWorkerJson`,
+  `rosterSyncPayload`, and `assertRosterSyncPayloadAllowed` (the last two
+  also used by the still-inline route-parser `rosterSyncJobInputFromRequest`,
+  the same "row-mapper reuses route-parser validation" pattern as Slice
+  S21's `normalizeCurriculumStandardCode`). Six SQL constants
+  (`teacherSeatUserInsertSql`, `userRolesInsertSql`, `classroomCreateInsertSql`,
+  `studentUserInsertSql`, `studentClassroomCountUpdateSql`,
+  `usageReportPlanUsageSql`) are also injected -- the core user/classroom/
+  student creation primitives already shared with Slice S11's
+  `rosterIdentityWriteModel.ts` and a still-inline adoption-readiness
+  hardening flow that auto-provisions roster entities, confirmed by a
+  full-file usage count showing call sites beyond this module's own two
+  usages (`runRosterSyncJobInPostgres`'s inline create loops and
+  `writeWorkerRosterImportedEntities`). `assertNoOutboxSecretFields` is
+  imported directly from the already-extracted `aiOutboxEventPrimitives.ts`,
+  and `sha256Hex` from `cryptoPrimitives.ts`, matching the Slice S17/S20/S21
+  precedent for already-extracted primitives.
+
+  Applying the Slice S20 review lesson from the start: the contract
+  verifier's new `checkApiWorkerRosterOperationsWriteModelBoundary`
+  `forbiddenWorkerFragments`/`requiredModuleFragments` enumerate all 82
+  moved function/SQL declarations (generated programmatically from the
+  module source rather than hand-typed, to avoid missing any at this
+  scale), not just the six main functions. The test file includes
+  per-function RLS-first, authorization-before-mutation, cross-tenant
+  rejection, connection-string redaction, and rollback-per-dependency
+  coverage, plus full "exact expected order" sequence tests for all six
+  functions (including the two SQL-heavy "run" functions' five-query
+  roster-state read fan-out), and dedicated idempotency-replay and
+  idempotency-conflict tests for `runRosterImportInPostgres`. After
+  deleting the six functions and the exclusive helper cluster, a cascading
+  orphan-cleanup pass removed 19 now-unused type/Set declarations that were
+  used only by the deleted code (`WorkerRosterSyncJob`, `WorkerRosterImportRun`,
+  `WorkerRosterSyncRun`, `WorkerRosterImportIssueQueueItem`, three
+  `Roster*OperationalRow` types, `WorkerRosterImportIssue`, four status/type
+  string unions, and five validation `Set`s), found in three rounds of
+  `npm run lint` since each round revealed the next tier of now-orphaned
+  dependencies -- consistent with the ledger's guidance that a single
+  extraction can require multiple cleanup passes at this scale.
+
+  `npm test` now runs 592 files / 5,428 tests (up from 591/5,327);
+  `verify:cloudflare-api-worker` 54/54 (new boundary gate added). `npm run
+  typecheck` and `npm run lint` both clean, with zero orphaned declarations
+  left behind. Monolith: 49,346 -> 46,429 lines (the largest single-slice
+  reduction to date).
 
 - 2026-07-08: Commit `353f7e11` closed a finding from an independent
   GPT-5.5 Extra High review of Slice S21. No behavior-preservation bug
