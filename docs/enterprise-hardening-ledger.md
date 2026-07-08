@@ -32,6 +32,38 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-08: Commit `353f7e11` closed a finding from an independent
+  GPT-5.5 Extra High review of Slice S21. No behavior-preservation bug
+  found -- the reviewer independently byte-compared both moved functions,
+  both moved SQL constants (including leading/trailing whitespace inside
+  the template literals), and the id-generation formula against the
+  pre-slice monolith (`f3647c28`), and confirmed the "no interleaving
+  hazard" claim and both shared-dependency claims (`normalizeCurriculumStandardCode`
+  with the route-parser, `curriculumStandardFromRow` with the curriculum
+  coverage reporting flow) held up, with zero orphaned declarations left
+  in the monolith. One Medium test-coverage gap was found and fixed here
+  as a follow-up:
+
+  1. Medium: `normalizeCurriculumStandardCode` is called at two different
+     call sites in each function (`createCurriculumStandardInPostgres`
+     calls it once inside `createWorkerCurriculumStandard` to build the
+     new standard's code, then again per duplicate-code row in the
+     exists-check loop; `updateCurriculumStandardInPostgres` calls it
+     once per duplicate row in the same loop, then again inside
+     `applyWorkerCurriculumStandardUpdate`), but the original test suite
+     only exercised one throwing call site per function -- the same class
+     of gap as the Slice S20 review finding (a repeated dependency's
+     later call sites going untested when a mock throws unconditionally
+     on the first call), just for a different repeated dependency this
+     time. Renamed the two existing tests to specify which call site they
+     cover and added two new tests (one per function) using a
+     duplicate-code row fixture to reach the previously-untested call
+     site, asserting the exact call count.
+
+  `npm test` now runs 591 files / 5,327 tests (up from 5,325);
+  `verify:cloudflare-api-worker` still 53/53. `npm run typecheck` and
+  `npm run lint` both clean.
+
 - 2026-07-08: Commits `10b9d826` (test) and `0900153e` (refactor) landed
   Slice S21 (`docs/enterprise-worker-monolith-split-plan.md` Wave 4, final
   slice), extracting `createCurriculumStandardInPostgres` (create a
