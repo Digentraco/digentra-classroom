@@ -209,6 +209,12 @@ const apiWorkerSsoGovernanceWriteModelPath = path.join(
   "api-worker",
   "ssoGovernanceWriteModel.ts"
 );
+const apiWorkerTemplateWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "templateWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1240,7 +1246,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "accessReviewWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "userAccessControlWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "sessionPolicyExceptionWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "ssoGovernanceWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "ssoGovernanceWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "templateWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -3107,7 +3114,6 @@ function checkApiWorkerSource(source) {
     "template.governance.updated",
     "ENABLE_WORKER_TEMPLATE_PUBLISH_WRITE_MODEL",
     "worker_template_publish_write_model_route_disabled",
-    "templatePublishApprovalForUpdateSql",
     "templatePublishInsertSql",
     "publishTemplateFromApprovalInPostgres",
     "template.published",
@@ -4576,6 +4582,99 @@ function checkApiWorkerSsoGovernanceWriteModelBoundary(apiWorkerSource, ssoGover
 
   return passed("cloudflare-api-worker-sso-governance-write-model-boundary", {
     boundary: path.relative(rootDir, apiWorkerSsoGovernanceWriteModelPath)
+  });
+}
+
+function checkApiWorkerTemplateWriteModelBoundary(apiWorkerSource, templateWriteModelSource) {
+  const requiredWorkerFragments = [
+    "./api-worker/templateWriteModel",
+    "createTemplateWriteModel",
+    "publishTemplateFromApprovalInPostgres",
+    "updateTemplateGovernanceInPostgres",
+    "recordTemplateUseInPostgres",
+    "createTemplateVersionInPostgres",
+    "rollbackTemplateVersionInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createTemplateWriteModel",
+    "const templatePublishInsertSql",
+    "const templateGovernanceTemplateUpdateSql",
+    "const templateVersionTemplateUpdateSql",
+    "function templatePublishPayloadError",
+    "function templateGovernancePayloadError",
+    "function templateVersionPayloadError",
+    "template_publish_write_model_rollback_failed",
+    "template_governance_write_model_rollback_failed",
+    "template_use_write_model_rollback_failed",
+    "template_version_write_model_rollback_failed",
+    "template_rollback_write_model_rollback_failed"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function publishTemplateFromApprovalInPostgres(",
+    "async function updateTemplateGovernanceInPostgres(",
+    "async function recordTemplateUseInPostgres(",
+    "async function createTemplateVersionInPostgres(",
+    "async function rollbackTemplateVersionInPostgres(",
+    "function templatePublishPayloadError(",
+    "function approvedTemplatePublishResource(",
+    "async function readTemplatePublishOrganizationUnit(",
+    "function workerPublishedTemplateFromApproval(",
+    "function buildWorkerTemplatePublishPolicyDecision(",
+    "function templatePublishGovernance(",
+    "function templatePublishAuditMetadata(",
+    "function templateGovernancePayloadError(",
+    "function templateGovernanceStoredTemplate(",
+    "async function readTemplateGovernanceOrganizationUnit(",
+    "async function resolveTemplateGovernanceOrganizationUnit(",
+    "function templateGovernanceAuditMetadata(",
+    "function templateUsePayloadError(",
+    "function assertTemplateUsableByAuthority(",
+    "function templateUseStoredTemplate(",
+    "function templateUseAuditMetadata(",
+    "function templateVersionPayloadError(",
+    "function assertTemplateVersionCreatableByAuthority(",
+    "function templateVersionPreviousSnapshot(",
+    "function workerTemplateVersionApproval(",
+    "function workerTemplateVersionReviewArtifacts(",
+    "function workerTemplateVersionCreationArtifacts(",
+    "function templateVersionAuditPayloads(",
+    "function workerTemplateVersionRollbackTarget(",
+    "function workerTemplateVersionRollbackArtifacts(",
+    "function templateVersionRollbackAuditMetadata(",
+    "const templatePublishDuplicateApprovalForUpdateSql =",
+    "const templatePublishOpenPolicyViolationsSql =",
+    "const templatePublishOrganizationUnitSql =",
+    "const templatePublishDefaultDistrictOrganizationUnitSql =",
+    "const templatePublishInsertSql =",
+    "const templateGovernanceTemplateUpdateSql =",
+    "const templateGovernanceOrganizationUnitSql =",
+    "const templateGovernanceDefaultOrganizationUnitSql =",
+    "const templateVersionTemplateUpdateSql ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !templateWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-template-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-template-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerTemplateWriteModelPath)
   });
 }
 
@@ -7526,6 +7625,7 @@ async function main() {
     apiWorkerUserAccessControlWriteModelSource,
     apiWorkerSessionPolicyExceptionWriteModelSource,
     apiWorkerSsoGovernanceWriteModelSource,
+    apiWorkerTemplateWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7711,6 +7811,7 @@ async function main() {
       fs.readFile(apiWorkerUserAccessControlWriteModelPath, "utf8"),
       fs.readFile(apiWorkerSessionPolicyExceptionWriteModelPath, "utf8"),
       fs.readFile(apiWorkerSsoGovernanceWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerTemplateWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -7897,6 +7998,7 @@ async function main() {
     apiWorkerUserAccessControlWriteModelSource,
     apiWorkerSessionPolicyExceptionWriteModelSource,
     apiWorkerSsoGovernanceWriteModelSource,
+    apiWorkerTemplateWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8186,6 +8288,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerSsoGovernanceWriteModelSource
     ),
+    checkApiWorkerTemplateWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerTemplateWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -8205,7 +8311,8 @@ async function main() {
         apiWorkerAccessReviewWriteModelSource,
         apiWorkerUserAccessControlWriteModelSource,
         apiWorkerSessionPolicyExceptionWriteModelSource,
-        apiWorkerSsoGovernanceWriteModelSource
+        apiWorkerSsoGovernanceWriteModelSource,
+        apiWorkerTemplateWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
