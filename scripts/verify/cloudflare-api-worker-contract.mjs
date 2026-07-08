@@ -215,6 +215,12 @@ const apiWorkerTemplateWriteModelPath = path.join(
   "api-worker",
   "templateWriteModel.ts"
 );
+const apiWorkerAssignmentWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "assignmentWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1247,7 +1253,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "userAccessControlWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "sessionPolicyExceptionWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "ssoGovernanceWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "templateWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "templateWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "assignmentWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -4684,6 +4691,83 @@ function checkApiWorkerTemplateWriteModelBoundary(apiWorkerSource, templateWrite
   });
 }
 
+function checkApiWorkerAssignmentWriteModelBoundary(apiWorkerSource, assignmentWriteModelSource) {
+  const requiredWorkerFragments = [
+    "./api-worker/assignmentWriteModel",
+    "createAssignmentWriteModel",
+    "createAssignmentInPostgres",
+    "createTemplateAssignmentInPostgres",
+    "upsertAssignmentRubricInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createAssignmentWriteModel",
+    "const templateAssignmentCurriculumStandardsSql",
+    "const assignmentRubricAssignmentForUpdateSql",
+    "const assignmentRubricUpdateSql",
+    "const templateAssignmentInsertSql",
+    "function templateAssignmentPayloadError",
+    "function assignmentCreationPayloadError",
+    "function assignmentRubricPayloadError",
+    "assignment_creation_write_model_rollback_failed",
+    "template_assignment_write_model_rollback_failed",
+    "assignment_rubric_write_model_rollback_failed"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function createAssignmentInPostgres(",
+    "async function createTemplateAssignmentInPostgres(",
+    "async function upsertAssignmentRubricInPostgres(",
+    "function templateAssignmentApprovalStatus(",
+    "function templateAssignmentStandardIds(",
+    "function assertTemplateAssignableByAuthority(",
+    "function assertTemplateAssignmentClassroomScope(",
+    "function templateAssignmentPipelineWarnings(",
+    "function copyWorkerTemplateResourceToAssignment(",
+    "function copyWorkerTemplateRubricToAssignment(",
+    "function workerHasTenantWideAssignmentRubricRole(",
+    "function assignmentRubricFromInput(",
+    "function assignmentRubricUpdatedSettings(",
+    "function assertAssignmentRubricActorScope(",
+    "function assignmentRubricAuditMetadata(",
+    "function buildWorkerTemplateAssignmentPolicyDecision(",
+    "function assertAssignmentCreationClassroomScope(",
+    "function assertAssignmentCreationApprovalMatches(",
+    "function buildWorkerAssignmentCreationPolicyDecision(",
+    "function buildWorkerAssignmentCreation(",
+    "function buildWorkerTemplateAssignment(",
+    "function workerTemplateAssignmentStoredTemplate(",
+    "function templateAssignmentAuditPayloads(",
+    "const templateAssignmentCurriculumStandardsSql =",
+    "const assignmentRubricAssignmentForUpdateSql =",
+    "const assignmentRubricUpdateSql =",
+    "const templateAssignmentInsertSql ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !assignmentWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-assignment-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-assignment-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerAssignmentWriteModelPath)
+  });
+}
+
 function checkApiWorkerRequestPrimitivesBoundary(
   apiWorkerSource,
   requestPrimitivesSource,
@@ -7632,6 +7716,7 @@ async function main() {
     apiWorkerSessionPolicyExceptionWriteModelSource,
     apiWorkerSsoGovernanceWriteModelSource,
     apiWorkerTemplateWriteModelSource,
+    apiWorkerAssignmentWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7818,6 +7903,7 @@ async function main() {
       fs.readFile(apiWorkerSessionPolicyExceptionWriteModelPath, "utf8"),
       fs.readFile(apiWorkerSsoGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerTemplateWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerAssignmentWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -8005,6 +8091,7 @@ async function main() {
     apiWorkerSessionPolicyExceptionWriteModelSource,
     apiWorkerSsoGovernanceWriteModelSource,
     apiWorkerTemplateWriteModelSource,
+    apiWorkerAssignmentWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8298,6 +8385,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerTemplateWriteModelSource
     ),
+    checkApiWorkerAssignmentWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerAssignmentWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -8318,7 +8409,8 @@ async function main() {
         apiWorkerUserAccessControlWriteModelSource,
         apiWorkerSessionPolicyExceptionWriteModelSource,
         apiWorkerSsoGovernanceWriteModelSource,
-        apiWorkerTemplateWriteModelSource
+        apiWorkerTemplateWriteModelSource,
+        apiWorkerAssignmentWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
