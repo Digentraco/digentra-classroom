@@ -176,12 +176,14 @@ function reviewSourceRow(overrides: Record<string, unknown> = {}): Record<string
 }
 
 type FakeClientOptions = {
+  assignmentDeliveryUpdateRow?: Record<string, unknown> | null;
   assignmentDeliveryUpdateThrows?: boolean;
   assignmentRow?: Record<string, unknown> | null;
   auditAppendThrows?: boolean;
   classroomRow?: Record<string, unknown> | null;
   connectedLmsIntegrationRow?: Record<string, unknown> | null;
   reviewSourceRow?: Record<string, unknown> | null;
+  reviewUpdateRow?: Record<string, unknown> | null;
   reviewUpdateThrows?: boolean;
   studentRow?: Record<string, unknown> | null;
   submissionAssignmentUpdateThrows?: boolean;
@@ -192,6 +194,7 @@ type FakeClientOptions = {
   throwOn?: {
     assignmentQuery?: boolean;
     classroomQuery?: boolean;
+    connectedLmsQuery?: boolean;
     reviewQuery?: boolean;
     studentQuery?: boolean;
     summaryQuery?: boolean;
@@ -299,13 +302,17 @@ function createFakeClient(options: FakeClientOptions = {}) {
         }
 
         return {
-          rows: [
-            {
-              ...submissionRow(),
-              feedback: values?.[4] ?? {},
-              status: values?.[3] ?? "reviewed"
-            }
-          ]
+          rows: options.reviewUpdateRow === undefined
+            ? [
+                {
+                  ...submissionRow(),
+                  feedback: values?.[4] ?? {},
+                  status: values?.[3] ?? "reviewed"
+                }
+              ]
+            : options.reviewUpdateRow
+              ? [options.reviewUpdateRow]
+              : []
         };
       }
 
@@ -328,6 +335,10 @@ function createFakeClient(options: FakeClientOptions = {}) {
       }
 
       if (text === templateAssignmentConnectedLmsIntegrationSql) {
+        if (options.throwOn?.connectedLmsQuery) {
+          throw new Error("connected_lms_query_failed");
+        }
+
         return {
           rows: options.connectedLmsIntegrationRow === undefined
             ? []
@@ -342,7 +353,13 @@ function createFakeClient(options: FakeClientOptions = {}) {
           throw new Error("assignment_delivery_update_failed");
         }
 
-        return { rows: [{ external_key: (values?.[1] as string) ?? "assign_001" }] };
+        return {
+          rows: options.assignmentDeliveryUpdateRow === undefined
+            ? [{ external_key: (values?.[1] as string) ?? "assign_001" }]
+            : options.assignmentDeliveryUpdateRow
+              ? [options.assignmentDeliveryUpdateRow]
+              : []
+        };
       }
 
       throw new Error(`unexpected query: ${text}`);
@@ -711,6 +728,58 @@ describe("createAssignmentSubmissionInPostgres", () => {
     ).rejects.toMatchObject({ code: "assignment_not_open_for_submission", status: 409 });
   });
 
+  it("rejects when the assignment_uuid is missing from the assignment row", async () => {
+    const client = createFakeClient({ assignmentRow: assignmentRow({ assignment_uuid: null }) });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.createAssignmentSubmissionInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: submissionInput() })
+      )
+    ).rejects.toThrow("assignment_submission_assignment_uuid_missing");
+  });
+
+  it("rejects when the readback status is not a known submission status", async () => {
+    const client = createFakeClient({ submissionRow: submissionRow({ status: "archived" }) });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.createAssignmentSubmissionInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: submissionInput() })
+      )
+    ).rejects.toThrow("assignment_submission_readback_invalid");
+  });
+
+  it("rolls back when the assignment-for-update query throws", async () => {
+    const client = createFakeClient({ throwOn: { assignmentQuery: true } });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.createAssignmentSubmissionInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: submissionInput() })
+      )
+    ).rejects.toThrow("assignment_query_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the student-for-update query throws", async () => {
+    const client = createFakeClient({ throwOn: { studentQuery: true } });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.createAssignmentSubmissionInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: submissionInput() })
+      )
+    ).rejects.toThrow("student_query_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
   it("rolls back when the policy decision insert throws", async () => {
     const client = createFakeClient();
     const harness = createHarness({
@@ -744,6 +813,20 @@ describe("createAssignmentSubmissionInPostgres", () => {
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
+  it("rolls back when the summary query throws", async () => {
+    const client = createFakeClient({ throwOn: { summaryQuery: true } });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.createAssignmentSubmissionInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: submissionInput() })
+      )
+    ).rejects.toThrow("summary_query_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
   it("rolls back when the assignment summary update returns no row", async () => {
     const client = createFakeClient({ submissionAssignmentUpdateRow: null });
     const harness = createHarness();
@@ -754,6 +837,20 @@ describe("createAssignmentSubmissionInPostgres", () => {
         baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: submissionInput() })
       )
     ).rejects.toThrow("assignment_submission_assignment_summary_update_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the assignment summary update throws", async () => {
+    const client = createFakeClient({ submissionAssignmentUpdateThrows: true });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.createAssignmentSubmissionInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: submissionInput() })
+      )
+    ).rejects.toThrow("submission_assignment_update_failed");
 
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
@@ -813,6 +910,25 @@ describe("createAssignmentSubmissionInPostgres", () => {
 
         return undefined;
       }),
+      assignmentDeliveryAssignmentFromRow: vi.fn((input: { row: Record<string, unknown>; tenantExternalKey: string }) => {
+        tracker.mark("assignmentDeliveryAssignmentFromRow");
+
+        return assignment({ tenantId: input.tenantExternalKey });
+      }),
+      authorizeWorkerSessionForRoute: vi.fn(async () => {
+        tracker.mark("authorizeWorkerSessionForRoute");
+
+        return {
+          expiresAt: now.toISOString(),
+          externalKey: "session_proof_001",
+          organizationUnitId: "ou_001",
+          organizationUnitName: "Northview High",
+          roles: ["teacher"],
+          userExternalKey,
+          userName: "Ada Lovelace",
+          userUuid: "22222222-2222-2222-2222-222222222222"
+        };
+      }),
       insertPolicyDecision: vi.fn(async () => {
         tracker.mark("insertPolicyDecision");
 
@@ -828,7 +944,9 @@ describe("createAssignmentSubmissionInPostgres", () => {
     expect(tracker.sequence).toEqual([
       "query:BEGIN",
       "query:SELECT set_config('app.t",
+      "authorizeWorkerSessionForRoute",
       "query:ASSIGNMENT_DELIVERY_ASSI",
+      "assignmentDeliveryAssignmentFromRow",
       "query:SELECT users.id::text A",
       "insertPolicyDecision",
       "query:INSERT INTO enterprise_",
@@ -995,6 +1113,30 @@ describe("reviewAssignmentSubmissionInPostgres", () => {
     ).rejects.toMatchObject({ code: "student_submission_not_found", status: 404 });
   });
 
+  it("rejects when the assignment_uuid is missing from the review source row", async () => {
+    const client = createFakeClient({ reviewSourceRow: reviewSourceRow({ assignment_uuid: null }) });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.reviewAssignmentSubmissionInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: reviewInput(), submissionId: "submission_001" })
+      )
+    ).rejects.toThrow("assignment_submission_review_assignment_uuid_missing");
+  });
+
+  it("rejects when the readback status is not a known submission status", async () => {
+    const client = createFakeClient({ reviewUpdateRow: submissionRow({ status: "archived" }) });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.reviewAssignmentSubmissionInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: reviewInput(), submissionId: "submission_001" })
+      )
+    ).rejects.toThrow("assignment_submission_readback_invalid");
+  });
+
   it("rejects a teacher reviewing another teacher's assignment", async () => {
     const client = createFakeClient({ reviewSourceRow: reviewSourceRow({ teacher_external_key: "teacher_other" }) });
     const harness = createHarness();
@@ -1028,6 +1170,20 @@ describe("reviewAssignmentSubmissionInPostgres", () => {
     ).resolves.toBeDefined();
   });
 
+  it("rolls back when the review-source query throws", async () => {
+    const client = createFakeClient({ throwOn: { reviewQuery: true } });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.reviewAssignmentSubmissionInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: reviewInput(), submissionId: "submission_001" })
+      )
+    ).rejects.toThrow("review_query_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
   it("rolls back when the review update throws", async () => {
     const client = createFakeClient({ reviewUpdateThrows: true });
     const harness = createHarness();
@@ -1042,6 +1198,34 @@ describe("reviewAssignmentSubmissionInPostgres", () => {
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
+  it("rolls back when the review update returns no row", async () => {
+    const client = createFakeClient({ reviewUpdateRow: null });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.reviewAssignmentSubmissionInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: reviewInput(), submissionId: "submission_001" })
+      )
+    ).rejects.toThrow("assignment_submission_review_update_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the summary query throws", async () => {
+    const client = createFakeClient({ throwOn: { summaryQuery: true } });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.reviewAssignmentSubmissionInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: reviewInput(), submissionId: "submission_001" })
+      )
+    ).rejects.toThrow("summary_query_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
   it("rolls back when the assignment summary update returns no row", async () => {
     const client = createFakeClient({ submissionAssignmentUpdateRow: null });
     const harness = createHarness();
@@ -1052,6 +1236,20 @@ describe("reviewAssignmentSubmissionInPostgres", () => {
         baseInput({ createPostgresClient: () => client, requestBody: reviewInput(), submissionId: "submission_001" })
       )
     ).rejects.toThrow("assignment_submission_review_assignment_summary_update_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the assignment summary update throws", async () => {
+    const client = createFakeClient({ submissionAssignmentUpdateThrows: true });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.reviewAssignmentSubmissionInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: reviewInput(), submissionId: "submission_001" })
+      )
+    ).rejects.toThrow("submission_assignment_update_failed");
 
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
@@ -1074,6 +1272,26 @@ describe("reviewAssignmentSubmissionInPostgres", () => {
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
+  it("never leaks the connection string in a thrown error", async () => {
+    const client = createFakeClient({ reviewSourceRow: null });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    try {
+      await model.reviewAssignmentSubmissionInPostgres(
+        baseInput({
+          connectionString: "postgres://user:super-secret-password@host/db",
+          createPostgresClient: () => client,
+          requestBody: reviewInput(),
+          submissionId: "submission_001"
+        })
+      );
+      expect.unreachable("expected reviewAssignmentSubmissionInPostgres to throw");
+    } catch (error) {
+      expect(String((error as Error).message)).not.toContain("super-secret-password");
+    }
+  });
+
   it("runs statements and dependency calls in the exact expected order", async () => {
     const tracker = createSequenceTracker();
     const client = createFakeClient();
@@ -1090,6 +1308,25 @@ describe("reviewAssignmentSubmissionInPostgres", () => {
         tracker.mark("appendAuditLogEntry");
 
         return undefined;
+      }),
+      assignmentDeliveryAssignmentFromRow: vi.fn((input: { row: Record<string, unknown>; tenantExternalKey: string }) => {
+        tracker.mark("assignmentDeliveryAssignmentFromRow");
+
+        return assignment({ tenantId: input.tenantExternalKey });
+      }),
+      authorizeWorkerSessionForRoute: vi.fn(async () => {
+        tracker.mark("authorizeWorkerSessionForRoute");
+
+        return {
+          expiresAt: now.toISOString(),
+          externalKey: "session_proof_001",
+          organizationUnitId: "ou_001",
+          organizationUnitName: "Northview High",
+          roles: ["teacher"],
+          userExternalKey,
+          userName: "Ada Lovelace",
+          userUuid: "22222222-2222-2222-2222-222222222222"
+        };
       })
     });
     const model = createSubmissionWriteModel(harness);
@@ -1101,7 +1338,9 @@ describe("reviewAssignmentSubmissionInPostgres", () => {
     expect(tracker.sequence).toEqual([
       "query:BEGIN",
       "query:SELECT set_config('app.t",
+      "authorizeWorkerSessionForRoute",
       "query:SELECT submissions.id::",
+      "assignmentDeliveryAssignmentFromRow",
       "query:-- assignment_submissio",
       "query:SELECT COUNT(*)::int AS",
       "query:-- assignment_submissio",
@@ -1248,7 +1487,7 @@ describe("updateAssignmentDeliveryInPostgres", () => {
     ).rejects.toMatchObject({ code: "teacher_assignment_scope_denied", status: 403 });
   });
 
-  it("rejects publishing when the policy decision requires approval", async () => {
+  it("rejects publishing when the policy decision requires approval, after rolling back the recorded decision", async () => {
     const client = createFakeClient();
     const harness = createHarness({
       assignmentDeliveryPolicyDecision: vi.fn((input: { assignment: WorkerStudentAssignment; tenantExternalKey: string }) => ({
@@ -1274,9 +1513,13 @@ describe("updateAssignmentDeliveryInPostgres", () => {
         baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: deliveryInput() })
       )
     ).rejects.toMatchObject({ code: "assignment_delivery_requires_approval", status: 409 });
+
+    expect(harness.insertPolicyDecision).toHaveBeenCalledTimes(1);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+    expect(client.queries).not.toContainEqual(expect.objectContaining({ text: assignmentDeliveryUpdateSql }));
   });
 
-  it("rejects publishing when the policy decision blocks delivery", async () => {
+  it("rejects publishing when the policy decision blocks delivery, after rolling back the recorded decision", async () => {
     const client = createFakeClient();
     const harness = createHarness({
       assignmentDeliveryPolicyDecision: vi.fn((input: { assignment: WorkerStudentAssignment; tenantExternalKey: string }) => ({
@@ -1302,9 +1545,13 @@ describe("updateAssignmentDeliveryInPostgres", () => {
         baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: deliveryInput() })
       )
     ).rejects.toMatchObject({ code: "assignment_delivery_policy_denied", status: 409 });
+
+    expect(harness.insertPolicyDecision).toHaveBeenCalledTimes(1);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+    expect(client.queries).not.toContainEqual(expect.objectContaining({ text: assignmentDeliveryUpdateSql }));
   });
 
-  it("rejects publishing when the delivery readiness has blockers", async () => {
+  it("rejects publishing when the delivery readiness has blockers, after rolling back the recorded decision", async () => {
     const client = createFakeClient();
     const harness = createHarness({
       assertAssignmentDeliveryActionAllowed: vi.fn(() => {
@@ -1318,6 +1565,66 @@ describe("updateAssignmentDeliveryInPostgres", () => {
         baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: deliveryInput() })
       )
     ).rejects.toMatchObject({ code: "assignment_delivery_not_ready", status: 409 });
+
+    expect(harness.insertPolicyDecision).toHaveBeenCalledTimes(1);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+    expect(client.queries).not.toContainEqual(expect.objectContaining({ text: assignmentDeliveryUpdateSql }));
+  });
+
+  it("rolls back when the assignment-for-update query throws", async () => {
+    const client = createFakeClient({ throwOn: { assignmentQuery: true } });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.updateAssignmentDeliveryInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: deliveryInput() })
+      )
+    ).rejects.toThrow("assignment_query_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the classroom-for-update query throws", async () => {
+    const client = createFakeClient({ throwOn: { classroomQuery: true } });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.updateAssignmentDeliveryInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: deliveryInput() })
+      )
+    ).rejects.toThrow("classroom_query_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the tenant security policy query throws", async () => {
+    const client = createFakeClient({ throwOn: { tenantPolicyQuery: true } });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.updateAssignmentDeliveryInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: deliveryInput() })
+      )
+    ).rejects.toThrow("tenant_policy_query_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the connected LMS integration query throws", async () => {
+    const client = createFakeClient({ throwOn: { connectedLmsQuery: true } });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.updateAssignmentDeliveryInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: deliveryInput() })
+      )
+    ).rejects.toThrow("connected_lms_query_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
   it("rolls back when the policy decision insert throws", async () => {
@@ -1341,6 +1648,20 @@ describe("updateAssignmentDeliveryInPostgres", () => {
 
   it("rolls back when the assignment update throws", async () => {
     const client = createFakeClient({ assignmentDeliveryUpdateThrows: true });
+    const harness = createHarness();
+    const model = createSubmissionWriteModel(harness);
+
+    await expect(
+      model.updateAssignmentDeliveryInPostgres(
+        baseInput({ assignmentId: "assign_001", createPostgresClient: () => client, requestBody: deliveryInput() })
+      )
+    ).rejects.toThrow("assignment_delivery_update_failed");
+
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when the assignment update returns no row", async () => {
+    const client = createFakeClient({ assignmentDeliveryUpdateRow: null });
     const harness = createHarness();
     const model = createSubmissionWriteModel(harness);
 
@@ -1408,10 +1729,90 @@ describe("updateAssignmentDeliveryInPostgres", () => {
 
         return undefined;
       }),
+      assertAssignmentDeliveryActionAllowed: vi.fn(() => {
+        tracker.mark("assertAssignmentDeliveryActionAllowed");
+      }),
+      assertAssignmentDeliveryActorScope: vi.fn(() => {
+        tracker.mark("assertAssignmentDeliveryActorScope");
+      }),
+      assignmentDeliveryApplyAction: vi.fn((input: { action: WorkerAssignmentDeliveryInput["action"]; assignment: WorkerStudentAssignment }) => {
+        tracker.mark("assignmentDeliveryApplyAction");
+
+        return assignment({
+          ...input.assignment,
+          deliveryReadiness: readiness({ status: "delivered", studentVisible: true }),
+          deliveryStatus: "delivered",
+          status: "assigned",
+          studentVisible: true
+        });
+      }),
+      assignmentDeliveryAssignmentFromRow: vi.fn((input: { row: Record<string, unknown>; tenantExternalKey: string }) => {
+        tracker.mark("assignmentDeliveryAssignmentFromRow");
+
+        return assignment({ tenantId: input.tenantExternalKey });
+      }),
+      assignmentDeliveryAuditMetadata: vi.fn(() => {
+        tracker.mark("assignmentDeliveryAuditMetadata");
+
+        return {};
+      }),
+      assignmentDeliveryPolicyDecision: vi.fn(
+        (input: { assignment: WorkerStudentAssignment; authority: { userExternalKey: string; userName: string }; now: Date; tenantExternalKey: string }) => {
+          tracker.mark("assignmentDeliveryPolicyDecision");
+
+          return {
+            action: "assignment.deliver" as const,
+            actorId: input.authority.userExternalKey,
+            actorName: input.authority.userName,
+            allowed: true,
+            createdAt: input.now.toISOString(),
+            effect: "allow" as const,
+            entityId: input.assignment.id,
+            entityType: "assignment",
+            id: "policy_decision_delivery_001",
+            reasons: ["Policy check passed."],
+            requiresApproval: false,
+            ruleIds: [],
+            tenantId: input.tenantExternalKey
+          };
+        }
+      ),
+      assignmentDeliverySettings: vi.fn(() => {
+        tracker.mark("assignmentDeliverySettings");
+
+        return {};
+      }),
+      authorizeWorkerSessionForRoute: vi.fn(async () => {
+        tracker.mark("authorizeWorkerSessionForRoute");
+
+        return {
+          expiresAt: now.toISOString(),
+          externalKey: "session_proof_001",
+          organizationUnitId: "ou_001",
+          organizationUnitName: "Northview High",
+          roles: ["teacher"],
+          userExternalKey,
+          userName: "Ada Lovelace",
+          userUuid: "22222222-2222-2222-2222-222222222222"
+        };
+      }),
       insertPolicyDecision: vi.fn(async () => {
         tracker.mark("insertPolicyDecision");
 
         return undefined;
+      }),
+      templateAssignmentClassroomFromRow: vi.fn(() => {
+        tracker.mark("templateAssignmentClassroomFromRow");
+
+        return classroom();
+      }),
+      templateAssignmentSecurityPolicy: vi.fn(() => {
+        tracker.mark("templateAssignmentSecurityPolicy");
+
+        return {
+          allowStudentSelfAccess: true,
+          requireApprovalBeforeSharing: false
+        };
       })
     });
     const model = createSubmissionWriteModel(harness);
@@ -1423,12 +1824,22 @@ describe("updateAssignmentDeliveryInPostgres", () => {
     expect(tracker.sequence).toEqual([
       "query:BEGIN",
       "query:SELECT set_config('app.t",
+      "authorizeWorkerSessionForRoute",
       "query:ASSIGNMENT_DELIVERY_ASSI",
+      "assignmentDeliveryAssignmentFromRow",
       "query:TEMPLATE_ASSIGNMENT_CLAS",
+      "templateAssignmentClassroomFromRow",
+      "assertAssignmentDeliveryActorScope",
       "query:APPROVAL_SUBMISSION_TENA",
+      "templateAssignmentSecurityPolicy",
       "query:TEMPLATE_ASSIGNMENT_CONN",
+      "assignmentDeliveryPolicyDecision",
       "insertPolicyDecision",
+      "assignmentDeliveryApplyAction",
+      "assertAssignmentDeliveryActionAllowed",
+      "assignmentDeliverySettings",
       "query:ASSIGNMENT_DELIVERY_UPDA",
+      "assignmentDeliveryAuditMetadata",
       "appendAuditLogEntry",
       "query:COMMIT"
     ]);
