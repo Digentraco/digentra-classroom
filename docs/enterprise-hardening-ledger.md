@@ -32,6 +32,51 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `14766df6` closed 2 Medium and 1 Minor finding from an
+  independent GPT-5.5 Extra High review of Slice S22. No behavior-
+  preservation bug found -- the reviewer byte-compared all six moved
+  functions, `writeWorkerRosterImportedEntities`, `prepareWorkerRosterSyncJobRun`,
+  all 10 moved SQL constants, and all 73 same-named moved helpers against
+  the pre-slice monolith (`24980db9`), and confirmed all six lettered
+  claims (satellite-cluster boundary, the two shared-function-embedded-
+  mid-cluster groups, the two genuinely-exclusive neighbors, the shared
+  route-parser validators, the six shared roster-creation SQL constants,
+  and zero orphaned declarations) held up. Three coverage gaps were found
+  and fixed here as a follow-up, the same class of gap as the Slice
+  S20/S21 findings (a repeated dependency's later call sites, or a bulk
+  mutating loop's later statements, going untested when a mock throws
+  unconditionally on the first call/statement):
+
+  1. Medium: `runRosterSyncJobInPostgres`'s bulk teacher/classroom/student
+     creation loop only had rollback coverage for the first mutating
+     statement (teacher insert). Added targeted rollback tests for the
+     remaining five distinct mutating statements (teacher-roles insert,
+     classroom insert, student insert, student-roles insert -- the second
+     `userRolesInsertSql` call site, disambiguated via a new
+     `failOnNthMatchingQuery` test helper -- and student classroom-count
+     update), plus split the generic "final operational record upsert"
+     and "appendAuditLogEntry" tests into per-call-site tests (3 and 2
+     call sites respectively) using `mockImplementationOnce` chains.
+  2. Medium: `runRosterImportInPostgres` had no equivalent failure
+     coverage for the same six bulk-loop mutating statements (shared via
+     `writeWorkerRosterImportedEntities`), and its two
+     `appendAuditLogEntry` call sites (normal import audit vs.
+     idempotent-replay audit -- mutually exclusive per invocation) were
+     not both exercised failing. Added the same six bulk-loop rollback
+     tests, a 3-call-site operational-record upsert test (import-run
+     write, issue write, notification write, using a blocked duplicate-
+     teacher-email scenario), and a rollback test for the idempotent-
+     replay audit path specifically.
+  3. Minor: the idempotency-replay test only covered a minimal replay
+     object (empty issues, all-zero summary). Added a second replay test
+     with a non-empty issues array and non-zero summary fields to confirm
+     the replay object is reconstructed verbatim from the stored payload,
+     not just that the short-circuit fires.
+
+  `npm test` now runs 5,447 tests (up from 5,428, +19);
+  `verify:cloudflare-api-worker` still 54/54. `npm run typecheck` and
+  `npm run lint` both clean.
+
 - 2026-07-08: Commits `ec64cd27` (test) and `c00e23c3`
   (refactor) landed Slice S22 (`docs/enterprise-worker-monolith-split-plan.md`
   Wave 5, first slice), extracting all six roster/notification/checklist
