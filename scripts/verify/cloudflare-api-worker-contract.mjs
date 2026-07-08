@@ -221,6 +221,12 @@ const apiWorkerAssignmentWriteModelPath = path.join(
   "api-worker",
   "assignmentWriteModel.ts"
 );
+const apiWorkerSubmissionWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "submissionWriteModel.ts"
+);
 const apiWorkerInvitationAcceptWriteRoutesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1254,7 +1260,8 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "sessionPolicyExceptionWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "ssoGovernanceWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "templateWriteModel.test.ts"),
-  path.join("cloudflare", "api-worker", "assignmentWriteModel.test.ts")
+  path.join("cloudflare", "api-worker", "assignmentWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "submissionWriteModel.test.ts")
 ];
 const packageJsonPath = path.join(rootDir, "package.json");
 const serverApiDir = path.join(rootDir, "server", "api");
@@ -3182,7 +3189,6 @@ function checkApiWorkerSource(source) {
     "assignment.rubric.updated",
     "ENABLE_WORKER_ASSIGNMENT_SUBMISSION_WRITE_MODEL",
     "worker_assignment_submission_write_model_route_disabled",
-    "assignmentSubmissionAssignmentForUpdateSql",
     "assignmentSubmissionStudentForUpdateSql",
     "assignmentSubmissionInsertSql",
     "assignmentSubmissionAssignmentUpdateSql",
@@ -4788,6 +4794,99 @@ function checkApiWorkerAssignmentWriteModelBoundary(apiWorkerSource, assignmentW
 
   return passed("cloudflare-api-worker-assignment-write-model-boundary", {
     boundary: path.relative(rootDir, apiWorkerAssignmentWriteModelPath)
+  });
+}
+
+function checkApiWorkerSubmissionWriteModelBoundary(apiWorkerSource, submissionWriteModelSource) {
+  const requiredWorkerFragments = [
+    "./api-worker/submissionWriteModel",
+    "createSubmissionWriteModel",
+    "createAssignmentSubmissionInPostgres",
+    "reviewAssignmentSubmissionInPostgres",
+    "updateAssignmentDeliveryInPostgres"
+  ];
+  const requiredModuleFragments = [
+    "export function createSubmissionWriteModel",
+    "const studentSubmissionStatuses",
+    "const assignmentSubmissionStudentForUpdateSql",
+    "const assignmentSubmissionInsertSql",
+    "const assignmentSubmissionSummarySql",
+    "const assignmentSubmissionAssignmentUpdateSql",
+    "const assignmentSubmissionReviewForUpdateSql",
+    "const assignmentSubmissionReviewUpdateSql",
+    "async function createAssignmentSubmissionInPostgres(",
+    "async function reviewAssignmentSubmissionInPostgres(",
+    "async function updateAssignmentDeliveryInPostgres(",
+    "function assignmentSubmissionPayloadError",
+    "function assignmentDeliveryPayloadError",
+    "function assignmentSubmissionHasTenantWideRole(",
+    "function assignmentSubmissionStudentFromRow(",
+    "function assertAssignmentSubmissionScope(",
+    "function assertAssignmentOpenForSubmission(",
+    "function buildAssignmentSubmissionPolicyDecision(",
+    "function assignmentSubmissionMaxScore(",
+    "function assignmentSubmissionFromRow(",
+    "function assignmentSubmissionSummaryFromRow(",
+    "function assignmentSubmissionUpdatedSettings(",
+    "function assignmentSubmissionReviewSubmissionRow(",
+    "function assertAssignmentSubmissionReviewScope(",
+    "function assignmentSubmissionReviewRubricCriteria(",
+    "function assignmentSubmissionReviewScoreFromRequest(",
+    "function assignmentSubmissionReviewFeedback(",
+    "assignment_submission_write_model_rollback_failed",
+    "assignment_submission_review_write_model_rollback_failed",
+    "assignment_delivery_write_model_rollback_failed"
+  ];
+  const forbiddenWorkerFragments = [
+    "async function createAssignmentSubmissionInPostgres(",
+    "async function reviewAssignmentSubmissionInPostgres(",
+    "async function updateAssignmentDeliveryInPostgres(",
+    "function assignmentSubmissionHasTenantWideRole(",
+    "function assignmentSubmissionStudentFromRow(",
+    "function assertAssignmentSubmissionScope(",
+    "function assertAssignmentOpenForSubmission(",
+    "function buildAssignmentSubmissionPolicyDecision(",
+    "function assignmentSubmissionMaxScore(",
+    "function assignmentSubmissionFromRow(",
+    "function assignmentSubmissionSummaryFromRow(",
+    "function assignmentSubmissionUpdatedSettings(",
+    "function assignmentSubmissionReviewSubmissionRow(",
+    "function assertAssignmentSubmissionReviewScope(",
+    "function assignmentSubmissionReviewRubricCriteria(",
+    "function assignmentSubmissionReviewScoreFromRequest(",
+    "function assignmentSubmissionReviewFeedback(",
+    "const studentSubmissionStatuses =",
+    "const assignmentSubmissionStudentForUpdateSql =",
+    "const assignmentSubmissionInsertSql =",
+    "const assignmentSubmissionSummarySql =",
+    "const assignmentSubmissionAssignmentUpdateSql =",
+    "const assignmentSubmissionReviewForUpdateSql =",
+    "const assignmentSubmissionReviewUpdateSql ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = requiredModuleFragments.filter(
+    (fragment) => !submissionWriteModelSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-submission-write-model-boundary", {
+      missingModuleFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-submission-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerSubmissionWriteModelPath)
   });
 }
 
@@ -7740,6 +7839,7 @@ async function main() {
     apiWorkerSsoGovernanceWriteModelSource,
     apiWorkerTemplateWriteModelSource,
     apiWorkerAssignmentWriteModelSource,
+    apiWorkerSubmissionWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -7927,6 +8027,7 @@ async function main() {
       fs.readFile(apiWorkerSsoGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerTemplateWriteModelPath, "utf8"),
       fs.readFile(apiWorkerAssignmentWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerSubmissionWriteModelPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteRoutesPath, "utf8"),
       fs.readFile(apiWorkerClerkWebhookWriteModelPath, "utf8"),
@@ -8115,6 +8216,7 @@ async function main() {
     apiWorkerSsoGovernanceWriteModelSource,
     apiWorkerTemplateWriteModelSource,
     apiWorkerAssignmentWriteModelSource,
+    apiWorkerSubmissionWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteModelSource,
@@ -8412,6 +8514,10 @@ async function main() {
       apiWorkerSource,
       apiWorkerAssignmentWriteModelSource
     ),
+    checkApiWorkerSubmissionWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerSubmissionWriteModelSource
+    ),
     checkApiWorkerSnapshotBoundary(apiWorkerRouteSource, apiWorkerSnapshotReadModelSource),
     checkApiWorkerRateLimitRouteBoundary(
       [
@@ -8433,7 +8539,8 @@ async function main() {
         apiWorkerSessionPolicyExceptionWriteModelSource,
         apiWorkerSsoGovernanceWriteModelSource,
         apiWorkerTemplateWriteModelSource,
-        apiWorkerAssignmentWriteModelSource
+        apiWorkerAssignmentWriteModelSource,
+        apiWorkerSubmissionWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,
       apiWorkerPostgresTransactionSource,
