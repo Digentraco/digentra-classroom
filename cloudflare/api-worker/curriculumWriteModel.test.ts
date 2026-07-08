@@ -439,13 +439,12 @@ describe("createCurriculumStandardInPostgres", () => {
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
-  it("rolls back when normalizeCurriculumStandardCode throws", async () => {
+  it("rolls back when normalizeCurriculumStandardCode throws during initial code normalization (1st call)", async () => {
     const client = createFakeClient();
-    const harness = createHarness({
-      normalizeCurriculumStandardCode: vi.fn(() => {
-        throw new Error("normalize_code_failed");
-      })
+    const normalizeCurriculumStandardCode = vi.fn(() => {
+      throw new Error("normalize_code_failed");
     });
+    const harness = createHarness({ normalizeCurriculumStandardCode });
     const model = createCurriculumWriteModel(harness);
 
     await expect(
@@ -453,6 +452,29 @@ describe("createCurriculumStandardInPostgres", () => {
         baseInput({ createPostgresClient: () => client, requestBody: standardInput() })
       )
     ).rejects.toThrow("normalize_code_failed");
+    expect(harness.normalizeCurriculumStandardCode).toHaveBeenCalledTimes(1);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when normalizeCurriculumStandardCode throws during duplicate-code comparison (2nd call)", async () => {
+    const client = createFakeClient({
+      duplicateRows: [{ external_key: "std_other", payload: { code: "MATH.5.OA.1" } }]
+    });
+    const normalizeCurriculumStandardCode = vi.fn();
+    normalizeCurriculumStandardCode
+      .mockImplementationOnce((code: string) => code.trim().toUpperCase())
+      .mockImplementationOnce(() => {
+        throw new Error("duplicate_normalize_code_failed");
+      });
+    const harness = createHarness({ normalizeCurriculumStandardCode });
+    const model = createCurriculumWriteModel(harness);
+
+    await expect(
+      model.createCurriculumStandardInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: standardInput() })
+      )
+    ).rejects.toThrow("duplicate_normalize_code_failed");
+    expect(harness.normalizeCurriculumStandardCode).toHaveBeenCalledTimes(2);
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
@@ -862,13 +884,12 @@ describe("updateCurriculumStandardInPostgres", () => {
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
-  it("rolls back when normalizeCurriculumStandardCode throws", async () => {
+  it("rolls back when normalizeCurriculumStandardCode throws during the final code normalization (no duplicates, 1st and only call)", async () => {
     const client = createFakeClient();
-    const harness = createHarness({
-      normalizeCurriculumStandardCode: vi.fn(() => {
-        throw new Error("normalize_code_failed");
-      })
+    const normalizeCurriculumStandardCode = vi.fn(() => {
+      throw new Error("normalize_code_failed");
     });
+    const harness = createHarness({ normalizeCurriculumStandardCode });
     const model = createCurriculumWriteModel(harness);
 
     await expect(
@@ -876,6 +897,26 @@ describe("updateCurriculumStandardInPostgres", () => {
         baseInput({ createPostgresClient: () => client, requestBody: standardInput(), standardId: "std_0123456789abcdef0123456789abcdef" })
       )
     ).rejects.toThrow("normalize_code_failed");
+    expect(harness.normalizeCurriculumStandardCode).toHaveBeenCalledTimes(1);
+    expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
+  });
+
+  it("rolls back when normalizeCurriculumStandardCode throws during duplicate-code comparison (1st call, before the final normalization)", async () => {
+    const client = createFakeClient({
+      duplicateRows: [{ external_key: "std_other", payload: { code: "MATH.5.OA.1" } }]
+    });
+    const normalizeCurriculumStandardCode = vi.fn(() => {
+      throw new Error("duplicate_normalize_code_failed");
+    });
+    const harness = createHarness({ normalizeCurriculumStandardCode });
+    const model = createCurriculumWriteModel(harness);
+
+    await expect(
+      model.updateCurriculumStandardInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: standardInput(), standardId: "std_0123456789abcdef0123456789abcdef" })
+      )
+    ).rejects.toThrow("duplicate_normalize_code_failed");
+    expect(harness.normalizeCurriculumStandardCode).toHaveBeenCalledTimes(1);
     expect(client.queries.map((query) => query.text)).toContain("ROLLBACK");
   });
 
