@@ -32,6 +32,92 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-08: Commits `a3631a6` (test) and `945486b` (refactor) landed
+  Slice S19 (`docs/enterprise-worker-monolith-split-plan.md` Wave 4),
+  extracting `syncAssignmentToLmsInPostgres` (a teacher pushes one
+  assignment to a connected LMS), `retryLmsSyncRunInPostgres` (retry a
+  single failed sync run), and `hardenLmsReadinessInPostgres` (a bulk
+  readiness-hardening pass driven from the still-inline
+  `implementation.manage` route) from `cloudflare/api-worker.ts` into the
+  new `cloudflare/api-worker/lmsSyncWriteModel.ts`, with 50 tests in
+  `lmsSyncWriteModel.test.ts` written with full Section 7 coverage from
+  the start, including every query-throw rollback path from the first
+  commit (per the Slice S18 review lesson, not added as a follow-up this
+  time).
+
+  This slice's dependency map is the widest of any slice to date -- wider
+  even than Slice S18's -- and for a different reason than S17's
+  interleaving or S18's breadth: nearly the *entire* physically-adjacent
+  "assignmentLmsSync"/"lmsReadiness" helper cluster turned out to be
+  shared not with some unrelated flow, but with the *third target
+  function's own still-inline orchestration helper*.
+  `hardenLmsReadinessInPostgres` is a thin wrapper around
+  `hardenLmsReadinessInTransaction`, which is *also* called directly by
+  the still-inline adoption-readiness handoff flow -- so it cannot move.
+  Its two private helpers (`retryWorkerLmsReadinessRunInTransaction`,
+  `syncWorkerLmsReadinessAssignmentInTransaction`) were read in full, not
+  just usage-counted, and turned out to be near-duplicates of this
+  module's own `retryLmsSyncRunInPostgres`/`syncAssignmentToLmsInPostgres`
+  transaction bodies, reusing the exact same nine helper functions
+  (`assertAssignmentLmsSyncActorScope`, `applyAssignmentLmsSync`,
+  `assignmentLmsSyncSettings`, `createWorkerAssignmentLmsSyncRun`,
+  `assignmentLmsSyncedAuditMetadata`, `applyWorkerRetriedLmsSyncRun`,
+  `assignmentLmsSyncRetryAuditMetadata`, `lmsSyncRunOperationalRowFromQueryRow`,
+  `retryableWorkerLmsSyncRunFromOperationalRow`). All of the above, plus
+  `hardenLmsReadinessInTransaction` itself, stay in the monolith and are
+  injected.
+
+  This is the first slice where `scripts/dev/verify-extraction-range.py`
+  caught a genuinely wrong first-draft deletion range before any code was
+  touched: an initial candidate range covering the full pre-cluster plus
+  two satellite functions physically located ~6,000 lines away (near an
+  unrelated read-model section) was flagged UNSAFE for 12 of its 15
+  declarations, each with the exact external reference line number,
+  before a single line was deleted. This is precisely the accidental-
+  shared-deletion incident class from Slices S11/S13/S16 -- the tool did
+  its job as designed, this time pre-emptively rather than as a recovery.
+  The corrected, verified-safe deletion range covered only the two SQL
+  constants and the three main function bodies.
+
+  Two of the three SQL-constant candidates turned out to be pure aliases:
+  `assignmentLmsSyncAssignmentForUpdateSql` and `assignmentLmsSyncUpdateSql`
+  (`= assignmentDeliveryAssignmentForUpdateSql` /
+  `= assignmentDeliveryUpdateSql`) keep their monolith-level alias
+  declarations because `retryWorkerLmsReadinessRunInTransaction`/
+  `syncWorkerLmsReadinessAssignmentInTransaction` still reference them by
+  name; this module simply reuses the injected canonical
+  `assignmentDeliveryAssignmentForUpdateSql`/`assignmentDeliveryUpdateSql`
+  dependencies directly instead of re-injecting the aliases too. The third,
+  `assignmentLmsSyncRequestedIntegrationSql`
+  (`= templateAssignmentRequestedLmsIntegrationSql`, the same constant
+  already injected into Slice S17), had zero remaining monolith call sites
+  once this module's two functions moved out, so it was retired as an
+  orphaned alias per the Slice S18 "obsolete alias" precedent rather than
+  duplicated. `lmsSyncRunForRetryForUpdateSql` is the module's one and
+  only genuinely exclusive SQL constant.
+
+  Removed 1 now-orphaned monolith type (`WorkerAssignmentLmsSyncResult`),
+  confirmed orphaned via ESLint's `no-unused-vars` warning plus a
+  full-repo grep before removal, per the Slice S15/S17/S18 precedent.
+
+  Updated `scripts/verify/cloudflare-api-worker-contract.mjs`: added
+  `checkApiWorkerLmsSyncWriteModelBoundary` (new path constant, new
+  `requiredWorkerFragments`/`requiredModuleFragments`/`forbiddenWorkerFragments`
+  lists, wired into the main check list, the rate-limit boundary array,
+  and the `apiWorkerRouteSource` join), and registered
+  `lmsSyncWriteModel.test.ts` in `requiredTestFileNames`. No entries needed
+  removal from `checkApiWorkerSource`'s general fragment list this time --
+  none of the three moved/retired SQL-constant names were present there.
+
+  `npm test` now runs 589 files / 5,209 tests (up from 5,159);
+  `verify:cloudflare-api-worker` 51/51 (new
+  `checkApiWorkerLmsSyncWriteModelBoundary` gate). `npm run typecheck` and
+  `npm run lint` both clean. Monolith: 50,573 -> 50,173 lines.
+
+  This is local/static refactor evidence (tests, typecheck, lint, and a
+  static contract verifier), not live provider evidence. No
+  Cloudflare/Clerk/KMS/managed-PostgreSQL remote resource was touched.
+
 - 2026-07-08: Commit `6fd1fe8` closed findings from an independent
   GPT-5.5 Extra High review of Slice S18. Like the S17 follow-up, **no
   behavior-preservation bug was found** -- the reviewer independently
