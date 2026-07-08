@@ -866,6 +866,18 @@ describe("createTemplateAssignmentInPostgres", () => {
     ).rejects.toMatchObject({ code: "classroom_not_found", status: 404 });
   });
 
+  it("rejects when the classroom is not active", async () => {
+    const client = createFakeClient({ classroomRow: classroom({ status: "inactive" }) });
+    const harness = createHarness();
+    const model = createAssignmentWriteModel(harness);
+
+    await expect(
+      model.createTemplateAssignmentInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: assignmentInput(), templateId: "template_001" })
+      )
+    ).rejects.toMatchObject({ code: "classroom_not_active", status: 409 });
+  });
+
   it("rejects a teacher assigning outside their own classroom", async () => {
     const client = createFakeClient({ classroomRow: classroom({ teacher_external_key: "other_teacher" }) });
     const harness = createHarness();
@@ -975,6 +987,23 @@ describe("createTemplateAssignmentInPostgres", () => {
     );
 
     expect(result.assignment.lmsIntegrationId).toBe("lms_003");
+  });
+
+  it("rolls back when the policy decision insert throws", async () => {
+    const client = createFakeClient();
+    const harness = createHarness({
+      insertPolicyDecision: vi.fn(async () => {
+        throw new Error("policy_decision_insert_failed");
+      })
+    });
+    const model = createAssignmentWriteModel(harness);
+
+    await expect(
+      model.createTemplateAssignmentInPostgres(
+        baseInput({ createPostgresClient: () => client, requestBody: assignmentInput(), templateId: "template_001" })
+      )
+    ).rejects.toThrow("policy_decision_insert_failed");
+    expect(client.queries.at(-1)?.text).toBe("ROLLBACK");
   });
 
   it("rolls back when the resource insert throws", async () => {
