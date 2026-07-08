@@ -32,6 +32,106 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-08: Commits `96f4891` (test) and `c6444ab` (refactor) landed
+  Slice S18 (`docs/enterprise-worker-monolith-split-plan.md` Wave 4),
+  extracting `createAssignmentSubmissionInPostgres` (a student submits a
+  response), `reviewAssignmentSubmissionInPostgres` (a teacher scores/returns
+  a submission), and `updateAssignmentDeliveryInPostgres` (publish/close/
+  remind actions on an assignment's delivery state) from
+  `cloudflare/api-worker.ts` into the new
+  `cloudflare/api-worker/submissionWriteModel.ts`, with 50 tests in
+  `submissionWriteModel.test.ts` written with full Section 7 coverage from
+  the start.
+
+  This slice's dependency map was the widest of any slice to date, not the
+  most interleaved: nearly every helper the three functions call one hop
+  away is genuinely shared. A full-file usage count for every candidate (not
+  a spot check) found the *entire* "assignmentDelivery" helper cluster
+  (`assignmentDeliveryAssignmentFromRow` and its private
+  `assignmentDeliveryClassroomIdFromSettings`, `assignmentDeliveryPolicyDecision`,
+  `assignmentDeliveryApplyAction` and its private `assignmentDeliveryReadiness`/
+  `assignmentDeliveryApprovalStatus`/`assignmentDeliveryLmsSyncStatus`,
+  `assertAssignmentDeliveryActionAllowed`, `assertAssignmentDeliveryActorScope`
+  and its private `workerHasTenantWideAssignmentDeliveryRole`,
+  `assignmentDeliverySettings` and its private `assignmentRubricSettingsFromRow`,
+  `assignmentDeliveryAuditMetadata`) plus the "templateAssignment" cluster
+  already injected into Slice S17
+  (`templateAssignmentClassroomForUpdateSql`/`FromRow`,
+  `templateAssignmentConnectedLmsIntegrationSql`,
+  `templateAssignmentLmsIntegrationFromRow`, `templateAssignmentSecurityPolicy`,
+  `approvalSubmissionTenantPolicySql`) plus two previously-untouched
+  general-purpose primitives (`progressMasteryBandForRate`,
+  `requiredGeneratedResourceText`) are all still used by the still-inline
+  adoption-readiness handoff flow (`publishAdoptionReadinessAssignmentsInTransaction`
+  and friends) and/or the LMS-sync flow that will become Slice S19 -- both
+  confirmed by tracing every "extra" usage line number to its enclosing
+  function before writing any code. `assignmentDeliveryAssignmentForUpdateSql`
+  and `assignmentDeliveryUpdateSql` themselves are literally aliased
+  (`assignmentLmsSyncAssignmentForUpdateSql = assignmentDeliveryAssignmentForUpdateSql`,
+  `assignmentLmsSyncUpdateSql = assignmentDeliveryUpdateSql`) for the future
+  S19 slice, which settled the classification beyond doubt. Only the 14
+  "assignmentSubmission"-prefixed helpers, 6 SQL constants, and the
+  `studentSubmissionStatuses` constant proved genuinely exclusive -- all used
+  solely inside this module's own three functions.
+
+  One SQL constant, `assignmentSubmissionAssignmentForUpdateSql`, was a pure
+  monolith-level alias (`= assignmentDeliveryAssignmentForUpdateSql`) whose
+  only call site was inside the now-moved
+  `createAssignmentSubmissionInPostgres`. Rather than re-creating a redundant
+  duplicate-value alias inside the new module, the module reuses the
+  injected `assignmentDeliveryAssignmentForUpdateSql` dependency directly for
+  both queries that need it (byte-identical SQL, one fewer injected
+  dependency) -- the alias was retired from the monolith as orphaned rather
+  than moved.
+
+  Ran `scripts/dev/verify-extraction-range.py` against all 4 planned
+  deletion ranges before removing any code; all were reported safe except
+  the 3 main function names themselves, expected because the unchanged
+  route-registration call sites still reference them by name (now resolving
+  to the factory-destructured functions instead of local declarations, the
+  same accepted pattern from S16/S17). As an additional sanity check beyond
+  prior slices, reconstructed the post-delete monolith by removing the exact
+  4 planned line ranges from the pre-slice `HEAD` blob in a separate
+  script and confirmed byte-for-byte equality against the actual edited
+  file, resolving an apparent `git diff --stat` anomaly (it reported 95
+  insertions for what was actually a pure deletion, an artifact of the diff
+  algorithm re-aligning hunks around the untouched `assignmentDeliveryApprovalStatus`
+  function sitting immediately at the deletion boundary, not a real content
+  change).
+
+  Also removed 5 now-orphaned monolith types left behind after the move
+  (`WorkerAssignmentSubmissionAssignmentSummary`, `WorkerStudentSubmissionResult`,
+  `WorkerAssignmentSubmissionResult`, `WorkerAssignmentSubmissionReviewScore`,
+  `WorkerAssignmentDeliveryResult`), confirmed orphaned via ESLint's
+  `no-unused-vars` warning plus a full-repo grep before removal, per the
+  Slice S15/S17 precedent. The four request-body input types
+  (`WorkerAssignmentSubmissionInput`, `WorkerAssignmentSubmissionReviewInput`,
+  `WorkerAssignmentSubmissionReviewRubricScoreInput`,
+  `WorkerAssignmentDeliveryInput`) and the two broadly-shared enum types
+  (`StudentSubmissionStatus`, `MasteryBand`) stay duplicated/kept in the
+  monolith (matching the S9-S17 precedent) since the still-inline
+  route-layer parsers and/or other progress-tracking read models also use
+  them.
+
+  Updated `scripts/verify/cloudflare-api-worker-contract.mjs`: added
+  `checkApiWorkerSubmissionWriteModelBoundary` (new path constant, new
+  `requiredWorkerFragments`/`requiredModuleFragments`/`forbiddenWorkerFragments`
+  lists, wired into the main check list, the rate-limit boundary array, and
+  the `apiWorkerRouteSource` join), registered
+  `submissionWriteModel.test.ts` in `requiredTestFileNames`, and removed the
+  now-obsolete `"assignmentSubmissionAssignmentForUpdateSql"` fragment from
+  `checkApiWorkerSource`'s general fragment list (the retired alias), per
+  the Slice S16 "obsolete alias" precedent.
+
+  `npm test` now runs 588 files / 5,141 tests (up from 5,091);
+  `verify:cloudflare-api-worker` 50/50 (new
+  `checkApiWorkerSubmissionWriteModelBoundary` gate). `npm run typecheck`
+  and `npm run lint` both clean. Monolith: 51,641 -> 50,573 lines.
+
+  This is local/static refactor evidence (tests, typecheck, lint, and a
+  static contract verifier), not live provider evidence. No
+  Cloudflare/Clerk/KMS/managed-PostgreSQL remote resource was touched.
+
 - 2026-07-08: Commit `f01cbf6` closed findings from an independent
   GPT-5.5 Extra High review of Slice S17. Unlike S16, **no
   behavior-preservation bug was found** -- the reviewer independently
