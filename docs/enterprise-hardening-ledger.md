@@ -32,6 +32,63 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-06: Commits `b0b1d87` (test) and `2cf9fb4` (refactor) landed
+  Slice S16 (`docs/enterprise-worker-monolith-split-plan.md` Wave 3),
+  extracting `publishTemplateFromApprovalInPostgres`,
+  `updateTemplateGovernanceInPostgres`, `recordTemplateUseInPostgres`,
+  `createTemplateVersionInPostgres`, and `rollbackTemplateVersionInPostgres`
+  from `cloudflare/api-worker.ts` into the new
+  `cloudflare/api-worker/templateWriteModel.ts`, with 58 tests in
+  `templateWriteModel.test.ts` written with full Section 7 coverage from
+  the start (RLS-first ordering, authorization-before-mutation, one
+  rollback test per mutating statement per command, and an exact
+  statement/dependency call sequence test per command), per the lesson
+  from the S15 independent review.
+
+  This was the most dependency-entangled slice to date: `templateForUpdateSql`,
+  `templateFromRow`, `hasTenantWideTemplateRole`, `templateVersionId`,
+  `storedGeneratedResource`, `approvalRequestFromOperationalRow`,
+  `insertPolicyDecision`, `buildTemplateLineageReport`,
+  `templateVisibleToAuthority`, and the review-task SLA/priority/
+  notification-severity helpers are all shared with the still-inline
+  `createTemplateAssignmentInPostgres` (the future Slice S17), the
+  still-inline approval-submission pipeline, and/or the
+  `readTemplateLineageFromPostgres` read model -- all stayed in the
+  monolith and are injected. `templateUseTemplateUpdateSql` in particular
+  looked exclusive to `recordTemplateUseInPostgres` at first read, but is
+  also used by `createTemplateAssignmentInPostgres`; moving it would have
+  broken template assignment creation in production. Ran
+  `scripts/dev/verify-extraction-range.py` against every candidate
+  deletion range before removing any code, which caught this and confirmed
+  the 5 target functions plus their exclusive helpers and SQL constants
+  were otherwise safe to delete.
+
+  During the deletion step, an initial content-marker-based deletion
+  accidentally also removed an unrelated function,
+  `createAssignmentInPostgres` (a plain resource assignment flow, not the
+  similarly-named `createTemplateAssignmentInPostgres`), because it sat in
+  a 230-line gap between `recordTemplateUseInPostgres` and
+  `createTemplateAssignmentInPostgres` that had not been accounted for.
+  Caught immediately via `git diff --stat` sanity-checking the deletion
+  size against the expected line count before running any other
+  verification step, and restored verbatim from `git show HEAD:...` before
+  `npm run typecheck` was ever run. `npm run typecheck` was clean on the
+  first run after the corrected deletion; a separate, unrelated
+  transcription bug (a missing `toVersion` field in
+  `templateVersionRollbackAuditMetadata`, found via an automated byte-diff
+  of every moved helper and SQL constant against the monolith before
+  deletion) was also fixed before the refactor commit.
+
+  `npm test` now runs 586 files / 5,032 tests (up from 4,974);
+  `verify:cloudflare-api-worker` 48/48 (new
+  `checkApiWorkerTemplateWriteModelBoundary` gate; also removed one
+  obsolete required-fragment check for `templatePublishApprovalForUpdateSql`,
+  an internal alias for the still-present, still-checked
+  `approvalRequestForStatusForUpdateSql` that no longer exists as a
+  distinct symbol once the alias's only reader moved into the new module).
+  `npm run typecheck` and `npm run lint -- --max-warnings=0` both clean.
+  Monolith: 54,772 -> 53,063 lines.
+
 - 2026-07-06: Commit `39cd15a` closed findings from a retroactive
   independent GPT-5.5 Extra High review of Slices S1-S8 -- the eight
   slices implemented before the per-slice independent-review step was
