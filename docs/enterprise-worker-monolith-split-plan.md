@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-09, commit `b8caf5b3` -- Slice S44a landed, Wave 10 continuing)
+### 3a. Current status (2026-07-09, commit `c34ada42` -- Slice S44b landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,21 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 31,321 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| `cloudflare/api-worker.ts` lines | 31,306 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
 | Total functions in entrypoint | 708 | `rg -c '^(async )?function '` |
 | Top-level type aliases | 329 total / 0 zero-consumer | identifier reference-count audit + S43 verifier gate |
+| Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 87 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 364 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 182 files / 3,015 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
-| Full repo test suite | 613 files / 5,681 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 366 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 183 files / 3,017 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
+| Full repo test suite | 614 files / 5,683 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 76/76 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 77/77 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44b landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 32,733 lines (-51.1%), 633 functions removed,
+Since baseline: entrypoint down 32,748 lines (-51.1%), 633 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -139,6 +140,7 @@ cloudflare/api-worker/
   idempotency.ts                    ← LANDED S41 (`95c9937d`): claim/replay/restart/complete
   outboxEnqueue.ts                  ← LANDED S42 (`fb93b236`): shared Fal/Clerk enqueue
   runtimeGuards.ts                  ← LANDED S44a (`b8caf5b3`): host + runtime secret custody guards
+  workerErrors.ts                   ← LANDED S44b (`c34ada42`): shared response error identity
 ```
 
 Write-model module contract (mirrors `districtLaunchUnitActionWriteModel.ts`):
@@ -462,6 +464,11 @@ test covers empty production allowlists, explicit-port host matching, all 11
 forbidden server-custody bindings, and allowed scoped Worker secrets. The
 verifier includes the module in the combined Worker security source, prevents
 the definitions from returning to the shell, and registers the behavior test.
+S44b (`c34ada42`) then moved the two shared response error classes into
+`workerErrors.ts`, preserving one constructor identity for all existing
+`instanceof` checks. The general bounded status union remains
+400/401/403/404/409/429/503, while the separate idempotency error remains 423;
+the shell now has zero top-level class declarations.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
@@ -516,7 +523,9 @@ against the same fixture/report before deleting any orchestration logic.
   tightened the ratchet to `31400` after dead shell types were removed (actual:
   31,345 lines, commit `cdca0e54`). S44a held that ceiling while reducing the
   entrypoint to 31,321 lines (`b8caf5b3`); the next hundred-line ratchet remains
-  31,400, so no increase or artificial rounding change was made.
+  31,400. S44b reduced the entrypoint again to 31,306 lines (`c34ada42`), which
+  still rounds up to the same monotonic 31,400 ceiling; no increase or
+  artificial below-current-line change was made.
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.

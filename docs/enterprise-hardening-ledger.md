@@ -32,6 +32,34 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `c34ada4` completed Slice S44b, moving the Worker's two
+  shared response error classes into `cloudflare/api-worker/workerErrors.ts`
+  (20 lines). All existing constructors and hundreds of `instanceof` checks
+  now reference the same imported class identity; no duplicate class or
+  conversion wrapper was introduced. The general `WorkerAuthorizationError`
+  remains bounded to HTTP 400/401/403/404/409/429/503, while
+  `WorkerIdempotencyAuthorizationError` remains deliberately distinct at 423.
+  The shell now has zero top-level class declarations.
+
+  `workerErrors.test.ts` captured RED on the missing module, then added 2
+  focused tests for status/code/message/name/native-Error identity and the 423
+  distinction. The new `cloudflare-api-worker-errors-boundary` registers the
+  behavior test, requires the shared import plus constructor/`instanceof`
+  consumers, prevents either class from returning inline, and absorbs the
+  former idempotency class-definition assertion without relaxing the existing
+  two-adapter 423 gate.
+
+  Local verification passed: focused error/idempotency/runtime-guard tests
+  17/17, `npx tsc --noEmit --pretty false`, `npm run
+  verify:cloudflare-api-worker` 77/77 with 183 behavior files / 3,017 tests,
+  full `npm test` 614 files / 5,683 tests, `npm audit --audit-level=high` with 0
+  vulnerabilities, and diff/security-pattern checks. The entrypoint is 31,306
+  lines; its next-hundred ceiling remains the existing 31,400 ratchet. No
+  Cloudflare publish, protected environment change, credential mutation, or
+  managed PostgreSQL smoke was performed. S44 shell reduction continues;
+  independent exhaustive security review and live production evidence remain
+  pending.
+
 - 2026-07-09: Commit `64ee501` recorded Slice S44a continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
