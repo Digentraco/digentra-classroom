@@ -2,6 +2,15 @@ import type { QueryResultRow } from "pg";
 import { isRecord, isoTimestamp, nonEmptyString } from "./requestPrimitives";
 import type { PostgresClientLike } from "./postgresTransaction";
 import { withWorkerPostgresTransaction } from "./postgresTransaction";
+import type {
+  WorkerWorkspaceMode,
+  WorkerWorkspaceModeInput
+} from "./workspaceModePrimitives";
+
+export type {
+  WorkerWorkspaceMode,
+  WorkerWorkspaceModeInput
+} from "./workspaceModePrimitives";
 
 /**
  * Slice S25 (`tenantSettingsWriteModel.ts`) extracts the tenant-admin write
@@ -18,7 +27,6 @@ export type WorkerTenantPlan = "pilot" | "school" | "district" | "enterprise";
 export type WorkerBillingStatus = "trialing" | "active" | "past_due" | "paused";
 export type OrganizationUnitType = "district" | "school" | "department";
 export type OrganizationUnitStatus = "implementation" | "active" | "paused" | "archived";
-export type WorkerWorkspaceMode = "teacher" | "student" | "school" | "creator";
 export type TemplateVisibility = "private" | "school" | "district";
 export type WorkerEnterprisePdfTheme = "clean" | "kid_friendly" | "low_ink";
 export type WorkerEnterprisePaperSize = "letter" | "a4";
@@ -121,10 +129,6 @@ export type SchoolBranding = {
 };
 
 export type WorkerSchoolBrandingInput = SchoolBranding;
-
-export type WorkerWorkspaceModeInput = {
-  mode: WorkerWorkspaceMode;
-};
 
 export type WorkerWorkspaceModeMutationResult = {
   mode: WorkerWorkspaceMode;

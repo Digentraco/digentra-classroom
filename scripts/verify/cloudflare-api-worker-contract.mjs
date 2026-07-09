@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Revalidated at Slice S44p (2026-07-10): actual 29,519 lines.
-const apiWorkerMaxLines = 29600;
+// Revalidated at Slice S44q (2026-07-10): actual 29,446 lines.
+const apiWorkerMaxLines = 29500;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -347,6 +347,18 @@ const apiWorkerIdpDirectoryEventPrimitivesTestPath = path.join(
   "cloudflare",
   "api-worker",
   "idpDirectoryEventPrimitives.test.ts"
+);
+const apiWorkerWorkspaceModePrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "workspaceModePrimitives.ts"
+);
+const apiWorkerWorkspaceModePrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "workspaceModePrimitives.test.ts"
 );
 const apiWorkerIdpDirectoryWriteModelPath = path.join(
   rootDir,
@@ -1671,6 +1683,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "tenantPlanWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "tenantSecurityPolicyWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "workspaceModeWriteRoutes.test.ts"),
+  path.join("cloudflare", "api-worker", "workspaceModePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "snapshotRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "postgresTransaction.test.ts"),
   path.join("cloudflare", "api-worker", "requestPrimitives.test.ts"),
@@ -6577,6 +6590,103 @@ function checkApiWorkerIdpDirectoryEventPrimitivesBoundary(
   return passed("cloudflare-api-worker-idp-directory-event-primitives-boundary", {
     module: path.relative(rootDir, apiWorkerIdpDirectoryEventPrimitivesPath),
     tests: path.relative(rootDir, apiWorkerIdpDirectoryEventPrimitivesTestPath)
+  });
+}
+
+function checkApiWorkerWorkspaceModePrimitivesBoundary(
+  apiWorkerSource,
+  tenantSettingsWriteModelSource,
+  workspaceModePrimitivesSource,
+  workspaceModePrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/workspaceModePrimitives",
+    "inputFromRequest: workspaceModeInputFromRequest",
+    "optionalWorkspaceModeFromValue: optionalWorkerWorkspaceModeFromValue",
+    "workspaceModeFromValue: workerWorkspaceModeFromValue"
+  ];
+  const forbiddenWorkerFragments = [
+    "type WorkerWorkspaceMode =",
+    "type WorkerWorkspaceModeInput =",
+    "const workerWorkspaceModes =",
+    "function workerWorkspaceModeFromValue(",
+    "function optionalWorkerWorkspaceModeFromValue(",
+    "async function workspaceModeInputFromRequest("
+  ];
+  const requiredWriteModelFragments = [
+    "import type {\n  WorkerWorkspaceMode,\n  WorkerWorkspaceModeInput\n} from \"./workspaceModePrimitives\";",
+    "export type {\n  WorkerWorkspaceMode,\n  WorkerWorkspaceModeInput\n} from \"./workspaceModePrimitives\";"
+  ];
+  const forbiddenWriteModelFragments = [
+    "export type WorkerWorkspaceMode =",
+    "export type WorkerWorkspaceModeInput ="
+  ];
+  const requiredPrimitivesFragments = [
+    "./requestPrimitives",
+    "./workerErrors",
+    "export type WorkerWorkspaceMode =",
+    "export type WorkerWorkspaceModeInput =",
+    "export const workerWorkspaceModes: ReadonlySet<WorkerWorkspaceMode>",
+    "export function workerWorkspaceModeFromValue(",
+    "export function optionalWorkerWorkspaceModeFromValue(",
+    "export async function workspaceModeInputFromRequest(",
+    "Number(contentLength) > 1024",
+    "contentType.includes(\"application/json\")",
+    "rawBody.length > 1024",
+    "keys.length !== 1 || !keys.includes(\"mode\")",
+    "new WorkerAuthorizationError(400, \"invalid_request_body\")"
+  ];
+  const requiredTestFragments = [
+    "Worker workspace mode primitives",
+    "owns the complete workspace mode vocabulary",
+    "normalizes the %s workspace mode",
+    "rejects non-string, blank, and unsupported workspace modes",
+    "preserves optional nullish mode semantics",
+    "parses and normalizes a workspace mode body",
+    "rejects malformed structures and non-exact keys",
+    "enforces JSON content type and declared request bounds",
+    "accepts exactly 1024 body characters and rejects larger bodies"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWriteModelFragments = requiredWriteModelFragments.filter(
+    (fragment) => !tenantSettingsWriteModelSource.includes(fragment)
+  );
+  const unsafeWriteModelFragments = forbiddenWriteModelFragments.filter((fragment) =>
+    tenantSettingsWriteModelSource.includes(fragment)
+  );
+  const missingPrimitivesFragments = requiredPrimitivesFragments.filter(
+    (fragment) => !workspaceModePrimitivesSource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !workspaceModePrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWriteModelFragments.length ||
+    unsafeWriteModelFragments.length ||
+    missingPrimitivesFragments.length ||
+    missingTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-workspace-mode-primitives-boundary", {
+      missingPrimitivesFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      missingWriteModelFragments,
+      unsafeWorkerFragments,
+      unsafeWriteModelFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-workspace-mode-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerWorkspaceModePrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerWorkspaceModePrimitivesTestPath)
   });
 }
 
@@ -12404,6 +12514,8 @@ async function main() {
     apiWorkerDataSubjectRequestPrimitivesTestSource,
     apiWorkerIdpDirectoryEventPrimitivesSource,
     apiWorkerIdpDirectoryEventPrimitivesTestSource,
+    apiWorkerWorkspaceModePrimitivesSource,
+    apiWorkerWorkspaceModePrimitivesTestSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -12662,6 +12774,8 @@ async function main() {
       fs.readFile(apiWorkerDataSubjectRequestPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryEventPrimitivesPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryEventPrimitivesTestPath, "utf8"),
+      fs.readFile(apiWorkerWorkspaceModePrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerWorkspaceModePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerIdpDirectoryWriteModelPath, "utf8"),
       fs.readFile(apiWorkerDataGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerTenantSettingsWriteModelPath, "utf8"),
@@ -12914,6 +13028,7 @@ async function main() {
     apiWorkerAdminNotificationPrimitivesSource,
     apiWorkerDataSubjectRequestPrimitivesSource,
     apiWorkerIdpDirectoryEventPrimitivesSource,
+    apiWorkerWorkspaceModePrimitivesSource,
     apiWorkerIdpDirectoryWriteModelSource,
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
@@ -13351,6 +13466,12 @@ async function main() {
       apiWorkerIdpDirectoryWriteModelSource,
       apiWorkerIdpDirectoryEventPrimitivesSource,
       apiWorkerIdpDirectoryEventPrimitivesTestSource
+    ),
+    checkApiWorkerWorkspaceModePrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerTenantSettingsWriteModelSource,
+      apiWorkerWorkspaceModePrimitivesSource,
+      apiWorkerWorkspaceModePrimitivesTestSource
     ),
     checkApiWorkerIdpDirectoryWriteModelBoundary(
       apiWorkerSource,

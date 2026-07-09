@@ -276,6 +276,11 @@ import {
 } from "./api-worker/dataSubjectRequestPrimitives";
 import { retryIdpDirectoryEventInputFromEventIdParam } from "./api-worker/idpDirectoryEventPrimitives";
 import {
+  optionalWorkerWorkspaceModeFromValue,
+  workerWorkspaceModeFromValue,
+  workspaceModeInputFromRequest
+} from "./api-worker/workspaceModePrimitives";
+import {
   WorkerAuthorizationError,
   WorkerIdempotencyAuthorizationError
 } from "./api-worker/workerErrors";
@@ -479,7 +484,6 @@ type EnterprisePermission =
   | "implementation.manage"
   | "branding.manage"
   | "student.access";
-type WorkerWorkspaceMode = "teacher" | "student" | "school" | "creator";
 type EnterpriseSessionStatus = "active" | "revoked" | "expired";
 type EnterpriseDeviceTrustLevel = "managed" | "trusted" | "untrusted";
 type ApprovalStatus = "pending" | "approved" | "changes_requested" | "rejected";
@@ -2531,10 +2535,6 @@ type WorkerSchoolBrandingInput = {
   logoUrl?: string;
   primaryColor: string;
   secondaryColor?: string;
-};
-
-type WorkerWorkspaceModeInput = {
-  mode: WorkerWorkspaceMode;
 };
 
 type TenantSecurityPolicy = {
@@ -8427,79 +8427,6 @@ async function schoolBrandingInputFromRequest(
       parsed.secondaryColor,
       defaultSchoolBranding.secondaryColor ?? primaryColor
     )
-  };
-}
-
-const workerWorkspaceModes = new Set<WorkerWorkspaceMode>([
-  "teacher",
-  "student",
-  "school",
-  "creator"
-]);
-
-function workerWorkspaceModeFromValue(value: unknown): WorkerWorkspaceMode {
-  if (typeof value !== "string") {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const mode = value.trim();
-
-  if (!workerWorkspaceModes.has(mode as WorkerWorkspaceMode)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return mode as WorkerWorkspaceMode;
-}
-
-function optionalWorkerWorkspaceModeFromValue(value: unknown): WorkerWorkspaceMode | undefined {
-  if (value === undefined || value === null) {
-    return undefined;
-  }
-
-  return workerWorkspaceModeFromValue(value);
-}
-
-async function workspaceModeInputFromRequest(
-  request: Request
-): Promise<WorkerWorkspaceModeInput> {
-  const contentLength = request.headers.get("Content-Length");
-
-  if (contentLength && Number(contentLength) > 1024) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const contentType = request.headers.get("Content-Type")?.toLowerCase() ?? "";
-
-  if (contentType && !contentType.includes("application/json")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const rawBody = await request.text();
-
-  if (rawBody.length > 1024) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  let parsed: unknown;
-
-  try {
-    parsed = rawBody.trim() ? JSON.parse(rawBody) as unknown : {};
-  } catch {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  if (!isRecord(parsed)) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  const keys = Object.keys(parsed);
-
-  if (keys.length !== 1 || !keys.includes("mode")) {
-    throw new WorkerAuthorizationError(400, "invalid_request_body");
-  }
-
-  return {
-    mode: workerWorkspaceModeFromValue(parsed.mode)
   };
 }
 
