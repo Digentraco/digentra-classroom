@@ -245,6 +245,13 @@ import {
   isAllowedHost
 } from "./api-worker/runtimeGuards";
 import {
+  aiGenerationJobsLimitFromRequest,
+  aiMediaAssetAccessExpiresFromRequest,
+  aiMediaAssetsLimitFromRequest,
+  aiOperationsEvidenceFiltersFromRequest,
+  boundedIntegerQueryParam
+} from "./api-worker/queryPrimitives";
+import {
   WorkerAuthorizationError,
   WorkerIdempotencyAuthorizationError
 } from "./api-worker/workerErrors";
@@ -303,16 +310,9 @@ import {
   aiOperationsEvidenceFromRow,
   aiOperationsEvidenceRowFromQueryRow,
   buildAiOperationsEvidenceExport,
-  workerAiOperationsEvidenceCategorySet as aiOperationsEvidenceCategorySet,
-  workerAiOperationsEvidenceExportProfiles as aiOperationsEvidenceExportProfiles,
   workerAiOperationsEvidenceRecordTypeByCategory as aiOperationsEvidenceRecordTypeByCategory,
   workerAiOperationsEvidenceRecordTypes as aiOperationsEvidenceRecordTypes,
-  workerAiOperationsEvidenceStatuses as aiOperationsEvidenceStatuses,
-  type WorkerAiOperationsEvidenceCategory as AiOperationsEvidenceCategory,
-  type WorkerAiOperationsEvidenceExportProfile as AiOperationsEvidenceExportProfile,
-  type WorkerAiOperationsEvidenceFilter as AiOperationsEvidenceFilter,
-  type WorkerAiOperationsEvidenceRecord as AiOperationsEvidenceRecord,
-  type WorkerAiOperationsEvidenceStatus as AiOperationsEvidenceStatus
+  type WorkerAiOperationsEvidenceRecord as AiOperationsEvidenceRecord
 } from "./api-worker/aiOperationsEvidencePrimitives";
 import {
   buildAiProviderObservabilityReport,
@@ -5847,139 +5847,6 @@ function loadConfig(env: ApiWorkerBindings): ApiWorkerConfig {
     ),
     usageReportReadModelEnabled: boolEnabled(env.ENABLE_WORKER_USAGE_REPORT_READ_MODEL, false)
   };
-}
-
-function boundedTextQueryParam(
-  params: URLSearchParams,
-  key: string,
-  maxLength: number
-): string | undefined {
-  if (params.getAll(key).length > 1) {
-    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
-  }
-
-  const value = params.get(key);
-
-  if (value === null) {
-    return undefined;
-  }
-
-  const trimmed = value.trim();
-
-  if (!trimmed || trimmed.length > maxLength) {
-    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
-  }
-
-  return trimmed;
-}
-
-function boundedIntegerQueryParam(
-  params: URLSearchParams,
-  key: string,
-  min: number,
-  max: number
-): number | undefined {
-  if (params.getAll(key).length > 1) {
-    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
-  }
-
-  const value = params.get(key);
-
-  if (value === null) {
-    return undefined;
-  }
-
-  const trimmed = value.trim();
-
-  if (!/^\d+$/.test(trimmed)) {
-    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
-  }
-
-  const parsed = Number(trimmed);
-
-  if (!Number.isSafeInteger(parsed) || parsed < min || parsed > max) {
-    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
-  }
-
-  return parsed;
-}
-
-function aiOperationsEvidenceCategoryQueryParam(
-  params: URLSearchParams
-): AiOperationsEvidenceCategory | undefined {
-  const value = params.get("category")?.trim();
-
-  if (!value) {
-    return undefined;
-  }
-
-  if (!aiOperationsEvidenceCategorySet.has(value as AiOperationsEvidenceCategory)) {
-    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
-  }
-
-  return value as AiOperationsEvidenceCategory;
-}
-
-function aiOperationsEvidenceStatusQueryParam(
-  params: URLSearchParams
-): AiOperationsEvidenceStatus | undefined {
-  const value = params.get("status")?.trim();
-
-  if (!value) {
-    return undefined;
-  }
-
-  if (!aiOperationsEvidenceStatuses.has(value as AiOperationsEvidenceStatus)) {
-    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
-  }
-
-  return value as AiOperationsEvidenceStatus;
-}
-
-function aiOperationsEvidenceExportProfileQueryParam(
-  params: URLSearchParams
-): AiOperationsEvidenceExportProfile | undefined {
-  const value = params.get("exportProfile")?.trim();
-
-  if (!value) {
-    return undefined;
-  }
-
-  if (!aiOperationsEvidenceExportProfiles.has(value as AiOperationsEvidenceExportProfile)) {
-    throw new WorkerAuthorizationError(400, "invalid_query_parameter");
-  }
-
-  return value as AiOperationsEvidenceExportProfile;
-}
-
-function aiOperationsEvidenceFiltersFromRequest(request: Request): AiOperationsEvidenceFilter {
-  const params = new URL(request.url).searchParams;
-
-  return {
-    category: aiOperationsEvidenceCategoryQueryParam(params),
-    exportProfile: aiOperationsEvidenceExportProfileQueryParam(params),
-    limit: boundedIntegerQueryParam(params, "limit", 1, 100),
-    releaseGate: boundedTextQueryParam(params, "releaseGate", 160),
-    status: aiOperationsEvidenceStatusQueryParam(params)
-  };
-}
-
-function aiGenerationJobsLimitFromRequest(request: Request): number {
-  const params = new URL(request.url).searchParams;
-
-  return boundedIntegerQueryParam(params, "limit", 1, 100) ?? 25;
-}
-
-function aiMediaAssetsLimitFromRequest(request: Request): number {
-  const params = new URL(request.url).searchParams;
-
-  return boundedIntegerQueryParam(params, "limit", 1, 100) ?? 25;
-}
-
-function aiMediaAssetAccessExpiresFromRequest(request: Request): number | undefined {
-  const params = new URL(request.url).searchParams;
-
-  return boundedIntegerQueryParam(params, "expiresInSeconds", 60, 3600);
 }
 
 async function aiMediaAssetLifecycleInputFromRequest(

@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at bridge Slice S43 (2026-07-09): actual 31,345 lines.
-const apiWorkerMaxLines = 31400;
+// Tightened at Slice S44c (2026-07-09): actual 31,173 lines.
+const apiWorkerMaxLines = 31200;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -972,6 +972,18 @@ const apiWorkerWorkerErrorsTestPath = path.join(
   "api-worker",
   "workerErrors.test.ts"
 );
+const apiWorkerQueryPrimitivesPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "queryPrimitives.ts"
+);
+const apiWorkerQueryPrimitivesTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "queryPrimitives.test.ts"
+);
 const apiWorkerResponsePrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1513,6 +1525,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "configPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "runtimeGuards.test.ts"),
   path.join("cloudflare", "api-worker", "workerErrors.test.ts"),
+  path.join("cloudflare", "api-worker", "queryPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "responsePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "cryptoPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "secretPrimitives.test.ts"),
@@ -6669,6 +6682,94 @@ function checkApiWorkerErrorsBoundary(
   });
 }
 
+function checkApiWorkerQueryPrimitivesBoundary(
+  apiWorkerSource,
+  queryPrimitivesSource,
+  queryPrimitivesTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/queryPrimitives",
+    "filtersFromRequest: aiOperationsEvidenceFiltersFromRequest",
+    "jobsLimitFromRequest: aiGenerationJobsLimitFromRequest",
+    "expiresFromRequest: aiMediaAssetAccessExpiresFromRequest",
+    "mediaAssetsLimitFromRequest: aiMediaAssetsLimitFromRequest",
+    "boundedIntegerQueryParam(params, \"limit\", 1, 100)",
+    "boundedIntegerQueryParam(params, \"windowHours\", 1, 720)"
+  ];
+  const forbiddenWorkerFragments = [
+    "function boundedTextQueryParam(",
+    "function boundedIntegerQueryParam(",
+    "function aiOperationsEvidenceCategoryQueryParam(",
+    "function aiOperationsEvidenceStatusQueryParam(",
+    "function aiOperationsEvidenceExportProfileQueryParam(",
+    "function aiOperationsEvidenceFiltersFromRequest(",
+    "function aiGenerationJobsLimitFromRequest(",
+    "function aiMediaAssetsLimitFromRequest(",
+    "function aiMediaAssetAccessExpiresFromRequest("
+  ];
+  const requiredQueryPrimitivesFragments = [
+    "./aiOperationsEvidencePrimitives",
+    "./workerErrors",
+    "export function boundedTextQueryParam(",
+    "params.getAll(key).length > 1",
+    "trimmed.length > maxLength",
+    "export function boundedIntegerQueryParam(",
+    "Number.isSafeInteger(parsed)",
+    "function aiOperationsEvidenceCategoryQueryParam(",
+    "workerAiOperationsEvidenceCategorySet.has(",
+    "function aiOperationsEvidenceStatusQueryParam(",
+    "workerAiOperationsEvidenceStatuses.has(",
+    "function aiOperationsEvidenceExportProfileQueryParam(",
+    "workerAiOperationsEvidenceExportProfiles.has(",
+    "export function aiOperationsEvidenceFiltersFromRequest(",
+    "export function aiGenerationJobsLimitFromRequest(",
+    "export function aiMediaAssetsLimitFromRequest(",
+    "export function aiMediaAssetAccessExpiresFromRequest(",
+    "boundedIntegerQueryParam(params, \"expiresInSeconds\", 60, 3600)",
+    "new WorkerAuthorizationError(400, \"invalid_query_parameter\")"
+  ];
+  const requiredQueryPrimitivesTestFragments = [
+    "Worker query primitives",
+    "normalizes bounded text and integer query parameters",
+    "rejects duplicate, blank, malformed, unsafe, and out-of-range parameters",
+    "builds bounded AI operations evidence filters",
+    "rejects unsupported AI operations evidence enum filters",
+    "applies job/media defaults and bounds signed-access expiry",
+    "expected invalid query rejection"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingQueryPrimitivesFragments = requiredQueryPrimitivesFragments.filter(
+    (fragment) => !queryPrimitivesSource.includes(fragment)
+  );
+  const missingQueryPrimitivesTestFragments = requiredQueryPrimitivesTestFragments.filter(
+    (fragment) => !queryPrimitivesTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingQueryPrimitivesFragments.length ||
+    missingQueryPrimitivesTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-query-primitives-boundary", {
+      missingQueryPrimitivesFragments,
+      missingQueryPrimitivesTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-query-primitives-boundary", {
+    module: path.relative(rootDir, apiWorkerQueryPrimitivesPath),
+    tests: path.relative(rootDir, apiWorkerQueryPrimitivesTestPath)
+  });
+}
+
 function checkApiWorkerResponsePrimitivesBoundary(
   apiWorkerSource,
   responsePrimitivesSource,
@@ -11106,6 +11207,8 @@ async function main() {
     apiWorkerRuntimeGuardsTestSource,
     apiWorkerWorkerErrorsSource,
     apiWorkerWorkerErrorsTestSource,
+    apiWorkerQueryPrimitivesSource,
+    apiWorkerQueryPrimitivesTestSource,
     apiWorkerResponsePrimitivesSource,
     apiWorkerResponsePrimitivesTestSource,
     apiWorkerCryptoPrimitivesSource,
@@ -11338,6 +11441,8 @@ async function main() {
       fs.readFile(apiWorkerRuntimeGuardsTestPath, "utf8"),
       fs.readFile(apiWorkerWorkerErrorsPath, "utf8"),
       fs.readFile(apiWorkerWorkerErrorsTestPath, "utf8"),
+      fs.readFile(apiWorkerQueryPrimitivesPath, "utf8"),
+      fs.readFile(apiWorkerQueryPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerResponsePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerResponsePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerCryptoPrimitivesPath, "utf8"),
@@ -11569,7 +11674,8 @@ async function main() {
     apiWorkerIdempotencySource,
     apiWorkerOutboxEnqueueSource,
     apiWorkerRuntimeGuardsSource,
-    apiWorkerWorkerErrorsSource
+    apiWorkerWorkerErrorsSource,
+    apiWorkerQueryPrimitivesSource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -11609,6 +11715,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerWorkerErrorsSource,
       apiWorkerWorkerErrorsTestSource
+    ),
+    checkApiWorkerQueryPrimitivesBoundary(
+      apiWorkerSource,
+      apiWorkerQueryPrimitivesSource,
+      apiWorkerQueryPrimitivesTestSource
     ),
     checkApiWorkerResponsePrimitivesBoundary(
       apiWorkerSource,
