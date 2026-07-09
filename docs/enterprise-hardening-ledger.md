@@ -32,6 +32,36 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `c3105c4` completed Slice S44f, establishing the domain
+  request-parser extraction pattern with
+  `cloudflare/api-worker/aiMediaLifecyclePrimitives.ts` (72 lines). The module
+  owns `aiMediaAssetLifecycleInputFromRequest` and
+  `EnterpriseMediaAssetLifecycleInput`; the shell duplicate was removed and
+  `aiMediaLifecycleWriteModel.ts` now uses a type-only canonical import. SQL,
+  tenant/RLS, transaction, authorization, route registration, and response
+  ownership did not move.
+
+  `aiMediaLifecyclePrimitives.test.ts` captured RED on the missing module, then
+  added 5 focused tests for absent/blank bodies, normalized nullable reason
+  input, declared and actual 4,096-byte bounds, JSON content type, malformed
+  JSON, non-object payloads, unknown keys, and non-string/blank/over-500
+  character reasons. The new
+  `cloudflare-api-worker-ai-media-lifecycle-primitives-boundary` registers the
+  test, requires the route adapter and write-model type import, and prevents
+  parser/type ownership from returning to the shell or duplicating in the
+  write model.
+
+  Local verification passed: focused primitives/write-model/routes tests
+  24/24, `npx tsc --noEmit --pretty false`, `npm run
+  verify:cloudflare-api-worker` 81/81 with 187 behavior files / 3,036 tests,
+  full `npm test` 618 files / 5,702 tests, `npm audit --audit-level=high` with 0
+  vulnerabilities, and diff/security-pattern checks. The entrypoint reached
+  30,056 lines and the ratchet tightened from 30,200 to 30,100. No Cloudflare
+  publish, protected environment change, credential mutation, or managed
+  PostgreSQL smoke was performed. S44 parser extraction continues;
+  independent exhaustive security review and live production evidence remain
+  pending.
+
 - 2026-07-09: Commit `70a6178` recorded Slice S44e continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
