@@ -32,6 +32,65 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `7b0ba70` completed Slice S35
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 8), moving the AI
+  governance read-model boundary into
+  `cloudflare/api-worker/aiGovernanceReadModel.ts` (619 lines).
+
+  The Worker shell now wires `readAiSafetyEvaluationSummaryFromPostgres`,
+  `readAiEvaluationRegressionReportFromPostgres`,
+  `readAiPolicyDecisionsFromPostgres`,
+  `readAiProviderCredentialsFromPostgres`,
+  `readAiOperationsEvidenceFromPostgres`, and
+  `readAiProviderObservabilityFromPostgres` through
+  `createAiGovernanceReadModel`. The module owns the S35 policy-decision,
+  provider-credential, provider-observability job, and AI operations evidence
+  read SQL. `aiSafetyEvaluationsReadModelSql` is exported back to the Worker
+  shell because AI safety hardening, launch readiness, risk remediation, and
+  adjacent readiness workflows still consume it outside S35. The shared
+  `aiModelConfigsReadModelSql` remains injected because non-S35 AI config
+  reads still own that SQL.
+
+  `aiGovernanceReadModel.test.ts` adds 7 focused tests proving tenant RLS is
+  set with `set_config('app.tenant_id', ...)` before authorization and read
+  SQL, `approval.review` is required for AI safety summaries,
+  `security.manage` is required for regression/policy/credential/evidence/
+  observability reads, tenant external keys resolve to server-side tenant UUIDs
+  before query execution, policy/evidence limits remain bounded, provider
+  credential projection stays delegated to the redacting primitive, AI
+  operations evidence export profiles are preserved, provider observability
+  windows are deterministic, and transaction failures roll back without leaking
+  connection strings.
+
+  The Cloudflare contract verifier now includes
+  `cloudflare-api-worker-ai-governance-read-model-boundary`, registers the new
+  behavior test, scans the AI governance read-model source in rate-limit
+  boundaries, and extends the AI provider credential, AI operations evidence,
+  and AI provider observability primitive boundary checks to include extracted
+  read-model usage without allowing primitive implementations back into the
+  Worker shell.
+
+  Verification passed locally: focused S35 route+model tests 23/23,
+  `npm run typecheck -- --pretty false`,
+  `npm run verify:cloudflare-api-worker` 67/67 with 174 behavior files /
+  2,958 tests, full `npm test` 605 files / 5,624 tests,
+  `npm audit --audit-level=high`, and `git diff --check`. Evidence digests:
+  `work/cloudflare-api-worker-contract-report.json` sha256
+  `f51e5a3c06070188f8c3e342a4850beac8da25b8201b328e3e0e220a8b7a8ba7`,
+  and `work/cloudflare-api-worker-vitest-report.json` sha256
+  `bbb9a6ecb72c283e9a4a8fe2cd7974f4bc458bf84c80109d1eb05808871e29d1`,
+  `work/enterprise-security-baseline-contract-report.json` sha256
+  `635f7e2a35a303a8956f00898b5156cd491d06f2c7f4e1fe82891eea45120fce`,
+  and `work/enterprise-continuity-ledger-report.json` sha256
+  `5b83c4ab5c000c0a31e002a356a2e9dc58e7d0916d9746043cd299397161ce4b`.
+  Monolith line-budget report: 33,861 -> 33,487 lines with 613 lines of
+  headroom under the 34,100 ratchet; inline `read*FromPostgres` models dropped
+  25 -> 19 and inline SQL constants dropped 120 -> 115. No Cloudflare publish,
+  protected environment change, Clerk/KMS credential mutation, managed
+  PostgreSQL smoke, or other remote production state mutation was performed.
+  This is local regression and static-boundary evidence only; live production
+  readiness remains governed by the protected release gates.
+
 - 2026-07-09: Commit `1e70b7a` recorded Slice S34 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
