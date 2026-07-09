@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `2bdf764` recorded Slice S29 continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `cf19250` incident write-model extraction, local verification evidence,
+  line-budget movement, and no-remote-state boundary survive context compaction
+  and `verify:enterprise-continuity-ledger`.
+
 - 2026-07-09: Commit `cf19250` completed Slice S29
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 7), moving the
   enterprise incident mutation boundary -- `createEnterpriseIncidentInPostgres`
