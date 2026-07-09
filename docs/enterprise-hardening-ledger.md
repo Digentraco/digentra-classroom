@@ -32,6 +32,50 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `fb93b23` completed Slice S42 and closed Wave 9 shared
+  helper extraction (`docs/enterprise-worker-monolith-split-plan.md`), moving
+  the generic outbox enqueue SQL and function out of
+  `cloudflare/api-worker/falWebhookWriteModel.ts` into
+  `cloudflare/api-worker/outboxEnqueue.ts` (59 lines).
+
+  The Worker now constructs one `enqueueFalAiOutboxEvent` instance and injects
+  it into both Fal webhook and Clerk webhook processing. Fal keeps ownership of
+  its PostgreSQL transaction, tenant UUID resolution, replay ledger, AI job and
+  budget mutations, media upserts, and final webhook status. Clerk keeps its
+  own transaction/replay/user-session lifecycle. The shared helper owns only
+  the tenant-bound pending outbox insert, result projection, missing-row
+  refusal, and pre-SQL secret-shaped payload rejection.
+
+  S42's ownership audit found two plan assumptions already satisfied by prior
+  primitive slices: `assertNoOutboxSecretFields` lives in
+  `aiOutboxEventPrimitives.ts`, and `workerLegacyIdToUuid` lives in
+  `requestPrimitives.ts`. S42 imports/reuses those boundaries and does not
+  duplicate or move them again.
+
+  `outboxEnqueue.test.ts` adds 5 focused tests covering exact tenant/aggregate
+  insert values, safe pending-event projection, nullable aggregate ids,
+  secret-shaped payload rejection before SQL, missing insert rows, and unsafe
+  returned-row rejection. Fal's model suite is wired to the real new enqueue
+  module, so its existing rollback-on-outbox-insert-error test continues to
+  exercise the transaction boundary rather than a permissive mock.
+
+  The Cloudflare verifier now includes
+  `cloudflare-api-worker-outbox-enqueue-boundary`, registers the behavior test,
+  requires exactly two Worker adapters, requires direct reuse of the existing
+  secret/UUID primitives, and forbids the SQL/function from returning to Fal.
+  `apiWorkerMaxLines` remains 31,600: S42 moved code between extracted modules
+  and added explicit Worker wiring, producing a measured 31,565 lines without
+  requiring or permitting a ratchet increase.
+
+  Verification passed locally: RED module-not-found test, focused
+  outbox/Fal/Clerk tests 53/53, `npx tsc --noEmit --pretty false`, `npm run
+  verify:cloudflare-api-worker` 74/74 with 181 behavior files / 3,011 tests,
+  full `npm test` 612 files / 5,677 tests, `npm audit --audit-level=high`, diff
+  checks, and focused changed-file security scanning. No Cloudflare remote
+  resource, Clerk resource, KMS resource, credential, protected environment,
+  or managed PostgreSQL smoke was touched. S43 direct-import cleanup is next;
+  independent exhaustive security review and live evidence remain pending.
+
 - 2026-07-09: Commit `8e07250` recorded Slice S41 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
