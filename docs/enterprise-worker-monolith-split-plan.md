@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-09, commit `69311290` -- Slice S44d landed, Wave 10 continuing)
+### 3a. Current status (2026-07-09, commit `b15333e2` -- Slice S44e landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 31,064 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 696 | `rg -c '^(async )?function '` |
-| Top-level type aliases | 329 total / 0 zero-consumer | identifier reference-count audit + S43 verifier gate |
+| `cloudflare/api-worker.ts` lines | 30,126 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 695 | `rg -c '^(async )?function '` |
+| Top-level type aliases | 324 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 370 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 185 files / 3,027 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
-| Full repo test suite | 616 files / 5,693 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 372 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 186 files / 3,031 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
+| Full repo test suite | 617 files / 5,697 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 79/79 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44d landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 80/80 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44e landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 32,990 lines (-51.5%), 645 functions removed,
+Since baseline: entrypoint down 33,928 lines (-53.0%), 646 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -143,6 +143,7 @@ cloudflare/api-worker/
   workerErrors.ts                   ← LANDED S44b (`c34ada42`): shared response error identity
   queryPrimitives.ts                ← LANDED S44c (`1ddb70ef`): bounded GET query parsing
   appRateLimit.ts                   ← LANDED S44d (`69311290`): distributed app rate limit
+  workerConfig.ts                   ← LANDED S44e (`b15333e2`): bindings + typed config loader
 ```
 
 Write-model module contract (mirrors `districtLaunchUnitActionWriteModel.ts`):
@@ -481,6 +482,12 @@ sanitization/hashing, window calculation, and 429/503 decisions into
 `appRateLimit.ts`. The module accepts a query-only client and cannot own
 connection or transaction lifecycle. Session authority still invokes it only
 after database authority and RBAC authorization.
+S44e (`b15333e2`) mechanically moved `ApiWorkerBindings`, `ApiWorkerVariables`,
+`ApiWorkerConfig`, the Hyperdrive binding type, security policy fallback, and
+`loadConfig` into `workerConfig.ts`. A source-to-source diff proved the 358-line
+type block and 576-line loader stayed byte-equivalent apart from `export`
+keywords. The verifier also requires all 139 feature-flag bindings and 139
+typed config mappings.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
@@ -488,7 +495,7 @@ after database authority and RBAC authorization.
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 31100; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 30200; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -539,7 +546,9 @@ against the same fixture/report before deleting any orchestration logic.
   still rounded up to the same monotonic 31,400 ceiling. S44c then reduced the
   entrypoint to 31,173 lines and tightened the ratchet to 31,200 (`1ddb70ef`).
   S44d moved the shared PostgreSQL app-rate limiter, reducing the entrypoint to
-  31,064 lines and tightening the ratchet to 31,100 (`69311290`).
+  31,064 lines and tightening the ratchet to 31,100 (`69311290`). S44e moved
+  the typed configuration boundary, reducing the entrypoint to 30,126 lines
+  and tightening the ratchet to 30,200 (`b15333e2`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.

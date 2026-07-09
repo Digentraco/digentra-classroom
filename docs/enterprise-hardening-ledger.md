@@ -32,6 +32,37 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `b15333e` completed Slice S44e, extracting the typed
+  Worker configuration boundary into `cloudflare/api-worker/workerConfig.ts`
+  (957 lines). The module now owns `HyperdriveBinding`, `ApiWorkerBindings`,
+  `ApiWorkerVariables`, `ApiWorkerConfig`, the security-policy fallback, and
+  the pure 576-line `loadConfig` implementation. A source-to-source `diff -u`
+  proved the old 358-line type block and loader stayed byte-equivalent apart
+  from required `export` keywords.
+
+  `workerConfig.test.ts` captured RED on the missing module, then exposed two
+  real boundary dependencies during extraction: `nonEmptyString` now imports
+  directly into the loader, while the shell retains its separate canonical
+  `boolEnabled` import for SSO JWT policy. Its 4 focused tests cover all-feature
+  disabled local defaults, representative bounded/header/feature mappings,
+  sequential production security-policy/session-audience/PostgreSQL-rate-limit
+  fail-closed requirements, and malformed numeric rejection.
+
+  The new `cloudflare-api-worker-config-boundary` registers the test, prevents
+  types/loader/fallback from returning inline, forbids `process.env`, and
+  requires exactly 139 unique `ENABLE_WORKER_*` bindings mapped through 139
+  typed `*Enabled` fields. The config-primitives verifier follows the moved
+  loader source. Local verification passed: focused config/primitives/runtime/
+  rate-limit tests 18/18, mechanical source equivalence, a repeated 324-alias
+  audit with zero dead aliases, `npx tsc --noEmit --pretty false`, `npm run
+  verify:cloudflare-api-worker` 80/80 with 186 behavior files / 3,031 tests,
+  full `npm test` 617 files / 5,697 tests, `npm audit --audit-level=high` with 0
+  vulnerabilities, and diff/security-pattern checks. The entrypoint reached
+  30,126 lines and the ratchet tightened from 31,100 to 30,200. No Cloudflare
+  publish, protected environment change, credential mutation, or managed
+  PostgreSQL smoke was performed. S44 shell reduction continues; independent
+  exhaustive security review and live production evidence remain pending.
+
 - 2026-07-09: Commit `87aa55f` recorded Slice S44d continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
