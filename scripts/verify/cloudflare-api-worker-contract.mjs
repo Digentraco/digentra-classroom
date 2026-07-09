@@ -276,6 +276,18 @@ const apiWorkerLaunchWorkOrderWriteModelPath = path.join(
   "api-worker",
   "launchWorkOrderWriteModel.ts"
 );
+const apiWorkerCustomerComplianceWriteModelPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "customerComplianceWriteModel.ts"
+);
+const apiWorkerCustomerComplianceWriteModelTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "customerComplianceWriteModel.test.ts"
+);
 const apiWorkerLaunchReadinessWriteModelPath = path.join(
   rootDir,
   "cloudflare",
@@ -1262,6 +1274,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "tenantLaunchActivationWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "tenantLaunchSignOffWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderWriteModel.test.ts"),
+  path.join("cloudflare", "api-worker", "customerComplianceWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "launchReadinessWriteModel.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderUpdateWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "launchWorkOrderSlaMonitorWriteRoutes.test.ts"),
@@ -5751,6 +5764,112 @@ function checkApiWorkerLaunchWorkOrderWriteModelBoundary(
   });
 }
 
+function checkApiWorkerCustomerComplianceWriteModelBoundary(
+  apiWorkerSource,
+  customerComplianceWriteModelSource,
+  customerComplianceWriteModelTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/customerComplianceWriteModel",
+    "createCustomerComplianceWriteModel",
+    "reviewTenantHealthInPostgres",
+    "updateCustomerSuccessMilestoneInPostgres",
+    "updateCompliancePolicyRuleInPostgres",
+    "updatePolicyViolationStatusInPostgres",
+    "createPolicyViolationWorkOrdersInPostgres"
+  ];
+  const exclusiveModuleFragments = [
+    "export function createCustomerComplianceWriteModel",
+    "function compliancePolicyRuleRecordWrite(",
+    "function compliancePolicyRuleUpdatedAuditMetadata(",
+    "async function assertCompliancePolicyOrganizationUnitScope(",
+    "async function reviewTenantHealthInPostgres(",
+    "async function updateCustomerSuccessMilestoneInPostgres(",
+    "async function updateCompliancePolicyRuleInPostgres(",
+    "async function updatePolicyViolationStatusInPostgres(",
+    "async function createPolicyViolationWorkOrdersInPostgres(",
+    "tenant_health_review_write_model_rollback_failed",
+    "customer_success_milestone_write_model_rollback_failed",
+    "compliance_policy_write_model_rollback_failed",
+    "policy_violation_status_write_model_rollback_failed",
+    "policy_violation_work_order_write_model_rollback_failed"
+  ];
+  const sharedDependencyFragments = [
+    "tenantExternalKeyToUuid",
+    "requiredSessionProof",
+    "authorizeWorkerSessionForRoute",
+    "tenantHealthForUpdateSql",
+    "tenantHealthFromRowForUpdate",
+    "tenantHealthRecordWrite",
+    "workerTenantHealthReviewNotification",
+    "customerSuccessPlanForUpdateSql",
+    "customerSuccessPlanFromRowForUpdate",
+    "customerSuccessMilestoneRecordWrite",
+    "customerSuccessMilestoneUpdatedAuditMetadata",
+    "compliancePolicyRuleForUpdateSql",
+    "compliancePolicyOrganizationUnitCountSql",
+    "compliancePolicyRuleFromRow",
+    "findCompliancePolicyRollbackVersion",
+    "applyCompliancePolicyRuleLifecycleUpdate",
+    "policyViolationForStatusForUpdateSql",
+    "policyViolationFromRow",
+    "policyViolationRecordWrite",
+    "policyViolationStatusAuditAction",
+    "policyViolationStatusAuditMetadata",
+    "policyViolationsForWorkOrdersForUpdateSql",
+    "selectWorkerPolicyViolationsForWorkOrders",
+    "buildWorkerPolicyViolationWorkOrder",
+    "workerPolicyViolationWorkOrderNotification",
+    "buildLaunchWorkOrderQueueSummary",
+    "appendAuditLogEntry",
+    "upsertOperationalRecord"
+  ];
+  const requiredTestFragments = [
+    "createCustomerComplianceWriteModel",
+    "tenant_health_not_found",
+    "customer_success_plan_not_found",
+    "compliance_policy_rule_not_found",
+    "policy_violation_not_found",
+    "policy_violation_work_order_scope_denied",
+    "SELECT set_config('app.tenant_id', $1, true)",
+    "BEGIN",
+    "ROLLBACK",
+    "COMMIT"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingModuleFragments = [
+    ...exclusiveModuleFragments,
+    ...sharedDependencyFragments
+  ].filter((fragment) => !customerComplianceWriteModelSource.includes(fragment));
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !customerComplianceWriteModelTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = exclusiveModuleFragments
+    .filter((fragment) => fragment !== "export function createCustomerComplianceWriteModel")
+    .filter((fragment) => apiWorkerSource.includes(fragment));
+
+  if (
+    missingWorkerFragments.length ||
+    missingModuleFragments.length ||
+    missingTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-customer-compliance-write-model-boundary", {
+      missingModuleFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-customer-compliance-write-model-boundary", {
+    boundary: path.relative(rootDir, apiWorkerCustomerComplianceWriteModelPath),
+    test: path.relative(rootDir, apiWorkerCustomerComplianceWriteModelTestPath)
+  });
+}
+
 function checkApiWorkerLaunchReadinessWriteModelBoundary(
   apiWorkerSource,
   launchReadinessWriteModelSource,
@@ -8834,6 +8953,8 @@ async function main() {
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
     apiWorkerLaunchWorkOrderWriteModelSource,
+    apiWorkerCustomerComplianceWriteModelSource,
+    apiWorkerCustomerComplianceWriteModelTestSource,
     apiWorkerLaunchReadinessWriteModelSource,
     apiWorkerLaunchReadinessWriteModelTestSource,
     apiWorkerFalWebhookWriteRoutesSource,
@@ -9032,6 +9153,8 @@ async function main() {
       fs.readFile(apiWorkerDataGovernanceWriteModelPath, "utf8"),
       fs.readFile(apiWorkerTenantSettingsWriteModelPath, "utf8"),
       fs.readFile(apiWorkerLaunchWorkOrderWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerCustomerComplianceWriteModelPath, "utf8"),
+      fs.readFile(apiWorkerCustomerComplianceWriteModelTestPath, "utf8"),
       fs.readFile(apiWorkerLaunchReadinessWriteModelPath, "utf8"),
       fs.readFile(apiWorkerLaunchReadinessWriteModelTestPath, "utf8"),
       fs.readFile(apiWorkerFalWebhookWriteRoutesPath, "utf8"),
@@ -9231,6 +9354,7 @@ async function main() {
     apiWorkerDataGovernanceWriteModelSource,
     apiWorkerTenantSettingsWriteModelSource,
     apiWorkerLaunchWorkOrderWriteModelSource,
+    apiWorkerCustomerComplianceWriteModelSource,
     apiWorkerLaunchReadinessWriteModelSource,
     apiWorkerFalWebhookWriteRoutesSource,
     apiWorkerClerkWebhookWriteRoutesSource,
@@ -9565,6 +9689,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerLaunchWorkOrderWriteModelSource
     ),
+    checkApiWorkerCustomerComplianceWriteModelBoundary(
+      apiWorkerSource,
+      apiWorkerCustomerComplianceWriteModelSource,
+      apiWorkerCustomerComplianceWriteModelTestSource
+    ),
     checkApiWorkerLaunchReadinessWriteModelBoundary(
       apiWorkerSource,
       apiWorkerLaunchReadinessWriteModelSource,
@@ -9601,6 +9730,7 @@ async function main() {
         apiWorkerDataGovernanceWriteModelSource,
         apiWorkerTenantSettingsWriteModelSource,
         apiWorkerLaunchWorkOrderWriteModelSource,
+        apiWorkerCustomerComplianceWriteModelSource,
         apiWorkerLaunchReadinessWriteModelSource
       ].join("\n"),
       apiWorkerTestSource,

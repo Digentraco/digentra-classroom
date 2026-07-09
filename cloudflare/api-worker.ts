@@ -59,6 +59,7 @@ import { createIdpDirectoryWriteModel } from "./api-worker/idpDirectoryWriteMode
 import { createDataGovernanceWriteModel } from "./api-worker/dataGovernanceWriteModel";
 import { createTenantSettingsWriteModel } from "./api-worker/tenantSettingsWriteModel";
 import { createLaunchWorkOrderWriteModel } from "./api-worker/launchWorkOrderWriteModel";
+import { createCustomerComplianceWriteModel } from "./api-worker/customerComplianceWriteModel";
 import { createLaunchReadinessWriteModel } from "./api-worker/launchReadinessWriteModel";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
@@ -26458,656 +26459,6 @@ function customerSuccessMilestoneUpdatedAuditMetadata(input: {
   };
 }
 
-async function reviewTenantHealthInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  requestId: string;
-  tenantExternalKey: string;
-}): Promise<{
-  adminNotification?: WorkerAdminNotification;
-  tenantHealth: WorkerTenantHealthScore;
-}> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "tenant_health_review_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "tenant_health_review_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      const authority = await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "implementation.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const tenantHealthResult = await client.query(tenantHealthForUpdateSql, [tenantUuid]);
-      const existingRow = tenantHealthResult.rows[0] as UsageOperationalRecordRow | undefined;
-
-      if (!existingRow) {
-        throw new WorkerAuthorizationError(404, "tenant_health_not_found");
-      }
-
-      const existingHealth = await tenantHealthFromRowForUpdate(
-        existingRow,
-        input.tenantExternalKey
-      );
-      const nowIso = input.now.toISOString();
-      const reviewedHealth = applyWorkerTenantHealthReview({
-        actorName: authority.userName,
-        now: nowIso,
-        tenantHealth: existingHealth
-      });
-      const adminNotification = await workerTenantHealthReviewNotification({
-        now: nowIso,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantHealth: reviewedHealth
-      });
-
-      await upsertWorkerOperationalRecord({
-        client,
-        record: tenantHealthRecordWrite({
-          occurredAt: nowIso,
-          tenantExternalKey: input.tenantExternalKey,
-          tenantHealth: reviewedHealth
-        }),
-        tenantUuid
-      });
-
-      if (adminNotification) {
-        await upsertWorkerOperationalRecord({
-          client,
-          record: workerAdminNotificationRecordWrite({
-            notification: adminNotification,
-            occurredAt: nowIso
-          }),
-          tenantUuid
-        });
-      }
-
-      await appendWorkerAuditLogEntry({
-        action: "tenant.health.reviewed",
-        authority,
-        client,
-        createdAt: input.now,
-        entityId: input.tenantExternalKey,
-        entityType: "tenant_health",
-        metadata: tenantHealthReviewAuditMetadata(reviewedHealth),
-        request: input.request,
-        requestId: input.requestId,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      return {
-        ...(adminNotification ? { adminNotification } : {}),
-        tenantHealth: reviewedHealth
-      };
-    }
-  });
-}
-
-async function updateCustomerSuccessMilestoneInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  milestoneId: string;
-  now: Date;
-  request: Request;
-  requestBody: WorkerCustomerSuccessMilestoneInput;
-  requestId: string;
-  tenantExternalKey: string;
-}): Promise<{
-  customerSuccessPlan: WorkerCustomerSuccessPlan;
-  milestone: WorkerCustomerSuccessMilestone;
-}> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "customer_success_milestone_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "customer_success_milestone_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      const authority = await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "implementation.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const planResult = await client.query(customerSuccessPlanForUpdateSql, [tenantUuid]);
-      const existingRow = planResult.rows[0] as UsageOperationalRecordRow | undefined;
-
-      if (!existingRow) {
-        throw new WorkerAuthorizationError(404, "customer_success_plan_not_found");
-      }
-
-      const existingPlan = await customerSuccessPlanFromRowForUpdate(
-        existingRow,
-        input.tenantExternalKey
-      );
-      const existingMilestone = existingPlan.milestones.find(
-        (milestone) => milestone.id === input.milestoneId
-      );
-
-      if (!existingMilestone) {
-        throw new WorkerAuthorizationError(404, "customer_success_milestone_not_found");
-      }
-
-      const nowIso = input.now.toISOString();
-      const updatedMilestone = applyWorkerCustomerSuccessMilestoneUpdate({
-        milestone: existingMilestone,
-        now: nowIso,
-        request: input.requestBody
-      });
-      const updatedPlan: WorkerCustomerSuccessPlan = {
-        ...existingPlan,
-        milestones: existingPlan.milestones.map((milestone) =>
-          milestone.id === input.milestoneId ? updatedMilestone : milestone
-        ),
-        updatedAt: nowIso
-      };
-
-      await upsertWorkerOperationalRecord({
-        client,
-        record: customerSuccessMilestoneRecordWrite({
-          externalKey: existingRow.external_key,
-          occurredAt: nowIso,
-          plan: updatedPlan,
-          status: existingRow.status,
-          title: existingRow.title
-        }),
-        tenantUuid
-      });
-      await appendWorkerAuditLogEntry({
-        action: "success.milestone.updated",
-        authority,
-        client,
-        createdAt: input.now,
-        entityId: updatedMilestone.id,
-        entityType: "success_plan",
-        metadata: customerSuccessMilestoneUpdatedAuditMetadata({
-          previousMilestone: existingMilestone,
-          request: input.requestBody,
-          updatedMilestone
-        }),
-        request: input.request,
-        requestId: input.requestId,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      return {
-        customerSuccessPlan: updatedPlan,
-        milestone: updatedMilestone
-      };
-    }
-  });
-}
-
-function compliancePolicyRuleRecordWrite(input: {
-  occurredAt: string;
-  rule: WorkerCompliancePolicyRule;
-}): WorkerOperationalRecordWrite {
-  return {
-    externalKey: input.rule.id,
-    occurredAt: input.occurredAt,
-    orderIndex: 0,
-    payload: { ...input.rule },
-    recordType: "compliance_policy",
-    relatedEntityId: input.rule.id,
-    relatedEntityType: "policy",
-    severity: input.rule.severity,
-    status: input.rule.status,
-    title: input.rule.name
-  };
-}
-
-function compliancePolicyRuleUpdatedAuditMetadata(input: {
-  organizationUnitIds?: string[];
-  request: WorkerCompliancePolicyRuleInput;
-  rollbackTarget?: WorkerCompliancePolicyRuleVersion;
-  updatedRule: WorkerCompliancePolicyRule;
-}): Record<string, string | number | boolean | null> {
-  return {
-    approvalStatus: input.updatedRule.approvalStatus ?? null,
-    approvedByName: input.updatedRule.approvedByName ?? null,
-    changeSummary: input.updatedRule.changeSummary ?? null,
-    effect: input.updatedRule.effect,
-    effectiveAt: input.updatedRule.effectiveAt ?? null,
-    organizationUnitIds: input.updatedRule.organizationUnitIds?.join(",") || null,
-    previousVersion: input.updatedRule.previousVersion ?? null,
-    requestedOrganizationUnitIds: input.organizationUnitIds?.join(",") || null,
-    rollbackTargetStatus: input.rollbackTarget?.status ?? null,
-    rollbackVersion: input.request.rollbackVersion ?? null,
-    severity: input.updatedRule.severity,
-    status: input.updatedRule.status,
-    version: input.updatedRule.version ?? null
-  };
-}
-
-async function assertCompliancePolicyOrganizationUnitScope(input: {
-  client: PostgresClientLike;
-  organizationUnitIds?: string[];
-  tenantUuid: string;
-}): Promise<void> {
-  if (!input.organizationUnitIds?.length) {
-    return;
-  }
-
-  const result = await input.client.query(compliancePolicyOrganizationUnitCountSql, [
-    input.tenantUuid,
-    input.organizationUnitIds
-  ]);
-  const matchingCount = usageCount(result.rows[0], "matching_count");
-
-  if (matchingCount !== input.organizationUnitIds.length) {
-    throw new WorkerAuthorizationError(404, "organization_unit_not_found");
-  }
-}
-
-async function updateCompliancePolicyRuleInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  policyRuleId: string;
-  request: Request;
-  requestBody: WorkerCompliancePolicyRuleInput;
-  requestId: string;
-  tenantExternalKey: string;
-}): Promise<WorkerCompliancePolicyRule> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "compliance_policy_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "compliance_policy_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      const authority = await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "security.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const ruleResult = await client.query(compliancePolicyRuleForUpdateSql, [
-        tenantUuid,
-        input.policyRuleId
-      ]);
-      const existingRow = ruleResult.rows[0] as UsageOperationalRecordRow | undefined;
-
-      if (!existingRow) {
-        throw new WorkerAuthorizationError(404, "compliance_policy_rule_not_found");
-      }
-
-      const existingRule = await compliancePolicyRuleFromRow({
-        row: existingRow,
-        ruleId: input.policyRuleId,
-        tenantExternalKey: input.tenantExternalKey
-      });
-      const rollbackTarget = findCompliancePolicyRollbackVersion({
-        rule: existingRule,
-        rollbackVersion: input.requestBody.rollbackVersion,
-        updatedAt: input.now.toISOString()
-      }) as WorkerCompliancePolicyRuleVersion | undefined;
-
-      if (input.requestBody.rollbackVersion && !rollbackTarget) {
-        throw new WorkerAuthorizationError(409, "compliance_policy_rollback_version_not_found");
-      }
-
-      const scopedOrganizationUnitIds =
-        rollbackTarget?.organizationUnitIds ?? input.requestBody.organizationUnitIds;
-
-      await assertCompliancePolicyOrganizationUnitScope({
-        client,
-        organizationUnitIds: scopedOrganizationUnitIds,
-        tenantUuid
-      });
-
-      const updatedRule = applyCompliancePolicyRuleLifecycleUpdate({
-        actorName: authority.userName,
-        existingRule,
-        organizationUnitIds: input.requestBody.organizationUnitIds,
-        request: input.requestBody,
-        rollbackTarget,
-        updatedAt: input.now.toISOString()
-      }) as WorkerCompliancePolicyRule;
-
-      await upsertWorkerOperationalRecord({
-        client,
-        record: compliancePolicyRuleRecordWrite({
-          occurredAt: updatedRule.updatedAt ?? input.now.toISOString(),
-          rule: updatedRule
-        }),
-        tenantUuid
-      });
-      await appendWorkerAuditLogEntry({
-        action: "policy.rule.updated",
-        authority,
-        client,
-        createdAt: input.now,
-        entityId: updatedRule.id,
-        entityType: "policy",
-        metadata: compliancePolicyRuleUpdatedAuditMetadata({
-          organizationUnitIds: input.requestBody.organizationUnitIds,
-          request: input.requestBody,
-          rollbackTarget,
-          updatedRule
-        }),
-        request: input.request,
-        requestId: input.requestId,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      return updatedRule;
-    }
-  });
-}
-
-async function updatePolicyViolationStatusInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  policyViolationId: string;
-  request: Request;
-  requestBody: WorkerPolicyViolationStatusInput;
-  requestId: string;
-  tenantExternalKey: string;
-}): Promise<WorkerPolicyViolation> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "policy_violation_status_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "policy_violation_status_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      const authority = await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "security.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      const violationResult = await client.query(policyViolationForStatusForUpdateSql, [
-        tenantUuid,
-        input.policyViolationId
-      ]);
-      const existingRow = violationResult.rows[0] as UsageOperationalRecordRow | undefined;
-      const existingViolation = existingRow
-        ? await policyViolationFromRow(
-            existingRow,
-            input.tenantExternalKey
-          )
-        : undefined;
-
-      if (!existingRow || !existingViolation) {
-        throw new WorkerAuthorizationError(404, "policy_violation_not_found");
-      }
-
-      if (
-        existingRow.external_key !== input.policyViolationId ||
-        existingViolation.id !== input.policyViolationId
-      ) {
-        throw new Error("invalid_policy_violation_authority");
-      }
-
-      const occurredAt = input.now.toISOString();
-      const violation = applyWorkerPolicyViolationStatusUpdate({
-        actorName: authority.userName,
-        now: occurredAt,
-        request: input.requestBody,
-        violation: existingViolation
-      });
-
-      await upsertWorkerOperationalRecord({
-        client,
-        record: workerPolicyViolationRecordWrite({
-          occurredAt,
-          violation
-        }),
-        tenantUuid
-      });
-      await appendWorkerAuditLogEntry({
-        action: policyViolationStatusAuditAction(input.requestBody),
-        authority,
-        client,
-        createdAt: input.now,
-        entityId: violation.id,
-        entityType: "policy_violation",
-        metadata: policyViolationStatusAuditMetadata({
-          request: input.requestBody,
-          violation: existingViolation
-        }),
-        request: input.request,
-        requestId: input.requestId,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      return violation;
-    }
-  });
-}
-
-async function createPolicyViolationWorkOrdersInPostgres(input: {
-  audience: string;
-  config: ApiWorkerConfig;
-  connectionString: string;
-  createPostgresClient(connectionString: string): PostgresClientLike;
-  now: Date;
-  request: Request;
-  requestBody: WorkerPolicyViolationWorkOrdersInput;
-  requestId: string;
-  tenantExternalKey: string;
-}): Promise<{
-  queue: LaunchWorkOrderQueueSummary;
-  skippedViolationIds: string[];
-  workOrders: LaunchWorkOrder[];
-}> {
-  const sessionProof = requiredWorkerSessionProof(input.request);
-  const tenantUuid = await workerLegacyIdToUuid("enterprise_tenant", input.tenantExternalKey);
-
-  return withWorkerPostgresTransaction({
-    serviceName,
-    clientEndError: "policy_violation_work_order_write_model_client_end_failed",
-    connectionString: input.connectionString,
-    createPostgresClient: input.createPostgresClient,
-    rollbackError: "policy_violation_work_order_write_model_rollback_failed",
-    run: async (client) => {
-      await client.query("SELECT set_config('app.tenant_id', $1, true)", [tenantUuid]);
-      const authority = await authorizeWorkerSessionForRoute({
-        audience: input.audience,
-        client,
-        config: input.config,
-        now: input.now,
-        permission: "security.manage",
-        request: input.request,
-        sessionProof,
-        tenantExternalKey: input.tenantExternalKey,
-        tenantUuid
-      });
-
-      if (!canManageAllLaunchWorkOrdersForAuthority(authority)) {
-        throw new WorkerAuthorizationError(403, "policy_violation_work_order_scope_denied");
-      }
-
-      const requestedViolationIds = new Set(input.requestBody.violationIds ?? []);
-      const requestedViolationIdList = requestedViolationIds.size
-        ? [...requestedViolationIds]
-        : null;
-      const organizationUnitResult = await client.query(launchWorkOrderOrganizationUnitsSql, [
-        tenantUuid
-      ]);
-      const policyResult = await client.query(launchOperationsPolicyReadModelSql, [tenantUuid]);
-      const violationResult = await client.query(policyViolationsForWorkOrdersForUpdateSql, [
-        tenantUuid,
-        requestedViolationIdList
-      ]);
-      const workOrderResult = await client.query(launchWorkOrderSlaReviewForUpdateSql, [
-        tenantUuid
-      ]);
-      const organizationUnits = organizationUnitResult.rows.map(workerOrganizationUnitFromRow);
-      const existingWorkOrders = workOrderResult.rows.map((row) =>
-        launchWorkOrderFromRow(launchWorkOrderRowFromQueryRow(row), input.tenantExternalKey)
-      );
-      const policyViolations = await Promise.all(
-        violationResult.rows.map((row) =>
-          policyViolationFromRow(row as UsageOperationalRecordRow, input.tenantExternalKey)
-        )
-      );
-      const { skippedViolationIds, violationsToCreate } =
-        selectWorkerPolicyViolationsForWorkOrders({
-          existingWorkOrders,
-          requestedViolationIds,
-          violations: policyViolations
-        });
-      const nowIso = input.now.toISOString();
-      const workOrders = violationsToCreate.map((violation) =>
-        buildWorkerPolicyViolationWorkOrder({
-          authority,
-          note: input.requestBody.note,
-          now: nowIso,
-          organizationUnits,
-          tenantExternalKey: input.tenantExternalKey,
-          violation
-        })
-      );
-      const notifications = workOrders.map((workOrder) =>
-        workerPolicyViolationWorkOrderNotification({
-          now: nowIso,
-          tenantExternalKey: input.tenantExternalKey,
-          workOrder
-        })
-      );
-
-      for (const workOrder of workOrders) {
-        const organizationUnitUuid = await resolveLaunchWorkOrderOrganizationUnitUuid({
-          client,
-          organizationUnitId: workOrder.organizationUnitId,
-          tenantUuid
-        });
-
-        await upsertWorkerOperationalRecord({
-          client,
-          organizationUnitUuid,
-          record: workerLaunchWorkOrderRecordWrite({
-            occurredAt: nowIso,
-            workOrder
-          }),
-          tenantUuid
-        });
-      }
-
-      for (const notification of notifications) {
-        await upsertWorkerOperationalRecord({
-          client,
-          record: workerAdminNotificationRecordWrite({
-            notification,
-            occurredAt: nowIso
-          }),
-          tenantUuid
-        });
-      }
-
-      if (workOrders.length) {
-        await appendWorkerAuditLogEntry({
-          action: "policy.violation.work_orders.created",
-          authority,
-          client,
-          createdAt: input.now,
-          entityId: input.tenantExternalKey,
-          entityType: "enterprise",
-          metadata: policyViolationWorkOrdersCreatedAuditMetadata({
-            skippedViolationIds,
-            violationsToCreate,
-            workOrders
-          }),
-          request: input.request,
-          requestId: input.requestId,
-          tenantExternalKey: input.tenantExternalKey,
-          tenantUuid
-        });
-
-        for (const workOrder of workOrders) {
-          await appendWorkerAuditLogEntry({
-            action: "launch.work_order.created",
-            authority,
-            client,
-            createdAt: input.now,
-            entityId: workOrder.id,
-            entityType: "launch_work_order",
-            metadata: policyViolationWorkOrderCreatedAuditMetadata(workOrder),
-            request: input.request,
-            requestId: input.requestId,
-            tenantExternalKey: input.tenantExternalKey,
-            tenantUuid
-          });
-        }
-      }
-
-      const queue = buildLaunchWorkOrderQueueSummary({
-        authority,
-        organizationUnits,
-        policy: launchOperationsPolicyFromRow(policyResult.rows[0]),
-        tenantExternalKey: input.tenantExternalKey,
-        workOrders: [...workOrders, ...existingWorkOrders]
-      });
-
-      return {
-        queue,
-        skippedViolationIds,
-        workOrders
-      };
-    }
-  });
-}
-
 function defaultWorkerPolicyReadinessNote(authority: WorkerSessionAuthority): string {
   return `Policy remediation completed by ${authority.userName}; violations were reviewed and resolved for procurement evidence.`;
 }
@@ -34608,6 +33959,64 @@ const {
   serviceName,
   tenantExternalKeyToUuid: workerLegacyIdToUuid,
   upsertOperationalRecord: upsertWorkerOperationalRecord
+});
+
+const {
+  createPolicyViolationWorkOrdersInPostgres,
+  reviewTenantHealthInPostgres,
+  updateCompliancePolicyRuleInPostgres,
+  updateCustomerSuccessMilestoneInPostgres,
+  updatePolicyViolationStatusInPostgres
+} = createCustomerComplianceWriteModel<ApiWorkerConfig>({
+  appendAuditLogEntry: appendWorkerAuditLogEntry,
+  applyCompliancePolicyRuleLifecycleUpdate,
+  applyWorkerCustomerSuccessMilestoneUpdate,
+  applyWorkerPolicyViolationStatusUpdate,
+  applyWorkerTenantHealthReview,
+  authorizeWorkerSessionForRoute,
+  buildLaunchWorkOrderQueueSummary,
+  buildWorkerPolicyViolationWorkOrder,
+  canManageAllLaunchWorkOrdersForAuthority,
+  compliancePolicyOrganizationUnitCountSql,
+  compliancePolicyRuleForUpdateSql,
+  compliancePolicyRuleFromRow,
+  createAuthorizationError(status, code) {
+    return new WorkerAuthorizationError(status, code);
+  },
+  customerSuccessMilestoneRecordWrite,
+  customerSuccessMilestoneUpdatedAuditMetadata,
+  customerSuccessPlanForUpdateSql,
+  customerSuccessPlanFromRowForUpdate,
+  findCompliancePolicyRollbackVersion,
+  launchOperationsPolicyFromRow,
+  launchOperationsPolicyReadModelSql,
+  launchWorkOrderFromRow,
+  launchWorkOrderOrganizationUnitsSql,
+  launchWorkOrderRowFromQueryRow,
+  launchWorkOrderSlaReviewForUpdateSql,
+  policyViolationForStatusForUpdateSql,
+  policyViolationFromRow,
+  policyViolationRecordWrite: workerPolicyViolationRecordWrite,
+  policyViolationStatusAuditAction,
+  policyViolationStatusAuditMetadata,
+  policyViolationsForWorkOrdersForUpdateSql,
+  policyViolationWorkOrderCreatedAuditMetadata,
+  policyViolationWorkOrdersCreatedAuditMetadata,
+  requiredSessionProof: requiredWorkerSessionProof,
+  resolveLaunchWorkOrderOrganizationUnitUuid,
+  selectWorkerPolicyViolationsForWorkOrders,
+  serviceName,
+  tenantExternalKeyToUuid: workerLegacyIdToUuid,
+  tenantHealthForUpdateSql,
+  tenantHealthFromRowForUpdate,
+  tenantHealthRecordWrite,
+  tenantHealthReviewAuditMetadata,
+  upsertOperationalRecord: upsertWorkerOperationalRecord,
+  workerAdminNotificationRecordWrite,
+  workerLaunchWorkOrderRecordWrite,
+  workerOrganizationUnitFromRow,
+  workerPolicyViolationWorkOrderNotification,
+  workerTenantHealthReviewNotification
 });
 
 const {
