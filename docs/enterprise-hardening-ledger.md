@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `e7e33e0` recorded Slice S44n continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `d9ed9db` admin-notification primitive extraction, canonical read-only status
+  ownership across five write models, tightened 29,600 ratchet, local
+  verification evidence, and no-remote-state boundary survive context
+  compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `d9ed9db` completed Slice S44n by extracting
   admin-notification status parsing, `WorkerAdminNotificationStatus`,
   `WorkerAdminNotificationStatusInput`, the full status vocabulary, and the
