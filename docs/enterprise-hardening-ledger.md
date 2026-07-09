@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `d7eb0c7` recorded Slice S44h continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `f6a64c1` closed demo-session parser extraction, 403 minting prohibition,
+  29,900 line ratchet, local verification evidence, and no-remote-state
+  boundary survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `f6a64c1` completed Slice S44h by extracting the closed
   demo-session body parser, input type, and device-name safety pattern into
   `cloudflare/api-worker/demoSessionPrimitives.ts` (70 lines). The route still
