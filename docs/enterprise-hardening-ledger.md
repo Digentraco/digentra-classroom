@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `1fba65e` recorded Slice S44l continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `d00b910` corrected empty-command parser extraction, preserved S44k security
+  regression/gate, four-adapter ownership gate, local verification evidence,
+  and no-remote-state boundary survive context compaction and satisfy the
+  continuity-ledger gate.
+
 - 2026-07-10: Commit `d00b910` completed Slice S44l by extracting the
   S44k-corrected `emptyJsonObjectInputFromRequest` into
   `cloudflare/api-worker/emptyJsonObjectPrimitives.ts` (38 lines). All four
