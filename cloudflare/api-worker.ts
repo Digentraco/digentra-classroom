@@ -245,6 +245,10 @@ import {
   isAllowedHost
 } from "./api-worker/runtimeGuards";
 import {
+  WorkerAuthorizationError,
+  WorkerIdempotencyAuthorizationError
+} from "./api-worker/workerErrors";
+import {
   applyEnterpriseHeaders,
   defaultCorsHeaders,
   safeJson
@@ -5259,25 +5263,6 @@ RETURNING id::text AS id
 `;
 const workerRateLimitRequestIdPattern = /^[A-Za-z0-9._:-]{1,120}$/;
 const workerRateLimitIdentityRefPattern = /^[A-Za-z0-9_.:-]{1,160}$/;
-
-class WorkerAuthorizationError extends Error {
-  constructor(
-    public readonly status: 400 | 401 | 403 | 404 | 409 | 429 | 503,
-    public readonly code: string
-  ) {
-    super(code);
-    this.name = "WorkerAuthorizationError";
-  }
-}
-
-class WorkerIdempotencyAuthorizationError extends Error {
-  public readonly status = 423 as const;
-
-  constructor(public readonly code: string) {
-    super(code);
-    this.name = "WorkerIdempotencyAuthorizationError";
-  }
-}
 
 const defaultApiWorkerDependencies: ApiWorkerDependencies = {
   createPostgresClient(connectionString: string): PostgresClientLike {

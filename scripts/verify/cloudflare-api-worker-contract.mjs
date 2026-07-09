@@ -960,6 +960,18 @@ const apiWorkerRuntimeGuardsTestPath = path.join(
   "api-worker",
   "runtimeGuards.test.ts"
 );
+const apiWorkerWorkerErrorsPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "workerErrors.ts"
+);
+const apiWorkerWorkerErrorsTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "workerErrors.test.ts"
+);
 const apiWorkerResponsePrimitivesPath = path.join(
   rootDir,
   "cloudflare",
@@ -1500,6 +1512,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "requestPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "configPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "runtimeGuards.test.ts"),
+  path.join("cloudflare", "api-worker", "workerErrors.test.ts"),
   path.join("cloudflare", "api-worker", "responsePrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "cryptoPrimitives.test.ts"),
   path.join("cloudflare", "api-worker", "secretPrimitives.test.ts"),
@@ -6593,6 +6606,69 @@ function checkApiWorkerRuntimeGuardsBoundary(
   });
 }
 
+function checkApiWorkerErrorsBoundary(
+  apiWorkerSource,
+  workerErrorsSource,
+  workerErrorsTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/workerErrors",
+    "new WorkerAuthorizationError(status, code)",
+    "new WorkerIdempotencyAuthorizationError(code)",
+    "error instanceof WorkerAuthorizationError",
+    "error instanceof WorkerIdempotencyAuthorizationError"
+  ];
+  const forbiddenWorkerFragments = [
+    "class WorkerAuthorizationError extends Error",
+    "class WorkerIdempotencyAuthorizationError extends Error"
+  ];
+  const requiredWorkerErrorsFragments = [
+    "export type WorkerAuthorizationStatus = 400 | 401 | 403 | 404 | 409 | 429 | 503",
+    "export class WorkerAuthorizationError extends Error",
+    "this.name = \"WorkerAuthorizationError\"",
+    "export class WorkerIdempotencyAuthorizationError extends Error",
+    "public readonly status = 423 as const",
+    "this.name = \"WorkerIdempotencyAuthorizationError\""
+  ];
+  const requiredWorkerErrorsTestFragments = [
+    "Worker response errors",
+    "preserves the bounded HTTP status and public error code contract",
+    "keeps in-flight idempotency locked responses distinct at HTTP 423",
+    "expect(error).not.toBeInstanceOf(WorkerAuthorizationError)"
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+  const missingWorkerErrorsFragments = requiredWorkerErrorsFragments.filter(
+    (fragment) => !workerErrorsSource.includes(fragment)
+  );
+  const missingWorkerErrorsTestFragments = requiredWorkerErrorsTestFragments.filter(
+    (fragment) => !workerErrorsTestSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    unsafeWorkerFragments.length ||
+    missingWorkerErrorsFragments.length ||
+    missingWorkerErrorsTestFragments.length
+  ) {
+    return failed("cloudflare-api-worker-errors-boundary", {
+      missingWorkerErrorsFragments,
+      missingWorkerErrorsTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-errors-boundary", {
+    module: path.relative(rootDir, apiWorkerWorkerErrorsPath),
+    tests: path.relative(rootDir, apiWorkerWorkerErrorsTestPath)
+  });
+}
+
 function checkApiWorkerResponsePrimitivesBoundary(
   apiWorkerSource,
   responsePrimitivesSource,
@@ -9669,8 +9745,6 @@ function checkApiWorkerIdempotencyBoundary(
 ) {
   const requiredWorkerFragments = [
     "./api-worker/idempotency",
-    "class WorkerIdempotencyAuthorizationError extends Error",
-    "public readonly status = 423 as const",
     "return new WorkerIdempotencyAuthorizationError(code)",
     "createIdempotency({",
     "claimWorkerIdempotencyKey",
@@ -11030,6 +11104,8 @@ async function main() {
     apiWorkerConfigPrimitivesTestSource,
     apiWorkerRuntimeGuardsSource,
     apiWorkerRuntimeGuardsTestSource,
+    apiWorkerWorkerErrorsSource,
+    apiWorkerWorkerErrorsTestSource,
     apiWorkerResponsePrimitivesSource,
     apiWorkerResponsePrimitivesTestSource,
     apiWorkerCryptoPrimitivesSource,
@@ -11260,6 +11336,8 @@ async function main() {
       fs.readFile(apiWorkerConfigPrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerRuntimeGuardsPath, "utf8"),
       fs.readFile(apiWorkerRuntimeGuardsTestPath, "utf8"),
+      fs.readFile(apiWorkerWorkerErrorsPath, "utf8"),
+      fs.readFile(apiWorkerWorkerErrorsTestPath, "utf8"),
       fs.readFile(apiWorkerResponsePrimitivesPath, "utf8"),
       fs.readFile(apiWorkerResponsePrimitivesTestPath, "utf8"),
       fs.readFile(apiWorkerCryptoPrimitivesPath, "utf8"),
@@ -11490,7 +11568,8 @@ async function main() {
     apiWorkerSessionAuthoritySource,
     apiWorkerIdempotencySource,
     apiWorkerOutboxEnqueueSource,
-    apiWorkerRuntimeGuardsSource
+    apiWorkerRuntimeGuardsSource,
+    apiWorkerWorkerErrorsSource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -11525,6 +11604,11 @@ async function main() {
       apiWorkerSource,
       apiWorkerRuntimeGuardsSource,
       apiWorkerRuntimeGuardsTestSource
+    ),
+    checkApiWorkerErrorsBoundary(
+      apiWorkerSource,
+      apiWorkerWorkerErrorsSource,
+      apiWorkerWorkerErrorsTestSource
     ),
     checkApiWorkerResponsePrimitivesBoundary(
       apiWorkerSource,
