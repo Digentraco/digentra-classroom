@@ -136,6 +136,11 @@ import {
   progressAnalyticsAssignmentsReadModelSql
 } from "./api-worker/instructionalReadModel";
 import { createReportReadModel } from "./api-worker/reportReadModel";
+import {
+  createSessionAuthority,
+  stringArrayFromPg,
+  type WorkerSessionAuthority
+} from "./api-worker/sessionAuthority";
 import { generateResourceInputFromRequest } from "./api-worker/generateResourcePrimitives";
 import { registerWorkerCompliancePolicyWriteRoutes } from "./api-worker/compliancePolicyWriteRoutes";
 import { registerWorkerCurriculumStandardWriteRoutes } from "./api-worker/curriculumStandardWriteRoutes";
@@ -260,8 +265,7 @@ import {
   requestSessionProof,
   requestWithEnterpriseSessionProof,
   workerSessionTokenHash,
-  workerSessionTokenPayload,
-  type WorkerSessionTokenPayload
+  workerSessionTokenPayload
 } from "./api-worker/sessionPrimitives";
 import {
   aiBudgetPolicyNumber,
@@ -3209,31 +3213,6 @@ type UsageOperationalRecordRow = OperationalRecordDigestRow & {
   updated_at: Date | string | null;
 };
 
-type WorkerSessionAuthorityRow = QueryResultRow & {
-  expires_at: Date | string | null;
-  external_key: string | null;
-  revoked_at: Date | string | null;
-  roles: unknown;
-  status: string | null;
-  token_hash: string | null;
-  user_organization_unit_external_key: string | null;
-  user_organization_unit_name: string | null;
-  user_external_key: string | null;
-  user_id: string | null;
-  user_name: string | null;
-  user_status: string | null;
-};
-
-type WorkerSessionAuthority = {
-  expiresAt: string;
-  externalKey: string;
-  organizationUnitId?: string;
-  organizationUnitName?: string;
-  roles: string[];
-  userExternalKey: string;
-  userName: string;
-  userUuid: string;
-};
 type WorkerAuditAuthority = Pick<
   WorkerSessionAuthority,
   "organizationUnitId" | "organizationUnitName" | "roles" | "userExternalKey" | "userName"
@@ -4830,33 +4809,6 @@ SELECT
       AND records.deleted_at IS NULL
   ) AS remediation_action_count
 `;
-const workerSessionAuthoritySql = `
-SELECT sessions.external_key, sessions.status, sessions.expires_at, sessions.revoked_at,
-  sessions.token_hash, users.id::text AS user_id, users.name AS user_name,
-  users.external_key AS user_external_key, users.status AS user_status,
-  user_org.external_key AS user_organization_unit_external_key,
-  user_org.name AS user_organization_unit_name,
-  COALESCE(array_agg(roles.role ORDER BY roles.role) FILTER (WHERE roles.role IS NOT NULL), '{}') AS roles
-FROM enterprise_sessions sessions
-JOIN enterprise_users users
-  ON users.id = sessions.user_id
-  AND users.tenant_id = sessions.tenant_id
-  AND users.deleted_at IS NULL
-LEFT JOIN enterprise_organization_units user_org
-  ON user_org.id = users.organization_unit_id
-  AND user_org.tenant_id = users.tenant_id
-  AND user_org.deleted_at IS NULL
-LEFT JOIN enterprise_user_roles roles
-  ON roles.user_id = users.id
-  AND roles.tenant_id = sessions.tenant_id
-WHERE sessions.tenant_id = $1
-  AND sessions.token_hash = $2
-  AND sessions.status = 'active'
-  AND sessions.revoked_at IS NULL
-  AND sessions.expires_at > now()
-GROUP BY sessions.id, users.id, user_org.id
-LIMIT 1
-`;
 const workerAppRateLimitCounterSql = `
 INSERT INTO enterprise_rate_limit_counters (
   scope_key_hash,
@@ -4907,28 +4859,6 @@ DO UPDATE SET
   updated_at = now(),
   window_ms = EXCLUDED.window_ms
 RETURNING request_count AS "requestCount", reset_at AS "resetAt"
-`;
-const workerRolePermissionSql = `
-SELECT EXISTS (
-  SELECT 1
-  FROM enterprise_operational_records permissions
-  WHERE permissions.tenant_id = $1
-    AND permissions.record_type = 'role_permission'
-    AND permissions.deleted_at IS NULL
-    AND permissions.external_key = ANY($2::text[])
-    AND permissions.payload->'permissions' ? $3
-) AS allowed
-`;
-const workerRoleAnyPermissionSql = `
-SELECT EXISTS (
-  SELECT 1
-  FROM enterprise_operational_records permissions
-  WHERE permissions.tenant_id = $1
-    AND permissions.record_type = 'role_permission'
-    AND permissions.deleted_at IS NULL
-    AND permissions.external_key = ANY($2::text[])
-    AND permissions.payload->'permissions' ?| $3::text[]
-) AS allowed
 `;
 const userRolesDeleteSql = `
 DELETE FROM enterprise_user_roles
@@ -14397,106 +14327,6 @@ function booleanValue(value: unknown, fallback: boolean): boolean {
   return typeof value === "boolean" ? value : fallback;
 }
 
-function stringArrayFromPg(value: unknown): string[] {
-  return Array.isArray(value)
-    ? value.filter((item): item is string => typeof item === "string" && Boolean(item.trim()))
-    : [];
-}
-
-function sessionAuthorityFromQueryRow(row: QueryResultRow): WorkerSessionAuthority | undefined {
-  const authority = row as WorkerSessionAuthorityRow;
-  const expiresAt = isoTimestamp(authority.expires_at);
-  const roles = stringArrayFromPg(authority.roles);
-  const externalKey = nonEmptyString(authority.external_key);
-  const organizationUnitId = nonEmptyString(authority.user_organization_unit_external_key);
-  const organizationUnitName = nonEmptyString(authority.user_organization_unit_name);
-  const userExternalKey = nonEmptyString(authority.user_external_key);
-  const userName = nonEmptyString(authority.user_name);
-  const userUuid = nonEmptyString(authority.user_id);
-
-  if (
-    authority.status !== "active" ||
-    authority.user_status !== "active" ||
-    authority.revoked_at !== null ||
-    !authority.token_hash ||
-    !externalKey ||
-    !userExternalKey ||
-    !userName ||
-    !userUuid ||
-    !expiresAt ||
-    roles.length === 0 ||
-    (timestampMs(expiresAt) ?? 0) <= Date.now()
-  ) {
-    return undefined;
-  }
-
-  return {
-    expiresAt,
-    externalKey,
-    ...(organizationUnitId ? { organizationUnitId } : {}),
-    ...(organizationUnitName ? { organizationUnitName } : {}),
-    roles,
-    userExternalKey,
-    userName,
-    userUuid
-  };
-}
-
-function assertTokenMatchesSessionAuthority(input: {
-  audience: string;
-  authority: WorkerSessionAuthority;
-  payload: WorkerSessionTokenPayload | undefined;
-  tenantExternalKey: string;
-}) {
-  const payloadExpiresAtMs = timestampMs(input.payload?.expiresAt);
-  const authorityExpiresAtMs = timestampMs(input.authority.expiresAt);
-
-  if (
-    !input.payload ||
-    input.payload.audience !== input.audience ||
-    input.payload.sessionId !== input.authority.externalKey ||
-    input.payload.userId !== input.authority.userExternalKey ||
-    input.payload.tenantId !== input.tenantExternalKey ||
-    !payloadExpiresAtMs ||
-    !authorityExpiresAtMs ||
-    payloadExpiresAtMs !== authorityExpiresAtMs ||
-    payloadExpiresAtMs <= Date.now()
-  ) {
-    throw new WorkerAuthorizationError(401, "enterprise_session_invalid");
-  }
-}
-
-async function readWorkerSessionAuthority(input: {
-  client: PostgresClientLike;
-  sessionTokenHash: string;
-  tenantUuid: string;
-}): Promise<WorkerSessionAuthority> {
-  const result = await input.client.query(workerSessionAuthoritySql, [
-    input.tenantUuid,
-    input.sessionTokenHash
-  ]);
-  const authority = result.rows[0] ? sessionAuthorityFromQueryRow(result.rows[0]) : undefined;
-
-  if (!authority) {
-    throw new WorkerAuthorizationError(401, "enterprise_session_invalid");
-  }
-
-  return authority;
-}
-
-function requiredWorkerSessionProof(request: Request): string {
-  const sessionProof = requestSessionProof(
-    request,
-    () => new WorkerAuthorizationError(401, "enterprise_session_invalid")
-  );
-
-  if (!sessionProof) {
-    throw new WorkerAuthorizationError(401, "enterprise_session_required");
-  }
-
-  return sessionProof;
-}
-
 function safeWorkerRateLimitRef(value: string | undefined): string {
   const trimmed = value?.trim();
 
@@ -14550,106 +14380,6 @@ async function enforceWorkerAppRateLimit(input: {
 
   if (requestCount > input.config.workerAppRateLimitMax) {
     throw new WorkerAuthorizationError(429, "worker_rate_limit_exceeded");
-  }
-}
-
-async function authorizeWorkerSessionForRoute(input: {
-  audience: string;
-  client: PostgresClientLike;
-  config: ApiWorkerConfig;
-  now: Date;
-  permission: string;
-  request: Request;
-  sessionProof: string;
-  tenantExternalKey: string;
-  tenantUuid: string;
-}): Promise<WorkerSessionAuthority> {
-  const authority = await readWorkerSessionAuthority({
-    client: input.client,
-    sessionTokenHash: await workerSessionTokenHash(input.sessionProof),
-    tenantUuid: input.tenantUuid
-  });
-
-  assertTokenMatchesSessionAuthority({
-    audience: input.audience,
-    authority,
-    payload: workerSessionTokenPayload(input.sessionProof),
-    tenantExternalKey: input.tenantExternalKey
-  });
-  await assertWorkerPermission({
-    client: input.client,
-    permission: input.permission,
-    roles: authority.roles,
-    tenantUuid: input.tenantUuid
-  });
-  await enforceWorkerAppRateLimit({
-    authority,
-    client: input.client,
-    config: input.config,
-    now: input.now,
-    request: input.request,
-    tenantExternalKey: input.tenantExternalKey
-  });
-
-  return authority;
-}
-
-async function authorizeWorkerSessionForAnyRoute(input: {
-  audience: string;
-  client: PostgresClientLike;
-  config: ApiWorkerConfig;
-  now: Date;
-  permissions: string[];
-  request: Request;
-  sessionProof: string;
-  tenantExternalKey: string;
-  tenantUuid: string;
-}): Promise<WorkerSessionAuthority> {
-  const authority = await readWorkerSessionAuthority({
-    client: input.client,
-    sessionTokenHash: await workerSessionTokenHash(input.sessionProof),
-    tenantUuid: input.tenantUuid
-  });
-
-  assertTokenMatchesSessionAuthority({
-    audience: input.audience,
-    authority,
-    payload: workerSessionTokenPayload(input.sessionProof),
-    tenantExternalKey: input.tenantExternalKey
-  });
-  await assertWorkerAnyPermission({
-    client: input.client,
-    permissions: input.permissions,
-    roles: authority.roles,
-    tenantUuid: input.tenantUuid
-  });
-  await enforceWorkerAppRateLimit({
-    authority,
-    client: input.client,
-    config: input.config,
-    now: input.now,
-    request: input.request,
-    tenantExternalKey: input.tenantExternalKey
-  });
-
-  return authority;
-}
-
-async function assertWorkerPermission(input: {
-  client: PostgresClientLike;
-  permission: string;
-  roles: string[];
-  tenantUuid: string;
-}): Promise<void> {
-  const result = await input.client.query(workerRolePermissionSql, [
-    input.tenantUuid,
-    input.roles,
-    input.permission
-  ]);
-  const allowed = result.rows[0]?.allowed === true;
-
-  if (!allowed) {
-    throw new WorkerAuthorizationError(403, "enterprise_permission_denied");
   }
 }
 
@@ -15882,24 +15612,6 @@ function reportExportRequestedAuditMetadata(
     periodStart: reportExport.periodStart,
     reportType: reportExport.reportType
   };
-}
-
-async function assertWorkerAnyPermission(input: {
-  client: PostgresClientLike;
-  permissions: string[];
-  roles: string[];
-  tenantUuid: string;
-}): Promise<void> {
-  const result = await input.client.query(workerRoleAnyPermissionSql, [
-    input.tenantUuid,
-    input.roles,
-    input.permissions
-  ]);
-  const allowed = result.rows[0]?.allowed === true;
-
-  if (!allowed) {
-    throw new WorkerAuthorizationError(403, "enterprise_permission_denied");
-  }
 }
 
 function procurementEvidenceStatus(
@@ -28161,6 +27873,21 @@ async function handleAiOutboxDispatchQueueBatch(input: {
     });
   }
 }
+
+const {
+  assertTokenMatchesSessionAuthority,
+  assertWorkerPermission,
+  authorizeWorkerSessionForAnyRoute,
+  authorizeWorkerSessionForRoute,
+  readWorkerSessionAuthority,
+  requiredWorkerSessionProof
+} = createSessionAuthority<ApiWorkerConfig>({
+  createAuthorizationError(status, code) {
+    return new WorkerAuthorizationError(status, code);
+  },
+  enforceAppRateLimit: enforceWorkerAppRateLimit,
+  timestampMs
+});
 
 async function readEnterpriseSnapshotForWorkerResponse(input: {
   audience: string;

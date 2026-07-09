@@ -14,8 +14,8 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at the Wave 8 close, Slice S39 (2026-07-09): actual 32,001 lines.
-const apiWorkerMaxLines = 32100;
+// Tightened at Wave 9 Slice S40 (2026-07-09): actual 31,728 lines.
+const apiWorkerMaxLines = 31800;
 const enterpriseApiContractPath = path.join(
   rootDir,
   "src",
@@ -1302,6 +1302,18 @@ const apiWorkerReportReadModelTestPath = path.join(
   "api-worker",
   "reportReadModel.test.ts"
 );
+const apiWorkerSessionAuthorityPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "sessionAuthority.ts"
+);
+const apiWorkerSessionAuthorityTestPath = path.join(
+  rootDir,
+  "cloudflare",
+  "api-worker",
+  "sessionAuthority.test.ts"
+);
 const apiWorkerTestPath = path.join(rootDir, "cloudflare", "api-worker.test.ts");
 const apiWorkerQueueTestPath = path.join(
   rootDir,
@@ -1320,6 +1332,7 @@ const apiWorkerBehaviorTestCommandPaths = [
   path.join("cloudflare", "api-worker", "launchAnalyticsReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "instructionalReadModel.test.ts"),
   path.join("cloudflare", "api-worker", "reportReadModel.test.ts"),
+  path.join("cloudflare", "api-worker", "sessionAuthority.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobSubmissionWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiSafetyHardeningWriteRoutes.test.ts"),
   path.join("cloudflare", "api-worker", "aiJobsReadRoutes.test.ts"),
@@ -6689,7 +6702,7 @@ function checkApiWorkerSessionPrimitivesBoundary(
     "workerSessionTokenHash(",
     "sessionCookieHeader: enterpriseSessionTokenCookieHeader",
     "requestWithSessionProof: requestWithEnterpriseSessionProof",
-    "new WorkerAuthorizationError(401, \"enterprise_session_invalid\")"
+    "dependencies.createAuthorizationError(401, \"enterprise_session_invalid\")"
   ];
   const requiredWriteModelFragments = ["issueWorkerDatabaseSessionProof("];
   const forbiddenWorkerFragments = [
@@ -9431,6 +9444,113 @@ function checkApiWorkerReportReadModelBoundary(
   });
 }
 
+function checkApiWorkerSessionAuthorityBoundary(
+  apiWorkerSource,
+  sessionAuthoritySource,
+  sessionAuthorityTestSource
+) {
+  const requiredWorkerFragments = [
+    "./api-worker/sessionAuthority",
+    "createSessionAuthority<ApiWorkerConfig>({",
+    "assertTokenMatchesSessionAuthority",
+    "assertWorkerPermission",
+    "authorizeWorkerSessionForAnyRoute",
+    "authorizeWorkerSessionForRoute",
+    "readWorkerSessionAuthority",
+    "requiredWorkerSessionProof",
+    "enforceAppRateLimit: enforceWorkerAppRateLimit",
+    "timestampMs"
+  ];
+  const requiredAuthorityFragments = [
+    "export function createSessionAuthority",
+    "export type SessionAuthorityDependencies",
+    "export type WorkerSessionAuthority",
+    "export function stringArrayFromPg",
+    "export const workerSessionAuthoritySql",
+    "export const workerRolePermissionSql",
+    "export const workerRoleAnyPermissionSql",
+    "requestSessionProof",
+    "workerSessionTokenHash",
+    "workerSessionTokenPayload",
+    "sessions.token_hash = $2",
+    "sessions.status = 'active'",
+    "sessions.revoked_at IS NULL",
+    "sessions.expires_at > now()",
+    "permissions.payload->'permissions' ? $3",
+    "permissions.payload->'permissions' ?| $3::text[]",
+    "enterprise_session_required",
+    "enterprise_session_invalid",
+    "enterprise_permission_denied",
+    "dependencies.enforceAppRateLimit({",
+    "await assertWorkerPermission({",
+    "await assertWorkerAnyPermission({",
+    "payload.audience",
+    "payload.sessionId",
+    "payload.userId",
+    "payload.tenantId"
+  ];
+  const requiredTestFragments = [
+    "describe(\"sessionAuthority\"",
+    "requires a valid session proof from supported request custody",
+    "authorizes one permission before applying the shared app rate limit",
+    "authorizes any requested permission with the bounded permission array",
+    "fails closed when PostgreSQL session authority is missing or malformed",
+    "fails closed when the token payload does not match PostgreSQL authority",
+    "denies missing RBAC permission before applying the rate limit",
+    "query:session-authority",
+    "query:role-permission",
+    "query:role-any-permission",
+    "rate-limit"
+  ];
+  const forbiddenWorkerFragments = [
+    "type WorkerSessionAuthorityRow =",
+    "type WorkerSessionAuthority =",
+    "function stringArrayFromPg(value: unknown): string[]",
+    "function sessionAuthorityFromQueryRow(",
+    "function assertTokenMatchesSessionAuthority(input:",
+    "async function readWorkerSessionAuthority(input:",
+    "function requiredWorkerSessionProof(request: Request): string",
+    "async function authorizeWorkerSessionForRoute",
+    "async function authorizeWorkerSessionForAnyRoute",
+    "async function assertWorkerPermission(input:",
+    "async function assertWorkerAnyPermission(input:",
+    "const workerSessionAuthoritySql =",
+    "const workerRolePermissionSql =",
+    "const workerRoleAnyPermissionSql ="
+  ];
+  const missingWorkerFragments = requiredWorkerFragments.filter(
+    (fragment) => !apiWorkerSource.includes(fragment)
+  );
+  const missingAuthorityFragments = requiredAuthorityFragments.filter(
+    (fragment) => !sessionAuthoritySource.includes(fragment)
+  );
+  const missingTestFragments = requiredTestFragments.filter(
+    (fragment) => !sessionAuthorityTestSource.includes(fragment)
+  );
+  const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
+    apiWorkerSource.includes(fragment)
+  );
+
+  if (
+    missingWorkerFragments.length ||
+    missingAuthorityFragments.length ||
+    missingTestFragments.length ||
+    unsafeWorkerFragments.length
+  ) {
+    return failed("cloudflare-api-worker-session-authority-boundary", {
+      missingAuthorityFragments,
+      missingTestFragments,
+      missingWorkerFragments,
+      unsafeWorkerFragments
+    });
+  }
+
+  return passed("cloudflare-api-worker-session-authority-boundary", {
+    boundary: path.relative(rootDir, apiWorkerSessionAuthorityPath),
+    tests: path.relative(rootDir, apiWorkerSessionAuthorityTestPath)
+  });
+}
+
 function findFunctionClosingBrace(source, openingBraceIndex) {
   let depth = 0;
   let quote = "";
@@ -9865,8 +9985,8 @@ function checkApiWorkerRateLimitRouteBoundary(
   ];
   const requiredWorkerFragments = [
     "function requiredWorkerSessionProof(request: Request): string",
-    "async function authorizeWorkerSessionForRoute(input:",
-    "async function authorizeWorkerSessionForAnyRoute(input:",
+    "async function authorizeWorkerSessionForRoute",
+    "async function authorizeWorkerSessionForAnyRoute",
     "./api-worker/postgresTransaction",
     "readAiOperationsEvidenceFromPostgres",
     "submitAiGenerationJobToPostgres",
@@ -9939,7 +10059,7 @@ function checkApiWorkerRateLimitRouteBoundary(
     "updateLaunchOperationsPolicyInPostgres",
     "hardenAiSafetyReadinessInPostgres",
     "hardenIdpDirectoryReadinessInPostgres",
-    "await enforceWorkerAppRateLimit({",
+    "await dependencies.enforceAppRateLimit({",
     "config: input.config",
     "now: input.now",
     "tenantExternalKey: input.tenantExternalKey"
@@ -10575,6 +10695,8 @@ async function main() {
     apiWorkerInstructionalReadModelTestSource,
     apiWorkerReportReadModelSource,
     apiWorkerReportReadModelTestSource,
+    apiWorkerSessionAuthoritySource,
+    apiWorkerSessionAuthorityTestSource,
     apiWorkerTestSource,
     apiWorkerQueueTestSource,
     packageJsonSource
@@ -10797,6 +10919,8 @@ async function main() {
       fs.readFile(apiWorkerInstructionalReadModelTestPath, "utf8"),
       fs.readFile(apiWorkerReportReadModelPath, "utf8"),
       fs.readFile(apiWorkerReportReadModelTestPath, "utf8"),
+      fs.readFile(apiWorkerSessionAuthorityPath, "utf8"),
+      fs.readFile(apiWorkerSessionAuthorityTestPath, "utf8"),
       fs.readFile(apiWorkerTestPath, "utf8"),
       fs.readFile(apiWorkerQueueTestPath, "utf8"),
       fs.readFile(packageJsonPath, "utf8")
@@ -10958,7 +11082,8 @@ async function main() {
     apiWorkerAiGovernanceReadModelSource,
     apiWorkerLaunchAnalyticsReadModelSource,
     apiWorkerInstructionalReadModelSource,
-    apiWorkerReportReadModelSource
+    apiWorkerReportReadModelSource,
+    apiWorkerSessionAuthoritySource
   ].join("\n");
   const checks = [
     checkProductionHostnameGuard(),
@@ -11005,7 +11130,7 @@ async function main() {
       apiWorkerSecretPrimitivesTestSource
     ),
     checkApiWorkerSessionPrimitivesBoundary(
-      apiWorkerSource,
+      apiWorkerRouteSource,
       apiWorkerSsoSessionWriteModelSource,
       apiWorkerInvitationWriteModelSource,
       apiWorkerSessionPrimitivesSource,
@@ -11260,6 +11385,11 @@ async function main() {
       apiWorkerReportReadModelSource,
       apiWorkerReportReadModelTestSource
     ),
+    checkApiWorkerSessionAuthorityBoundary(
+      apiWorkerSource,
+      apiWorkerSessionAuthoritySource,
+      apiWorkerSessionAuthorityTestSource
+    ),
     checkApiWorkerRateLimitRouteBoundary(
       [
         apiWorkerSource,
@@ -11272,6 +11402,7 @@ async function main() {
         apiWorkerLaunchAnalyticsReadModelSource,
         apiWorkerInstructionalReadModelSource,
         apiWorkerReportReadModelSource,
+        apiWorkerSessionAuthoritySource,
         apiWorkerDistrictLaunchUnitActionWriteModelSource,
         apiWorkerClerkWebhookWriteModelSource,
         apiWorkerAiOutboxWriteModelSource,
