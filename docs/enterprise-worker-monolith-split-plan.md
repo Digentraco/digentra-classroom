@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-09, commit `cdca0e54` -- Slice S43 landed, Wave 10 next)
+### 3a. Current status (2026-07-09, commit `b8caf5b3` -- Slice S44a landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,21 +97,21 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 31,345 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 710 | `rg -c '^(async )?function '` |
+| `cloudflare/api-worker.ts` lines | 31,321 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 708 | `rg -c '^(async )?function '` |
 | Top-level type aliases | 329 total / 0 zero-consumer | identifier reference-count audit + S43 verifier gate |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 87 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 362 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 181 files / 3,011 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
-| Full repo test suite | 612 files / 5,677 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 364 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 182 files / 3,015 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
+| Full repo test suite | 613 files / 5,681 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 75/75 passing | contract report |
-| Waves closed | 1–9 plus S43 bridge cleanup; Wave 10 S44 shell reduction next | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 76/76 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 32,709 lines (-51.1%), 631 functions removed,
+Since baseline: entrypoint down 32,733 lines (-51.1%), 633 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -138,6 +138,7 @@ cloudflare/api-worker/
   sessionAuthority.ts               ← LANDED S40 (`286721c3`): session proof, DB authority, RBAC
   idempotency.ts                    ← LANDED S41 (`95c9937d`): claim/replay/restart/complete
   outboxEnqueue.ts                  ← LANDED S42 (`fb93b236`): shared Fal/Clerk enqueue
+  runtimeGuards.ts                  ← LANDED S44a (`b8caf5b3`): host + runtime secret custody guards
 ```
 
 Write-model module contract (mirrors `districtLaunchUnitActionWriteModel.ts`):
@@ -453,13 +454,22 @@ definitions and prevents duplicate aliases from returning to the shell.
   security-baseline checkpoint row; regenerate
   `work/cloudflare-api-worker-contract-report.json` and reference by digest.
 
+S44 is intentionally decomposed into reviewable sub-slices because the shell's
+remaining 708 functions all have live consumers. S44a (`b8caf5b3`) moved the
+pure production host allowlist and forbidden runtime-binding custody guards to
+`runtimeGuards.ts`. Request and queue call sites are unchanged. Its dedicated
+test covers empty production allowlists, explicit-port host matching, all 11
+forbidden server-custody bindings, and allowed scoped Worker secrets. The
+verifier includes the module in the combined Worker security source, prevents
+the definitions from returning to the shell, and registers the behavior test.
+
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
 `scripts/verify/cloudflare-api-worker-contract.mjs` has a check
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 31600; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 31400; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -504,7 +514,9 @@ against the same fixture/report before deleting any orchestration logic.
   model into a shared module and the Worker gained only explicit Fal/Clerk
   wiring; raising the ratchet was neither necessary nor permitted. S43 then
   tightened the ratchet to `31400` after dead shell types were removed (actual:
-  31,345 lines, commit `cdca0e54`).
+  31,345 lines, commit `cdca0e54`). S44a held that ceiling while reducing the
+  entrypoint to 31,321 lines (`b8caf5b3`); the next hundred-line ratchet remains
+  31,400, so no increase or artificial rounding change was made.
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.

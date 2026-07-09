@@ -32,6 +32,37 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `b8caf5b` completed Slice S44a, the first measured Wave
+  10 shell-reduction sub-slice (`docs/enterprise-worker-monolith-split-plan.md`).
+  The pure production host allowlist and forbidden runtime-binding custody
+  checks moved from `cloudflare/api-worker.ts` into
+  `cloudflare/api-worker/runtimeGuards.ts` (32 lines). Existing request
+  middleware and AI outbox queue-consumer call sites are unchanged; no route,
+  transaction, tenant/RLS, authorization, response, or retry behavior moved.
+
+  `runtimeGuards.test.ts` captured RED on the missing module, then added 4
+  focused tests covering empty production allowlist fail-closed behavior,
+  exact host matching with explicit ports, all 11 forbidden server-custody
+  bindings, allowed scoped Worker webhook/metrics secrets, and the existing
+  undefined-binding semantics. The new
+  `cloudflare-api-worker-runtime-guards-boundary` registers that test, requires
+  the shell import and both existing call sites, and prevents the list/functions
+  from returning inline. The first full verifier run captured a second RED:
+  the combined Worker source security check still expected `DATABASE_URL` in
+  the old shell. The verifier was corrected by adding the guard module to the
+  combined Worker source rather than weakening the source check.
+
+  Local verification passed: 4/4 focused tests, `npx tsc --noEmit --pretty
+  false`, `npm run verify:cloudflare-api-worker` 76/76 with 182 behavior files
+  / 3,015 tests, full `npm test` 613 files / 5,681 tests, `npm audit
+  --audit-level=high` with 0 vulnerabilities, and diff/security-pattern
+  checks. The entrypoint is 31,321 lines; the monotonic next-hundred ceiling is
+  still the existing 31,400 ratchet, so it was neither raised nor changed
+  artificially. No Cloudflare publish, protected environment change,
+  credential mutation, or managed PostgreSQL smoke was performed. S44 shell
+  reduction continues; independent exhaustive security review and live
+  production evidence remain pending.
+
 - 2026-07-09: Commit `249dcbd` recorded Slice S43 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
