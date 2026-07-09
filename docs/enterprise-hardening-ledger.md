@@ -32,6 +32,52 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `286721c` completed Slice S40
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 9), moving request
+  session-proof custody, PostgreSQL session authority validation,
+  token-payload-to-database-authority binding, single/any RBAC permission
+  checks, and the shared authorization-before-rate-limit orchestration into
+  `cloudflare/api-worker/sessionAuthority.ts` (329 lines).
+
+  The module owns `workerSessionAuthoritySql`, `workerRolePermissionSql`, and
+  `workerRoleAnyPermissionSql`. The database authority query remains bounded by
+  tenant UUID and exact session token hash and accepts only active,
+  non-revoked, non-expired sessions joined to an active tenant user with at
+  least one role. The signed session payload must still match the configured
+  audience plus the database session, user, tenant, and expiry values before
+  either RBAC query runs. The rate limiter runs only after PostgreSQL authority,
+  token binding, and RBAC have succeeded. The Worker shell injects its existing
+  `WorkerAuthorizationError`, PostgreSQL app-rate-limit function, and timestamp
+  parser, preserving the existing 401/403 codes and rate-limit behavior.
+
+  `sessionAuthority.test.ts` adds 6 focused tests covering supported request
+  proof custody, malformed/missing proof rejection, session-authority -> RBAC
+  -> rate-limit order, bounded any-permission query values, missing/malformed
+  PostgreSQL authority, token/authority mismatch, and permission denial before
+  rate limiting. Existing transaction and tenant-RLS ownership remains with
+  each calling read/write model; S40 neither creates a parallel transaction
+  boundary nor bypasses `set_config('app.tenant_id', ...)`.
+
+  The Cloudflare contract verifier now includes
+  `cloudflare-api-worker-session-authority-boundary`, registers the S40 behavior
+  test, scans the extracted module in session-primitives and rate-limit gates,
+  forbids the moved functions, type, helper, and SQL constants from returning
+  to the Worker shell, and tightens `apiWorkerMaxLines` from 32,100 to 31,800
+  after the verifier measured 31,728 lines.
+
+  Verification passed locally: RED module-not-found test, focused
+  authority/primitives/snapshot/launch-readiness tests 20/20, `npx tsc
+  --noEmit --pretty false`, `npm run verify:cloudflare-api-worker` 72/72 with
+  179 behavior files / 2,993 tests, full `npm test` 610 files / 5,659 tests,
+  `npm audit --audit-level=high`, staged diff checks, and a focused changed-file
+  security-pattern scan. Inline SQL constants dropped 94 -> 91. No Cloudflare
+  remote resource, Clerk resource, KMS resource, credential, protected
+  environment, or managed PostgreSQL smoke was touched. This is local
+  regression and static-boundary evidence only; independent exhaustive
+  security review and live Hyperdrive/session parity evidence remain pending.
+  Order 5 remains open for S41-S43 shared helper consolidation and Wave 10 shell
+  reduction.
+
 - 2026-07-09: Commit `5134c3c` recorded Slice S39 and Wave 8 continuity
   evidence in `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
