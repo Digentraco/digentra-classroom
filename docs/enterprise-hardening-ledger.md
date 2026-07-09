@@ -32,6 +32,31 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `fb2d955` completed Slice S44s by extracting
+  `WorkerLaunchApprovalWorkOrdersInput` and its request parser into
+  `cloudflare/api-worker/launchApprovalWorkOrdersPrimitives.ts`, importing the
+  canonical `launchInputSafeText` helper. `launchReadinessWriteModel.ts`
+  type-imports the request shape. The shared helper's remaining shell consumer
+  count fell from 13 to 12 and is ratcheted by the existing gate; the new gate
+  separately proves the moved parser's helper import.
+
+  `launchApprovalWorkOrdersPrimitives.test.ts` captured RED on the missing
+  module and added 6 direct tests for nullish/blank/normalized notes, the
+  500-character boundary, invalid/control-character notes, structural
+  validation, JSON content type, and exact/oversized 4,096-character bodies.
+
+  Local verification passed: focused primitive/route/write-model tests 19/19,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 94/94 with 199
+  behavior files / 3,118 tests, full `npm test` 630 files / 5,784 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 678 shell functions / 306 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 29,345
+  lines under the unchanged 29,400 ratchet. No SQL, tenant/RLS, transaction,
+  authorization order, route registration, response behavior, Cloudflare
+  state, credentials, production deployment, or managed PostgreSQL smoke
+  changed. Independent exhaustive security review and live production evidence
+  remain pending.
+
 - 2026-07-10: Commit `30ab2f7` recorded Slice S44r continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the
