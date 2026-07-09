@@ -32,6 +32,14 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `db88d7b` recorded Slice S44v continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `0ad5b28` data-retention primitive, canonical mode vocabulary, secret-field
+  guard, tightened 29,200 ratchet, local verification evidence, and
+  no-remote-state boundary survive context compaction and satisfy the
+  continuity-ledger gate.
+
 - 2026-07-10: Commit `0ad5b28` completed Slice S44v by extracting
   `DataRetentionMode`, its read-only vocabulary,
   `WorkerDataRetentionRunInput`, and the request parser into
