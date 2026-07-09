@@ -32,6 +32,33 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `0bb7eba` completed Slice S44r by extracting the shared
+  launch/policy safe-text validator, `WorkerPolicyReadinessHardeningInput`, and
+  the policy-readiness request parser into
+  `cloudflare/api-worker/launchInputPrimitives.ts`. The canonical
+  `launchInputSafeText` name replaces the obsolete work-order-specific name;
+  all 13 remaining shell consumers preserve nullish, trim, length, and
+  control-character behavior. `launchReadinessWriteModel.ts` type-imports the
+  canonical request shape.
+
+  `launchInputPrimitives.test.ts` captured RED on the missing module and added 7
+  direct tests for optional normalization, invalid/control-character text,
+  maximum length, absent/blank/normalized policy notes, structural validation,
+  JSON content type, and exact/oversized 4,096-character bodies. The ownership
+  gate locks the primitive, parser, type, model import, and 13 shell consumers.
+
+  Local verification passed: focused primitive/route/write-model tests 20/20,
+  `npm run typecheck`, `npm run verify:cloudflare-api-worker` 93/93 with 198
+  behavior files / 3,112 tests, full `npm test` 629 files / 5,778 tests, lint
+  with 0 errors (23 pre-existing warnings), `npm audit --audit-level=moderate`
+  with 0 vulnerabilities, 679 shell functions / 307 top-level aliases / 0 dead
+  aliases / 0 classes, and staged diff checks. The entrypoint reached 29,387
+  lines and the ratchet tightened from 29,500 to 29,400. No SQL, tenant/RLS,
+  transaction, authorization order, route registration, response behavior,
+  Cloudflare state, credentials, production deployment, or managed PostgreSQL
+  smoke changed. Independent exhaustive security review and live production
+  evidence remain pending.
+
 - 2026-07-10: Commit `3f15110` recorded Slice S44q continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the

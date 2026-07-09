@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-10, commit `5f628a32` -- Slice S44q landed, Wave 10 continuing)
+### 3a. Current status (2026-07-10, commit `0bb7eba5` -- Slice S44r landed, Wave 10 continuing)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,22 +97,22 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 29,446 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 681 | TypeScript AST declaration audit |
-| Top-level type aliases | 308 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
+| `cloudflare/api-worker.ts` lines | 29,387 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 679 | TypeScript AST declaration audit |
+| Top-level type aliases | 307 total / 0 zero-consumer | TypeScript AST + identifier reference-count audit |
 | Top-level classes | 0 | TypeScript AST declaration audit after S44b |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
 | Read models `read*FromPostgres` still inline | 0 | `rg -c '^async function read\w+FromPostgres\('` |
 | SQL constants `*Sql` still inline | 86 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 394 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 197 files / 3,105 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
-| Full repo test suite | 628 files / 5,771 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 396 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 198 files / 3,112 tests, all green | `work/cloudflare-api-worker-vitest-report.json` |
+| Full repo test suite | 629 files / 5,778 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 92/92 passing | contract report |
-| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44q landed) | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 93/93 passing | contract report |
+| Waves closed | 1–9 plus S43; Wave 10 S44 shell reduction in progress (S44a-S44r landed) | this plan + hardening ledger |
 
-Since baseline: entrypoint down 34,608 lines (-54.0%), 660 functions removed,
+Since baseline: entrypoint down 34,667 lines (-54.1%), 662 functions removed,
 97 `*InPostgres` commands and all 40 `read*FromPostgres` models extracted, 195 SQL
 constants moved with their owners before S40, then 3 session/RBAC SQL constants
 moved with the authority boundary and 4 API idempotency SQL constants moved in
@@ -155,6 +155,7 @@ cloudflare/api-worker/
   dataSubjectRequestPrimitives.ts   ← LANDED S44o (`e6cd363f`): DSR status parser/type/vocabulary
   idpDirectoryEventPrimitives.ts    ← LANDED S44p (`0777cedf`): retry event path parser/type
   workspaceModePrimitives.ts        ← LANDED S44q (`5f628a32`): mode parser/helpers/types/vocabulary
+  launchInputPrimitives.ts          ← LANDED S44r (`0bb7eba5`): shared safe text + policy parser/type
 ```
 
 Write-model module contract (mirrors `districtLaunchUnitActionWriteModel.ts`):
@@ -580,6 +581,13 @@ continues injecting both value normalizers into `tenantSettingsWriteModel.ts`;
 that model preserves its public types through type-only re-exports. Snapshot
 mode types remain under the frontend enterprise contract. Tenant/session
 authority, transaction/RLS, audit, and response behavior did not move.
+S44r (`0bb7eba5`) moved the shared launch/policy safe-text validator,
+policy-readiness hardening parser, and request type into
+`launchInputPrimitives.ts`. The canonical `launchInputSafeText` name replaces
+the obsolete work-order-specific helper name while all 13 remaining shell
+consumers retain the same nullish, trim, length, and control-character
+semantics. `launchReadinessWriteModel.ts` now type-imports the request shape;
+authorization, transaction/RLS, audit, and response behavior did not move.
 
 ## 11. Line-count ratchet gate (added in Slice S1, tightened every wave)
 
@@ -587,7 +595,7 @@ authority, transaction/RLS, audit, and response behavior did not move.
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 29500; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 29400; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -667,6 +675,9 @@ against the same fixture/report before deleting any orchestration logic.
   entrypoint to 29,519 lines under the unchanged 29,600 ratchet (`0777cedf`).
   S44q extracted the workspace-mode primitive cluster, reducing the entrypoint
   to 29,446 lines and tightening the ratchet to 29,500 (`5f628a32`).
+  S44r extracted the shared launch input helper and policy-readiness parser,
+  reducing the entrypoint to 29,387 lines and tightening the ratchet to 29,400
+  (`0bb7eba5`).
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.
