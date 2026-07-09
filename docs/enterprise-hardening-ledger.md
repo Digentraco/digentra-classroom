@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `3b39792` recorded Slice S32 continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `b0909bb` audit read-model extraction, local verification evidence,
+  line-budget movement, and no-remote-state boundary survive context
+  compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `b0909bb` completed Slice S32
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 8), moving the audit
   read-model boundary into `cloudflare/api-worker/auditReadModel.ts`
