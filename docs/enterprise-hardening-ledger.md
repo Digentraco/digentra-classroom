@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-10: Commit `3400052` recorded Slice S44p continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `0777ced` IdP directory retry-event path primitive, canonical request type,
+  29,600 ratchet posture, local verification evidence, and no-remote-state
+  boundary survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-10: Commit `0777ced` completed Slice S44p by extracting the IdP
   directory retry event-id path parser and
   `WorkerRetryIdpDirectoryEventInput` into
