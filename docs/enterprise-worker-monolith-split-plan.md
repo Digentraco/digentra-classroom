@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-09, commit `859f598` -- Slice S31 landed)
+### 3a. Current status (2026-07-09, commit `b0909bb` -- Slice S32 landed)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,24 +97,25 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 34,771 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 768 | `rg -c '^(async )?function '` |
+| `cloudflare/api-worker.ts` lines | 34,520 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 760 | `rg -c '^(async )?function '` |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
-| Read models `read*FromPostgres` still inline | 35 | `rg -c '^async function read\w+FromPostgres\('` |
-| SQL constants `*Sql` still inline | 134 | `rg -c '^const \w+Sql = '` |
+| Read models `read*FromPostgres` still inline | 33 | `rg -c '^async function read\w+FromPostgres\('` |
+| SQL constants `*Sql` still inline | 131 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 340 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 170 files / 2,936 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
-| Full repo test suite | 601 files / 5,602 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 342 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 171 files / 2,941 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
+| Full repo test suite | 602 files / 5,607 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 63/63 passing | contract report |
-| Waves closed | 1–7 (Slices S1–S30); Wave 8 started with S31; S32 read model next | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 64/64 passing | contract report |
+| Waves closed | 1–7 (Slices S1–S30); Wave 8 has S31-S32 landed; S33 read model next | this plan + hardening ledger |
 
-Since baseline: entrypoint down 29,283 lines (-45.7%), 573 functions removed,
-97 `*InPostgres` commands and 5 `read*FromPostgres` models extracted, 155 SQL
-constants moved with their owners, 35 write-model modules and 1 read-model
-module created (`clerkWebhookWriteModel.ts` through
-`riskRemediationWriteModel.ts`, plus `operationalSummaryReadModel.ts`).
+Since baseline: entrypoint down 29,534 lines (-46.1%), 581 functions removed,
+97 `*InPostgres` commands and 7 `read*FromPostgres` models extracted, 158 SQL
+constants moved with their owners, 35 write-model modules and 2 read-model
+modules created (`clerkWebhookWriteModel.ts` through
+`riskRemediationWriteModel.ts`, plus `operationalSummaryReadModel.ts` and
+`auditReadModel.ts`).
 
 ## 4. Target architecture
 
@@ -395,7 +396,7 @@ implementer's discretion, but never across domains.
 | Slice | Module | Functions (anchor) |
 | --- | --- | --- |
 | S31 (landed `859f598`) | `operationalSummaryReadModel.ts` | `readServiceHealthSummaryFromPostgres` (54932), `readContinuitySummaryFromPostgres` (54976), `readSupportSlaSummaryFromPostgres` (55028), `readAccessibilitySummaryFromPostgres` (55070), `readLegalPrivacySummaryFromPostgres` (55114) |
-| S32 | `auditReadModel.ts` | `readAuditLogFromPostgres` (55158), `readAuditLogIntegrityFromPostgres` (55195) |
+| S32 (landed `b0909bb`) | `auditReadModel.ts` | `readAuditLogFromPostgres` (55158), `readAuditLogIntegrityFromPostgres` (55195) |
 | S33 | `trustReadinessReadModel.ts` | `readProcurementReadinessFromPostgres` (55232), `readSsoReadinessFromPostgres` (55364), `readIdpDirectoryReadinessFromPostgres` (55421), `readTrustEvidenceFromPostgres` (55465) |
 | S34 | `queueReadModel.ts` | `readLmsSyncQueueFromPostgres` (55597), `readLaunchWorkOrderQueueFromPostgres` (55640), `readEnterpriseIncidentQueueFromPostgres` (58039), `readReviewTaskQueueFromPostgres` (58417) |
 | S35 | `aiGovernanceReadModel.ts` | `readAiSafetyEvaluationSummaryFromPostgres` (58461), `readAiEvaluationRegressionReportFromPostgres` (58771), `readAiPolicyDecisionsFromPostgres` (58813), `readAiProviderCredentialsFromPostgres` (58858), `readAiOperationsEvidenceFromPostgres` (58906), `readAiProviderObservabilityFromPostgres` (61190) |
