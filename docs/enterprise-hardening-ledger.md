@@ -32,6 +32,13 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `8085444` recorded Slice S36 continuity evidence in
+  `docs/enterprise-worker-monolith-split-plan.md`,
+  `docs/enterprise-security-baseline.md`, and this hardening ledger so the
+  `9130116` AI jobs/media read-model extraction, S36 verifier evidence,
+  shared-SQL ownership boundary, ratchet posture, and no-remote-state boundary
+  survive context compaction and satisfy the continuity-ledger gate.
+
 - 2026-07-09: Commit `9130116` completed Slice S36
   (`docs/enterprise-worker-monolith-split-plan.md` Wave 8), moving the AI
   jobs/media/outbox/budget/model-config read boundary into
