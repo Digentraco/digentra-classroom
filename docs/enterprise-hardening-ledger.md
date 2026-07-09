@@ -32,6 +32,58 @@ context compaction.
 
 ## Latest Material Update
 
+- 2026-07-09: Commit `76feef3` completed Slice S33
+  (`docs/enterprise-worker-monolith-split-plan.md` Wave 8), moving the
+  trust/readiness read-model boundary into
+  `cloudflare/api-worker/trustReadinessReadModel.ts` (690 lines).
+
+  The Worker shell now wires `readProcurementReadinessFromPostgres`,
+  `readSsoReadinessFromPostgres`,
+  `readIdpDirectoryReadinessFromPostgres`, and
+  `readTrustEvidenceFromPostgres` through
+  `createTrustReadinessReadModel`. The module owns the S33 procurement,
+  SSO-readiness, IdP-readiness, trust-evidence SQL, and bounded record-type
+  lists. Shared trust/procurement projection helpers remain injected because
+  policy-readiness hardening, SSO governance, IdP directory writes, and report
+  workflows still consume them outside S33.
+
+  `trustReadinessReadModel.test.ts` adds 5 focused tests proving tenant RLS is
+  set with `set_config('app.tenant_id', ...)` before authorization and read
+  SQL, `enterprise.read` is required for procurement/SSO/IdP readiness,
+  `reports.export` is required for trust evidence, bounded procurement and IdP
+  record-type lists are used, tenant external keys resolve to server-side
+  tenant UUIDs before query execution, shared launch/incident/audit projections
+  are preserved, and transaction failures roll back without leaking connection
+  strings.
+
+  The Cloudflare contract verifier now includes
+  `cloudflare-api-worker-trust-readiness-read-model-boundary`, registers the
+  new behavior test, scans the read-model source in rate-limit boundaries, and
+  tightens `apiWorkerMaxLines` from 49,400 to 34,100 at the Wave 8 close.
+
+  Verification passed locally: focused S33 route+model tests 20/20,
+  `npm run typecheck -- --pretty false`,
+  `npm run verify:cloudflare-api-worker` 65/65 with 172 behavior files /
+  2,946 tests, full `npm test` 603 files / 5,612 tests, and
+  `npm run verify:enterprise-security-baseline`,
+  `npm run verify:enterprise-continuity-ledger`, and `git diff --check`.
+  Evidence digests:
+  `work/cloudflare-api-worker-contract-report.json` sha256
+  `faa79ccaf02b1001ce4628a4a8cc6c9da7588d0e810268e08dfd7f618aa03352`,
+  and `work/cloudflare-api-worker-vitest-report.json` sha256
+  `288049a2d3e584ac9d347d4d1f90eee3e92a7281199a04f13e71298720695385`,
+  `work/enterprise-security-baseline-contract-report.json` sha256
+  `f8f57a609221c417bf75776a157cf5d393b5cbc074bb108f885814b2a557b4ec`,
+  and `work/enterprise-continuity-ledger-report.json` sha256
+  `d339044d76b8e96a265de7c897dacd15014d590f7b02ecf6806556a7e3755589`.
+  Monolith line-budget report: 34,520 -> 34,048 lines with 52 lines of
+  headroom under the 34,100 ratchet; inline `read*FromPostgres` models dropped
+  33 -> 29 and inline SQL constants dropped 131 -> 122. No Cloudflare publish,
+  protected environment change, Clerk/KMS credential mutation, managed
+  PostgreSQL smoke, or other remote production state mutation was performed.
+  This is local regression and static-boundary evidence only; live production
+  readiness remains governed by the protected release gates.
+
 - 2026-07-09: Commit `3b39792` recorded Slice S32 continuity evidence in
   `docs/enterprise-worker-monolith-split-plan.md`,
   `docs/enterprise-security-baseline.md`, and this hardening ledger so the

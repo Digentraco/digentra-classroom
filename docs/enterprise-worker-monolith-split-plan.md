@@ -86,7 +86,7 @@ Out of scope (do not touch during this plan):
 The route layer is done. This plan is exclusively about the **command/query
 layer and the shell**.
 
-### 3a. Current status (2026-07-09, commit `b0909bb` -- Slice S32 landed)
+### 3a. Current status (2026-07-09, commit `76feef` -- Slice S33 landed)
 
 Per section 2 rule 1, the verifier report is the source of truth; this table
 is a convenience snapshot refreshed at each wave close, not a replacement for
@@ -97,25 +97,25 @@ section 2 rule 2 regardless of this table.
 
 | Metric | Value | Source |
 | --- | --- | --- |
-| `cloudflare/api-worker.ts` lines | 34,520 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
-| Total functions in entrypoint | 760 | `rg -c '^(async )?function '` |
+| `cloudflare/api-worker.ts` lines | 34,048 | `work/cloudflare-api-worker-contract-report.json` line-budget check |
+| Total functions in entrypoint | 756 | `rg -c '^(async )?function '` |
 | Write commands `*InPostgres` still inline | 0 | `rg -c '^async function \w+InPostgres\('` |
-| Read models `read*FromPostgres` still inline | 33 | `rg -c '^async function read\w+FromPostgres\('` |
-| SQL constants `*Sql` still inline | 131 | `rg -c '^const \w+Sql = '` |
+| Read models `read*FromPostgres` still inline | 29 | `rg -c '^async function read\w+FromPostgres\('` |
+| SQL constants `*Sql` still inline | 122 | `rg -c '^const \w+Sql = '` |
 | Route register calls (already modular) | 113 | `rg -c 'registerWorker\w+\(app'` |
-| Files under `cloudflare/api-worker/` | 342 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
-| Worker behavior tests (contract-scoped) | 171 files / 2,941 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
-| Full repo test suite | 602 files / 5,607 tests, all green | `npm test` |
+| Files under `cloudflare/api-worker/` | 344 | `find cloudflare/api-worker -maxdepth 1 -type f | wc -l` |
+| Worker behavior tests (contract-scoped) | 172 files / 2,946 tests, all green | `work/cloudflare-api-worker-contract-report.json` |
+| Full repo test suite | 603 files / 5,612 tests, all green | `npm test` |
 | Route migration status | 138 canonical, 138 moved, 0 missing writes | contract report (unchanged — route layer was already done) |
-| `verify:cloudflare-api-worker` checks | 64/64 passing | contract report |
-| Waves closed | 1–7 (Slices S1–S30); Wave 8 has S31-S32 landed; S33 read model next | this plan + hardening ledger |
+| `verify:cloudflare-api-worker` checks | 65/65 passing | contract report |
+| Waves closed | 1–8 (Slices S1–S33); S34 queue read model next | this plan + hardening ledger |
 
-Since baseline: entrypoint down 29,534 lines (-46.1%), 581 functions removed,
-97 `*InPostgres` commands and 7 `read*FromPostgres` models extracted, 158 SQL
+Since baseline: entrypoint down 30,006 lines (-46.8%), 585 functions removed,
+97 `*InPostgres` commands and 11 `read*FromPostgres` models extracted, 167 SQL
 constants moved with their owners, 35 write-model modules and 2 read-model
 modules created (`clerkWebhookWriteModel.ts` through
-`riskRemediationWriteModel.ts`, plus `operationalSummaryReadModel.ts` and
-`auditReadModel.ts`).
+`riskRemediationWriteModel.ts`, plus `operationalSummaryReadModel.ts`,
+`auditReadModel.ts`, and `trustReadinessReadModel.ts`).
 
 ## 4. Target architecture
 
@@ -397,7 +397,7 @@ implementer's discretion, but never across domains.
 | --- | --- | --- |
 | S31 (landed `859f598`) | `operationalSummaryReadModel.ts` | `readServiceHealthSummaryFromPostgres` (54932), `readContinuitySummaryFromPostgres` (54976), `readSupportSlaSummaryFromPostgres` (55028), `readAccessibilitySummaryFromPostgres` (55070), `readLegalPrivacySummaryFromPostgres` (55114) |
 | S32 (landed `b0909bb`) | `auditReadModel.ts` | `readAuditLogFromPostgres` (55158), `readAuditLogIntegrityFromPostgres` (55195) |
-| S33 | `trustReadinessReadModel.ts` | `readProcurementReadinessFromPostgres` (55232), `readSsoReadinessFromPostgres` (55364), `readIdpDirectoryReadinessFromPostgres` (55421), `readTrustEvidenceFromPostgres` (55465) |
+| S33 (landed `76feef`) | `trustReadinessReadModel.ts` | `readProcurementReadinessFromPostgres` (55232), `readSsoReadinessFromPostgres` (55364), `readIdpDirectoryReadinessFromPostgres` (55421), `readTrustEvidenceFromPostgres` (55465) |
 | S34 | `queueReadModel.ts` | `readLmsSyncQueueFromPostgres` (55597), `readLaunchWorkOrderQueueFromPostgres` (55640), `readEnterpriseIncidentQueueFromPostgres` (58039), `readReviewTaskQueueFromPostgres` (58417) |
 | S35 | `aiGovernanceReadModel.ts` | `readAiSafetyEvaluationSummaryFromPostgres` (58461), `readAiEvaluationRegressionReportFromPostgres` (58771), `readAiPolicyDecisionsFromPostgres` (58813), `readAiProviderCredentialsFromPostgres` (58858), `readAiOperationsEvidenceFromPostgres` (58906), `readAiProviderObservabilityFromPostgres` (61190) |
 | S36 | `aiJobsMediaReadModel.ts` | `readAiGenerationJobsFromPostgres` (59695), `readAiGenerationJobFromPostgres` (59738), `readAiMediaAssetsFromPostgres` (59785), `readAiMediaAssetForAccessFromPostgres` (59828), `readAiOutboxEventsFromPostgres` (59988), `readAiBudgetFromPostgres` (60772), `readAiModelConfigsFromPostgres` (60819) |
@@ -443,7 +443,7 @@ accordingly — still behavior-preserving.
 `api-worker-entrypoint-line-budget`:
 
 ```js
-const apiWorkerMaxLines = 49400; // ratchet: lower after each wave, never raise
+const apiWorkerMaxLines = 34100; // ratchet: lower after each wave, never raise
 ```
 
 - Fails when `apiWorkerSource.split("\n").length > apiWorkerMaxLines`.
@@ -474,7 +474,9 @@ against the same fixture/report before deleting any orchestration logic.
   `60500` (never re-tightened at those wave closes, a process gap fixed
   here); lowered to `49400` at the Wave 4 close (actual: 49,346 lines,
   2026-07-08, commit `88ef939a`), reflecting the removal of Waves 1–4's 21
-  slices in one retroactive tightening.
+  slices in one retroactive tightening; lowered to `34100` at the Wave 8 close
+  (actual verifier line count: 34,048, 2026-07-09, commit `76feef`), locking
+  in the read/write-model extraction headroom through S33.
 - Expected trajectory (indicative, not contractual, re-baselined from the
   Wave 4 actual): W5–W6 ≈ 47k, W7 ≈ 40k, W8 ≈ 31k, W9 ≈ 27k, W10 = measured
   floor.
