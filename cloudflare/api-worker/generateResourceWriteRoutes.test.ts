@@ -27,7 +27,7 @@ type TestGenerateResourceInput = {
 type TestGenerateResourceResult = {
   replayed: boolean;
   responseBody: Record<string, unknown>;
-  responseStatus: 200 | 400 | 409 | 500 | 503;
+  responseStatus: 200 | 400 | 409 | 423 | 500 | 503;
 };
 
 class TestRouteError extends Error {
@@ -391,6 +391,25 @@ describe("Worker generate-resource write route", () => {
     expect(response?.status).toBe(403);
     expect(body).toEqual({
       error: "permission_denied",
+      success: false
+    });
+  });
+
+  it("preserves 423 in-flight idempotency failures", async () => {
+    const generateResource = vi.fn(async () => {
+      throw new TestRouteError(423, "idempotency_key_processing");
+    });
+    const harness = createRouteHarness();
+    registerHarnessRoutes(harness, {
+      generateResource
+    });
+
+    const response = await harness.routes.get("/api/generate-resource")?.(harness.context);
+    const body = await response?.json();
+
+    expect(response?.status).toBe(423);
+    expect(body).toEqual({
+      error: "idempotency_key_processing",
       success: false
     });
   });

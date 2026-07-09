@@ -153,9 +153,10 @@ export type WorkerGenerateResourceTextResult = {
  * `jobSubmissionInsertSql`, `jobBudgetReservationInsertSql`,
  * `jobCredentialLastUsedUpdateSql`, the idempotency claim/complete
  * primitives, AI job governance evaluation, and prompt hashing are shared
- * with the AI job submission write model (Slice S3) and stay in the
- * entrypoint until Wave 9 (`idempotency.ts`) extracts them for both
- * consumers at once. `appendAuditLogEntry`, `insertPolicyDecision`, and
+ * with the AI job submission write model (Slice S3). Idempotency now lives in
+ * `idempotency.ts` and remains injected into both consumers until the
+ * dedicated Wave 9 direct-import cleanup. `appendAuditLogEntry`,
+ * `insertPolicyDecision`, and
  * `safeErrorType` are shared with dozens of other still-inline monolith
  * flows and are injected the same way the district launch unit action
  * write model already injects `appendAuditLogEntry`.

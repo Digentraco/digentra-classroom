@@ -62,7 +62,7 @@ export type WorkerIdempotencyClaim =
       status: "replayed";
     };
 
-type IdempotencyErrorStatus = 400 | 409;
+type IdempotencyErrorStatus = 400 | 409 | 423;
 
 export type IdempotencyDependencies = {
   createAuthorizationError(status: IdempotencyErrorStatus, code: string): Error;
@@ -186,7 +186,7 @@ export function createIdempotency(dependencies: IdempotencyDependencies) {
     }
 
     if (row.status === "processing" && !idempotencyLockedUntilExpired(row.locked_until)) {
-      throw dependencies.createAuthorizationError(409, "idempotency_key_processing");
+      throw dependencies.createAuthorizationError(423, "idempotency_key_processing");
     }
 
     const restarted = await input.client.query(apiIdempotencyRestartSql, [

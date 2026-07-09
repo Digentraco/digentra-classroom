@@ -14,7 +14,7 @@ const apiWorkerPath = path.join(rootDir, "cloudflare", "api-worker.ts");
 // Line-count ratchet gate (docs/enterprise-worker-monolith-split-plan.md section 11).
 // Lower after every wave-closing slice; raising this constant is forbidden and
 // must be treated as a broken gate, not a config tweak.
-// Tightened at Wave 9 Slice S41 (2026-07-09): actual 31,534 lines.
+// Tightened at Wave 9 Slice S41 (2026-07-09): actual 31,557 lines after 423 hardening.
 const apiWorkerMaxLines = 31600;
 const enterpriseApiContractPath = path.join(
   rootDir,
@@ -9567,10 +9567,14 @@ function checkApiWorkerSessionAuthorityBoundary(
 function checkApiWorkerIdempotencyBoundary(
   apiWorkerSource,
   idempotencySource,
-  idempotencyTestSource
+  idempotencyTestSource,
+  apiWorkerTestSource
 ) {
   const requiredWorkerFragments = [
     "./api-worker/idempotency",
+    "class WorkerIdempotencyAuthorizationError extends Error",
+    "public readonly status = 423 as const",
+    "return new WorkerIdempotencyAuthorizationError(code)",
     "createIdempotency({",
     "claimWorkerIdempotencyKey",
     "completeWorkerIdempotencyKey",
@@ -9611,9 +9615,16 @@ function checkApiWorkerIdempotencyBoundary(
     "invalid_idempotency_key",
     "idempotency_key_unavailable",
     "idempotency_key_conflict",
-    "idempotency_key_processing",
+    "createAuthorizationError(423, \"idempotency_key_processing\")",
     "idempotency_replay_invalid",
     "idempotency_response_invalid"
+  ];
+  const requiredApiWorkerTestFragments = [
+    "returns 423 for an in-flight Worker AI job idempotency key before side effects",
+    "expect(response.status).toBe(423)",
+    "error: \"idempotency_key_processing\"",
+    "expect(sql).not.toContain(\"INSERT INTO enterprise_ai_generation_jobs\")",
+    "expect(sql).not.toContain(\"INSERT INTO enterprise_outbox_events\")"
   ];
   const requiredTestFragments = [
     "describe(\"idempotency\"",
@@ -9654,20 +9665,30 @@ function checkApiWorkerIdempotencyBoundary(
   const missingTestFragments = requiredTestFragments.filter(
     (fragment) => !idempotencyTestSource.includes(fragment)
   );
+  const missingApiWorkerTestFragments = requiredApiWorkerTestFragments.filter(
+    (fragment) => !apiWorkerTestSource.includes(fragment)
+  );
   const unsafeWorkerFragments = forbiddenWorkerFragments.filter((fragment) =>
     apiWorkerSource.includes(fragment)
   );
+  const idempotencyAuthorizationAdapterCount = apiWorkerSource.split(
+    "error instanceof WorkerIdempotencyAuthorizationError"
+  ).length - 1;
 
   if (
     missingWorkerFragments.length ||
     missingIdempotencyFragments.length ||
     missingTestFragments.length ||
+    missingApiWorkerTestFragments.length ||
+    idempotencyAuthorizationAdapterCount < 2 ||
     unsafeWorkerFragments.length
   ) {
     return failed("cloudflare-api-worker-idempotency-boundary", {
       missingIdempotencyFragments,
+      missingApiWorkerTestFragments,
       missingTestFragments,
       missingWorkerFragments,
+      idempotencyAuthorizationAdapterCount,
       unsafeWorkerFragments
     });
   }
@@ -11525,7 +11546,8 @@ async function main() {
     checkApiWorkerIdempotencyBoundary(
       apiWorkerSource,
       apiWorkerIdempotencySource,
-      apiWorkerIdempotencyTestSource
+      apiWorkerIdempotencyTestSource,
+      apiWorkerTestSource
     ),
     checkApiWorkerRateLimitRouteBoundary(
       [

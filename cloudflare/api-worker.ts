@@ -5499,6 +5499,15 @@ class WorkerAuthorizationError extends Error {
   }
 }
 
+class WorkerIdempotencyAuthorizationError extends Error {
+  public readonly status = 423 as const;
+
+  constructor(public readonly code: string) {
+    super(code);
+    this.name = "WorkerIdempotencyAuthorizationError";
+  }
+}
+
 const defaultApiWorkerDependencies: ApiWorkerDependencies = {
   createPostgresClient(connectionString: string): PostgresClientLike {
     return new Client({
@@ -27687,6 +27696,10 @@ const {
   workerIdempotencyKeyFromRequest
 } = createIdempotency({
   createAuthorizationError(status, code) {
+    if (status === 423) {
+      return new WorkerIdempotencyAuthorizationError(code);
+    }
+
     return new WorkerAuthorizationError(status, code);
   },
   nowMs() {
@@ -29446,7 +29459,12 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
       return generateResourceInputFromRequest(request, (status, code) => new WorkerAuthorizationError(status, code));
     },
     isAuthorizationError(error) {
-      return error instanceof WorkerAuthorizationError
+      return error instanceof WorkerIdempotencyAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : error instanceof WorkerAuthorizationError
         ? {
             code: error.code,
             status: error.status
@@ -31177,7 +31195,12 @@ function createApiWorkerApp(dependencies: ApiWorkerDependencies = defaultApiWork
     dependencies,
     inputFromRequest: submitAiJobInputFromRequest,
     isAuthorizationError(error) {
-      return error instanceof WorkerAuthorizationError
+      return error instanceof WorkerIdempotencyAuthorizationError
+        ? {
+            code: error.code,
+            status: error.status
+          }
+        : error instanceof WorkerAuthorizationError
         ? {
             code: error.code,
             status: error.status

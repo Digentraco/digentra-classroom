@@ -40,10 +40,10 @@ export type AiJobSubmissionResult = {
 };
 
 /**
- * Governance evaluation and idempotency primitives are shared with the
- * synchronous `/api/generate-resource` job path and stay in the monolith
- * until Wave 9 (`idempotency.ts`) extracts them for both consumers at once.
- * They are injected here so this module never re-implements or forks them.
+ * Governance evaluation remains shared with the synchronous
+ * `/api/generate-resource` job path. The idempotency primitives now live in
+ * `idempotency.ts` and remain injected here until the dedicated Wave 9 direct
+ * import cleanup, so this model never re-implements or forks them.
  */
 export type AiJobSubmissionWriteModelDependencies<Config> = {
   authorizeWorkerSessionForRoute(input: {

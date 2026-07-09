@@ -32971,6 +32971,68 @@ describe("Cloudflare API Worker", () => {
     expect(fakeClient.calls.at(-1)).toEqual({ text: "COMMIT", values: undefined });
   });
 
+  it("returns 423 for an in-flight Worker AI job idempotency key before side effects", async () => {
+    const sessionProof = createWorkerSessionProof();
+    const body = {
+      input: {
+        topic: "Fractions"
+      },
+      modality: "text",
+      modelId: "gemini-3.5-flash"
+    };
+    const requestHash = operationalRecordPayloadDigest({
+      body,
+      operationKey: "enterprise.ai.jobs.submit",
+      requestMethod: "POST",
+      requestPath: "/api/enterprise/ai/jobs"
+    });
+    const fakeClient = fakePostgresClient({
+      aiJobSubmissionIdempotencyInsertRows: [],
+      aiJobSubmissionIdempotencySelectRows: [
+        {
+          id: "idem_worker_ai_job_processing",
+          locked_until: new Date("2099-07-09T21:01:00.000Z"),
+          request_hash: requestHash,
+          response_body: null,
+          response_status: null,
+          status: "processing"
+        }
+      ],
+      sessionRows: [sessionAuthorityRow({ proof: sessionProof })]
+    });
+    const worker = createApiWorkerApp({
+      createPostgresClient: vi.fn(() => fakeClient.client)
+    });
+    const response = await worker.fetch(
+      new Request("https://api.digentra.example/api/enterprise/ai/jobs", {
+        body: JSON.stringify(body),
+        headers: {
+          "Content-Type": "application/json",
+          "Idempotency-Key": "ai-job-unit-processing",
+          "X-Digentra-Session-Token": sessionProof.token,
+          "X-Digentra-Tenant-Id": "tenant_northview"
+        },
+        method: "POST"
+      }),
+      aiJobSubmissionPreviewEnv(),
+      context()
+    );
+    const responseBody = await response.json();
+    const sql = fakeClient.calls.map((call) => call.text).join("\n");
+
+    expect(response.status).toBe(423);
+    expect(responseBody).toEqual({
+      error: "idempotency_key_processing",
+      success: false
+    });
+    expect(response.headers.get("X-Digentra-Request-Id")).toBeTruthy();
+    expect(sql).toContain("FROM enterprise_api_idempotency_keys");
+    expect(sql).not.toContain("INSERT INTO enterprise_ai_generation_jobs");
+    expect(sql).not.toContain("INSERT INTO enterprise_outbox_events");
+    expect(fakeClient.calls.map((call) => call.text)).toContain("ROLLBACK");
+    expect(fakeClient.calls.map((call) => call.text)).not.toContain("COMMIT");
+  });
+
   it("rolls back Worker AI job submission failures without leaking the Hyperdrive connection string", async () => {
     const sessionProof = createWorkerSessionProof();
     const fakeClient = fakePostgresClient({

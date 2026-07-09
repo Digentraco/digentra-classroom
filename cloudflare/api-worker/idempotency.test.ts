@@ -243,7 +243,7 @@ describe("idempotency", () => {
 
     await expect(
       idempotency.claimWorkerIdempotencyKey({ ...baseClaim, client })
-    ).rejects.toMatchObject({ code: "idempotency_key_processing", status: 409 });
+    ).rejects.toMatchObject({ code: "idempotency_key_processing", status: 423 });
     expect(client.calls.map((call) => queryKind(call.text))).toEqual(["insert", "select"]);
   });
 

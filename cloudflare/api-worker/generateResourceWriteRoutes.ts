@@ -38,7 +38,7 @@ export type WorkerGenerateResourceWriteRoutesApp<
 
 export type WorkerGenerateResourceWriteAuthorizationError = {
   code: string;
-  status: 400 | 401 | 403 | 404 | 409 | 429 | 503;
+  status: 400 | 401 | 403 | 404 | 409 | 423 | 429 | 503;
 };
 
 export type WorkerGenerateResourceWriteRoutesDependencies = {
